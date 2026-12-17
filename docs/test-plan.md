@@ -67,8 +67,8 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P2-03 | Node key gets no shell | `ssh vitals@hub` and `ssh vitals@hub id` both fail to run a command |
 | P2-04 | No port forwarding | `ssh -W localhost:22 vitals@hub` is refused |
 | P2-05 | Password login refused for `vitals` | the server offers only `publickey` to `vitals` |
-| P2-06 | Client key copies the folder out | `scp -p 'vitals@hub:/var/server-status/*.vitals' dir/` keeps modification times |
-| P2-07 | Node delivery end to end | machine B in node mode delivers; the hub file passes P1-04 |
+| P2-06 | Client key copies the folder out (runs after P2-07, which delivers the first file) | `scp -p 'vitals@hub:/var/server-status/*.vitals' dir/` keeps modification times |
+| P2-07 | Node delivery end to end | `silly_server1` in node mode delivers; the hub file passes P1-04 and has mode 640 |
 | P2-08 | Unknown hub key refused | with a wrong entry in `/etc/stix/known_hosts`, the collector exits 1 with one stderr line |
 | P2-09 | Hub down | with the hub unreachable, the collector exits 1 within 70 s and writes the history anyway |
 

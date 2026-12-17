@@ -64,6 +64,13 @@ utc_iso() {
 
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
+# Join text into one line: newlines become "; ", control characters and
+# blank lines dropped, cut to 300 characters.
+one_line() {
+  printf '%s\n' "$1" | awk '{ gsub(/[[:cntrl:]]/, "") } NF { out = out (out == "" ? "" : "; ") $0 }
+                             END { print substr(out, 1, 300) }'
+}
+
 # --- parsers (stdin -> stdout) ------------------------------------------------
 
 # `ip -4 -o addr show`: addresses, wg* first, skipping loopback and bridges.
@@ -295,15 +302,19 @@ load_config() {
 }
 
 deliver_node() {
-  local file="$1" host="$2"
+  local file="$1" host="$2" err rc
   case "$STIX_HUB_HOST" in ''|*[!A-Za-z0-9.:_-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
   case "$STIX_HUB_USER" in ''|*[!a-z0-9_-]*) die "bad STIX_HUB_USER in $CONFIG_FILE" ;; esac
   [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup node)"
-  timeout 60 scp -q -i "$NODE_KEY" \
+  chmod 640 "$file"
+  # scp's own messages are folded into our single error line (one stderr line per failure).
+  err=$(timeout 60 scp -q -i "$NODE_KEY" \
       -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
-      "$file" "${STIX_HUB_USER}@${STIX_HUB_HOST}:${HUB_DIR}/${host}.vitals" \
-    || die "scp to ${STIX_HUB_USER}@${STIX_HUB_HOST} failed"
+      "$file" "${STIX_HUB_USER}@${STIX_HUB_HOST}:${HUB_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
+  rc=$?
+  [ "$rc" -eq 124 ] && err="timed out after 60 s"
+  die "scp to ${STIX_HUB_USER}@${STIX_HUB_HOST} failed: $(one_line "${err:-exit $rc}")"
 }
 
 deliver_hub() {

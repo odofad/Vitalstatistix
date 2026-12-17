@@ -203,6 +203,8 @@ For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub
 
 Set `NK="sudo ssh -i /etc/stix/node_key -o BatchMode=yes -o UserKnownHostsFile=/etc/stix/known_hosts"` on the node.
 
+Run the steps in the order below. Node delivery (P2-07) comes before the client pull (P2-06), because the pull needs at least one `.vitals` file on the hub.
+
 | Step | Test ID | Do (on B unless stated) | Pass when |
 |---|---|---|---|
 | 2.1 | P2-01 | `sudo sshd -t` on A (above) | `rc=0` |
@@ -210,9 +212,9 @@ Set `NK="sudo ssh -i /etc/stix/node_key -o BatchMode=yes -o UserKnownHostsFile=/
 | 2.3 | P2-03 | `timeout 15 $NK vitals@HUB id </dev/null; echo "rc=$?"` and `timeout 15 $NK vitals@HUB 'echo SHELL-OK' </dev/null; echo "rc=$?"` | no `uid=` line and no `SHELL-OK` line (any `rc`) |
 | 2.4 | P2-04 | `$NK -W localhost:22 vitals@HUB </dev/null; echo "rc=$?"` | `administratively prohibited` (or similar refusal), non-zero `rc` |
 | 2.5 | P2-05 | `sudo ssh -o BatchMode=yes -o PubkeyAuthentication=no -o UserKnownHostsFile=/etc/stix/known_hosts vitals@HUB true; echo "rc=$?"` | `Permission denied (publickey)` — `password` must not be in the list |
-| 2.6 | P2-06 | as the client user: `mkdir -p /tmp/pull && scp -p -o StrictHostKeyChecking=accept-new -i ~/.config/stix/id_ed25519 'vitals@HUB:/var/server-status/*.vitals' /tmp/pull/ && stat -c '%n %Y' /tmp/pull/*`, then on A `sudo stat -c '%n %Y' /var/server-status/*.vitals` | modification times are identical |
-| 2.7 | P2-07 | `sudo sh -c 'printf "STIX_ROLE=node\nSTIX_HUB_HOST=HUB\n" > /etc/default/stix'; run`, then on A `sudo bash tests/check_vitals.sh /var/server-status/<B>.vitals` | `rc=0`, then `OK` |
-| 2.8 | P2-08 | the "Wrong hub key" block below | one stderr line, `rc=1` |
+| 2.6 | P2-07 | `sudo sh -c 'printf "STIX_ROLE=node\nSTIX_HUB_HOST=HUB\n" > /etc/default/stix'; run`, then on A `sudo bash tests/check_vitals.sh /var/server-status/<B>.vitals; sudo stat -c '%a' /var/server-status/<B>.vitals` | `rc=0`, then `OK`, then `640` |
+| 2.7 | P2-06 | as the client user: `mkdir -p /tmp/pull && scp -p -o StrictHostKeyChecking=accept-new -i ~/.config/stix/id_ed25519 'vitals@HUB:/var/server-status/*.vitals' /tmp/pull/ && stat -c '%n %Y' /tmp/pull/*`, then on A `sudo stat -c '%n %Y' /var/server-status/*.vitals` | modification times are identical |
+| 2.8 | P2-08 | the "Wrong hub key" block below | one stderr line starting `collect_vitals: scp to vitals@HUB failed:`, `rc=1` |
 | 2.9 | P2-09 | the "Hub down" block below | `rc=1` within 70 s; `history_1_timestamp` changed |
 
 **Wrong hub key (2.8)** — puts B's own host key in place of the hub's:

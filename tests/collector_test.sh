@@ -21,6 +21,12 @@ check() {
 check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/apt b" \
   "$(kv sudo_recent $'a COMMAND=/usr/bin/apt\nb\x07')"
 
+# --- one_line (phase 2 report, P2-08: scp's own error made a second stderr line) ---
+check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
+  "$(one_line $'scp: Connection closed\n\nHost key verification failed.\r')"
+check "one_line single line unchanged" "timed out after 60 s" "$(one_line 'timed out after 60 s')"
+check "one_line caps length" 300 "$(one_line "$(printf 'x%.0s' $(seq 400))" | awk '{ print length }')"
+
 # --- utc_iso ---
 check "utc_iso with offset" "2026-12-17T12:22:00Z" "$(utc_iso 2026-12-17T14:22:00+02:00)"
 check "utc_iso local time" "2026-12-14T06:00:00Z" "$(TZ=Africa/Johannesburg utc_iso '2026-12-14 08:00:00')"
