@@ -58,6 +58,35 @@ Rules:
 - Optional tools that are absent produce `not_present` or `none`.
 - Client treats every `*.vitals` file in the scp’d folder as one server.
 
+## History in the vitals file
+
+Each drop also carries the previous 12 samples so the client can average load and see recent state without any extra files or hub logic.
+
+After the current keys:
+
+```text
+history_count=12
+
+history_1_timestamp=2026-12-17T17:20:00Z
+history_1_load=0.38
+history_1_cpu_pct=9
+history_1_mem_used_pct=37
+history_1_root_pct=61
+history_1_zfs=healthy
+history_1_failed_units=none
+history_1_failed_logins=0
+history_1_gpu_util=not_present
+history_1_smart=healthy
+
+... up to history_12_* ...
+```
+
+- Newest history is `history_1`, oldest is `history_12`.
+- Collector keeps a small local ring, shifts it, and writes the new file.
+- Client vacuums the whole file and builds averages / trends / downtime from the history block.
+- First 12 drops after install simply have a shorter history.
+
+
 
 Fast checks (every 10 min), using only standard tools:
 
