@@ -200,6 +200,16 @@ One .deb for every role. After install the operator runs a setup command:
 
 The setup commands are thin wrappers that ask the two questions and then do the useradd / ssh-copy-id / cron steps. No debconf, no separate packages.
 
+Setup also adds the PPA (or repo) on that machine so later `apt upgrade` pulls new versions.
+
+From the client you can push the install to other servers over SSH:
+
+- `stix setup server --remote user@host`
+- It ssh’s in, adds the PPA, installs the deb, then runs the normal server setup (hub IP, key copy, cron).
+
+The remote machine ends up with the PPA so future updates are just `apt upgrade` there too.
+
+
 Updates: `apt upgrade` replaces the script and binary. Cron and config stay in place.
 
 
