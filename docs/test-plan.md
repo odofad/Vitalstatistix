@@ -14,15 +14,22 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 | Rust unit tests | `cargo test` (from phase 4) | Parser, state rules, every problem rule, against `tests/fixtures/` | Every commit |
 | Machine tests | Real Ubuntu machines, by the test bot | Collector, hub lock-down, package, setup, TUI | At each phase gate, and after any change to the collector, setup or packaging |
 
-## Machines
+## Machines: the Silly-VM testbed
 
-| Role | Host | Ubuntu | Notes |
-|---|---|---|---|
-| Test machine A (hub in phase 1) | `<fill in>` | 24.04 noble | root access, sshd |
-| Test machine B | `<fill in>` | 26.04 resolute | root access, sshd |
-| Client (from phase 4) | `<fill in>` | either | runs `stix` |
+Four small Ubuntu Server 26.04.1 VMs on elever, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup, so every test run starts from the same state. Access details for elever are in the testbed notes, kept outside this public repo.
 
-Nice to have, for fixtures: one machine with ZFS, one with `smartctl` and real disks, one with `fail2ban`, one with a WireGuard interface.
+| VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
+|---|---|---|---|---|---|---|
+| `silly_hub` | `sillyhub` | 192.168.122.10 | 10.77.0.1 | machine A | hub | hub |
+| `silly_server1` | `sillyserver1` | 192.168.122.11 | 10.77.0.2 | machine B | node | node |
+| `silly_server2` | `sillyserver2` | 192.168.122.12 | 10.77.0.3 | — | — | second node |
+| `silly_client` | `sillyclient` | 192.168.122.13 | 10.77.0.4 | — | client | client |
+
+All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. A normal run therefore reports `zfs`, `gpu_util`, `fail2ban` and (with no SMART-capable disk) `smart` as `not_present`. For P1-13, `silly_server1` gets `fail2ban` and `smartmontools` installed so the `unknown` cases can be seen. A degraded-ZFS fixture is not possible on this testbed.
+
+`/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
+
+**Noble gap.** All four VMs are resolute (26.04). The phase 1 gate and the noble upload in phase 3 need one noble (24.04) machine. Until one exists, for example a fifth VM `silly_noble`, the noble column is SKIP and the gate stays open for noble.
 
 ## Phase gates
 
@@ -34,7 +41,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 |---|---|---|
 | P1-01 | `shellcheck` on `scripts/` and `tests/` | no output |
 | P1-02 | `bash tests/collector_test.sh` | `N passed, 0 failed` |
-| P1-03 | Hub-mode run as root on machine A and B | exit 0, no output, file written |
+| P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written |
 | P1-04 | File checks out | `check_vitals.sh` prints `OK` |
 | P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
 | P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |
@@ -49,7 +56,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-15 | Truncated file is caught | a copy with the last 3 lines cut fails `check_vitals.sh` with "truncated" |
 | P1-16 | Fixtures saved | every file listed in `tests/fixtures/README.md` that the machines allow, each passing P1-04 (except `truncated.vitals`) |
 
-**Gate:** P1-01 to P1-16 pass on machine A and machine B.
+**Gate:** P1-01 to P1-16 pass on `silly_hub` and `silly_server1`, and on a noble machine once one exists (see the noble gap above).
 
 ### Phase 2 · Hub lock-down
 

@@ -11,10 +11,36 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 5. **Leave machines usable.** Back up any file you change (`<file>.bak-stixtest`), restore it in the clean-up step, and list everything you left behind in the report.
 6. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 7. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
+8. **On elever, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. elever is also the Magvault server: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+
+## Testbed
+
+The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from elever; reach each VM with:
+
+```bash
+K=~/.ssh/silly_vms_ed25519
+ssh -i $K ubuntu@192.168.122.10   # silly_hub      (WireGuard 10.77.0.1)
+ssh -i $K ubuntu@192.168.122.11   # silly_server1  (10.77.0.2)
+ssh -i $K ubuntu@192.168.122.12   # silly_server2  (10.77.0.3)
+ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
+```
+
+The `ubuntu` user has passwordless sudo on every VM.
 
 ## Before every run
 
-On each test machine (machine A: noble, machine B: resolute; host names are in the test plan):
+**1. Reset the VMs (on elever).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
+
+**2. Check the network (on elever).**
+
+```bash
+virsh -c qemu:///system list --all
+ssh -i $K ubuntu@192.168.122.10 'for i in 2 3 4; do ping -c2 -W2 10.77.0.$i; done'
+```
+
+Every ping must answer. If one does not, run `sudo systemctl restart wg-quick@wg0` on that VM once, then report if it still fails.
+
+**3. Prepare each VM the run uses (on the VM).**
 
 ```bash
 lsb_release -ds; uname -r; hostname -s; date -Is
@@ -24,9 +50,9 @@ cd ~/vitalstatistix && git fetch -q && git checkout -q main && git pull -q --ff-
 git log -1 --format='%h %s'
 ```
 
-Record the commit hash; every result in the report refers to it. If the two machines are on different commits, stop and report.
+`silly_client` already has a clone at `/home/ubuntu/Vitalstatistix`; use the fresh `~/vitalstatistix` clone so all VMs match. Record the commit hash; every result in the report refers to it. If the VMs end up on different commits, stop and report.
 
-Set these for the rest of the run:
+Then, on each VM, set these for the rest of the run:
 
 ```bash
 cd ~/vitalstatistix
@@ -37,7 +63,7 @@ run() { sudo bash scripts/collect_vitals.sh; echo "rc=$?"; }
 
 ## Phase 1 · Collector and file contract
 
-Run every step on machine A, then on machine B. Each machine acts as its own hub in this phase.
+Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). Each VM acts as its own hub in this phase. Both are resolute; the noble column of the report is SKIP until a noble machine exists.
 
 **Set up (once per machine):**
 
@@ -48,6 +74,8 @@ sudo install -d -o vitals -g vitals -m 750 /var/server-status
 printf 'STIX_ROLE=hub\n' | sudo tee /etc/default/stix >/dev/null
 sudo rm -f /var/lib/stix/history /var/lib/stix/smart
 ```
+
+On `silly_server1` only, also install the tools that P1-13 needs: `sudo apt-get install -y fail2ban smartmontools`.
 
 | Step | Test ID | Do | Pass when |
 |---|---|---|---|
@@ -99,16 +127,18 @@ command -v fail2ban-client smartctl
 
 | Fixture | From |
 |---|---|
-| `healthy-noble.vitals` / `healthy-resolute.vitals` | a normal `run` on machine A / B (note any problems it shows) |
+| `healthy-resolute.vitals` | a normal `run` on `silly_hub` (note any problems it shows) |
+| `healthy-f2b-resolute.vitals` | a normal `run` on `silly_server1`, with fail2ban installed |
+| `healthy-noble.vitals` | SKIP until a noble machine exists |
 | `first-run.vitals` | `sudo rm -f /var/lib/stix/history; run`, then copy |
 | `failed-unit.vitals` | the file from step 1.14 (copy it before the reset) |
 | `unknowns.vitals` | the file from step 1.13 |
 | `truncated.vitals` | `/tmp/truncated.vitals` from step 1.15 |
-| `zfs-degraded.vitals` | only if a machine already has a degraded pool; never degrade a pool to make one |
+| `zfs-degraded.vitals` | not possible on this testbed; SKIP |
 
 Copy with `sudo cat "$F" > tests/fixtures/<name>.vitals`. The repository is public, so redact each fixture before saving, keeping the format:
 
-- `hostname` → `test-a` or `test-b`
+- `hostname` → `test-a` (silly_hub) or `test-b` (silly_server1)
 - each IP address → `10.8.0.1x` for `wg*` addresses, `192.0.2.x` for others
 - the user in `last_login` → `testuser`
 - `sudo_recent` → keep the number of `|`-separated records, replace each with `<redacted>`
@@ -126,7 +156,17 @@ Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures 
 
 ## Phase 2 · Hub lock-down
 
-Run only when asked. Machine A is the hub, machine B is the node; the client can be a third machine or your own user on machine B. Replace `HUB` with machine A's WireGuard address.
+Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
+
+Start from reset VMs ("Before every run"), then on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
+
+To copy public keys onto the hub, run these on elever once the keys exist (each adds one `restrict` line):
+
+```bash
+ssh -i $K ubuntu@192.168.122.11 'sudo cat /etc/stix/node_key.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
+ssh -i $K ubuntu@192.168.122.13 'cat ~/.config/stix/id_ed25519.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
+ssh -i $K ubuntu@192.168.122.10 'sudo cat /var/lib/vitals/.ssh/authorized_keys'
+```
 
 **On the hub (A):**
 
@@ -159,7 +199,7 @@ ssh-keyscan -t ed25519 HUB 2>/dev/null | sudo tee /etc/stix/known_hosts
 sudo ssh-keygen -lf /etc/stix/known_hosts   # must match the hub fingerprint above
 ```
 
-For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key (made with `ssh-keygen -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` as the client user).
+For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key, made on `silly_client` as `ubuntu` with `mkdir -p ~/.config/stix && ssh-keygen -q -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` (the elever commands above do both).
 
 Set `NK="sudo ssh -i /etc/stix/node_key -o BatchMode=yes -o UserKnownHostsFile=/etc/stix/known_hosts"` on the node.
 
@@ -200,19 +240,20 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:
 
 ```markdown
-# Phase 1 test of <commit> on <machine A> (noble) + <machine B> (resolute) — <date>
+# Phase 1 test of <commit> on silly_hub + silly_server1 (resolute) — <date>
 
 Tested <start>–<end> SAST (UTC+2). Report only; no code changed, nothing pushed, this file uncommitted.
 
 ## Commit
-- <machine A>: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
-- <machine B>: ...
+- silly_hub: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
+- silly_server1: ...
+- Clean backups restored and checked: <yes, time>
 
 ## Results
-| ID | Test | Machine A | Machine B |
-|---|---|---|---|
-| P1-01 | shellcheck | PASS | PASS |
-| ... | ... | ... | ... |
+| ID | Test | silly_hub | silly_server1 | noble |
+|---|---|---|---|---|
+| P1-01 | shellcheck | PASS | PASS | SKIP |
+| ... | ... | ... | ... | ... |
 
 ## Failures
 ### <ID> — <one-line summary>
@@ -225,7 +266,7 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed, nothing pushe
 <file list and the check_vitals.sh output>
 
 ## Left on the machines
-<users, folders, files, keys, config changes still in place>
+<users, folders, files, keys, config changes still in place on each VM; the next run restores the clean backups>
 ```
 
 Mark a test **PASS**, **FAIL**, or **SKIP** (with the reason, e.g. "no ZFS on this machine"). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional.
