@@ -2,7 +2,7 @@
 
 Simple, exception-only homelab server monitor. Stix for short.
 
-Each server (and the hub) drops a plain text vitals file into a folder on the WireGuard hub every 10 minutes. The client scps that folder and shows only what is broken, stale, or offline. Healthy servers stay quiet.
+Each server (and the hub) drops a plain text vitals file into a folder on the WireGuard hub every 10 minutes. The client scps that folder and shows only what is broken, stale, or offline. Healthy servers stay quiet in the problems list but remain visible in the Servers pane.
 
 File presence is discovery. No host list, no database, no agents. Just SSH keys, cron, and scp.
 
@@ -19,9 +19,14 @@ servers (cron) --scp--> hub:/var/server-status/*.vitals
 - 2–3 missed drops = stale
 - > 3 missed drops = offline
 
-Main dashboard lists only problems (offline, stale, drive warnings, failed units, suspicious sudo/login activity). Hub reachability is always visible.
+Main dashboard:
 
-`i` opens the IP submenu: every server that has ever reported, its last-known IPs, and its fresh/stale/offline state.
+- Left: current problems only (offline, stale, drive/ZFS warnings, failed units, suspicious activity, SMART, prolonged high CPU/GPU/memory).
+- Right: Servers inventory of every server that has a file (fresh → stale → offline), with hostname, last-known IPs, state + last seen, uptime, last login (stix/vitals filtered), and update status. Separated by full-width `=` lines.
+- Hub status block always visible.
+- Detail (`d` / Enter) and full log (`L`) screens.
+
+No separate IP submenu — the right pane is the inventory.
 
 ## Pieces
 
@@ -29,7 +34,7 @@ Main dashboard lists only problems (offline, stale, drive warnings, failed units
 - **Servers**: run `collect_vitals.sh` from cron. Push via scp as the `vitals` user (one shared account, SSH keys).
 - **Client**: `stix` (Rust + ratatui). One scp of the folder, then the TUI.
 
-Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Enter detail, r refresh, ? help).
+Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Tab to switch panes, Enter/d detail, L log, r refresh, ? help).
 
 ## Install and update
 
@@ -39,7 +44,7 @@ Ubuntu fleet. Packaged as a .deb. `apt install` / `apt upgrade` rolls out the co
 
 Planning. Collector, client, and deb packaging still to be written.
 
-See `docs/PLAN.md` for the full design.
+See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`.
 
 ## License
 
