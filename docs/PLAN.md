@@ -192,21 +192,19 @@ Copied from magvault, with `p` added for ping:
 
 ## Packaging and installs
 
+One .deb for every role. After install the operator runs a setup command:
+
+- `stix setup hub` — on the hub. Creates the `vitals` user, `/var/server-status` (sticky), and a restricted authorized_keys skeleton.
+- `stix setup server` — on a server. Asks for hub IP and SSH username (default `vitals`). Generates a key if needed, copies it, writes `/etc/default/stix`, drops the cron job.
+- `stix setup client` — on the TUI machine. Asks for hub IP and username, copies the key, writes a small config so `stix` knows where to pull from.
+
+The setup commands are thin wrappers that ask the two questions and then do the useradd / ssh-copy-id / cron steps. No debconf, no separate packages.
+
+Updates: `apt upgrade` replaces the script and binary. Cron and config stay in place.
+
+
 Fleet is Ubuntu. Install and update by .deb so a new feature rolls out with `apt upgrade`.
 
-One package (or two if we split client/server later). It contains:
-
-- `collect_vitals.sh`
-- the `stix` binary
-- postinst that can set up the `vitals` user and `/var/server-status` on the hub, and the cron job on servers
-
-Hub install: install the deb, run a one-time setup (or let postinst detect hub role) to create the `vitals` user and directory.
-
-Server install: install the deb. Postinst drops the cron job. Operator still does the `ssh-copy-id` once (or we provide a small helper).
-
-Client: same deb, just run `stix`.
-
-Updates: new deb replaces the script and binary. Cron keeps running. No manual file copies.
 
 ## Non-goals
 
