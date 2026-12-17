@@ -60,18 +60,21 @@ Hub reachability is always shown (scp failure = hub unreachable; hub’s own fil
 
 Tab (or ←→) switches focus between the failure log and the inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected row.
 
+`L` opens the full log screen: the complete history from the log file (appearances and resolutions with dates). It has a Clear button (empties the on-disk log) and an Export button (writes a timestamped `.txt` into the home directory of the user running stix).
+
 ## Key scheme
 
 Copied from magvault:
 
 | Key | Meaning |
 |-----|---------|
-| Esc | Back / close detail |
+| Esc | Back / close detail or log screen |
 | q | Quit (only on the main screen) |
 | ↑↓ | Move in the focused list |
 | Tab / ←→ | Switch panes |
 | Enter / d | Open detail |
 | r | Refresh (re-scp) |
+| L | Full log screen (clear / export) |
 | ? / F1 | Help |
 
 ## Packaging and installs
