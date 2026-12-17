@@ -42,7 +42,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 └──────────────────────────────────────────────────────────────────────────────┘│  dl385         fresh    17:30 · 2m ago                             │
 ╔═ Problems (11) ══════════════════════════════════════════════════════════════╗│  10.8.0.12  192.168.1.50                                           │
 ║   OFFLINE   nas01     no vitals for 47m                        since 16:58   ║│  up 14d 3h   last login: odofad  2026-12-17 14:22                  │
-║   OFFLINE   backup02  no vitals for 15h                        since yesterday│  updates: 2026-12-10  (updates available)                          │
+║   OFFLINE   backup02  no vitals for 15h                        since 12-16   ║│  updates: 2026-12-10  (updates available)                          │
 ║   STALE     pve02     2 missed drops                           since 17:22   ║│ ================================================================== │
 ║   SMART     dl385     drive warning: /dev/sdc                  since today   ║│  gw02          fresh    17:30 · 2m ago                             │
 ║   ZFS       dl385     pool tank not healthy                    since 17:10   ║│  10.8.0.20  203.0.113.7                                            │
@@ -83,18 +83,18 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║                                                                                                                                                    ║
 ║  State                                                                   Logins and activity                                                       ║
 ║  hostname       gw02                                                     last login     admin  2026-12-17 16:10                                    ║
-║  state          fresh                                                    failed logins  14 in last 30m                                             ║
+║  state          fresh                                                    failed logins  14 in last 60m                                             ║
 ║  last report    2026-12-17 17:30 · 2m ago                                fail2ban       3 banned IPs                                               ║
 ║  uptime         up 62d 9h                                                                                                                          ║
 ║  IPs            10.8.0.20  203.0.113.7                                   Recent sudo                                                               ║
 ║                                                                           Dec 17 16:11 admin : COMMAND=apt update                                  ║
 ║  Resources                                                                Dec 17 16:14 admin : COMMAND=systemctl restart ssh                       ║
 ║  load           0.42  (4 cores)                                           Dec 17 16:20 admin : session closed                                      ║
-║  CPU            11 %                                                                                                                               ║
-║  memory used    38 %                                                     Recent failed logins                                                      ║
-║  root disk      61 %                                                      198.51.100.23   root     x6                                              ║
-║  GPU            not present                                               198.51.100.88   admin    x5                                              ║
-║                                                                           203.0.113.200   ubuntu   x3                                              ║
+║  load %         11 %                                                                                                                               ║
+║  memory used    38 %                                                                                                                               ║
+║  root disk      61 %                                                                                                                               ║
+║  GPU            not present                                                                                                                        ║
+║                                                                                                                                                    ║
 ║  Health                                                                                                                                            ║
 ║  ZFS            healthy                                                                                                                            ║
 ║  failed units   none                                                                                                                               ║
@@ -132,7 +132,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║   2026-12-17 17:05  APPEARED  gw02      14 failed logins, last 30m                                                                                 ║
 ║   2026-12-17 17:05  APPEARED  gw02      fail2ban: 3 banned IPs                                                                                     ║
 ║   2026-12-17 17:00  APPEARED  build01   CPU load > 2x cores for 3 drops                                                                            ║
-║   2026-12-17 16:58  APPEARED  nas01     offline, no vitals for 3 drops                                                                             ║
+║   2026-12-17 16:58  APPEARED  nas01     offline, more than 3 drops                                                                                 ║
 ║   2026-12-17 16:40  APPEARED  media01   failed unit jellyfin.service                                                                               ║
 ║   2026-12-17 15:20  RESOLVED  ai01      GPU utilisation back under 80 %                                                                            ║
 ║   2026-12-17 14:02  APPEARED  ai01      GPU 91% for 3 drops                                                                                        ║
@@ -140,7 +140,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║   2026-12-17 11:22  APPEARED  pve02     stale, 2 missed drops                                                                                      ║
 ║   2026-12-16 23:40  RESOLVED  media01   failed unit plex.service                                                                                   ║
 ║   2026-12-16 23:10  APPEARED  media01   failed unit plex.service                                                                                   ║
-║   2026-12-16 02:10  APPEARED  backup02  offline, no vitals for 3 drops                                                                             ║
+║   2026-12-16 02:10  APPEARED  backup02  offline, more than 3 drops                                                                                 ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
@@ -218,18 +218,18 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║                                                                                                                      ║
 ║  State                                                    Logins and activity                                        ║
 ║  hostname       gw02                                      last login     admin  2026-12-17 16:10                     ║
-║  state          fresh                                     failed logins  14 in last 30m                              ║
+║  state          fresh                                     failed logins  14 in last 60m                              ║
 ║  last report    2026-12-17 17:30 · 2m ago                 fail2ban       3 banned IPs                                ║
 ║  uptime         up 62d 9h                                                                                            ║
 ║  IPs            10.8.0.20  203.0.113.7                    Recent sudo                                                ║
 ║                                                            Dec 17 16:11 admin : COMMAND=apt update                   ║
 ║  Resources                                                 Dec 17 16:14 admin : COMMAND=systemctl restart ssh        ║
 ║  load           0.42  (4 cores)                            Dec 17 16:20 admin : session closed                       ║
-║  CPU            11 %                                                                                                 ║
-║  memory used    38 %                                      Recent failed logins                                       ║
-║  root disk      61 %                                       198.51.100.23   root     x6                               ║
-║  GPU            not present                                198.51.100.88   admin    x5                               ║
-║                                                            203.0.113.200   ubuntu   x3                               ║
+║  load %         11 %                                                                                                 ║
+║  memory used    38 %                                                                                                 ║
+║  root disk      61 %                                                                                                 ║
+║  GPU            not present                                                                                          ║
+║                                                                                                                      ║
 ║  Health                                                                                                              ║
 ║  ZFS            healthy                                                                                              ║
 ║  failed units   none                                                                                                 ║
@@ -261,7 +261,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║   2026-12-17 17:05  APPEARED  gw02      14 failed logins, last 30m                                                   ║
 ║   2026-12-17 17:05  APPEARED  gw02      fail2ban: 3 banned IPs                                                       ║
 ║   2026-12-17 17:00  APPEARED  build01   CPU load > 2x cores for 3 drops                                              ║
-║   2026-12-17 16:58  APPEARED  nas01     offline, no vitals for 3 drops                                               ║
+║   2026-12-17 16:58  APPEARED  nas01     offline, more than 3 drops                                                   ║
 ║   2026-12-17 16:40  APPEARED  media01   failed unit jellyfin.service                                                 ║
 ║   2026-12-17 15:20  RESOLVED  ai01      GPU utilisation back under 80 %                                              ║
 ║   2026-12-17 14:02  APPEARED  ai01      GPU 91% for 3 drops                                                          ║
@@ -269,7 +269,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║   2026-12-17 11:22  APPEARED  pve02     stale, 2 missed drops                                                        ║
 ║   2026-12-16 23:40  RESOLVED  media01   failed unit plex.service                                                     ║
 ║   2026-12-16 23:10  APPEARED  media01   failed unit plex.service                                                     ║
-║   2026-12-16 02:10  APPEARED  backup02  offline, no vitals for 3 drops                                               ║
+║   2026-12-16 02:10  APPEARED  backup02  offline, more than 3 drops                                                   ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
@@ -296,5 +296,5 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ## Open points for the plan
 
 - The plan does not name keys for the log screen's Clear and Export buttons; `c` and `e` are proposals.
-- The detail screen layout is derived from the collector's field list; the plan only says "full vitals".
+- The detail screen layout is derived from the collector's field list; the plan only says "full vitals". It shows only what the collector sends (a failed-login count, not per-IP detail).
 - Time and date format on the dashboard is not specified; ISO style is assumed.

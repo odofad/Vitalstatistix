@@ -1,0 +1,24 @@
+# Vitals fixtures
+
+Sample `.vitals` files for the client's parser and problem-rule tests (rulebook §7).
+
+Fixtures are real collector output, saved from runs on real machines, not hand-written. Needed before phase 1's gate:
+
+| File | How to get it |
+| --- | --- |
+| `healthy-noble.vitals` | a normal run on a noble machine |
+| `healthy-resolute.vitals` | a normal run on a resolute machine |
+| `first-run.vitals` | the first run after install (`history_count=0`) |
+| `zfs-degraded.vitals` | a machine with a degraded pool, or a test pool with an offlined device |
+| `failed-unit.vitals` | a machine with a failed unit (`systemd-run --unit=stix-fail false`) |
+| `unknowns.vitals` | run as a non-root user with fail2ban and smartctl installed |
+| `truncated.vitals` | any file with the last lines cut off (must have no `end=1`) |
+
+To capture one on a machine with stix set up:
+
+```bash
+sudo /usr/lib/stix/collect_vitals.sh            # or scripts/collect_vitals.sh from the repo
+sudo cp /var/server-status/<host>.vitals tests/fixtures/<name>.vitals   # on the hub
+```
+
+Prolonged-high CPU, memory and GPU are tested by editing the history values in a copy of a real file; note that in the test that uses it.
