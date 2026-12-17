@@ -170,15 +170,6 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
 - **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
 
-Pressing `t` in the Servers pane opens a terminal list for the selected node:
-- Lists existing tmux sessions with `ssh user@ip tmux list-sessions`.
-- “New session” prompts for a name (default `terminal1`, auto-increments if taken).
-- Prompts for username (Enter = local default) and optional password.
-- Tries the user’s key first; falls back to password if the key fails.
-- Enter attaches or creates by spawning an external terminal with `ssh -t user@ip tmux attach -t <name>` or `tmux new -s <name>`.
-- Esc closes the list.
-- `tmux` is a package dependency.
-
 
 | Local path | Holds |
 | --- | --- |
@@ -320,3 +311,20 @@ These files still need to be updated to match this plan.
 | `docs/mockups/stix.md` | Detail: drop the per-IP “Recent failed logins” list (nothing collects it). Log: “offline, more than 3 drops”. Fix the `backup02` row overrunning the border |
 | `README.md` | Status, the fresh/stale/offline minutes, the three setup commands, the PPA install lines |
 | `scripts/collect_vitals.sh` | Phase 1 |
+
+## Extended features (later)
+
+Not required for the first usable version. Add after the core collector, client, and packaging are working.
+
+### Terminal list (`t`)
+
+In the Servers pane, select a node and press `t`:
+
+- Lists existing tmux sessions on that host (`ssh user@ip tmux list-sessions`).
+- “New session” prompts for a name (default `terminal1`, auto-increments if taken).
+- Prompts for username (Enter = local default) and optional password.
+- Tries the user’s key first; falls back to password if the key fails.
+- Enter attaches or creates by spawning an external terminal with `ssh -t user@ip tmux attach -t <name>` or `tmux new -s <name>`.
+- Esc closes the list.
+- `tmux` is a package dependency so every node has it.
+
