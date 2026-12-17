@@ -10,7 +10,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 - **Top row:** Time box (top-left), program name and version (Vitalstatistix / stix x.y.z) in the centre box, above the left column.
 - **Hub block:** hub reachable or not, the hub's own file age and state, any problems from the hub itself. Always visible.
 - **Problems (left, scrollable):** current problems only: offline, stale, drive and ZFS warnings, failed units, suspicious activity (>=5 failed logins, fail2ban bans), SMART warnings, prolonged high CPU / memory / GPU (3 consecutive drops). A resolved problem disappears and is logged with a timestamp.
-- **Servers (right, scrollable):** every server that has a file, freshest first (fresh, stale, offline). Hostname, state and last seen, IPs, uptime, last login (stix / vitals sessions filtered out), last update time. Red when updates are available. Each server is separated by a line of `=` across the full pane width.
+- **Servers (right, scrollable):** every server that has a file, freshest first (fresh, stale, offline). Hostname, state and last seen, IPs, uptime, last login (stix / vitals sessions filtered out), last update time. Red when updates are available. Each server is separated by a line of `=` across the full pane width. ↑↓ selects a server; `p` pings its primary IP.
 - **Detail** (Enter or `d`): the full vitals for the selected server.
 - **Full log** (`L`): complete history from the log file with Clear and Export.
 
@@ -18,11 +18,12 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 
 | Key | Meaning |
 |-----|---------|
-| Esc | Back / close detail or log screen |
+| Esc | Back / close detail, log, or ping overlay |
 | q | Quit (main screen only) |
 | Up / Down | Move in the focused list |
 | Tab / Left / Right | Switch panes |
 | Enter / d | Open detail |
+| p | Ping selected server (Servers pane only; primary IP) |
 | r | Refresh (re-scp) |
 | L | Full log screen |
 | ? / F1 | Help |
@@ -72,7 +73,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║                                                                              ║│                                                                    │
 ║ Current problems only. Resolved ones are logged.                             ║│ ↓ 2 more · fresh → stale → offline                                 │
 ╚══════════════════════════════════════════════════════════════════════════════╝└────────────────────────────────────────────────────────────────────┘
- ←→ / Tab pane · ↑↓ move · Enter/d detail · L log · r refresh · ? help · q quit
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · ? help · q quit
 ```
 
 ## Server detail (Enter or d), 150x42
@@ -207,7 +208,7 @@ Behaviour source of truth is `docs/PLAN.md` and `README.md`. Exception-only: the
 ║                                                              ║│                                                      │
 ║ Current problems only. Resolved ones are logged.             ║│ ↓ 3 more · fresh → stale → offline                   │
 ╚══════════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────┘
- ←→ / Tab pane · ↑↓ move · Enter/d detail · L log · r refresh · ? help · q quit
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · ? help · q quit
 ```
 
 ## Server detail (Enter or d), 120x36
