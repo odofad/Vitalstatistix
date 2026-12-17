@@ -31,9 +31,13 @@ Main dashboard lists only problems (offline, stale, drive warnings, failed units
 
 Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Enter detail, r refresh, ? help).
 
+## Install and update
+
+Ubuntu fleet. Packaged as a .deb. `apt install` / `apt upgrade` rolls out the collector, the client, and any new features. Postinst handles the `vitals` user, the status directory, and the cron job.
+
 ## Status
 
-Planning. Collector, installs, and client still to be written.
+Planning. Collector, client, and deb packaging still to be written.
 
 See `docs/PLAN.md` for the full design.
 
