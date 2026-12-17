@@ -22,7 +22,7 @@ servers (cron) --scp--> hub:/var/server-status/*.vitals
 Main dashboard:
 
 - Left: current problems only (offline, stale, drive/ZFS warnings, failed units, suspicious activity, SMART, prolonged high CPU/GPU/memory).
-- Right: Servers inventory of every server that has a file (fresh → stale → offline), with hostname, last-known IPs, state + last seen, uptime, last login (stix/vitals filtered), and update status. Separated by full-width `=` lines.
+- Right: Servers inventory of every server that has a file (fresh → stale → offline), with hostname, last-known IPs, state + last seen, uptime, last login (stix/vitals filtered), and update status. Separated by full-width `=` lines. ↑↓ selects a server; `p` pings its primary IP.
 - Hub status block always visible.
 - Detail (`d` / Enter) and full log (`L`) screens.
 
@@ -34,7 +34,7 @@ No separate IP submenu — the right pane is the inventory.
 - **Servers**: run `collect_vitals.sh` from cron. Push via scp as the `vitals` user (one shared account, SSH keys).
 - **Client**: `stix` (Rust + ratatui). One scp of the folder, then the TUI.
 
-Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Tab to switch panes, Enter/d detail, L log, r refresh, ? help).
+Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Tab to switch panes, Enter/d detail, p ping selected server, L log, r refresh, ? help).
 
 ## Install and update
 
