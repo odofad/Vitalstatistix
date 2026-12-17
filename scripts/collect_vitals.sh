@@ -34,6 +34,8 @@ NODE_KEY="${STIX_NODE_KEY:-/etc/stix/node_key}"
 KNOWN_HOSTS="${STIX_KNOWN_HOSTS:-/etc/stix/known_hosts}"
 LOCK_FILE="${STIX_LOCK:-/run/stix.lock}"
 SMART_MAX_AGE_MIN=1440
+# Global, not local to main: the EXIT trap runs after main returns.
+OUT_FILE=""
 
 # --- helpers -----------------------------------------------------------------
 
@@ -89,6 +91,15 @@ parse_last_login() {
        $1 == "stix" || $1 == "vitals" || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
+}
+
+# sshd journal, newest first (`journalctl -r -o short-iso`): "user <time>" for
+# the newest accepted login that is not the monitor's own, or nothing.
+parse_ssh_login() {
+  awk '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
+         for (i = 1; i <= NF; i++) if ($i == "for") { u = $(i + 1); break }
+         if (u == "vitals" || u == "stix") next
+         print u, $1; exit }'
 }
 
 # apt history log(s), oldest first: local "YYYY-MM-DD HH:MM:SS" of the newest
@@ -169,9 +180,16 @@ probe_sudo() {
   echo "${out:-none}"
 }
 
+# `last` first (wtmp, includes console logins); where it is not installed, as on
+# stock 26.04 cloud images, the newest accepted SSH login from the journal.
 probe_last_login() {
-  local line user when
-  line=$(run last -n 50 -w --time-format iso | parse_last_login)
+  local line="" user when
+  if command -v last >/dev/null 2>&1; then
+    line=$(run last -n 50 -w --time-format iso | parse_last_login)
+  fi
+  if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
+    line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login)
+  fi
   [ -n "$line" ] || { echo none; return; }
   user="${line%% *}"
   when=$(utc_iso "${line#* }")
@@ -304,7 +322,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct
-  local up_s uptime_h ips current history_old history_count out ring
+  local up_s uptime_h ips current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
@@ -350,8 +368,8 @@ main() {
   [ -f "$STATE_DIR/history" ] && history_old=$(grep -E '^history_[0-9]+_' "$STATE_DIR/history" || true)
   history_count=$(printf '%s\n' "$history_old" | count_history)
 
-  out=$(mktemp "$STATE_DIR/out.XXXXXX")
-  trap 'rm -f "$out" "$STATE_DIR/history.tmp"' EXIT
+  OUT_FILE=$(mktemp "$STATE_DIR/out.XXXXXX")
+  trap 'rm -f "$OUT_FILE" "$STATE_DIR/history.tmp"' EXIT
   {
     kv schema "$SCHEMA"
     kv hostname "$host"
@@ -367,15 +385,15 @@ main() {
     kv history_count "$history_count"
     [ -z "$history_old" ] || printf '%s\n' "$history_old"
     kv end 1
-  } > "$out"
+  } > "$OUT_FILE"
 
   # This sample becomes history_1 for the next run, whatever happens to delivery.
   ring=$(printf '%s\n' "$current" | sed 's/^/history_1_/'; printf '%s\n' "$history_old" | shift_history)
   printf '%s\n' "$ring" > "$STATE_DIR/history.tmp"
   mv -f "$STATE_DIR/history.tmp" "$STATE_DIR/history"
 
-  if [ "$STIX_ROLE" = hub ]; then deliver_hub "$out" "$host"
-  else deliver_node "$out" "$host"
+  if [ "$STIX_ROLE" = hub ]; then deliver_hub "$OUT_FILE" "$host"
+  else deliver_node "$OUT_FILE" "$host"
   fi
 }
 

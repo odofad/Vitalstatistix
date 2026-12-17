@@ -55,6 +55,8 @@ check_file() {
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
       hc = val["history_count"]
+      # Force a number: values from substr() are strings, and "8" > "12" as strings.
+      if (int_ok(hc)) hc = hc + 0
       if (!int_ok(hc) || hc > 12) bad("history_count: " hc)
       else {
         nh = split("timestamp load load_pct mem_used_pct root_pct zfs failed_units failed_logins gpu_util smart", hk, " ")
