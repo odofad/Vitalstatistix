@@ -38,7 +38,12 @@ Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool stat
 
 ## Dashboard behaviour
 
-Main screen is two panes.
+Header row across the top:
+
+- Top-left small box: current date and time
+- Center (between the time box and the right pane): program name and version (Vitalstatistix / stix x.y.z)
+
+Below the header, two panes.
 
 Left / main pane — problems only:
 
@@ -48,7 +53,7 @@ Left / main pane — problems only:
 - Failed units
 - Suspicious sudo / failed-login noise
 
-Hub reachability is always shown at the top (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
+Hub reachability is always shown at the top of the left pane (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
 Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group):
 
