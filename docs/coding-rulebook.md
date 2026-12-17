@@ -2,130 +2,223 @@
 
 Standing rules for Stix code. Keep it readable, predictable, and easy to change.
 
-Priority: readable and small. The design in `docs/PLAN.md` wins if style and behaviour ever conflict.
+Priority: **readable, predictable, and easy to modify**. Behaviour and safety rules in `docs/PLAN.md` take precedence over style preferences when they conflict.
 
-## 1. Tooling
+Sections 1–21 use the same numbers and titles as the Magvault rulebook, so a rule lives in the same place in both projects. A section that does not apply says so in one line. Sections 22–23 are Stix-only.
 
-- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` before every commit once the project has code.
-- `rustfmt.toml` with `max_width = 120`.
-- MSRV follows whatever ratatui needs at the time we pin it. Document it in the README.
-- Prefer `#[expect(...)]` with a short comment over `#[allow(...)]`.
+## 1. Tooling & Enforcement
 
-## 2. Structure
+- Run `cargo fmt` and `cargo clippy --all-targets -- -D warnings` before every commit.
+- CI (when present) must fail on formatting or Clippy warnings, and on `shellcheck` warnings in `scripts/`.
+- Prefer `#[expect(...)]` with a short `reason` over `#[allow(...)]` when suppressing a lint.
+- `rustfmt.toml`: `max_width = 120`, `use_small_heuristics = "Max"`.
+- `clippy.toml`: `too-many-lines-threshold = 100`, `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`.
+- `[lints.clippy]` in `Cargo.toml`: `too_many_lines`, `unwrap_used`, `fn_params_excessive_bools` set to `warn`.
+- Edition 2021 and `rust-version = "1.89"`, the same as Magvault (ratatui 0.30 needs 1.88). Document both in the README.
+- Launchpad builds with the archive's toolchain: the noble upload build-depends on `rustc-1.89`/`cargo-1.89`, the resolute upload on the oldest `rustc-1.9x` that resolute ships. Do not raise `rust-version` past what noble ships.
+
+## 2. Project Structure
 
 Keep it flat while the project is small.
 
 ```
 src/
-  main.rs          # thin: args, setup, run the TUI
-  error.rs         # shared errors (when needed)
-  status.rs        # parse vitals, decide fresh/stale/offline, find problems
-  tui.rs           # ratatui screens
+  main.rs          # thin: parse args, dispatch to a subcommand or the TUI
+  error.rs         # ErrorKind and context
+  vitals.rs        # parse one .vitals file; key names as constants
+  status.rs        # fresh/stale/offline, problem rules
+  fetch.rs         # scp from the hub, cache, last good copy
+  setup.rs         # stix setup hub|node|client, stix hub add-key
+  tui.rs           # ratatui screens (split into tui/ when it grows)
+scripts/
+  collect_vitals.sh
+tests/
+  fixtures/        # sample .vitals files: healthy, every problem, every unknown
+debian/
 ```
 
-- Domain logic (parsing, age rules, what counts as broken) lives outside the TUI and can be tested without a terminal.
-- The TUI only renders state and sends events.
-- No multi-crate workspace until there is a real reason.
-- Collector and install scripts stay plain bash. They live under `scripts/`.
+- `main.rs` stays short.
+- Domain logic (parsing, age rules, what counts as broken) lives outside the TUI and is testable without a terminal.
+- The TUI only renders state and sends events. Business rules do not live in view functions.
+- When you would write the second copy of a helper, extract it instead.
+- No multi-crate workspace until there is a clear reason.
+- The collector stays plain bash under `scripts/` (§22).
 
-## 3. Naming
+## 3. Naming & Style
 
-Official Rust style:
+Follow the official Rust Style Guide and API Guidelines:
 
-- Types: `UpperCamelCase`
-- Functions, modules, variables: `snake_case`
+- Types, traits, enums: `UpperCamelCase`
+- Functions, methods, modules, variables: `snake_case`
 - Constants: `SCREAMING_SNAKE_CASE`
-- No `get_` on getters.
-- Prefer enums over boolean flags that are unclear at the call site.
+- Conversion methods: `as_` (cheap borrow), `to_` (expensive/owned), `into_` (consumes self)
+- Getters: no `get_` prefix
+- Prefer methods over free functions when there is a clear receiver
+- Use newtypes where the distinction prevents bugs (`Hostname`, `HubAddr`)
+- Avoid boolean parameters that are hard to read at the call site; prefer an enum
 
-## 4. Errors
+## 4. Error Handling
 
-- Standard library only. No `anyhow` / `thiserror` unless the project grows enough to need them.
+Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only dependency on purpose.
+
+- `error.rs` holds an `ErrorKind` enum and a `.ctx()` helper for human context.
+- Callers match on the kind, never on message text.
 - Prefer `?`.
-- `unwrap` / `expect` only in tests or true invariants (message states the invariant).
-- Never panic on missing files, bad vitals, or scp failure. Show it as a problem instead.
-- Context at the boundaries (scp, file reads).
+- No `unwrap()` / `expect()` outside tests and true invariants; an `expect` message states the invariant.
+- Add context at boundaries: scp, ssh, file reads, the config file.
+- Never panic on a missing file, bad vitals, an unreachable hub or a failed tool. Show it as a problem or a hub state instead.
 
-## 5. Ownership
+## 5. Ownership & Borrowing
 
-- Borrow (`&str`, `&Path`) when you do not need to store the value.
-- Own when you store it.
-- Do not clone just to silence the borrow checker.
+- Take `&str`, `&Path`, `&[T]` when the function does not store the value.
+- Take ownership when the value is stored or transferred.
+- No `.clone()` just to satisfy the borrow checker. Restructure first; make intentional clones obvious.
+- Prefer iterators over index loops when the intent is clearer.
 
 ## 6. Documentation
 
-- Module docs (`//!`) on anything non-trivial: what it does and the important invariants.
-- Comments explain why, not what.
-- No history or dates in comments.
+- Module docs (`//!`) on anything non-trivial: what it does and its invariants.
+- Public items in domain modules: a first sentence of about 15 words or fewer; `# Errors` when they return `Result`.
+- Comments explain **why**, not what, and not history. No dates in comments.
 
 ## 7. Testing
 
-- Unit tests next to the code.
-- Test the age rules, the "what is broken" logic, and vitals parsing. Those are the contracts.
-- Prefer one test that would have caught a real bug over broad happy-path coverage.
-- No fixed sleeps.
+- Unit tests live next to the code (`#[cfg(test)]`).
+- The contracts are the tests: vitals parsing, the age rules and every problem rule, each against `tests/fixtures/`.
+- Every fixture is a real collector output, saved from a run, not hand-written.
+- One focused test that would have caught a real bug beats broad happy-path coverage. A regression test for every bug found on a real machine.
+- Poll instead of fixed sleeps. Test doubles are labelled as such.
+- The collector: `shellcheck` clean, and a run on one noble and one resolute machine before a release.
 
-## 8. Changes
+## 8. Change & Extensibility
 
-- Update `docs/PLAN.md` in the same commit if observable behaviour changes.
-- Formatting, refactoring, and features in separate commits.
-- When you would copy a helper a second time, extract it.
+- When behaviour in `docs/PLAN.md` changes, update it in the same commit.
+- The vitals file format is a contract once released. Changing a key or its values means bumping `schema` (§17) and updating the plan, the collector, the parser and the fixtures together.
+- Keep a module's public surface small.
+- Avoid deep trait hierarchies and heavy generics; concrete types are easier to read.
+- Formatting, refactoring and feature changes go in separate commits. Commit messages follow Magvault's `docs/commit-rulebook.md`.
 
-## 9. Logging & output
+## 9. Logging & Observability
 
-- Operator-facing messages go through the TUI, not raw `println!` in library code.
-- Collector scripts may write to stderr on failure; they stay quiet on success (cron).
+- Operator-facing messages go through the TUI or the CLI output helpers, never raw `println!` in library code.
+- The problem log (`~/.local/state/stix/problems.log`) line format is a contract: changing it means updating the docs and tests in the same commit.
+- Log appearances, resolutions, unreadable files and hub failures with enough context to diagnose later.
+- The collector is quiet on success and writes one line to stderr on failure (§22).
 
-## 10. External commands
+## 10. Unsafe & External Commands
 
-- Transfers are scp only. No rsync.
-- The client shells out to `scp` (and nothing else if we can avoid it).
-- The collector shells out to `scp` to push its vitals file.
-- Single shared `vitals` user on the hub. Overwrite is always possible because that user owns the files.
-- Validate paths before passing them.
-- Treat scp and file content as untrusted.
-- `LC_ALL=C` if we ever parse command output.
-- No shell metacharacters in constructed commands.
+- No `unsafe`.
+- Allowed external tools: `scp`, `ssh`, `ping` (client); `sshd -t`, `systemctl reload ssh`, `useradd`, `install` (setup, as root). Anything else needs a reason in the plan.
+- No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
+- Every external tool gets a timeout, and is stopped as a process group when it runs past it.
+- Validate hostnames, addresses and paths before passing them to a tool.
+- Treat scp'd files and tool output as untrusted.
+- Run tools with `LC_ALL=C` when their output is parsed.
 
 ## 11. Dependencies
 
-- Ratatui (and its crossterm backend) is the expected dependency.
-- Add anything else only when it clearly earns its place.
-- Pin in `Cargo.lock`.
+- Ratatui (with its crossterm backend), 0.30, the same as Magvault. Nothing else unless it clearly earns its place.
+- Pin in `Cargo.lock`, and commit it.
+- Review the features enabled for each dependency.
+- Crates are vendored for the Launchpad build (§23).
 
-## 12. Files
+## 12. Data Integrity
 
-- Vitals files are plain `key=value` text. Write to a temp file then rename on the collector side.
-- Client treats every file in the scp’d folder as a server. No extra inventory.
+- Write to a temp file, then rename, on the same filesystem (collector on the hub, client cache, problem log export).
+- A vitals file is used only if its last line is `end=1` and every required key is present; otherwise the last good copy stays.
+- A check that cannot run reports `unknown`, never `healthy` or `0`.
 
-## 13. TUI look and feel
+## 13. One Write Path
 
-Copied from magvault where it fits:
+- Nodes write only their own file on the hub, through the collector. Clients never write to the hub. Only `stix hub add-key` writes `authorized_keys`.
 
-- Keyboard first. Shared keys:
-  - Esc — back
-  - q — quit (only on the main screen)
-  - ↑↓ — move
-  - Enter / d — detail
-  - r — refresh
-  - i — IP submenu
-  - ? / F1 — help
-- One main screen (problems only) and one submenu (all servers + IPs).
+## 14. Typed Vocabulary
+
+- No string literals for states, problem kinds or vitals keys.
+- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Offline`, `Stale`, `Zfs`, `Smart`, `Unit`, `Logins`, `Fail2ban`, `Cpu`, `Mem`, `Gpu`, `Unreadable`) are enums with `as_str()` for display and the log.
+- Vitals key names are constants in `vitals.rs`; the collector's key list matches them.
+
+## 15. Database
+
+- Not used. The vitals files are the only data.
+
+## 16. Trust Boundaries
+
+- Vitals files are untrusted input: parse strictly, cap line and file length, strip control characters.
+- `stix hub add-key` runs as root through `sudo`: accept only one well-formed `ssh-ed25519` public key and a label of `[A-Za-z0-9._-]`; refuse everything else.
+- Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
+- Never log private keys.
+
+## 17. File Formats
+
+- A version line at the top: vitals files start with `schema=1`; the problem log starts with a header line naming its version.
+- A round-trip test for every format Stix writes or reads.
+- Control characters escaped on screen and in the log.
+
+## 18. Size Limits
+
+- Aim for functions under about 60 lines.
+- Split anything over 100 (or explain why not).
+- Split files over about 800 lines.
+
+## 19. Global State
+
+- Only the documented globals: the output sink and the config path.
+- Never cache a failure: "hub unreachable" and "tool not found" are checked again on every refresh.
+
+## 20. TUI
+
+Keyboard first, the same keys as Magvault where they overlap:
+
+| Key | Meaning |
+|-----|---------|
+| Esc | Back / close detail, log, or ping overlay |
+| q | Quit (main screen only) |
+| ↑↓ | Move in the focused list |
+| Tab / ←→ | Switch panes |
+| Enter / d | Open detail |
+| p | Ping selected server (Servers pane) |
+| r | Refresh (re-fetch now) |
+| L | Full log screen |
+| c / e | Clear (asks first) / Export, on the log screen |
+| ? / F1 | Help |
+
+- One shared set of widgets. Popups sized from their wrapped lines.
+- Every TUI action has a CLI equivalent: `stix status` prints current problems and exits non-zero if there are any.
 - Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
-- Status always visible at the top (hub reachable or not, last scp time).
+- Hub state and last fetch time always visible at the top; a help line at the bottom of every screen.
 - No mouse required.
-- Help line at the bottom of every screen.
 
-## 14. Size
+## 21. Checklist Before Merging
 
-- Functions under ~60 lines where practical.
-- Split files that grow past a few hundred lines.
-
-## 15. Checklist
-
-- [ ] `cargo fmt` and `clippy -D warnings` clean
-- [ ] Age rules and problem detection covered by tests
-- [ ] No new `unwrap` outside tests/invariants
-- [ ] `docs/PLAN.md` updated if behaviour changed
+- [ ] `cargo fmt`, `cargo clippy -D warnings` and `shellcheck` clean
+- [ ] Unit tests pass against every fixture
+- [ ] No new string literals for states, problem kinds or vitals keys
+- [ ] No new `unwrap`/`expect` outside tests/invariants
+- [ ] Every new external command has a timeout and an argument list, no shell
+- [ ] Format or log wording changes are in the plan, the fixtures and the tests
+- [ ] `docs/PLAN.md` updated if observable behaviour changed
 - [ ] Collector still uses only ordinary OS tools
-- [ ] scp only, single shared vitals user
+
+---
+
+## 22. Collector Scripts (Stix-only)
+
+- `#!/usr/bin/env bash` with `set -euo pipefail` and `export LC_ALL=C`.
+- Every check runs through `run()`, so one failing tool never stops the report.
+- A check that cannot run writes `unknown`; an absent optional tool writes `not_present`.
+- Every value goes through `kv()`, which strips `=`, newlines and control characters.
+- Network steps use `ConnectTimeout`, `BatchMode=yes`, the node's own key and `/etc/stix/known_hosts`; the whole delivery runs under `timeout`.
+- One run at a time (`flock`). Quiet on success; one stderr line on failure.
+- `shellcheck` clean; no warnings disabled without a comment saying why.
+
+## 23. Packaging & Releases (Stix-only)
+
+- `debian/changelog` is committed before every `dput`, so GitHub always matches the PPA.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`.
+- Every release goes to `ppa:odofad/experimental` first, runs on two machines for a day, then the same builds are copied to `ppa:odofad/stable`.
+- Each upload is tagged (`debian/<version>`).
+
+---
+
+Sources: the Magvault coding rulebook (same section layout), Official Rust API Guidelines and Rust Style Guide, and `docs/technical-review.md`.

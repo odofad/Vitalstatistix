@@ -31,12 +31,14 @@ The file is the only interface between the collector and the client, so it is fr
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
+- The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
 
 **Keys**
 
 | Key | Format | Example |
 | --- | --- | --- |
+| schema | format version | `1` |
 | hostname | short hostname | `dl385` |
 | timestamp | UTC ISO | `2026-12-17T17:30:00Z` |
 | load, nproc | 1-min load average, core count | `0.42`, `4` |
@@ -175,7 +177,7 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 | `~/.cache/stix/` | last fetched files |
 | `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
 
-Code stays in the rulebook’s four files, plus `setup.rs` for the setup commands.
+Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20).
 
 ## Setup commands
 
@@ -200,10 +202,10 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for noble 
 | Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `util-linux` |
-| Build-Depends | `debhelper-compat (= 13)`, a pinned `rustc-1.NN`, `cargo-1.NN` |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc-1.89`/`cargo-1.89` (noble upload) or resolute’s oldest `rustc-1.9x` (resolute upload) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix`, `/etc/default/stix` |
 
-Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. Pick the newest `rustc-1.NN` that exists in **both** noble and resolute, set the same version as `rust-version` in `Cargo.toml`, and choose a ratatui release that builds with it.
+Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; each release’s upload build-depends on a toolchain its archive ships (rulebook §1).
 
 **Each release**
 
@@ -251,7 +253,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
 - [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (a TUI stub is fine here)
-- [ ] Pick the `rustc-1.NN` that exists in noble and resolute; `cargo vendor`; offline build passes locally
+- [ ] `cargo vendor`; offline build passes locally with `rustc-1.89` (noble) and resolute’s toolchain
 - [ ] Upload to `ppa:odofad/experimental` for noble and resolute
 - [ ] Set up the hub and two nodes from scratch with the package
 - [ ] **Gate:** all three report every 10 minutes for 24 hours with no gaps
@@ -288,7 +290,7 @@ These wait until v1 has run on real machines; none blocks the build.
 | Separate read-only account for clients | Every client is the owner's own machine |
 | One hub account per node | Only matters if a node is compromised |
 | Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable |
-| DISK and CLOCK problems, `schema` and `machine_id` keys | Useful, but each is a small addition later |
+| DISK and CLOCK problems, `machine_id` key | Useful, but each is a small addition later |
 | bats tests for the collector | `shellcheck` plus fixtures cover phase 1 |
 | A “forget server” key for retired nodes | Delete the file on the hub by hand for now |
 
