@@ -63,13 +63,23 @@ Copied from magvault:
 | i | IP submenu |
 | ? / F1 | Help |
 
-## Installs
+## Packaging and installs
 
-Three pieces, all ordinary bash + OS tools:
+Fleet is Ubuntu. Install and update by .deb so a new feature rolls out with `apt upgrade`.
 
-1. **Hub install** — create `/var/server-status`, create the single `vitals` user, set ownership so that user can always overwrite files, optionally install the collector so the hub reports itself.
-2. **Server install** — drop `collect_vitals.sh`, install the 10-minute cron job, ensure an SSH key exists, `ssh-copy-id` to the hub’s `vitals` user, do a test scp drop.
-3. **Client** — the `stix` binary. Config is hub host / user / path (file or env). First run scps the folder and shows the dashboard.
+One package (or two if we split client/server later). It contains:
+
+- `collect_vitals.sh`
+- the `stix` binary
+- postinst that can set up the `vitals` user and `/var/server-status` on the hub, and the cron job on servers
+
+Hub install: install the deb, run a one-time setup (or let postinst detect hub role) to create the `vitals` user and directory.
+
+Server install: install the deb. Postinst drops the cron job. Operator still does the `ssh-copy-id` once (or we provide a small helper).
+
+Client: same deb, just run `stix`.
+
+Updates: new deb replaces the script and binary. Cron keeps running. No manual file copies.
 
 ## Non-goals
 
@@ -84,6 +94,6 @@ Three pieces, all ordinary bash + OS tools:
 ## Next
 
 - Write the collector script.
-- Write the three install scripts.
 - Write the `stix` client.
+- Package as a .deb (with postinst for user/dir/cron).
 - Test on a couple of real boxes.
