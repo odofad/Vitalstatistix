@@ -23,18 +23,23 @@ Fresh / stale / offline (based on file age):
 
 ## What the collector records
 
-Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool status -x`, `systemctl --failed`, `last`/`lastb`, `journalctl`, apt):
+Fast checks (every 10 min), using only standard tools:
 
 - Hostname, timestamp
 - Load, memory, root disk %
-- ZFS: healthy or not (no further detail)
+- ZFS: healthy or not (`zpool status -x` — quick)
 - Failed systemd units
 - Last logins and recent failed logins
 - Recent sudo activity (journal snippet, for a quick breach glance)
 - Last-known IPv4 addresses
 - Uptime
-- Last apt upgrade time (from apt history or dpkg status)
-- Whether updates are available (`apt list --upgradable` or equivalent)
+- Last apt upgrade time and whether updates are available
+
+Slow checks (once a day):
+
+- SMART summary (`smartctl` — drives fail over months, not minutes). Simple healthy / warning flag only. Needs root; skipped or marked unknown if not available.
+
+No MDADM.
 
 ## Dashboard behaviour
 
@@ -43,9 +48,15 @@ Header row across the top:
 - Top-left small box: current date and time
 - Center (between the time box and the right pane): program name and version (Vitalstatistix / stix x.y.z)
 
+Hub status block (always visible, small):
+
+- Reachable or not
+- Hub’s own file age / state (fresh/stale/offline)
+- Any problems from the hub itself
+
 Below the header:
 
-- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
+- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
 
 Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group):
 
@@ -56,7 +67,7 @@ Right pane — scrollable inventory of every server that has a file, sorted fres
 - Last time updates were installed
 - Turns red if updates are available
 
-Hub reachability is always shown (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
+Hub reachability is always shown in its own block (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
 Tab (or ←→) switches focus between the failure log and the inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected row.
 
@@ -103,7 +114,7 @@ Updates: new deb replaces the script and binary. Cron keeps running. No manual f
 - No per-server users. One shared `vitals` account.
 - No rsync. Transfers are scp only.
 - No alerting beyond the TUI (for now).
-- No SMART checks by default (needs root and is machine-specific).
+- No MDADM.
 
 ## Next
 
