@@ -34,6 +34,9 @@ Fast checks (every 10 min), using only standard tools:
 - Last-known IPv4 addresses
 - Uptime
 - Last apt upgrade time and whether updates are available
+- CPU load / % (for prolonged-high detection)
+- Memory used % (for prolonged-high detection)
+- GPU utilisation if a tool is present (`rocm-smi` or `nvidia-smi`; skip silently otherwise)
 
 Slow checks (once a day):
 
@@ -56,7 +59,15 @@ Hub status block (always visible, small):
 
 Below the header:
 
-- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
+- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings, prolonged high CPU/GPU/memory). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
+
+Prolonged high resource use (client-side, over successive reports):
+
+- CPU: load > 2× cores or >80 % for 3 consecutive drops (~30 min)
+- Memory: used >90 % for 3 consecutive drops
+- GPU: utilisation >80 % for 3 consecutive drops (only if the tool reported a value)
+
+A single spike does not appear. When it falls back under the threshold the entry is removed and the resolution is logged.
 
 Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group):
 
