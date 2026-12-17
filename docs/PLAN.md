@@ -99,6 +99,8 @@ Fields shown for every server:
 - Last time updates were installed
 - Turns red if updates are available
 
+In the Servers pane, ↑↓ selects a server. Pressing `p` pings the selected server’s primary IP (first listed, usually the WireGuard address) using the system `ping` tool (short run, e.g. 4 packets). Results appear in a small overlay or status area (reachable / latency / packet loss). Esc dismisses the overlay.
+
 Hub reachability is always shown in its own block (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
 Tab (or ←→) switches focus between the Problems log and the Servers inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected server.
@@ -109,15 +111,16 @@ Visual reference: `docs/mockups/stix.md` (150x42 and 120x36 grids).
 
 ## Key scheme
 
-Copied from magvault:
+Copied from magvault, with `p` added for ping:
 
 | Key | Meaning |
 |-----|---------|
-| Esc | Back / close detail or log screen |
+| Esc | Back / close detail, log, or ping overlay |
 | q | Quit (only on the main screen) |
-| ↑↓ | Move in the focused list |
+| ↑↓ | Move in the focused list (selects server in Servers pane) |
 | Tab / ←→ | Switch panes |
 | Enter / d | Open detail |
+| p | Ping selected server (Servers pane only; primary IP) |
 | r | Refresh (re-scp) |
 | L | Full log screen (clear / export) |
 | ? / F1 | Help |
