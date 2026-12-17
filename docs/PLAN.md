@@ -9,8 +9,8 @@ A minimal, exception-only monitor for a WireGuard homelab. Show only what is bro
 ## Architecture
 
 - Every server (including the hub) runs a collector every 10 minutes.
-- Collector writes a plain-text `.vitals` file into `/var/server-status/` on the hub.
-- Hub writes its own file locally into the same directory.
+- Collector writes a plain-text `.vitals` file and rsyncs it into `/var/server-status/` on the hub.
+- Hub writes its own file locally into the same directory (no rsync needed for itself).
 - Client rsyncs the whole directory. Presence of a file = that server exists. No host list, no database.
 - Client is a ratatui TUI (`stix`).
 
@@ -67,7 +67,7 @@ Copied from magvault:
 Three pieces, all ordinary bash + OS tools:
 
 1. **Hub install** — create `/var/server-status`, create `vitals` user, set ownership, optionally install the collector so the hub reports itself.
-2. **Server install** — drop `collect_vitals.sh`, install the 10-minute cron job, ensure an SSH key exists, `ssh-copy-id` to the hub’s `vitals` user, do a test drop.
+2. **Server install** — drop `collect_vitals.sh`, install the 10-minute cron job, ensure an SSH key exists, `ssh-copy-id` to the hub’s `vitals` user, do a test rsync drop.
 3. **Client** — the `stix` binary. Config is hub host / user / path (file or env). First run rsyncs and shows the dashboard.
 
 ## Non-goals
@@ -75,6 +75,7 @@ Three pieces, all ordinary bash + OS tools:
 - No host database or inventory.
 - No custom protocol or agent.
 - No reimplementation of things systemd, journalctl, zpool, or rsync already do.
+- No scp. Transfers are rsync only.
 - No alerting beyond the TUI (for now).
 - No SMART checks by default (needs root and is machine-specific).
 
