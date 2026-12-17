@@ -43,8 +43,8 @@ Official Rust style:
 - Standard library only. No `anyhow` / `thiserror` unless the project grows enough to need them.
 - Prefer `?`.
 - `unwrap` / `expect` only in tests or true invariants (message states the invariant).
-- Never panic on missing files, bad vitals, or rsync failure. Show it as a problem instead.
-- Context at the boundaries (rsync, file reads).
+- Never panic on missing files, bad vitals, or scp failure. Show it as a problem instead.
+- Context at the boundaries (scp, file reads).
 
 ## 5. Ownership
 
@@ -78,11 +78,12 @@ Official Rust style:
 
 ## 10. External commands
 
-- Transfers are rsync only. No scp.
-- The client shells out to `rsync` (and nothing else if we can avoid it).
-- The collector shells out to `rsync` to push its vitals file.
+- Transfers are scp only. No rsync.
+- The client shells out to `scp` (and nothing else if we can avoid it).
+- The collector shells out to `scp` to push its vitals file.
+- Single shared `vitals` user on the hub. Overwrite is always possible because that user owns the files.
 - Validate paths before passing them.
-- Treat rsync and file content as untrusted.
+- Treat scp and file content as untrusted.
 - `LC_ALL=C` if we ever parse command output.
 - No shell metacharacters in constructed commands.
 
@@ -95,7 +96,7 @@ Official Rust style:
 ## 12. Files
 
 - Vitals files are plain `key=value` text. Write to a temp file then rename on the collector side.
-- Client treats every file in the rsynced folder as a server. No extra inventory.
+- Client treats every file in the scp’d folder as a server. No extra inventory.
 
 ## 13. TUI look and feel
 
@@ -111,7 +112,7 @@ Copied from magvault where it fits:
   - ? / F1 — help
 - One main screen (problems only) and one submenu (all servers + IPs).
 - Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
-- Status always visible at the top (hub reachable or not, last rsync time).
+- Status always visible at the top (hub reachable or not, last scp time).
 - No mouse required.
 - Help line at the bottom of every screen.
 
@@ -127,4 +128,4 @@ Copied from magvault where it fits:
 - [ ] No new `unwrap` outside tests/invariants
 - [ ] `docs/PLAN.md` updated if behaviour changed
 - [ ] Collector still uses only ordinary OS tools
-- [ ] No scp anywhere
+- [ ] scp only, single shared vitals user
