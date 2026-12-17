@@ -63,7 +63,7 @@ Hub status block (always visible, small):
 
 Below the header:
 
-- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings, prolonged high CPU/GPU/memory). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
+- Left of the right pane, under the time/center boxes: scrollable log / failure list (Problems). Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings, prolonged high CPU/GPU/memory). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
 
 Suspicious activity thresholds:
 
@@ -78,7 +78,7 @@ Prolonged high resource use (client-side, over successive reports):
 
 A single spike does not appear. When it falls back under the threshold the entry is removed and the resolution is logged.
 
-Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group). Each server is separated by a line of `=` that spans the full width of the pane:
+Right pane — scrollable inventory of every server that has a file (Servers pane). Sorted fresh → stale → offline (freshest first within each group). This is the permanent inventory; there is no separate IP submenu. Each server is separated by a line of `=` that spans the full width of the pane:
 
 ```
 ========================================
@@ -89,7 +89,7 @@ Right pane — scrollable inventory of every server that has a file, sorted fres
 ========================================
 ```
 
-Fields:
+Fields shown for every server:
 
 - Hostname
 - Last-known IPs
@@ -101,9 +101,11 @@ Fields:
 
 Hub reachability is always shown in its own block (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
-Tab (or ←→) switches focus between the failure log and the inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected row.
+Tab (or ←→) switches focus between the Problems log and the Servers inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected server.
 
 `L` opens the full log screen: the complete history from the log file (appearances and resolutions with dates). It has a Clear button (empties the on-disk log) and an Export button (writes a timestamped `.txt` into the home directory of the user running stix).
+
+Visual reference: `docs/mockups/stix.md` (150x42 and 120x36 grids).
 
 ## Key scheme
 
@@ -147,6 +149,7 @@ Updates: new deb replaces the script and binary. Cron keeps running. No manual f
 - No rsync. Transfers are scp only.
 - No alerting beyond the TUI (for now).
 - No MDADM.
+- No separate IP submenu (inventory lives on the main dashboard Servers pane).
 
 ## Next
 
