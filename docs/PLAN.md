@@ -204,8 +204,20 @@ Setup also adds the PPA (or repo) on that machine so later `apt upgrade` pulls n
 
 From the client you can push the install to other servers over SSH:
 
-- `stix setup server --remote user@host`
-- It ssh’s in, adds the PPA, installs the deb, then runs the normal server setup (hub IP, key copy, cron).
+From the client you supply:
+- server IP (where to install)
+- hub IP
+- sudo details for the server
+
+Then:
+1. SSH to the server.
+2. Add the PPA and install the deb.
+3. On the server, run the setup that connects to the hub and installs the server’s key.
+4. Drop the cron and write `/etc/default/stix`.
+
+The server itself does the key exchange with the hub; the client only orchestrates.
+
+
 
 The remote machine ends up with the PPA so future updates are just `apt upgrade` there too.
 
