@@ -192,37 +192,45 @@ Copied from magvault, with `p` added for ping:
 
 ## Packaging and installs
 
-One .deb for every role. After install the operator runs a setup command:
+One .deb for every role. After install, `stix setup` (or the first run) auto-configures:
+
+It asks for:
+- hub username + password
+- server username + password (for the first node)
+
+Then it:
+- sets up the hub (vitals user, /var/server-status sticky + restricted key, PPA)
+- sets up the client
+- sets up the first server as a **node** (installs deb, adds PPA, copies key to hub, writes /etc/default/stix, drops cron)
+
+Adding more later:
+```
+stix install node
+```
+Asks for that node’s username + password (and hub details if not already known), then does the same remote install.
+
+“Node” is the name for a monitored server so it does not collide with setup commands.
+
+Every machine ends up with the PPA so `apt upgrade` pulls updates.
+
+
 
 - `stix setup hub` — on the hub. Creates the `vitals` user, `/var/server-status` (sticky), and a restricted authorized_keys skeleton.
 - `stix setup server` — on a server. Asks for hub IP and SSH username (default `vitals`). Generates a key if needed, copies it, writes `/etc/default/stix`, drops the cron job.
 - `stix setup client` — on the TUI machine. Asks for hub IP and username, copies the key, writes a small config so `stix` knows where to pull from.
 
-The setup commands are thin wrappers that ask the two questions and then do the useradd / ssh-copy-id / cron steps. No debconf, no separate packages.
 
-Setup also adds the PPA (or repo) on that machine so later `apt upgrade` pulls new versions.
 
 From the client you can push the install to other servers over SSH:
 
-From the client you supply:
-- server IP (where to install)
-- hub IP
-- sudo details for the server
 
-Then:
-1. SSH to the server.
-2. Add the PPA and install the deb.
-3. On the server, run the setup that connects to the hub and installs the server’s key.
-4. Drop the cron and write `/etc/default/stix`.
 
-The server itself does the key exchange with the hub; the client only orchestrates.
 
 
 
 The remote machine ends up with the PPA so future updates are just `apt upgrade` there too.
 
 
-Updates: `apt upgrade` replaces the script and binary. Cron and config stay in place.
 
 
 Fleet is Ubuntu. Install and update by .deb so a new feature rolls out with `apt upgrade`.
