@@ -23,6 +23,42 @@ Fresh / stale / offline (based on file age):
 
 ## What the collector records
 
+## Vitals file format
+
+Plain `key=value` text, one field per line. Written to a temp file then renamed.
+File name: `{hostname}.vitals`.
+
+```text
+hostname=dl385
+timestamp=2026-12-17T15:30:00Z
+load=0.42
+nproc=4
+cpu_pct=11
+mem_used_pct=38
+root_pct=61
+uptime=14d 3h
+ips=10.8.0.12 192.168.1.50
+zfs=healthy
+failed_units=none
+last_login=odofad 2026-12-17 14:22
+failed_logins=0
+sudo_recent=none
+last_upgrade=2026-12-14T08:00:00Z
+updates_available=no
+gpu_util=not_present
+fail2ban=not_present
+smart=healthy
+```
+
+Rules:
+- One `key=value` per line. No quoting.
+- Values never contain `=` or raw newlines (newlines collapsed to space).
+- Multi-value fields (`ips`, `failed_units`) are space-separated.
+- `sudo_recent` uses `|` as a record separator when there are multiple entries.
+- Optional tools that are absent produce `not_present` or `none`.
+- Client treats every `*.vitals` file in the scp’d folder as one server.
+
+
 Fast checks (every 10 min), using only standard tools:
 
 - Hostname, timestamp
