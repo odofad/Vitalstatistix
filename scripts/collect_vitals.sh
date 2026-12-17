@@ -11,10 +11,10 @@
 #         last_upgrade, updates_available, gpu_util, fail2ban, smart
 
 set -euo pipefail
-LC_ALL=C
+export LC_ALL=C
 
 # --- config (override with env) ---
-HUB_HOST="${STIX_HUB_HOST:-}"          # e.g. 10.8.0.1
+HUB_HOST="${STIX_HUB_HOST:-}"          # e.g. 10.8.0.1; empty = local write
 HUB_USER="${STIX_HUB_USER:-vitals}"
 HUB_DIR="${STIX_HUB_DIR:-/var/server-status}"
 HOSTNAME_OVERRIDE="${STIX_HOSTNAME:-}"
@@ -23,20 +23,28 @@ SMART_FORCE="${STIX_SMART_FORCE:-0}"    # 1 = force daily check
 # --- helpers ---
 die() { echo "collect_vitals: $*" >&2; exit 1; }
 
-# Write key=value, quoting values that contain spaces or special chars simply.
+# Sanitise a value: collapse newlines, strip = and control chars.
 kv() {
   local key="$1" val="$2"
-  # collapse newlines in value
   val="${val//$'\n'/ }"
+  val="${val//=/ }"
+  val=$(printf '%s' "$val" | tr -d '[:cntrl:]')
   printf '%s=%s\n' "$key" "$val"
+}
+
+# Safe command runner that never aborts under set -e.
+run() {
+  local out
+  out=$( "$@" 2>/dev/null || true )
+  printf '%s' "$out"
 }
 
 # --- gather ---
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 host="${HOSTNAME_OVERRIDE:-$(hostname -s)}"
 
-# load
-read -r load1 _ _ < /proc/loadavg
+# load / cpu
+load1=$(awk '{print $1; exit}' /proc/loadavg)
 nproc=$(nproc)
 cpu_pct=$(awk -v l="$load1" -v n="$nproc" 'BEGIN{printf "%.0f", (l/n)*100}')
 
@@ -48,45 +56,50 @@ mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN{printf "%.0f", ((t
 # root disk
 root_pct=$(df -P / | awk 'NR==2{gsub(/%/,"",$5); print $5}')
 
-# uptime (human)
-uptime_human=$(uptime -p | sed 's/^up //')
+# uptime (simple days/hours from /proc/uptime)
+uptime_secs=$(awk '{print int($1)}' /proc/uptime)
+uptime_d=$((uptime_secs / 86400))
+uptime_h=$(((uptime_secs % 86400) / 3600))
+uptime_human="${uptime_d}d ${uptime_h}h"
 
-# IPs (IPv4, non-loopback)
-ips=$(ip -4 -o addr show | awk '!/ lo /{print $4}' | cut -d/ -f1 | tr '\n' ' ' | sed 's/ *$//')
+# IPs (IPv4, non-loopback, non-docker; prefer wg if present)
+ips=$(ip -4 -o addr show | awk '!/ lo / && !/docker/ && !/br-/ {print $4}' | cut -d/ -f1 | tr '\n' ' ' | sed 's/ *$//')
 
-# ZFS
+# ZFS — check output text, not exit code
+zfs="not_present"
 if command -v zpool >/dev/null 2>&1; then
-  if zpool status -x >/dev/null 2>&1; then
+  zfs_out=$(run zpool status -x)
+  if echo "$zfs_out" | grep -q "all pools are healthy"; then
     zfs="healthy"
   else
     zfs="not_healthy"
   fi
-else
-  zfs="not_present"
 fi
 
 # failed systemd units
-failed_units=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ' | sed 's/ *$//')
+failed_units=$(run systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ' | sed 's/ *$//')
 [ -z "$failed_units" ] && failed_units="none"
 
-# last login (filter stix/vitals)
-last_login=$(last -n 20 -w 2>/dev/null | awk '!/stix|vitals|reboot|wtmp/{print; exit}' | awk '{print $1" "$5" "$6" "$7}')
+# last login (filter stix/vitals exactly on user field)
+last_login=$(run last -n 30 -w --time-format iso | awk '$1 != "stix" && $1 != "vitals" && $1 != "reboot" && $1 != "wtmp" {print $1, $3; exit}')
 [ -z "$last_login" ] && last_login="none"
 
-# failed logins in last 60 min (approx)
-failed_logins=$(journalctl -u ssh -S "-60min" --no-pager 2>/dev/null | grep -c "Failed password" || true)
+# failed logins in last 60 min
+failed_logins=$(run journalctl -u ssh -S "-60min" --no-pager | grep -cE "Failed password|Invalid user|authentication failure" || true)
 [ -z "$failed_logins" ] && failed_logins=0
 
-# recent sudo (last 5)
-sudo_recent=$(journalctl -t sudo -n 5 --no-pager -o short-iso 2>/dev/null | sed 's/^/  /' | tr '\n' '|' | sed 's/|$//')
+# recent sudo (last 5, sanitised)
+sudo_recent=$(run journalctl -t sudo -n 5 --no-pager -o short-iso | sed 's/^/  /' | tr '\n' '|' | sed 's/|$//')
 [ -z "$sudo_recent" ] && sudo_recent="none"
 
 # apt updates
-last_upgrade=$(stat -c %Y /var/lib/apt/periodic/update-success-stamp 2>/dev/null || echo 0)
-last_upgrade_iso=$(date -u -d "@$last_upgrade" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "unknown")
+last_upgrade_iso="unknown"
+if [ -f /var/log/apt/history.log ]; then
+  last_upgrade_iso=$(run awk '/Start-Date:/{d=$2" "$3} END{print d}' /var/log/apt/history.log | date -u -f - +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "unknown")
+fi
 updates_available="no"
 if command -v apt >/dev/null 2>&1; then
-  if apt list --upgradable 2>/dev/null | grep -q upgradable; then
+  if run apt list --upgradable | grep -q upgradable; then
     updates_available="yes"
   fi
 fi
@@ -94,41 +107,56 @@ fi
 # GPU (optional)
 gpu_util="not_present"
 if command -v rocm-smi >/dev/null 2>&1; then
-  gpu_util=$(rocm-smi --showuse 2>/dev/null | awk '/GPU use/{print $NF; exit}' || echo "unknown")
+  gpu_util=$(run rocm-smi --showuse | awk '/GPU use/{print $NF; exit}')
+  [ -z "$gpu_util" ] && gpu_util="unknown"
 elif command -v nvidia-smi >/dev/null 2>&1; then
-  gpu_util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits 2>/dev/null | head -1 || echo "unknown")
+  gpu_util=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | head -1)
+  [ -z "$gpu_util" ] && gpu_util="unknown"
 fi
 
-# fail2ban (optional)
+# fail2ban (optional, sum banned IPs)
 fail2ban="not_present"
 if command -v fail2ban-client >/dev/null 2>&1; then
-  banned=$(fail2ban-client status 2>/dev/null | awk -F: '/Number of jail/{print $2}' | tr -d ' ')
-  fail2ban="present banned_jails=$banned"
+  banned=0
+  while read -r jail; do
+    [ -z "$jail" ] && continue
+    n=$(run fail2ban-client status "$jail" | awk -F: '/Currently banned/{print $2}' | tr -d ' ')
+    banned=$((banned + ${n:-0}))
+  done < <(run fail2ban-client status | awk -F: '/Jail list/{print $2}' | tr ',' '\n')
+  fail2ban="present banned=$banned"
 fi
 
-# SMART (daily, or forced)
+# SMART (daily or forced). Track flag; unknown without root.
 smart="unknown"
 smart_stamp="/var/tmp/stix-smart-stamp"
+smart_result="/var/tmp/stix-smart-result"
 do_smart=0
-if [ "$SMART_FORCE" = "1" ] || [ ! -f "$smart_stamp" ] || [ "$(find "$smart_stamp" -mtime +1 2>/dev/null)" ]; then
+if [ "$SMART_FORCE" = "1" ] || [ ! -f "$smart_stamp" ] || [ "$(find "$smart_stamp" -mmin +1440 2>/dev/null)" ]; then
   do_smart=1
 fi
 if [ "$do_smart" = "1" ] && command -v smartctl >/dev/null 2>&1; then
-  # simple: any drive with failed overall-health
-  if smartctl --scan 2>/dev/null | head -5 | while read -r dev _; do
-       smartctl -H "$dev" 2>/dev/null | grep -q "FAILED"; 
-     done; then
-    smart="warning"
-  else
+  if [ "$(id -u)" -eq 0 ]; then
     smart="healthy"
+    while read -r dev _; do
+      [ -z "$dev" ] && continue
+      if run smartctl -H "$dev" | grep -q "FAILED"; then
+        smart="warning"
+        break
+      fi
+    done < <(run smartctl --scan)
+    echo "$smart" > "$smart_result" 2>/dev/null || true
+    touch "$smart_stamp" 2>/dev/null || true
+  else
+    smart="unknown"
   fi
-  touch "$smart_stamp" 2>/dev/null || true
-elif [ -f "$smart_stamp" ]; then
-  smart="healthy"   # assume previous was ok if we skip
+elif [ -f "$smart_result" ]; then
+  smart=$(cat "$smart_result" 2>/dev/null || echo "unknown")
 fi
 
 # --- write temp then rename ---
 tmp=$(mktemp /tmp/vitals.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+
 {
   kv hostname "$host"
   kv timestamp "$ts"
@@ -153,16 +181,18 @@ tmp=$(mktemp /tmp/vitals.XXXXXX)
 
 final="/tmp/${host}.vitals"
 mv -f "$tmp" "$final"
+trap - EXIT
 
 # --- deliver ---
 if [ -z "$HUB_HOST" ]; then
-  # local only (hub itself or test)
-  echo "wrote $final (no HUB_HOST set)" >&2
+  # local mode: write into HUB_DIR (hub itself or test)
+  mkdir -p "$HUB_DIR" 2>/dev/null || true
+  mv -f "$final" "${HUB_DIR}/${host}.vitals" 2>/dev/null || cp -f "$final" "${HUB_DIR}/${host}.vitals"
   exit 0
 fi
 
 # scp as the shared vitals user
-scp -q -o StrictHostKeyChecking=accept-new -o BatchMode=yes \
+scp -q -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=10 \
   "$final" "${HUB_USER}@${HUB_HOST}:${HUB_DIR}/${host}.vitals" \
   || die "scp to ${HUB_USER}@${HUB_HOST}:${HUB_DIR} failed"
 
