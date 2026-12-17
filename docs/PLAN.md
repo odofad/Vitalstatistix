@@ -78,15 +78,15 @@ Prolonged high resource use (client-side, over successive reports):
 
 A single spike does not appear. When it falls back under the threshold the entry is removed and the resolution is logged.
 
-Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group). Each server is in its own box or separated by a line of `=============`:
+Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group). Each server is separated by a line of `=` that spans the full width of the pane:
 
 ```
-============= 
+========================================
  dl385          fresh   2m ago
  10.8.0.12  192.168.1.50
  up 14d 3h   last login: odofad  2026-12-17 14:22
  updates: 2026-12-10   (red if pending)
-=============
+========================================
 ```
 
 Fields:
