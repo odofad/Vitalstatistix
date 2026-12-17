@@ -38,7 +38,9 @@ Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool stat
 
 ## Dashboard behaviour
 
-Main screen shows only problems:
+Main screen is two panes.
+
+Left / main pane — problems only:
 
 - Offline servers
 - Stale servers
@@ -48,7 +50,7 @@ Main screen shows only problems:
 
 Hub reachability is always shown at the top (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
-`i` opens the IP submenu. It lists every server that has a file, sorted fresh → stale → offline (freshest first within each group):
+Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group):
 
 - Hostname
 - Last-known IPs
@@ -57,7 +59,7 @@ Hub reachability is always shown at the top (scp failure = hub unreachable; hub�
 - Last time updates were installed
 - Turns red if updates are available
 
-Detail view (`d` / Enter) shows the full vitals for the selected row.
+Tab (or ←→) switches focus between the two panes. Detail view (`d` / Enter) shows the full vitals for the selected row.
 
 ## Key scheme
 
@@ -65,12 +67,12 @@ Copied from magvault:
 
 | Key | Meaning |
 |-----|---------|
-| Esc | Back / return to main |
+| Esc | Back / close detail |
 | q | Quit (only on the main screen) |
-| ↑↓ | Move in a list |
+| ↑↓ | Move in the focused list |
+| Tab / ←→ | Switch panes |
 | Enter / d | Open detail |
 | r | Refresh (re-scp) |
-| i | IP submenu |
 | ? / F1 | Help |
 
 ## Packaging and installs
