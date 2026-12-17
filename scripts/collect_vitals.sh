@@ -2,6 +2,13 @@
 # collect_vitals.sh — write a plain key=value .vitals file and scp it to the hub.
 # Quiet on success (for cron). Errors go to stderr.
 # Uses only ordinary OS tools. See docs/PLAN.md.
+#
+# Vitals file format (see docs/PLAN.md for the full contract):
+#   plain key=value, one field per line, no quoting, no raw newlines or = in values.
+#   File name: {hostname}.vitals
+#   Keys: hostname, timestamp, load, nproc, cpu_pct, mem_used_pct, root_pct,
+#         uptime, ips, zfs, failed_units, last_login, failed_logins, sudo_recent,
+#         last_upgrade, updates_available, gpu_util, fail2ban, smart
 
 set -euo pipefail
 LC_ALL=C
