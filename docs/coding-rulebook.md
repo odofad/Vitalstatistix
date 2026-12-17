@@ -78,7 +78,9 @@ Official Rust style:
 
 ## 10. External commands
 
+- Transfers are rsync only. No scp.
 - The client shells out to `rsync` (and nothing else if we can avoid it).
+- The collector shells out to `rsync` to push its vitals file.
 - Validate paths before passing them.
 - Treat rsync and file content as untrusted.
 - `LC_ALL=C` if we ever parse command output.
@@ -125,3 +127,4 @@ Copied from magvault where it fits:
 - [ ] No new `unwrap` outside tests/invariants
 - [ ] `docs/PLAN.md` updated if behaviour changed
 - [ ] Collector still uses only ordinary OS tools
+- [ ] No scp anywhere
