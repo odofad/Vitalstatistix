@@ -37,6 +37,8 @@ Fast checks (every 10 min), using only standard tools:
 - CPU load / % (for prolonged-high detection)
 - Memory used % (for prolonged-high detection)
 - GPU utilisation if a tool is present (`rocm-smi` or `nvidia-smi`; skip silently otherwise)
+- Failed-login count in the recent window (for threshold)
+- fail2ban status if installed (`fail2ban-client status` — banned IPs / recent bans; skip if not present)
 
 Slow checks (once a day):
 
@@ -60,6 +62,11 @@ Hub status block (always visible, small):
 Below the header:
 
 - Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings, prolonged high CPU/GPU/memory). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
+
+Suspicious activity thresholds:
+
+- ≥5 failed logins in the recent window (last 10–60 min) → flag
+- fail2ban present and reporting banned IPs or recent bans → show in the list (or detail)
 
 Prolonged high resource use (client-side, over successive reports):
 
