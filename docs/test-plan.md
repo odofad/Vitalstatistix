@@ -40,8 +40,8 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | ID | Test | Pass when |
 |---|---|---|
 | P1-01 | `shellcheck` on `scripts/` and `tests/` | no output |
-| P1-02 | `bash tests/collector_test.sh` | `N passed, 0 failed` |
-| P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written |
+| P1-02 | `bash tests/collector_test.sh`, `bash tests/check_vitals_test.sh`, and as a normal user `bash tests/collector_run_test.sh` | `N passed, 0 failed`; `all fixtures as expected`; `collector_run_test: passed` |
+| P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written, no `out.*` files left in `/var/lib/stix` |
 | P1-04 | File checks out | `check_vitals.sh` prints `OK` |
 | P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
 | P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |

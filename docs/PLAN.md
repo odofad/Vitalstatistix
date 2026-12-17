@@ -48,14 +48,14 @@ The file is the only interface between the collector and the client, so it is fr
 | ips | space-separated, `wg*` address first | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
-| last\_login | `user` + UTC ISO, or `none` | `odofad 2026-12-17T12:22:00Z` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04) | `odofad 2026-12-17T12:22:00Z` |
 | failed\_logins | count in the last 60 min | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
 | updates\_available | `yes`, `no`, `unknown` | `no` |
 | gpu\_util | integer % (highest GPU), `not_present`, `unknown` | `not_present` |
 | fail2ban | `banned N`, `not_present`, `unknown` | `banned 0` |
-| smart | `healthy`, `warning`, `not_present`, `unknown` | `healthy` |
+| smart | `healthy`, `warning`, `not_present` (no `smartctl`, or no SMART-capable disk), `unknown` | `healthy` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
 

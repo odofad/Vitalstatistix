@@ -80,8 +80,8 @@ On `silly_server1` only, also install the tools that P1-13 needs: `sudo apt-get 
 | Step | Test ID | Do | Pass when |
 |---|---|---|---|
 | 1.1 | P1-01 | `shellcheck scripts/*.sh tests/*.sh; echo "rc=$?"` | no warnings, `rc=0` |
-| 1.2 | P1-02 | `bash tests/collector_test.sh` | last line `N passed, 0 failed` |
-| 1.3 | P1-03 | `run` | no output except `rc=0` |
+| 1.2 | P1-02 | `bash tests/collector_test.sh; bash tests/check_vitals_test.sh; bash tests/collector_run_test.sh` (as `ubuntu`, not root) | `N passed, 0 failed`, then `check_vitals_test: all fixtures as expected`, then `collector_run_test: passed` |
+| 1.3 | P1-03 | `run; sudo ls /var/lib/stix` | no output except `rc=0`; the listing has no `out.*` files |
 | 1.4 | P1-04 | `sudo bash tests/check_vitals.sh "$F"` | `OK /var/server-status/<host>.vitals` |
 | 1.5 | P1-05 | `sudo stat -c '%U:%G %a' "$F"` | `vitals:vitals 640` |
 | 1.6 | P1-06 | `sudo cat "$F"`, then compare with the commands below | every value agrees (see notes) |
@@ -107,9 +107,9 @@ grep -E '^(Start-Date|Upgrade):' /var/log/apt/history.log | tail -n 6
 - `ips`: every non-loopback, non-Docker/bridge IPv4 address, `wg*` addresses first.
 - `uptime`: days and hours match `uptime -p`.
 - `root_pct`: the `Use%` of `/` without the `%`.
-- `last_login`: the newest login that is not `vitals`, `stix` or `reboot`, with its time converted to UTC (`Z`).
+- `last_login`: the newest login that is not `vitals`, `stix` or `reboot`, with its time converted to UTC (`Z`). Stock 26.04 has no `last`; then compare with the newest `Accepted` line in `journalctl -r -o short-iso -t sshd -t sshd-session` (your own SSH login is the expected value).
 - `last_upgrade`: the newest `Start-Date` that has an `Upgrade:` line, converted from local time to UTC. `unknown` is right only if no such entry exists in `history.log` or `history.log.1.gz`.
-- `zfs`, `smart`, `gpu_util`, `fail2ban`: `not_present` when the tool is not installed.
+- `zfs`, `gpu_util`, `fail2ban`: `not_present` when the tool is not installed. `smart`: `not_present` when `smartctl` is missing or finds no SMART-capable disk (the VMs' virtio disk has none).
 - Record any value that disagrees, with both outputs.
 
 **Normal user run (1.13).** Run as your own user, not root:
