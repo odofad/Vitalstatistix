@@ -43,17 +43,9 @@ Header row across the top:
 - Top-left small box: current date and time
 - Center (between the time box and the right pane): program name and version (Vitalstatistix / stix x.y.z)
 
-Below the header, two panes.
+Below the header:
 
-Left / main pane — problems only:
-
-- Offline servers
-- Stale servers
-- Drive warnings (ZFS unhealthy, root ≥90%, MDADM degraded)
-- Failed units
-- Suspicious sudo / failed-login noise
-
-Hub reachability is always shown at the top of the left pane (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
+- Left of the right pane, under the time/center boxes: scrollable log / failure list. Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
 
 Right pane — scrollable inventory of every server that has a file, sorted fresh → stale → offline (freshest first within each group):
 
@@ -64,7 +56,9 @@ Right pane — scrollable inventory of every server that has a file, sorted fres
 - Last time updates were installed
 - Turns red if updates are available
 
-Tab (or ←→) switches focus between the two panes. Detail view (`d` / Enter) shows the full vitals for the selected row.
+Hub reachability is always shown (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
+
+Tab (or ←→) switches focus between the failure log and the inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected row.
 
 ## Key scheme
 
