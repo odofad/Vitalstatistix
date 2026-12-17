@@ -209,6 +209,16 @@ stix install node
 ```
 Asks for that node’s username + password (and hub details if not already known), then does the same remote install.
 
+Adding another client to an existing hub:
+```
+apt install stix
+stix setup client
+```
+On the new machine. It asks for hub IP, username and password, copies its own key, and writes its config. Hub and nodes do not change. Multiple clients can pull at the same time.
+
+```
+Asks for that node’s username + password (and hub details if not already known), then does the same remote install.
+
 “Node” is the name for a monitored server so it does not collide with setup commands.
 
 Every machine ends up with the PPA so `apt upgrade` pulls updates.
