@@ -2,16 +2,16 @@
 
 Simple, exception-only homelab server monitor. Stix for short.
 
-Each server (and the hub) drops a plain text vitals file into a folder on the WireGuard hub every 10 minutes. The client rsyncs that folder and shows only what is broken, stale, or offline. Healthy servers stay quiet.
+Each server (and the hub) drops a plain text vitals file into a folder on the WireGuard hub every 10 minutes. The client scps that folder and shows only what is broken, stale, or offline. Healthy servers stay quiet.
 
-File presence is discovery. No host list, no database, no agents. Just SSH keys, cron, and rsync.
+File presence is discovery. No host list, no database, no agents. Just SSH keys, cron, and scp.
 
 ## How it works
 
 ```
-servers (cron) --rsync--> hub:/var/server-status/*.vitals
-                                   ↑
-                           client (rsync + ratatui)
+servers (cron) --scp--> hub:/var/server-status/*.vitals
+                                 ↑
+                         client (scp + ratatui)
 ```
 
 - Drop interval: 10 minutes.
@@ -25,9 +25,9 @@ Main dashboard lists only problems (offline, stale, drive warnings, failed units
 
 ## Pieces
 
-- **Hub**: owns `/var/server-status`, has a `vitals` user that can write there. Writes its own file locally.
-- **Servers**: run `collect_vitals.sh` from cron. Push via rsync over SSH key to the hub.
-- **Client**: `stix` (Rust + ratatui). One rsync, then the TUI.
+- **Hub**: owns `/var/server-status`, has a single `vitals` user that owns the directory. Writes its own file locally.
+- **Servers**: run `collect_vitals.sh` from cron. Push via scp as the `vitals` user (one shared account, SSH keys).
+- **Client**: `stix` (Rust + ratatui). One scp of the folder, then the TUI.
 
 Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Enter detail, r refresh, ? help).
 
