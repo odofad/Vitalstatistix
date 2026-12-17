@@ -9,9 +9,9 @@ File presence is discovery. No host list, no database, no agents. Just SSH keys,
 ## How it works
 
 ```
-servers (cron) --scp/write--> hub:/var/server-status/*.vitals
-                                      ↑
-                              client (rsync + ratatui)
+servers (cron) --rsync--> hub:/var/server-status/*.vitals
+                                   ↑
+                           client (rsync + ratatui)
 ```
 
 - Drop interval: 10 minutes.
@@ -26,7 +26,7 @@ Main dashboard lists only problems (offline, stale, drive warnings, failed units
 ## Pieces
 
 - **Hub**: owns `/var/server-status`, has a `vitals` user that can write there. Writes its own file locally.
-- **Servers**: run `collect_vitals.sh` from cron. Push via SSH key to the hub.
+- **Servers**: run `collect_vitals.sh` from cron. Push via rsync over SSH key to the hub.
 - **Client**: `stix` (Rust + ratatui). One rsync, then the TUI.
 
 Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Enter detail, r refresh, ? help).
