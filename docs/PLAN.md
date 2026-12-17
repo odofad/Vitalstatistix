@@ -1,6 +1,6 @@
 # Vitalstatistix — Plan
 
-Status: design locked. Collector script started.
+Status: design locked. Collector critical bugs fixed.
 
 ## Goal
 
