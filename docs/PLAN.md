@@ -29,7 +29,7 @@ Fast checks (every 10 min), using only standard tools:
 - Load, memory, root disk %
 - ZFS: healthy or not (`zpool status -x` — quick)
 - Failed systemd units
-- Last logins and recent failed logins
+- Last logins (most recent non-stix login) and recent failed logins
 - Recent sudo activity (journal snippet, for a quick breach glance)
 - Last-known IPv4 addresses
 - Uptime
@@ -39,6 +39,8 @@ Fast checks (every 10 min), using only standard tools:
 - GPU utilisation if a tool is present (`rocm-smi` or `nvidia-smi`; skip silently otherwise)
 - Failed-login count in the recent window (for threshold)
 - fail2ban status if installed (`fail2ban-client status` — banned IPs / recent bans; skip if not present)
+
+Logins from the stix / vitals user (or the collector’s own SSH sessions) are filtered out so the “last login” shown is a real person or other service, not the monitor itself.
 
 Slow checks (once a day):
 
@@ -82,6 +84,7 @@ Right pane — scrollable inventory of every server that has a file, sorted fres
 - Last-known IPs
 - State + last seen (timestamp and age)
 - Uptime
+- Last login (user + time, stix/vitals sessions filtered out)
 - Last time updates were installed
 - Turns red if updates are available
 
