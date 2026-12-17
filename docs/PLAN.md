@@ -235,7 +235,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 ### Phase 1 · Collector and file contract
 
 - [ ] Source `/etc/default/stix`; handle no role, `node` and `hub`
-- [ ] History ring in `/var/lib/stix/history`, history block, `end=1`
+- [ ] `schema=1` first line; history ring in `/var/lib/stix/history`, history block, `end=1`
 - [ ] Rename `cpu_pct` to `load_pct`
 - [ ] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
 - [ ] `flock`, `timeout`, `-i` node key, hub `install` + `mv`

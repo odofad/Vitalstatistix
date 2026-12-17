@@ -4,7 +4,7 @@ Reviewed 2026-12-17 against commit `484bc64`.
 
 ## Summary
 
-Vitalstatistix (“stix”) is a planned exception-only homelab monitor. The design is sound and refreshingly small, but the only code so far, `scripts/collect_vitals.sh`, has several bugs that would make broken servers look healthy or make healthy servers look offline.
+Vitalstatistix (“stix”) is a planned exception-only server monitor. The design is sound and refreshingly small, but the only code so far, `scripts/collect_vitals.sh`, has several bugs that would make broken servers look healthy or make healthy servers look offline.
 
 - **Repository state** (commit `484bc64`): 6 files, 923 lines. One 170-line bash collector, a plan, a coding rulebook, TUI mockups, README and LICENSE (Apache 2.0). The Rust `stix` client and the .deb packaging do not exist yet.
 - **Verdict:** fix the collector before writing the client. Four bugs are critical: ZFS can never report unhealthy, the SMART check is inverted, `set -e` kills the whole report when an optional tool fails, and the hub never writes its own file.

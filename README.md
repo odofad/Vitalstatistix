@@ -1,50 +1,69 @@
 # Vitalstatistix
 
-Simple, exception-only homelab server monitor. Stix for short.
+Simple, exception-only server monitor. Stix for short.
 
-Each server (and the hub) drops a plain text vitals file into a folder on the WireGuard hub every 10 minutes. The client scps that folder and shows only what is broken, stale, or offline. Healthy servers stay quiet in the problems list but remain visible in the Servers pane.
+Every server, the hub included, drops a plain-text vitals file on a hub over WireGuard every 10 minutes. The `stix` client copies that folder and shows only what is broken, stale or offline. Healthy servers stay out of the problems list but are always visible in the Servers pane.
 
-File presence is discovery. No host list, no database, no agents. Just SSH keys, cron, and scp.
+File presence is discovery. No host list, no database, no agents: SSH keys, cron and scp.
 
 ## How it works
 
 ```
-servers (cron) --scp--> hub:/var/server-status/*.vitals
-                                 ↑
-                         client (scp + ratatui)
+nodes (cron, as root) --scp as vitals--> hub:/var/server-status/*.vitals
+                                                    |
+                                     stix client <--scp -p as vitals
 ```
 
-- Drop interval: 10 minutes.
-- ≤ ~12 min old = fresh
-- 2–3 missed drops = stale
-- > 3 missed drops = offline
+- Each vitals file carries the current values plus the last 12 samples, so the hub stays a plain folder and a client is right the moment it starts.
+- The hub's `vitals` account is limited to SFTP: a key can copy files but never get a shell.
+- State comes from the file's age on the hub: under 15 min fresh, 15–35 min stale, over 35 min offline.
+- High CPU, memory or GPU is a problem only when it lasts three drops in a row (about 30 minutes).
 
-Main dashboard:
+## The dashboard
 
-- Left: current problems only (offline, stale, drive/ZFS warnings, failed units, suspicious activity, SMART, prolonged high CPU/GPU/memory).
-- Right: Servers inventory of every server that has a file (fresh → stale → offline), with hostname, last-known IPs, state + last seen, uptime, last login (stix/vitals filtered), and update status. Separated by full-width `=` lines. ↑↓ selects a server; `p` pings its primary IP.
-- Hub status block always visible.
-- Detail (`d` / Enter) and full log (`L`) screens.
+- **Problems** (left): current problems only. Offline, stale, ZFS, SMART, failed units, failed logins, fail2ban bans, prolonged high CPU/memory/GPU, unreadable files. Each appearance and resolution is logged.
+- **Servers** (right): every server with a file, fresh → stale → offline, with IPs (WireGuard first), last seen, uptime, last login and update status. ↑↓ selects; `p` pings it.
+- **Hub block**: hub reachable or not, and when the folder was last fetched.
+- Detail view (`d` / Enter) and the full log (`L`, with clear and export).
 
-No separate IP submenu — the right pane is the inventory.
+Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / ←→ switch panes, Enter / d detail, p ping, r refresh, L log, ? help.
 
-## Pieces
+`stix status` prints the current problems and exits non-zero if there are any.
 
-- **Hub**: owns `/var/server-status`, has a single `vitals` user that owns the directory. Writes its own file locally.
-- **Servers**: run `collect_vitals.sh` from cron. Push via scp as the `vitals` user (one shared account, SSH keys).
-- **Client**: `stix` (Rust + ratatui). One scp of the folder, then the TUI.
+## Install
 
-Keys follow the magvault convention (Esc back, q quit only on main, arrows to move, Tab to switch panes, Enter/d detail, p ping selected server, L log, r refresh, ? help).
+Ubuntu 24.04 (noble) and 26.04 (resolute). One package for every role, from the PPA:
 
-## Install and update
+```bash
+sudo add-apt-repository ppa:odofad/stable
+sudo apt update
+sudo apt install stix
+```
 
-Ubuntu fleet. Packaged as a .deb. `apt install` / `apt upgrade` rolls out the collector, the client, and any new features. Postinst handles the `vitals` user, the status directory, and the cron job.
+Then, on each machine:
+
+| Machine | Command |
+| --- | --- |
+| Hub (once) | `sudo stix setup hub` |
+| Each server | `sudo stix setup node` |
+| Each client | `stix setup client` |
+
+`setup node` and `setup client` ask for the hub's address and an admin user on it, then register their key over SSH. Passwords are typed only into `ssh` and `sudo` prompts; stix never sees or stores them.
+
+Updates arrive with `sudo apt update && sudo apt upgrade`.
 
 ## Status
 
-Planning. Collector, client, and deb packaging still to be written.
+Building. The collector script exists and is being fixed (phase 1 of 6). The client and the package are not written yet, so the install steps above describe the planned release.
 
-See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`.
+## Documentation
+
+- `docs/PLAN.md`: the build plan, file format, rules and phases
+- `docs/coding-rulebook.md`: coding rules, laid out like Magvault's
+- `docs/mockups/stix.md`: TUI mockups
+- `docs/technical-review.md`: the review behind the plan
+
+Built with Rust (edition 2021, minimum version 1.89) and ratatui 0.30.
 
 ## License
 
