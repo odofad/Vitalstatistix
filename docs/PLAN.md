@@ -1,6 +1,6 @@
 # Vitalstatistix — Plan
 
-Status: design locked, implementation not started.
+Status: design locked. Collector script started.
 
 ## Goal
 
@@ -156,7 +156,7 @@ Updates: new deb replaces the script and binary. Cron keeps running. No manual f
 
 ## Next
 
-- Write the collector script.
+- Write the collector script. (initial version in scripts/collect_vitals.sh)
 - Write the `stix` client.
 - Package as a .deb (with postinst for user/dir/cron).
 - Test on a couple of real boxes.
