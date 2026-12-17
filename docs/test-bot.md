@@ -9,9 +9,10 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 3. **Exact text.** Quote command output exactly, in code blocks. Shorten only long, repetitive output, and say where.
 4. **One phase per run** unless told otherwise. Run only the phase you were asked for.
 5. **Leave machines usable.** Back up any file you change (`<file>.bak-stixtest`), restore it in the clean-up step, and list everything you left behind in the report.
-6. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
-7. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
-8. **On elever, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. elever is also the Magvault server: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
+7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
+8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
+9. **On elever, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. elever is also the Magvault server: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
@@ -44,7 +45,7 @@ Every ping must answer. If one does not, run `sudo systemctl restart wg-quick@wg
 
 ```bash
 lsb_release -ds; uname -r; hostname -s; date -Is
-sudo apt-get update -qq && sudo apt-get install -y git shellcheck
+sudo NEEDRESTART_MODE=l apt-get update -qq && sudo NEEDRESTART_MODE=l apt-get install -y git shellcheck
 [ -d ~/vitalstatistix ] || git clone https://github.com/odofad/Vitalstatistix.git ~/vitalstatistix
 cd ~/vitalstatistix && git fetch -q && git checkout -q main && git pull -q --ff-only
 git log -1 --format='%h %s'
@@ -75,7 +76,7 @@ printf 'STIX_ROLE=hub\n' | sudo tee /etc/default/stix >/dev/null
 sudo rm -f /var/lib/stix/history /var/lib/stix/smart
 ```
 
-On `silly_server1` only, also install the tools that P1-13 needs: `sudo apt-get install -y fail2ban smartmontools`.
+On `silly_server1` only, also install the tools that P1-13 needs: `sudo NEEDRESTART_MODE=l apt-get install -y fail2ban smartmontools`.
 
 | Step | Test ID | Do | Pass when |
 |---|---|---|---|

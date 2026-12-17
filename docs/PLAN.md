@@ -235,13 +235,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 1 · Collector and file contract
 
-- [ ] Source `/etc/default/stix`; handle no role, `node` and `hub`
-- [ ] `schema=1` first line; history ring in `/var/lib/stix/history`, history block, `end=1`
-- [ ] Rename `cpu_pct` to `load_pct`
-- [ ] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
-- [ ] `flock`, `timeout`, `-i` node key, hub `install` + `mv`
-- [ ] Save fixture files to `tests/fixtures/`
-- [ ] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on `silly_hub` and `silly_server1` (both 26.04)
+- [x] Source `/etc/default/stix`; handle no role, `node` and `hub`
+- [x] `schema=1` first line; history ring in `/var/lib/stix/history`, history block, `end=1`
+- [x] Rename `cpu_pct` to `load_pct`
+- [x] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
+- [x] `flock`, `timeout`, `-i` node key, hub `install` + `mv`
+- [x] Save fixture files to `tests/fixtures/`
+- [x] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on `silly_hub` and `silly_server1` (both 26.04). Passed 2026-12-17 at `8bf6b48`: `docs/tests/phase1-8bf6b48-20261217.md`
 
 ### Phase 2 · Hub lock-down
 

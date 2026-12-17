@@ -54,7 +54,7 @@ Updates arrive with `sudo apt update && sudo apt upgrade`.
 
 ## Status
 
-Building. The collector script exists and is being fixed (phase 1 of 6). The client and the package are not written yet, so the install steps above describe the planned release.
+Building. Phase 1 of 6 is done: the collector and the vitals file format passed their tests on 26.04 (`docs/tests/phase1-8bf6b48-20261217.md`). Phase 2, locking down the hub, is next. The client and the package are not written yet, so the install steps above describe the planned release.
 
 ## Documentation
 
