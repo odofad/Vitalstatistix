@@ -14,11 +14,13 @@ Fixtures are real collector output, saved from runs on real machines, not hand-w
 | `unknowns.vitals` | run as a non-root user with fail2ban and smartctl installed |
 | `truncated.vitals` | any file with the last lines cut off (must have no `end=1`) |
 
-To capture one on a machine with stix set up:
+To capture one by hand (the test bot follows `docs/test-bot.md` instead):
 
 ```bash
 sudo /usr/lib/stix/collect_vitals.sh            # or scripts/collect_vitals.sh from the repo
 sudo cp /var/server-status/<host>.vitals tests/fixtures/<name>.vitals   # on the hub
 ```
+
+The repository is public: redact hostnames, IP addresses, the `last_login` user and `sudo_recent` before committing, as `docs/test-bot.md` step 1.16 describes. Check every fixture with `bash tests/check_vitals.sh tests/fixtures/*.vitals`.
 
 Prolonged-high CPU, memory and GPU are tested by editing the history values in a copy of a real file; note that in the test that uses it.

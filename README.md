@@ -61,6 +61,8 @@ Building. The collector script exists and is being fixed (phase 1 of 6). The cli
 - `docs/PLAN.md`: the build plan, file format, rules and phases
 - `docs/coding-rulebook.md`: coding rules, laid out like Magvault's
 - `docs/mockups/stix.md`: TUI mockups
+- `docs/test-plan.md`: what each phase gate tests
+- `docs/test-bot.md`: step-by-step instructions for the test bot
 - `docs/technical-review.md`: the review behind the plan
 
 Built with Rust (edition 2021, minimum version 1.89) and ratatui 0.30.

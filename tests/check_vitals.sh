@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Check one or more .vitals files against the contract in docs/PLAN.md.
+# Prints "OK <file>" or one line per problem; exits 1 if any file fails.
+# Usage: bash tests/check_vitals.sh FILE...
+
+set -uo pipefail
+export LC_ALL=C
+
+check_file() {
+  awk -v file="$1" '
+    function bad(msg) { print file ": " msg; errors++ }
+    function int_ok(v) { return v ~ /^[0-9]+$/ }
+    function iso_ok(v) { return v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
+    function oneof(v, set,   n, a, i) { n = split(set, a, " "); for (i = 1; i <= n; i++) if (v == a[i]) return 1; return 0 }
+
+    {
+      lines++; last = $0
+      if (NR == 1 && $0 != "schema=1") bad("first line is not schema=1")
+      if ($0 == "") { bad("blank line " NR); next }
+      if ($0 ~ /[[:cntrl:]]/) bad("control character on line " NR)
+      eq = index($0, "=")
+      if (eq < 2) { bad("line " NR " is not key=value"); next }
+      k = substr($0, 1, eq - 1); v = substr($0, eq + 1)
+      if (k !~ /^[a-z0-9_]+$/) bad("bad key name on line " NR ": " k)
+      if (v ~ /=/) bad("value of " k " contains =")
+      if (k in val) bad("duplicate key " k)
+      val[k] = v
+    }
+
+    END {
+      if (lines == 0) { print file ": empty file"; exit 1 }
+      if (last != "end=1") bad("last line is not end=1 (truncated?)")
+
+      nreq = split("schema hostname nproc timestamp load load_pct mem_used_pct root_pct zfs failed_units failed_logins gpu_util smart uptime ips last_login sudo_recent last_upgrade updates_available fail2ban history_count end", req, " ")
+      for (i = 1; i <= nreq; i++) if (!(req[i] in val)) bad("missing key " req[i])
+
+      if ("hostname" in val && val["hostname"] !~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/) bad("hostname: " val["hostname"])
+      if ("timestamp" in val && !iso_ok(val["timestamp"])) bad("timestamp: " val["timestamp"])
+      if ("load" in val && val["load"] !~ /^[0-9]+(\.[0-9]+)?$/) bad("load: " val["load"])
+      split("nproc load_pct mem_used_pct root_pct", ints, " ")
+      for (i in ints) if ((ints[i] in val) && !int_ok(val[ints[i]])) bad(ints[i] ": " val[ints[i]])
+      if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
+      if ("ips" in val && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
+      if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
+      if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
+      if ("last_login" in val && val["last_login"] != "none") {
+        split(val["last_login"], ll, " ")
+        if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])
+      }
+      if ("failed_logins" in val && !int_ok(val["failed_logins"]) && val["failed_logins"] != "unknown") bad("failed_logins: " val["failed_logins"])
+      if ("last_upgrade" in val && !iso_ok(val["last_upgrade"]) && val["last_upgrade"] != "unknown") bad("last_upgrade: " val["last_upgrade"])
+      if ("updates_available" in val && !oneof(val["updates_available"], "yes no unknown")) bad("updates_available: " val["updates_available"])
+      if ("gpu_util" in val && !int_ok(val["gpu_util"]) && !oneof(val["gpu_util"], "not_present unknown")) bad("gpu_util: " val["gpu_util"])
+      if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
+      if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
+
+      hc = val["history_count"]
+      if (!int_ok(hc) || hc > 12) bad("history_count: " hc)
+      else {
+        nh = split("timestamp load load_pct mem_used_pct root_pct zfs failed_units failed_logins gpu_util smart", hk, " ")
+        for (n = 1; n <= hc; n++) for (j = 1; j <= nh; j++)
+          if (!(("history_" n "_" hk[j]) in val)) bad("missing history_" n "_" hk[j])
+        for (k in val) if (k ~ /^history_[0-9]+_/) {
+          n = substr(k, 9) + 0
+          if (n < 1 || n > hc) bad("history sample " n " outside history_count " hc)
+        }
+        if (hc >= 1 && val["history_1_timestamp"] >= val["timestamp"]) bad("history_1_timestamp is not older than timestamp")
+      }
+      if (errors) exit 1
+      print "OK " file
+    }' "$1"
+}
+
+[ "$#" -gt 0 ] || { echo "usage: $0 FILE..." >&2; exit 2; }
+status=0
+for f in "$@"; do
+  [ -r "$f" ] || { echo "$f: not readable"; status=1; continue; }
+  check_file "$f" || status=1
+done
+exit "$status"

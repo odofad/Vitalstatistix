@@ -290,8 +290,13 @@ deliver_node() {
 
 deliver_hub() {
   local file="$1" host="$2"
-  install -o vitals -g vitals -m 640 "$file" "$HUB_DIR/.${host}.tmp" \
-    || die "cannot write $HUB_DIR/.${host}.tmp"
+  if is_root; then
+    install -o vitals -g vitals -m 640 "$file" "$HUB_DIR/.${host}.tmp" \
+      || die "cannot write $HUB_DIR/.${host}.tmp"
+  else
+    # Test runs as a normal user (see docs/test-bot.md): no owner change.
+    install -m 640 "$file" "$HUB_DIR/.${host}.tmp" || die "cannot write $HUB_DIR/.${host}.tmp"
+  fi
   mv -f "$HUB_DIR/.${host}.tmp" "$HUB_DIR/${host}.vitals"
 }
 

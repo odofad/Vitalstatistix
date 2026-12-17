@@ -55,7 +55,7 @@ The file is the only interface between the collector and the client, so it is fr
 | updates\_available | `yes`, `no`, `unknown` | `no` |
 | gpu\_util | integer % (highest GPU), `not_present`, `unknown` | `not_present` |
 | fail2ban | `banned N`, `not_present`, `unknown` | `banned 0` |
-| smart | `healthy`, `warning`, `unknown` | `healthy` |
+| smart | `healthy`, `warning`, `not_present`, `unknown` | `healthy` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
 

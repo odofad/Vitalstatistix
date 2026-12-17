@@ -1,0 +1,91 @@
+# Vitalstatistix Test Plan
+
+How each phase of `docs/PLAN.md` is proven before the next starts. This expands §7 of the coding rulebook. The plan and the rulebook win if anything here conflicts.
+
+Machine tests are run by the test bot, following `docs/test-bot.md`, and each run leaves a report in `docs/tests/`.
+
+## Test layers
+
+| Layer | Where | What it covers | When it runs |
+|---|---|---|---|
+| Lint | `shellcheck scripts/*.sh tests/*.sh`; later `cargo fmt`, `cargo clippy -D warnings` | Script and code hygiene | Every commit |
+| Parser tests | `bash tests/collector_test.sh` | Each collector parser against sample tool output | Every commit |
+| Contract check | `bash tests/check_vitals.sh FILE...` | A vitals file against the format in `docs/PLAN.md` | Every fixture, every machine run |
+| Rust unit tests | `cargo test` (from phase 4) | Parser, state rules, every problem rule, against `tests/fixtures/` | Every commit |
+| Machine tests | Real Ubuntu machines, by the test bot | Collector, hub lock-down, package, setup, TUI | At each phase gate, and after any change to the collector, setup or packaging |
+
+## Machines
+
+| Role | Host | Ubuntu | Notes |
+|---|---|---|---|
+| Test machine A (hub in phase 1) | `<fill in>` | 24.04 noble | root access, sshd |
+| Test machine B | `<fill in>` | 26.04 resolute | root access, sshd |
+| Client (from phase 4) | `<fill in>` | either | runs `stix` |
+
+Nice to have, for fixtures: one machine with ZFS, one with `smartctl` and real disks, one with `fail2ban`, one with a WireGuard interface.
+
+## Phase gates
+
+Each gate lists the test IDs that must pass. IDs are stable; reports refer to them.
+
+### Phase 1 · Collector and file contract
+
+| ID | Test | Pass when |
+|---|---|---|
+| P1-01 | `shellcheck` on `scripts/` and `tests/` | no output |
+| P1-02 | `bash tests/collector_test.sh` | `N passed, 0 failed` |
+| P1-03 | Hub-mode run as root on machine A and B | exit 0, no output, file written |
+| P1-04 | File checks out | `check_vitals.sh` prints `OK` |
+| P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
+| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |
+| P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
+| P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
+| P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
+| P1-10 | No role set | exit 0, no output, nothing written |
+| P1-11 | Unknown role | exit 1, one stderr line naming the role |
+| P1-12 | Node with no hub host | exit 1, one stderr line |
+| P1-13 | Run as a normal user | `fail2ban` and `smart` are `unknown` when those tools are installed; file still checks out |
+| P1-14 | Failed unit shows | after `systemd-run --unit=stix-fail false`, `failed_units` contains `stix-fail.service` |
+| P1-15 | Truncated file is caught | a copy with the last 3 lines cut fails `check_vitals.sh` with "truncated" |
+| P1-16 | Fixtures saved | every file listed in `tests/fixtures/README.md` that the machines allow, each passing P1-04 (except `truncated.vitals`) |
+
+**Gate:** P1-01 to P1-16 pass on machine A and machine B.
+
+### Phase 2 · Hub lock-down
+
+| ID | Test | Pass when |
+|---|---|---|
+| P2-01 | `sshd -t` with `stix.conf` installed | no output, exit 0 |
+| P2-02 | Node key copies a file in | `scp` exits 0; file lands in `/var/server-status/` |
+| P2-03 | Node key gets no shell | `ssh vitals@hub` and `ssh vitals@hub id` both fail to run a command |
+| P2-04 | No port forwarding | `ssh -W localhost:22 vitals@hub` is refused |
+| P2-05 | Password login refused for `vitals` | the server offers only `publickey` to `vitals` |
+| P2-06 | Client key copies the folder out | `scp -p 'vitals@hub:/var/server-status/*.vitals' dir/` keeps modification times |
+| P2-07 | Node delivery end to end | machine B in node mode delivers; the hub file passes P1-04 |
+| P2-08 | Unknown hub key refused | with a wrong entry in `/etc/stix/known_hosts`, the collector exits 1 with one stderr line |
+| P2-09 | Hub down | with the hub unreachable, the collector exits 1 within 70 s and writes the history anyway |
+
+**Gate:** P2-01 to P2-09 pass.
+
+### Phase 3 · Package and setup (outline)
+
+Install from `ppa:odofad/experimental` on a clean hub and two clean nodes; `stix setup hub`, `stix setup node`; all three report every 10 minutes for 24 hours with no gap over 15 minutes (checked from the hub files' modification times). `stix hub add-key` refuses anything but one ed25519 public key and a simple label. Detailed IDs are added when phase 3 starts.
+
+### Phase 4 · Client core (outline)
+
+`cargo test` passes for every fixture and every problem type; a round-trip test for the vitals format and the problem log (rulebook §17). Detailed IDs are added when phase 4 starts.
+
+### Phase 5 · TUI (outline)
+
+Screens match the mockups at 120×36 and 150×42; every key in rulebook §20 works; `stix status` matches the Problems pane; runs against the live hub for a day.
+
+### Phase 6 · Release (outline)
+
+The builds copied to `ppa:odofad/stable` are the ones tested in experimental; every machine upgrades and keeps reporting.
+
+## Rules
+
+- A test that fails is reported with the exact output, never retried until it passes.
+- Every bug found on a real machine gets a parser test or a fixture before its fix counts as done.
+- Fixtures are real collector output (rulebook §7). The only edited fixtures are history values for the prolonged-high rules, and the test says so.
+- A test run never changes code or pushes. The report says what was left on the machines.
