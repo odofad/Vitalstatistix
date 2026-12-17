@@ -23,7 +23,7 @@ Fresh / stale / offline (based on file age):
 
 ## What the collector records
 
-Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool status -x`, `systemctl --failed`, `last`/`lastb`, `journalctl`):
+Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool status -x`, `systemctl --failed`, `last`/`lastb`, `journalctl`, apt):
 
 - Hostname, timestamp
 - Load, memory, root disk %
@@ -32,6 +32,9 @@ Using only standard tools (`hostname`, `ip`, `uptime`, `free`, `df`, `zpool stat
 - Last logins and recent failed logins
 - Recent sudo activity (journal snippet, for a quick breach glance)
 - Last-known IPv4 addresses
+- Uptime
+- Last apt upgrade time (from apt history or dpkg status)
+- Whether updates are available (`apt list --upgradable` or equivalent)
 
 ## Dashboard behaviour
 
@@ -45,7 +48,14 @@ Main screen shows only problems:
 
 Hub reachability is always shown at the top (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
-`i` opens the IP submenu: every server that has a file, its last-known IPs, and its fresh/stale/offline state.
+`i` opens the IP submenu. It lists every server that has a file, sorted fresh → stale → offline (freshest first within each group):
+
+- Hostname
+- Last-known IPs
+- State + last seen (timestamp and age)
+- Uptime
+- Last time updates were installed
+- Turns red if updates are available
 
 Detail view (`d` / Enter) shows the full vitals for the selected row.
 
