@@ -1,75 +1,67 @@
-# Vitalstatistix — Plan
+# Vitalstatistix build plan
 
-Status: design locked. Collector critical bugs fixed.
+Status: build plan, 2026-12-17. Replaces the earlier design notes; see `docs/technical-review.md` for the review behind it.
 
-## Goal
+## Design on one page
 
-A minimal, exception-only monitor for a WireGuard homelab. Show only what is broken. Stay quiet otherwise. Use only ordinary OS tools and SSH keys. Keep it as simple as possible.
-
-## Architecture
-
-- Every server (including the hub) runs a collector every 10 minutes.
-- Collector writes a plain-text `.vitals` file and scps it into `/var/server-status/` on the hub.
-- Hub writes its own file locally into the same directory.
-- Single shared `vitals` user on the hub. All servers push as that user; it owns the directory and every file, so overwrite is always possible.
-- Client scps the whole directory. Presence of a file = that server exists. No host list, no database.
-- Client is a ratatui TUI (`stix`).
-
-Fresh / stale / offline (based on file age):
-
-- ≤ ~12 minutes → fresh
-- 2–3 missed drops → stale
-- > 3 missed drops → offline
-
-## What the collector records
-
-## Vitals file format
-
-Plain `key=value` text, one field per line. Written to a temp file then renamed.
-File name: `{hostname}.vitals`.
+Stix keeps its original shape: one account, scp, one package, a hub that only stores files. This plan adds only the fixes that stop it giving wrong answers, and builds in six phases, each ending in a test on real machines.
 
 ```text
-hostname=dl385
-timestamp=2026-12-17T15:30:00Z
-load=0.42
-nproc=4
-cpu_pct=11
-mem_used_pct=38
-root_pct=61
-uptime=14d 3h
-ips=10.8.0.12 192.168.1.50
-zfs=healthy
-failed_units=none
-last_login=odofad 2026-12-17 14:22
-failed_logins=0
-sudo_recent=none
-last_upgrade=2026-12-14T08:00:00Z
-updates_available=no
-gpu_util=not_present
-fail2ban=not_present
-smart=healthy
+Nodes (and the hub)              Hub                              Clients (stix)
+cron as root, every 10 min       /var/server-status/              pull every 10 min and on r
+collect_vitals.sh       --scp--> one file per node     --scp -p-> state from hub mtime
+12-sample history in file  as    vitals: SFTP only,      as       problems from history
+last line: end=1         vitals  no shell              vitals     skip files without end=1
+own key /etc/stix/node_key       writes its own file              own problem log
 ```
 
-Rules:
-- One `key=value` per line. No quoting.
-- Values never contain `=` or raw newlines (newlines collapsed to space).
-- Multi-value fields (`ips`, `failed_units`) are space-separated.
-- `sudo_recent` uses `|` as a record separator when there are multiple entries.
-- Optional tools that are absent produce `not_present` or `none`.
-- Client treats every `*.vitals` file in the scp’d folder as one server.
+- **Files are the protocol.** One `key=value` file per node, every 10 minutes. A node exists because its file exists.
+- **History rides in the file.** Each file carries the last 12 samples, so the hub stays a plain folder and a client is right the moment it starts.
+- **One account, locked to SFTP.** Nodes and clients both use `vitals`; it can move files and nothing else.
+- **Wrong is worse than missing.** A check that can’t run says `unknown`, never `healthy` or `0`.
+- **Setup runs on each machine.** `ssh-copy-id` asks for any password; stix never handles one.
 
-## History in the vitals file
+## Vitals file contract
 
-Each drop also carries the previous 12 samples so the client can average load and see recent state without any extra files or hub logic.
+The file is the only interface between the collector and the client, so it is frozen at the end of phase 1. Each node writes `{hostname}.vitals`: current values, then a history block, then `end=1` as the last line.
 
-After the current keys:
+**Rules**
+
+- One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
+- Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records.
+- A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
+- Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
+- The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
+
+**Keys**
+
+| Key | Format | Example |
+| --- | --- | --- |
+| hostname | short hostname | `dl385` |
+| timestamp | UTC ISO | `2026-12-17T17:30:00Z` |
+| load, nproc | 1-min load average, core count | `0.42`, `4` |
+| load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
+| mem\_used\_pct, root\_pct | integer % | `38`, `61` |
+| uptime | `Nd Nh` | `14d 3h` |
+| ips | space-separated, `wg*` address first | `10.8.0.12 192.168.1.50` |
+| zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
+| failed\_units | space-separated, or `none` | `none` |
+| last\_login | `user` + UTC ISO, or `none` | `odofad 2026-12-17T12:22:00Z` |
+| failed\_logins | count in the last 60 min | `0` |
+| sudo\_recent | up to 5 records, or `none` | `none` |
+| last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
+| updates\_available | `yes`, `no`, `unknown` | `no` |
+| gpu\_util | integer % (highest GPU), `not_present`, `unknown` | `not_present` |
+| fail2ban | `banned N`, `not_present`, `unknown` | `banned 0` |
+| smart | `healthy`, `warning`, `unknown` | `healthy` |
+
+**History block** (no blank lines, `cpu_pct` renamed):
 
 ```text
 history_count=12
-
 history_1_timestamp=2026-12-17T17:20:00Z
 history_1_load=0.38
-history_1_cpu_pct=9
+history_1_load_pct=9
 history_1_mem_used_pct=37
 history_1_root_pct=61
 history_1_zfs=healthy
@@ -77,189 +69,242 @@ history_1_failed_units=none
 history_1_failed_logins=0
 history_1_gpu_util=not_present
 history_1_smart=healthy
-
-... up to history_12_* ...
+...
+end=1
 ```
 
-- Newest history is `history_1`, oldest is `history_12`.
-- Collector keeps a small local ring, shifts it, and writes the new file.
-- Client vacuums the whole file and builds averages / trends / downtime from the history block.
-- First 12 drops after install simply have a shorter history.
+`history_1` is the newest earlier sample, `history_12` the oldest. The collector keeps the ring in `/var/lib/stix/history`. A new node has a shorter history for its first two hours.
 
+## State and problem rules
 
+State comes from the hub file’s modification time, which is the arrival time because nodes upload with plain `scp` and clients fetch with `scp -p`. Prolonged-high problems read the current values plus `history_1` and `history_2`.
 
-Fast checks (every 10 min), using only standard tools:
+| State | File age |
+| --- | --- |
+| fresh | under 15 min |
+| stale | 15 to 35 min (1–3 drops missed) |
+| offline | over 35 min |
 
-- Hostname, timestamp
-- Load, memory, root disk %
-- ZFS: healthy or not (`zpool status -x` — quick)
-- Failed systemd units
-- Last logins (most recent non-stix login) and recent failed logins
-- Recent sudo activity (journal snippet, for a quick breach glance)
-- Last-known IPv4 addresses
-- Uptime
-- Last apt upgrade time and whether updates are available
-- CPU load / % (for prolonged-high detection)
-- Memory used % (for prolonged-high detection)
-- GPU utilisation if a tool is present (`rocm-smi` or `nvidia-smi`; skip silently otherwise)
-- Failed-login count in the recent window (for threshold)
-- fail2ban status if installed (`fail2ban-client status` — banned IPs / recent bans; skip if not present)
+| Problem | Raised when | Cleared when |
+| --- | --- | --- |
+| OFFLINE / STALE | state as above | file is fresh |
+| ZFS | `zfs=not_healthy` | `healthy` |
+| SMART | `smart=warning` | `healthy` |
+| UNIT | `failed_units` is not `none` | `none` |
+| LOGINS | `failed_logins` ≥ 5 | below 5 |
+| FAIL2BAN | `banned` > 0 | 0 |
+| CPU | `load` > 2 × `nproc` now and in `history_1` and `history_2` | any of the three is under |
+| MEM | `mem_used_pct` > 90 in the same three samples | any is under |
+| GPU | `gpu_util` > 80 in the same three samples | any is under |
+| UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
 
-Logins from the stix / vitals user (or the collector’s own SSH sessions) are filtered out so the “last login” shown is a real person or other service, not the monitor itself.
+Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
 
-Slow checks (once a day):
+## Hub
 
-- SMART summary (`smartctl` — drives fail over months, not minutes). Simple healthy / warning flag only. Needs root; skipped or marked unknown if not available.
+The hub needs one user, one folder and one sshd block; it runs the same collector as every node. The sshd block is the only security addition: a stolen `vitals` key can move files but can’t open a shell.
 
-No MDADM.
+| Item | Value |
+| --- | --- |
+| User | `vitals`, no password, shell `/usr/sbin/nologin` |
+| Folder | `/var/server-status/`, owner `vitals:vitals`, mode 750 |
+| Files | `{hostname}.vitals`, mode 640 or 600, owner `vitals` |
+| Keys | `~vitals/.ssh/authorized_keys`, one line per node or client, each starting `restrict` |
 
-## Dashboard behaviour
+The sshd block, in `/etc/ssh/sshd_config.d/stix.conf`:
 
-Header row across the top:
-
-- Top-left small box: current date and time
-- Center (between the time box and the right pane): program name and version (Vitalstatistix / stix x.y.z)
-
-Hub status block (always visible, small):
-
-- Reachable or not
-- Hub’s own file age / state (fresh/stale/offline)
-- Any problems from the hub itself
-
-Below the header:
-
-- Left of the right pane, under the time/center boxes: scrollable log / failure list (Problems). Shows current problems only (offline, stale, drive warnings, failed units, suspicious activity, SMART warnings, prolonged high CPU/GPU/memory). An error disappears from this list as soon as it is resolved. Every appearance and resolution is appended to a local log file with timestamps so the history is kept.
-
-Suspicious activity thresholds:
-
-- ≥5 failed logins in the recent window (last 10–60 min) → flag
-- fail2ban present and reporting banned IPs or recent bans → show in the list (or detail)
-
-Prolonged high resource use (client-side, over successive reports):
-
-- CPU: load > 2× cores or >80 % for 3 consecutive drops (~30 min)
-- Memory: used >90 % for 3 consecutive drops
-- GPU: utilisation >80 % for 3 consecutive drops (only if the tool reported a value)
-
-A single spike does not appear. When it falls back under the threshold the entry is removed and the resolution is logged.
-
-Right pane — scrollable inventory of every server that has a file (Servers pane). Sorted fresh → stale → offline (freshest first within each group). This is the permanent inventory; there is no separate IP submenu. Each server is separated by a line of `=` that spans the full width of the pane:
-
-```
-========================================
- dl385          fresh   2m ago
- 10.8.0.12  192.168.1.50
- up 14d 3h   last login: odofad  2026-12-17 14:22
- updates: 2026-12-10   (red if pending)
-========================================
+```text
+Match User vitals
+    ForceCommand internal-sftp -u 0027
+    PasswordAuthentication no
+    PermitTTY no
+    AllowTcpForwarding no
+    X11Forwarding no
 ```
 
-Fields shown for every server:
+This works with plain `scp` because OpenSSH 9.0 and later (noble ships 9.6) uses the SFTP protocol for `scp`.
 
-- Hostname
-- Last-known IPs
-- State + last seen (timestamp and age)
-- Uptime
-- Last login (user + time, stix/vitals sessions filtered out)
-- Last time updates were installed
-- Turns red if updates are available
+**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
 
-In the Servers pane, ↑↓ selects a server. Pressing `p` pings the selected server’s primary IP (first listed, usually the WireGuard address) using the system `ping` tool (short run, e.g. 4 packets). Results appear in a small overlay or status area (reachable / latency / packet loss). Esc dismisses the overlay.
+## Collector
 
-Hub reachability is always shown in its own block (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
+`collect_vitals.sh` runs as root from `/etc/cron.d/stix` every 10 minutes, because SMART, fail2ban and the full journal need root. It signs in to the hub with its own key, `/etc/stix/node_key`, never root’s personal key.
 
-Tab (or ←→) switches focus between the Problems log and the Servers inventory pane. Detail view (`d` / Enter) shows the full vitals for the selected server.
+**Each run**
 
-`L` opens the full log screen: the complete history from the log file (appearances and resolutions with dates). It has a Clear button (empties the on-disk log) and an Export button (writes a timestamped `.txt` into the home directory of the user running stix).
+1. Read `/etc/default/stix`: `STIX_ROLE=hub|node`, `STIX_HUB_HOST`. No role set (a client-only machine): exit quietly. A node with no hub host: one error line, exit 1.
+2. `flock -n /run/stix.lock`, so a slow run can’t pile up behind another.
+3. Run every check through `run()`, so one failing tool can’t stop the report.
+4. Shift the history ring and write the file, ending with `end=1`.
+5. Deliver under `timeout 60`:
+   - node: `scp -i /etc/stix/node_key -o ConnectTimeout=10 -o BatchMode=yes` to `vitals@hub:/var/server-status/{host}.vitals`;
+   - hub: `install` and `mv` as described under Hub.
+6. Silent on success; one stderr line on failure, which cron mails.
 
-Visual reference: `docs/mockups/stix.md` (150x42 and 120x36 grids).
+**Fixes to make in `scripts/collect_vitals.sh`**
 
-## Key scheme
+| Area | Change |
+| --- | --- |
+| Config | Source `/etc/default/stix`; add `STIX_ROLE` |
+| Delivery | `-i` node key, `flock`, `timeout`; hub path via `install` + `mv` |
+| File | Add the history ring and block, then `end=1`; rename `cpu_pct` to `load_pct` |
+| last\_login | Print the time field, not the host; skip blank lines |
+| last\_upgrade | Only entries with `Upgrade:`; parse as local time, print UTC; `unknown` when empty |
+| ZFS | “no pools available” → `not_present` |
+| fail2ban | `unknown` when `fail2ban-client` can’t run; value `banned N` |
+| SMART | Use the full `smartctl --scan` line so the `-d` type is kept |
+| ips | Put `wg*` addresses first |
+| GPU | Highest value across all GPUs |
+| Header | Update the key list in the comment |
 
-Copied from magvault, with `p` added for ping:
+**Tests:** `shellcheck` clean, and one sample output file per state (healthy, every problem, every `unknown`) saved to `tests/fixtures/` for the client’s tests.
 
-| Key | Meaning |
-|-----|---------|
-| Esc | Back / close detail, log, or ping overlay |
-| q | Quit (only on the main screen) |
-| ↑↓ | Move in the focused list (selects server in Servers pane) |
-| Tab / ←→ | Switch panes |
-| Enter / d | Open detail |
-| p | Ping selected server (Servers pane only; primary IP) |
-| r | Refresh (re-scp) |
-| L | Full log screen (clear / export) |
-| ? / F1 | Help |
+## Client
 
-## Packaging and installs
+The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client.
 
-One .deb for every role. After install, `stix setup` (or the first run) auto-configures:
+- **Fetch:** `scp -p -i ~/.config/stix/id_ed25519 'vitals@hub:/var/server-status/*.vitals' ~/.cache/stix/`. A failed fetch keeps the last copy and marks the hub unreachable.
+- **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
+- **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
+- **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
 
-It asks for:
-- hub username + password
-- server username + password (for the first node)
+| Local path | Holds |
+| --- | --- |
+| `~/.config/stix/config` | hub address |
+| `~/.config/stix/id_ed25519` | this client’s key |
+| `~/.cache/stix/` | last fetched files |
+| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
 
-Then it:
-- sets up the hub (vitals user, /var/server-status sticky + restricted key, PPA)
-- sets up the client
-- sets up the first server as a **node** (installs deb, adds PPA, copies key to hub, writes /etc/default/stix, drops cron)
+Code stays in the rulebook’s four files, plus `setup.rs` for the setup commands.
 
-Adding more later:
+## Setup commands
+
+Each machine is set up where it stands, with three commands. Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix.
+
+| Command | Run on | Does |
+| --- | --- | --- |
+| `sudo stix setup hub` | hub | creates `vitals` and `/var/server-status`; writes `stix.conf`, checks it with `sshd -t`, then reloads sshd; sets `STIX_ROLE=hub` |
+| `sudo stix setup node` | each node | asks for the hub address and an admin user there; creates `/etc/stix/node_key`; registers it on the hub; saves the hub’s host key; sets `STIX_ROLE=node`; runs the collector once and checks the file arrived |
+| `stix setup client` | each client | same, but the key goes in `~/.config/stix/` and nothing is scheduled |
+
+**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key '<public key>' <label>`. `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` writes one `restrict` line to `~vitals/.ssh/authorized_keys`, replacing any older line with the same label.
+
+**The hub’s host key** is captured during that same SSH session, shown as a fingerprint for you to confirm, and saved to `/etc/stix/known_hosts`. The collector then uses `StrictHostKeyChecking=yes` against that file, so a spoofed hub is refused instead of trusted on first contact.
+
+## Packaging and releasing
+
+One package, `stix`, for every role, published to `ppa:odofad/stable` for noble (24.04) and resolute (26.04). Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+
+| Field | Value |
+| --- | --- |
+| Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
+| Architecture | `any` (Rust binary) |
+| Depends | `openssh-client`, `cron`, `util-linux` |
+| Build-Depends | `debhelper-compat (= 13)`, a pinned `rustc-1.NN`, `cargo-1.NN` |
+| Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix`, `/etc/default/stix` |
+
+Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. Pick the newest `rustc-1.NN` that exists in **both** noble and resolute, set the same version as `rust-version` in `Cargo.toml`, and choose a ratatui release that builds with it.
+
+**Each release**
+
+1. Update `debian/changelog` once per Ubuntu release (`0.1.0-1~noble1`, `0.1.0-1~resolute1`) and commit it.
+2. `cargo vendor`, then `debuild -S` for each release.
+3. `dput ppa:odofad/experimental` for both; install on two machines and run for a day.
+4. In Launchpad, copy the same builds to `ppa:odofad/stable`.
+5. Tag the commit, e.g. `debian/0.1.0-1`.
+
+To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
+
+## Build phases
+
+The file format and the collector come first because everything else reads them; the setup commands come before the TUI because you need them to put real nodes on the hub. No dates are set: a phase ends when its gate passes.
+
+```text
+1. Collector fixes, history, end=1        gate: shellcheck clean, fixtures for every state
+2. Hub: vitals user and SFTP lock-down    gate: a node key copies files but gets no shell
+3. Package and setup, in experimental     gate: hub and 2 nodes report for 24 h, no gaps
+4. Client core: parse, state, problems    gate: fixture tests pass for every problem type
+5. TUI screens and keys                   gate: matches the mockups, runs on the live hub
+6. Copy to ppa:odofad/stable              gate: the same builds, on every machine
 ```
-stix install node
-```
-Asks for that node’s username + password (and hub details if not already known), then does the same remote install.
 
-Adding another client to an existing hub:
-```
-apt install stix
-stix setup client
-```
-On the new machine. It asks for hub IP, username and password, copies its own key, and writes its config. Hub and nodes do not change. Multiple clients can pull at the same time.
+Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
-```
-Asks for that node’s username + password (and hub details if not already known), then does the same remote install.
+### Phase 1 · Collector and file contract
 
-“Node” is the name for a monitored server so it does not collide with setup commands.
+- [ ] Source `/etc/default/stix`; handle no role, `node` and `hub`
+- [ ] History ring in `/var/lib/stix/history`, history block, `end=1`
+- [ ] Rename `cpu_pct` to `load_pct`
+- [ ] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
+- [ ] `flock`, `timeout`, `-i` node key, hub `install` + `mv`
+- [ ] Save fixture files to `tests/fixtures/`
+- [ ] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on one noble and one resolute box
 
-Every machine ends up with the PPA so `apt upgrade` pulls updates.
+### Phase 2 · Hub lock-down
 
+- [ ] Create `vitals` (nologin, no password) and `/var/server-status` (750)
+- [ ] Add `/etc/ssh/sshd_config.d/stix.conf`; `sshd -t`; reload
+- [ ] Add one node key and one client key by hand, with `restrict`
+- [ ] **Gate:** the node key can `scp` a file in; `ssh vitals@hub` gets no shell; the client key can copy the folder out
 
+### Phase 3 · Package and setup commands
 
-- `stix setup hub` — on the hub. Creates the `vitals` user, `/var/server-status` (sticky), and a restricted authorized_keys skeleton.
-- `stix setup server` — on a server. Asks for hub IP and SSH username (default `vitals`). Generates a key if needed, copies it, writes `/etc/default/stix`, drops the cron job.
-- `stix setup client` — on the TUI machine. Asks for hub IP and username, copies the key, writes a small config so `stix` knows where to pull from.
+- [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
+- [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (a TUI stub is fine here)
+- [ ] Pick the `rustc-1.NN` that exists in noble and resolute; `cargo vendor`; offline build passes locally
+- [ ] Upload to `ppa:odofad/experimental` for noble and resolute
+- [ ] Set up the hub and two nodes from scratch with the package
+- [ ] **Gate:** all three report every 10 minutes for 24 hours with no gaps
 
+### Phase 4 · Client core
 
+- [ ] Fetch with `scp -p`; keep last copy on failure
+- [ ] Parser with `end=1` and required-key checks
+- [ ] State rules (15 / 35 minutes) and every problem rule
+- [ ] Appeared/resolved log in `~/.local/state/stix/`
+- [ ] **Gate:** unit tests pass for every fixture and every problem type
 
-From the client you can push the install to other servers over SSH:
+### Phase 5 · TUI
 
+- [ ] Dashboard: header, hub block, Problems, Servers
+- [ ] Detail, full log with Clear and Export, ping overlay, help
+- [ ] Auto-refresh every 10 minutes
+- [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub
 
+### Phase 6 · Release
 
+- [ ] Bump the changelog, upload to experimental, run for a day
+- [ ] Copy the same builds to `ppa:odofad/stable`
+- [ ] Tag the commit; install on every machine
+- [ ] **Gate:** every machine runs the stable build and reports
 
+## Deferred work and accepted risks
 
+These wait until v1 has run on real machines; none blocks the build.
 
-The remote machine ends up with the PPA so future updates are just `apt upgrade` there too.
+| Deferred | Why it waits |
+| --- | --- |
+| Remote `stix install node` from a client | Setting up each node on the node itself works and needs no remote-install code |
+| Separate read-only account for clients | Every client is the owner's own machine |
+| One hub account per node | Only matters if a node is compromised |
+| Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable |
+| DISK and CLOCK problems, `schema` and `machine_id` keys | Useful, but each is a small addition later |
+| bats tests for the collector | `shellcheck` plus fixtures cover phase 1 |
+| A “forget server” key for retired nodes | Delete the file on the hub by hand for now |
 
+**Accepted risks**
 
+- Anyone holding a `vitals` key, from any node or client, can overwrite or delete any node’s file. They can’t get a shell or reach anything outside SFTP.
+- `sudo_recent` copies raw command lines to the hub, readable with any `vitals` key. Avoid passing secrets on sudo command lines, or reduce the key to user, time and count.
+- Two nodes with the same short hostname overwrite each other’s file. Keep hostnames unique.
 
+## Changes to the repo docs
 
-Fleet is Ubuntu. Install and update by .deb so a new feature rolls out with `apt upgrade`.
+These files still need to be updated to match this plan.
 
-
-## Non-goals
-
-- No host database or inventory.
-- No custom protocol or agent.
-- No reimplementation of things systemd, journalctl, zpool, or scp already do.
-- No per-server users. One shared `vitals` account.
-- No rsync. Transfers are scp only.
-- No alerting beyond the TUI (for now).
-- No MDADM.
-- No separate IP submenu (inventory lives on the main dashboard Servers pane).
-
-## Next
-
-- Write the collector script. (initial version in scripts/collect_vitals.sh)
-- Write the `stix` client.
-- Package as a .deb (with postinst for user/dir/cron).
-- Test on a couple of real boxes.
+| File | Change |
+| --- | --- |
+| `docs/coding-rulebook.md` | §13: remove the IP submenu, add `p`, `L`, Tab. §10: collector and client use their own key files. §12: files end with `end=1` |
+| `docs/mockups/stix.md` | Detail: drop the per-IP “Recent failed logins” list (nothing collects it). Log: “offline, more than 3 drops”. Fix the `backup02` row overrunning the border |
+| `README.md` | Status, the fresh/stale/offline minutes, the three setup commands, the PPA install lines |
+| `scripts/collect_vitals.sh` | Phase 1 |
