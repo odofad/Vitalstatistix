@@ -6,8 +6,8 @@ Fixtures are real collector output, saved from runs on real machines, not hand-w
 
 | File | How to get it |
 | --- | --- |
-| `healthy-noble.vitals` | a normal run on a noble machine |
-| `healthy-resolute.vitals` | a normal run on a resolute machine |
+| `healthy-resolute.vitals` | a normal run on `silly_hub` |
+| `healthy-f2b-resolute.vitals` | a normal run on `silly_server1`, with fail2ban installed |
 | `first-run.vitals` | the first run after install (`history_count=0`) |
 | `zfs-degraded.vitals` | a machine with a degraded pool, or a test pool with an offlined device |
 | `failed-unit.vitals` | a machine with a failed unit (`systemd-run --unit=stix-fail false`) |

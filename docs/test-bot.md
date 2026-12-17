@@ -63,7 +63,7 @@ run() { sudo bash scripts/collect_vitals.sh; echo "rc=$?"; }
 
 ## Phase 1 · Collector and file contract
 
-Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). Each VM acts as its own hub in this phase. Both are resolute; the noble column of the report is SKIP until a noble machine exists.
+Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). Each VM acts as its own hub in this phase.
 
 **Set up (once per machine):**
 
@@ -129,7 +129,6 @@ command -v fail2ban-client smartctl
 |---|---|
 | `healthy-resolute.vitals` | a normal `run` on `silly_hub` (note any problems it shows) |
 | `healthy-f2b-resolute.vitals` | a normal `run` on `silly_server1`, with fail2ban installed |
-| `healthy-noble.vitals` | SKIP until a noble machine exists |
 | `first-run.vitals` | `sudo rm -f /var/lib/stix/history; run`, then copy |
 | `failed-unit.vitals` | the file from step 1.14 (copy it before the reset) |
 | `unknowns.vitals` | the file from step 1.13 |
@@ -250,10 +249,10 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed, nothing pushe
 - Clean backups restored and checked: <yes, time>
 
 ## Results
-| ID | Test | silly_hub | silly_server1 | noble |
-|---|---|---|---|---|
-| P1-01 | shellcheck | PASS | PASS | SKIP |
-| ... | ... | ... | ... | ... |
+| ID | Test | silly_hub | silly_server1 |
+|---|---|---|---|
+| P1-01 | shellcheck | PASS | PASS |
+| ... | ... | ... | ... |
 
 ## Failures
 ### <ID> — <one-line summary>

@@ -124,7 +124,7 @@ Match User vitals
     X11Forwarding no
 ```
 
-This works with plain `scp` because OpenSSH 9.0 and later (noble ships 9.6) uses the SFTP protocol for `scp`.
+This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
 **The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
 
@@ -196,23 +196,23 @@ Each machine is set up where it stands, with three commands. Passwords are only 
 
 ## Packaging and releasing
 
-One package, `stix`, for every role, published to `ppa:odofad/stable` for noble (24.04) and resolute (26.04). Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu 26.04 (resolute) only. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
 | Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `util-linux` |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc-1.89`/`cargo-1.89` (noble upload) or resolute’s oldest `rustc-1.9x` (resolute upload) |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix`, `/etc/default/stix` |
 
-Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; each release’s upload build-depends on a toolchain its archive ships (rulebook §1).
+Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses resolute's default `rustc` and `cargo` (rulebook §1).
 
 **Each release**
 
-1. Update `debian/changelog` once per Ubuntu release (`0.1.0-1~noble1`, `0.1.0-1~resolute1`) and commit it.
-2. `cargo vendor`, then `debuild -S` for each release.
-3. `dput ppa:odofad/experimental` for both; install on two machines and run for a day.
+1. Update `debian/changelog` (`0.1.0-1~resolute1`) and commit it.
+2. `cargo vendor`, then `debuild -S`.
+3. `dput ppa:odofad/experimental`; install on two machines and run for a day.
 4. In Launchpad, copy the same builds to `ppa:odofad/stable`.
 5. Tag the commit, e.g. `debian/0.1.0-1`.
 
@@ -241,7 +241,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [ ] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
 - [ ] `flock`, `timeout`, `-i` node key, hub `install` + `mv`
 - [ ] Save fixture files to `tests/fixtures/`
-- [ ] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on one noble and one resolute box
+- [ ] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on `silly_hub` and `silly_server1` (both 26.04)
 
 ### Phase 2 · Hub lock-down
 
@@ -254,8 +254,8 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
 - [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (a TUI stub is fine here)
-- [ ] `cargo vendor`; offline build passes locally with `rustc-1.89` (noble) and resolute’s toolchain
-- [ ] Upload to `ppa:odofad/experimental` for noble and resolute
+- [ ] `cargo vendor`; offline build passes locally with resolute's `rustc`
+- [ ] Upload to `ppa:odofad/experimental` for resolute
 - [ ] Set up the hub and two nodes from scratch with the package
 - [ ] **Gate:** all three report every 10 minutes for 24 hours with no gaps
 

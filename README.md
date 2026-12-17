@@ -32,7 +32,7 @@ Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / 
 
 ## Install
 
-Ubuntu 24.04 (noble) and 26.04 (resolute). One package for every role, from the PPA:
+Ubuntu 26.04 (resolute) only. One package for every role, from the PPA:
 
 ```bash
 sudo add-apt-repository ppa:odofad/stable

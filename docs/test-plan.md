@@ -29,7 +29,7 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-**Noble gap.** All four VMs are resolute (26.04). The phase 1 gate and the noble upload in phase 3 need one noble (24.04) machine. Until one exists, for example a fifth VM `silly_noble`, the noble column is SKIP and the gate stays open for noble.
+Stix targets Ubuntu 26.04 (resolute) only, the same release as every VM here.
 
 ## Phase gates
 
@@ -56,7 +56,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-15 | Truncated file is caught | a copy with the last 3 lines cut fails `check_vitals.sh` with "truncated" |
 | P1-16 | Fixtures saved | every file listed in `tests/fixtures/README.md` that the machines allow, each passing P1-04 (except `truncated.vitals`) |
 
-**Gate:** P1-01 to P1-16 pass on `silly_hub` and `silly_server1`, and on a noble machine once one exists (see the noble gap above).
+**Gate:** P1-01 to P1-16 pass on `silly_hub` and `silly_server1`.
 
 ### Phase 2 · Hub lock-down
 
