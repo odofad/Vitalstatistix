@@ -4,14 +4,15 @@ Status: design locked, implementation not started.
 
 ## Goal
 
-A minimal, exception-only monitor for a WireGuard homelab. Show only what is broken. Stay quiet otherwise. Use only ordinary OS tools and SSH keys.
+A minimal, exception-only monitor for a WireGuard homelab. Show only what is broken. Stay quiet otherwise. Use only ordinary OS tools and SSH keys. Keep it as simple as possible.
 
 ## Architecture
 
 - Every server (including the hub) runs a collector every 10 minutes.
-- Collector writes a plain-text `.vitals` file and rsyncs it into `/var/server-status/` on the hub.
-- Hub writes its own file locally into the same directory (no rsync needed for itself).
-- Client rsyncs the whole directory. Presence of a file = that server exists. No host list, no database.
+- Collector writes a plain-text `.vitals` file and scps it into `/var/server-status/` on the hub.
+- Hub writes its own file locally into the same directory.
+- Single shared `vitals` user on the hub. All servers push as that user; it owns the directory and every file, so overwrite is always possible.
+- Client scps the whole directory. Presence of a file = that server exists. No host list, no database.
 - Client is a ratatui TUI (`stix`).
 
 Fresh / stale / offline (based on file age):
@@ -42,7 +43,7 @@ Main screen shows only problems:
 - Failed units
 - Suspicious sudo / failed-login noise
 
-Hub reachability is always shown at the top (rsync failure = hub unreachable; hub’s own file age still follows the normal rules).
+Hub reachability is always shown at the top (scp failure = hub unreachable; hub’s own file age still follows the normal rules).
 
 `i` opens the IP submenu: every server that has a file, its last-known IPs, and its fresh/stale/offline state.
 
@@ -58,7 +59,7 @@ Copied from magvault:
 | q | Quit (only on the main screen) |
 | ↑↓ | Move in a list |
 | Enter / d | Open detail |
-| r | Refresh (re-rsync) |
+| r | Refresh (re-scp) |
 | i | IP submenu |
 | ? / F1 | Help |
 
@@ -66,16 +67,17 @@ Copied from magvault:
 
 Three pieces, all ordinary bash + OS tools:
 
-1. **Hub install** — create `/var/server-status`, create `vitals` user, set ownership, optionally install the collector so the hub reports itself.
-2. **Server install** — drop `collect_vitals.sh`, install the 10-minute cron job, ensure an SSH key exists, `ssh-copy-id` to the hub’s `vitals` user, do a test rsync drop.
-3. **Client** — the `stix` binary. Config is hub host / user / path (file or env). First run rsyncs and shows the dashboard.
+1. **Hub install** — create `/var/server-status`, create the single `vitals` user, set ownership so that user can always overwrite files, optionally install the collector so the hub reports itself.
+2. **Server install** — drop `collect_vitals.sh`, install the 10-minute cron job, ensure an SSH key exists, `ssh-copy-id` to the hub’s `vitals` user, do a test scp drop.
+3. **Client** — the `stix` binary. Config is hub host / user / path (file or env). First run scps the folder and shows the dashboard.
 
 ## Non-goals
 
 - No host database or inventory.
 - No custom protocol or agent.
-- No reimplementation of things systemd, journalctl, zpool, or rsync already do.
-- No scp. Transfers are rsync only.
+- No reimplementation of things systemd, journalctl, zpool, or scp already do.
+- No per-server users. One shared `vitals` account.
+- No rsync. Transfers are scp only.
 - No alerting beyond the TUI (for now).
 - No SMART checks by default (needs root and is machine-specific).
 
