@@ -74,9 +74,28 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 
 **Gate:** P2-01 to P2-09 pass.
 
-### Phase 3 · Package and setup (outline)
+### Phase 3 · Setup commands, built from git
 
-Install from `ppa:odofad/experimental` on a clean hub and two clean nodes; `stix setup hub`, `stix setup node`; all three report every 10 minutes for 24 hours with no gap over 15 minutes (checked from the hub files' modification times). `stix hub add-key` refuses anything but one ed25519 public key and a simple label. Detailed IDs are added when phase 3 starts.
+Machines are installed from git with `scripts/install-from-git.sh`; there is no package yet.
+
+| ID | Test | Pass when |
+|---|---|---|
+| P3-01 | Rust checks on `silly_client` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all pass |
+| P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix 0.1.0`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
+| P3-03 | `sudo stix setup hub` on `silly_hub` | exit 0; prints a fingerprint equal to `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; `stix.conf` matches phase 2; `sshd -t` clean; the hub's own file passes `check_vitals.sh` |
+| P3-04 | `setup hub` again | exit 0; says `stix.conf` is already in place; `authorized_keys` unchanged |
+| P3-05 | `sshd -t` failure is rolled back | with a broken extra sshd file present and `stix.conf` removed, `setup hub` exits 1 naming `sshd -t`, and `stix.conf` is absent afterwards; after removing the broken file, `setup hub` exits 0 |
+| P3-06 | `hub add-key` refuses bad input | an RSA key, junk, a bad label and a missing argument each exit non-zero; `authorized_keys` unchanged |
+| P3-07 | `setup node` over SSH on `silly_server1` | exit 0 with `--hub`, `--admin`, `--fingerprint`; `node_key` mode 600; `known_hosts` holds the hub key; `/etc/default/stix` is `STIX_ROLE=node` + `STIX_HUB_HOST=10.77.0.1`; one `stix:node-sillyserver1` line on the hub; the delivered file passes `check_vitals.sh` with mode 640 |
+| P3-08 | `setup node --no-ssh` on `silly_server2` | exit 0; prints a `sudo stix hub add-key` command; after running it on the hub, the collector delivers |
+| P3-09 | `setup client` over SSH on `silly_client` | exit 0 as `ubuntu`; config, key and `known_hosts` in `~/.config/stix/`; the test pull reports the vitals files |
+| P3-10 | Wrong fingerprint refused | `--fingerprint` with a wrong value exits 1 with "not trusting it"; `known_hosts` unchanged |
+| P3-11 | `setup node` again | exit 0; `node_key.pub` unchanged; still exactly one `stix:node-sillyserver1` line on the hub |
+| P3-12 | Privilege checks | `stix setup node` without sudo and `sudo stix setup client` both exit 1 with a message saying how to run them |
+| P3-13 | Cron delivers | 21 minutes after setup, each of `sillyhub`, `sillyserver1`, `sillyserver2` has a hub file under 15 minutes old and `history_count` of at least 2 |
+| P3-14 | 24-hour soak | over 24 hours, no hub file goes more than 15 minutes without a new modification time |
+
+**Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours.
 
 ### Phase 4 · Client core (outline)
 

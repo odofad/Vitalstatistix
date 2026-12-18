@@ -1,0 +1,9 @@
+# Stix collector: gathers this machine's vitals and delivers them to the hub
+# every 10 minutes. It does nothing until `stix setup hub` or `stix setup node`
+# sets STIX_ROLE in /etc/default/stix. Installed as /etc/cron.d/stix.
+#
+# Cron's default PATH has no sbin directories, where smartctl, zpool and
+# fail2ban-client live; without this line they would read as not_present.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+*/10 * * * * root /usr/lib/stix/collect_vitals.sh

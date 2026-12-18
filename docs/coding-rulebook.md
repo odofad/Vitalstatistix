@@ -25,16 +25,21 @@ Keep it flat while the project is small.
 src/
   main.rs          # thin: parse args, dispatch to a subcommand or the TUI
   error.rs         # ErrorKind and context
-  vitals.rs        # parse one .vitals file; key names as constants
-  status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # scp from the hub, cache, last good copy
+  cmd.rs           # running external tools: argument lists, timeouts (§10)
+  sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # stix setup hub|node|client, stix hub add-key
-  tui.rs           # ratatui screens (split into tui/ when it grows)
+  vitals.rs        # parse one .vitals file; key names as constants (phase 4)
+  status.rs        # fresh/stale/offline, problem rules (phase 4)
+  fetch.rs         # scp from the hub, cache, last good copy (phase 4)
+  tui.rs           # ratatui screens, split into tui/ when it grows (phase 5)
 scripts/
   collect_vitals.sh
+  install-from-git.sh   # build and install from a checkout, until the .deb (phase 6)
+packaging/
+  stix.cron        # installed as /etc/cron.d/stix
 tests/
   fixtures/        # sample .vitals files: healthy, every problem, every unknown
-debian/
+debian/            # phase 6
 ```
 
 - `main.rs` stays short.
@@ -108,7 +113,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `scp`, `ssh`, `ping` (client); `sshd -t`, `systemctl reload ssh`, `useradd`, `install` (setup, as root). Anything else needs a reason in the plan.
+- Allowed external tools: `scp`, `ssh`, `ping` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.

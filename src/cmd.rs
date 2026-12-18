@@ -1,0 +1,200 @@
+//! Running external tools (rulebook §10).
+//!
+//! Tools run from an argument list, never through a shell, with `LC_ALL=C` and a
+//! time limit. Captured tools run in their own process group, and the whole group
+//! is killed when the limit passes. Interactive tools (`ssh` asking for a
+//! password) must stay in the terminal's foreground group to read the keyboard,
+//! so on timeout only the tool itself is killed.
+
+use std::io::{Read, Write};
+use std::os::unix::process::CommandExt;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::error::{Error, ErrorKind, Result};
+
+/// Limit for quick local tools (`ssh-keygen`, `id`, `systemctl`).
+pub const SHORT: Duration = Duration::from_secs(30);
+/// Limit for network tools without a person waiting on them (`ssh-keyscan`, `scp`).
+pub const NETWORK: Duration = Duration::from_secs(90);
+/// Limit for tools a person is typing into (`ssh` with password prompts).
+pub const INTERACTIVE: Duration = Duration::from_secs(300);
+
+const POLL: Duration = Duration::from_millis(50);
+
+/// A finished tool: its exit status and captured output.
+#[derive(Debug)]
+pub struct Ran {
+    /// How the tool exited.
+    pub status: ExitStatus,
+    /// Standard output, lossily decoded.
+    pub stdout: String,
+    /// Standard error, lossily decoded.
+    pub stderr: String,
+}
+
+impl Ran {
+    /// True when the tool exited with status 0.
+    pub fn ok(&self) -> bool {
+        self.status.success()
+    }
+
+    /// Standard error folded to one line, for error messages.
+    pub fn stderr_line(&self) -> String {
+        one_line(&self.stderr)
+    }
+}
+
+/// Runs `prog` with `args`, capturing output, feeding `stdin` if given.
+///
+/// # Errors
+/// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
+/// runs past `limit` (its process group is then killed).
+pub fn capture(prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) -> Result<Ran> {
+    let mut child = Command::new(prog)
+        .args(args)
+        .env("LC_ALL", "C")
+        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|e| spawn_error(prog, &e))?;
+
+    let feeder = stdin.map(|text| {
+        let mut pipe = child.stdin.take();
+        let text = text.to_string();
+        thread::spawn(move || {
+            if let Some(p) = pipe.as_mut() {
+                // A tool that exits without reading its input is not an error here.
+                let _ = p.write_all(text.as_bytes());
+            }
+        })
+    });
+    let out = reader(child.stdout.take());
+    let err = reader(child.stderr.take());
+
+    let status = wait_with_limit(&mut child, limit, true).map_err(|()| timeout_error(prog, limit))?;
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    Ok(Ran { status, stdout: join_reader(out), stderr: join_reader(err) })
+}
+
+/// Runs `prog` with `args` attached to the terminal, for password prompts.
+///
+/// # Errors
+/// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
+/// runs past `limit` (the tool is then killed).
+pub fn interactive(prog: &str, args: &[&str], limit: Duration) -> Result<ExitStatus> {
+    let mut child = Command::new(prog).args(args).env("LC_ALL", "C").spawn().map_err(|e| spawn_error(prog, &e))?;
+    wait_with_limit(&mut child, limit, false).map_err(|()| timeout_error(prog, limit))
+}
+
+/// Joins text into one line: blank lines dropped, control characters removed,
+/// lines separated by "; ", at most 300 characters.
+pub fn one_line(text: &str) -> String {
+    let joined = text
+        .lines()
+        .map(|l| l.chars().filter(|c| !c.is_control()).collect::<String>())
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| l.trim().to_string())
+        .collect::<Vec<_>>()
+        .join("; ");
+    joined.chars().take(300).collect()
+}
+
+fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut p) = pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    })
+}
+
+fn join_reader(h: thread::JoinHandle<Vec<u8>>) -> String {
+    String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned()
+}
+
+/// Waits for `child`; past `limit` kills it (its whole group when `group`).
+/// Returns `Err(())` on timeout.
+fn wait_with_limit(child: &mut Child, limit: Duration, group: bool) -> std::result::Result<ExitStatus, ()> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if start.elapsed() < limit => thread::sleep(POLL),
+            _ => break,
+        }
+    }
+    if group {
+        // The child leads its own process group, so -PID names the group.
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(())
+}
+
+fn spawn_error(prog: &str, e: &std::io::Error) -> Error {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        Error::new(ErrorKind::Command, format!("{prog} is not installed"))
+    } else {
+        Error::new(ErrorKind::Command, format!("cannot run {prog}: {e}"))
+    }
+}
+
+fn timeout_error(prog: &str, limit: Duration) -> Error {
+    Error::new(ErrorKind::Timeout, format!("{prog} did not finish within {} s", limit.as_secs()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_collects_output_and_status() {
+        let r = capture("sh", &["-c", "echo out; echo err >&2; exit 3"], None, SHORT).unwrap();
+        assert_eq!(r.stdout, "out\n");
+        assert_eq!(r.stderr, "err\n");
+        assert_eq!(r.status.code(), Some(3));
+        assert!(!r.ok());
+    }
+
+    #[test]
+    fn capture_feeds_stdin() {
+        let r = capture("cat", &[], Some("hello\n"), SHORT).unwrap();
+        assert_eq!(r.stdout, "hello\n");
+    }
+
+    #[test]
+    fn capture_times_out_and_kills_the_group() {
+        let start = Instant::now();
+        let e = capture("sh", &["-c", "sleep 30 & sleep 30"], None, Duration::from_millis(300)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Timeout);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn missing_tool_is_a_command_error() {
+        let e = capture("stix-no-such-tool", &[], None, SHORT).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Command);
+        assert!(e.to_string().contains("not installed"));
+    }
+
+    #[test]
+    fn one_line_joins_and_cleans() {
+        assert_eq!(
+            one_line("scp: Connection closed\n\nHost key verification failed.\r\n"),
+            "scp: Connection closed; Host key verification failed."
+        );
+        assert_eq!(one_line(&"x".repeat(400)).chars().count(), 300);
+    }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "stix"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+description = "Simple, exception-only server monitor"
+license = "Apache-2.0"
+repository = "https://github.com/odofad/Vitalstatistix"
+publish = false
+
+# No dependencies yet. Ratatui 0.30 (rulebook §11) arrives with the TUI in phase 5.
+[dependencies]
+
+[lints.clippy]
+too_many_lines = "warn"
+unwrap_used = "warn"
+fn_params_excessive_bools = "warn"
+
+[profile.release]
+strip = true

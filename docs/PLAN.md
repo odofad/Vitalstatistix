@@ -182,17 +182,22 @@ Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the curr
 
 ## Setup commands
 
-Each machine is set up where it stands, with three commands. Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix.
+Each machine is set up where it stands. Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix. Every command is safe to run again.
 
 | Command | Run on | Does |
 | --- | --- | --- |
-| `sudo stix setup hub` | hub | creates `vitals` and `/var/server-status`; writes `stix.conf`, checks it with `sshd -t`, then reloads sshd; sets `STIX_ROLE=hub` |
-| `sudo stix setup node` | each node | asks for the hub address and an admin user there; creates `/etc/stix/node_key`; registers it on the hub; saves the hub’s host key; sets `STIX_ROLE=node`; runs the collector once and checks the file arrived |
-| `stix setup client` | each client | same, but the key goes in `~/.config/stix/` and nothing is scheduled |
+| `sudo stix setup hub` | hub | creates `vitals`, `/var/server-status` and an empty `authorized_keys`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
+| `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
+| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/` |
+| `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `~vitals/.ssh/authorized_keys` |
 
-**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key '<public key>' <label>`. `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` writes one `restrict` line to `~vitals/.ssh/authorized_keys`, replacing any older line with the same label.
+Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
 
-**The hub’s host key** is captured during that same SSH session, shown as a fingerprint for you to confirm, and saved to `/etc/stix/known_hosts`. The collector then uses `StrictHostKeyChecking=yes` against that file, so a spoofed hub is refused instead of trusted on first contact.
+**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key 'ssh-ed25519 AAAA…' node-<host>` (or `client-<host>`). `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` accepts only one well-formed ed25519 key and a label of `[A-Za-z0-9._-]`, and writes `restrict ssh-ed25519 AAAA… stix:<label>`, replacing any older line with the same label or the same key.
+
+**The hub's host key** comes from `ssh-keyscan`, is shown as a fingerprint to compare with the one `setup hub` printed, and is saved only after you confirm it. The collector and the client then use `StrictHostKeyChecking=yes` against that file, so a spoofed hub is refused instead of trusted on first contact.
+
+**Installing from git** (until the package exists): `scripts/install-from-git.sh` builds with `cargo` and installs `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` and an empty `/etc/default/stix`, the same paths the package will use.
 
 ## Packaging and releasing
 
@@ -220,15 +225,15 @@ To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo 
 
 ## Build phases
 
-The file format and the collector come first because everything else reads them; the setup commands come before the TUI because you need them to put real nodes on the hub. No dates are set: a phase ends when its gate passes.
+The file format and the collector come first because everything else reads them; the setup commands come before the TUI because you need them to put real nodes on the hub. Until phase 6, machines run a build from git (`scripts/install-from-git.sh`); the `.deb` is built once the code is settled. No dates are set: a phase ends when its gate passes.
 
 ```text
 1. Collector fixes, history, end=1        gate: shellcheck clean, fixtures for every state
 2. Hub: vitals user and SFTP lock-down    gate: a node key copies files but gets no shell
-3. Package and setup, in experimental     gate: hub and 2 nodes report for 24 h, no gaps
+3. Setup commands, built from git         gate: hub and 2 nodes report for 24 h, no gaps
 4. Client core: parse, state, problems    gate: fixture tests pass for every problem type
 5. TUI screens and keys                   gate: matches the mockups, runs on the live hub
-6. Copy to ppa:odofad/stable              gate: the same builds, on every machine
+6. Package and release via the PPA        gate: the stable .deb on every machine
 ```
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
@@ -250,14 +255,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Add one node key and one client key by hand, with `restrict`
 - [x] **Gate:** the node key can `scp` a file in; `ssh vitals@hub` gets no shell; the client key can copy the folder out. Passed 2026-12-18 at `fb66dd1`: `docs/tests/phase2-fb66dd1-20261218.md`
 
-### Phase 3 · Package and setup commands
+### Phase 3 · Setup commands, built from git
 
-- [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
-- [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (a TUI stub is fine here)
-- [ ] `cargo vendor`; offline build passes locally with resolute's `rustc`
-- [ ] Upload to `ppa:odofad/experimental` for resolute
-- [ ] Set up the hub and two nodes from scratch with the package
-- [ ] **Gate:** all three report every 10 minutes for 24 hours with no gaps
+- [ ] Cargo project as rulebook §1–§2 (no dependencies yet; ratatui arrives in phase 5)
+- [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (no TUI yet)
+- [ ] `scripts/install-from-git.sh`: build and install the binary, collector, cron file and `/etc/default/stix` where the package will put them
+- [ ] Set up `silly_hub`, both servers and the client from clean VMs with the git build
+- [ ] **Gate:** setup tests pass; hub and both servers report every 10 minutes for 24 hours with no gap over 15 minutes
 
 ### Phase 4 · Client core
 
@@ -274,12 +278,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [ ] Auto-refresh every 10 minutes
 - [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub
 
-### Phase 6 · Release
+### Phase 6 · Package and release
 
-- [ ] Bump the changelog, upload to experimental, run for a day
-- [ ] Copy the same builds to `ppa:odofad/stable`
-- [ ] Tag the commit; install on every machine
-- [ ] **Gate:** every machine runs the stable build and reports
+- [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
+- [ ] `cargo vendor`; offline build passes with resolute's `rustc`
+- [ ] Upload to `ppa:odofad/experimental`; install on two machines, run for a day
+- [ ] Copy the same builds to `ppa:odofad/stable`; tag the commit; install on every machine
+- [ ] **Gate:** every machine runs the stable `.deb` and reports
 
 ## Deferred work and accepted risks
 
@@ -300,31 +305,3 @@ These wait until v1 has run on real machines; none blocks the build.
 - Anyone holding a `vitals` key, from any node or client, can overwrite or delete any node’s file. They can’t get a shell or reach anything outside SFTP.
 - `sudo_recent` copies raw command lines to the hub, readable with any `vitals` key. Avoid passing secrets on sudo command lines, or reduce the key to user, time and count.
 - Two nodes with the same short hostname overwrite each other’s file. Keep hostnames unique.
-
-## Changes to the repo docs
-
-These files still need to be updated to match this plan.
-
-| File | Change |
-| --- | --- |
-| `docs/coding-rulebook.md` | §13: remove the IP submenu, add `p`, `L`, Tab. §10: collector and client use their own key files. §12: files end with `end=1` |
-| `docs/mockups/stix.md` | Detail: drop the per-IP “Recent failed logins” list (nothing collects it). Log: “offline, more than 3 drops”. Fix the `backup02` row overrunning the border |
-| `README.md` | Status, the fresh/stale/offline minutes, the three setup commands, the PPA install lines |
-| `scripts/collect_vitals.sh` | Phase 1 |
-
-## Extended features (later)
-
-Not required for the first usable version. Add after the core collector, client, and packaging are working.
-
-### Terminal list (`t`)
-
-In the Servers pane, select a node and press `t`:
-
-- Lists existing tmux sessions on that host (`ssh user@ip tmux list-sessions`).
-- “New session” prompts for a name (default `terminal1`, auto-increments if taken).
-- Prompts for username (Enter = local default) and optional password.
-- Tries the user’s key first; falls back to password if the key fails.
-- Enter attaches or creates by spawning an external terminal with `ssh -t user@ip tmux attach -t <name>` or `tmux new -s <name>`.
-- Esc closes the list.
-- `tmux` is a package dependency so every node has it.
-

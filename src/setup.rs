@@ -1,0 +1,684 @@
+//! The setup commands: `stix setup hub|node|client` and `stix hub add-key`.
+//!
+//! Each machine is set up where it stands (docs/PLAN.md, "Setup commands").
+//! Every step is safe to repeat. Passwords are only typed into `ssh` and `sudo`
+//! prompts; stix never reads, stores or passes one (rulebook §16).
+
+use std::env;
+use std::fs;
+use std::io::{self, BufRead, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use crate::cmd;
+use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::sshkey::{self, Label, PublicKey};
+
+/// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
+pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
+const DEFAULT_FILE: &str = "/etc/default/stix";
+const HUB_DIR: &str = "/var/server-status";
+const VITALS_USER: &str = "vitals";
+const VITALS_HOME: &str = "/var/lib/vitals";
+const SSHD: &str = "/usr/sbin/sshd";
+const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
+const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
+const NODE_DIR: &str = "/etc/stix";
+
+/// The sshd block that limits `vitals` to SFTP (docs/PLAN.md, "Hub").
+pub const SSHD_CONF_TEXT: &str = "\
+# Written by `stix setup hub`. The vitals account may only move files over SFTP.
+Match User vitals
+    ForceCommand internal-sftp -u 0027
+    PasswordAuthentication no
+    PermitTTY no
+    AllowTcpForwarding no
+    X11Forwarding no
+";
+
+/// Which kind of machine is joining the hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// A monitored server: root, key in `/etc/stix`, collector scheduled.
+    Node,
+    /// A machine that runs the dashboard: normal user, key in `~/.config/stix`.
+    Client,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::Node => "node",
+            Role::Client => "client",
+        }
+    }
+}
+
+/// Options for `setup node` and `setup client`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct JoinOpts {
+    /// Hub address; asked for when missing.
+    pub hub: Option<String>,
+    /// Admin user on the hub; asked for when missing and needed.
+    pub admin: Option<String>,
+    /// Expected hub host-key fingerprint; skips the confirmation prompt.
+    pub fingerprint: Option<String>,
+    /// Skip registering over SSH; print the hub command instead.
+    pub no_ssh: bool,
+}
+
+/// Files a joining machine keeps.
+struct Paths {
+    dir: PathBuf,
+    key: PathBuf,
+    known_hosts: PathBuf,
+}
+
+impl Paths {
+    fn for_role(role: Role) -> Result<Self> {
+        let dir = match role {
+            Role::Node => PathBuf::from(NODE_DIR),
+            Role::Client => home()?.join(".config/stix"),
+        };
+        let key = dir.join(match role {
+            Role::Node => "node_key",
+            Role::Client => "id_ed25519",
+        });
+        Ok(Self { known_hosts: dir.join("known_hosts"), key, dir })
+    }
+}
+
+// --- option parsing and validation ------------------------------------------
+
+/// Parses `--hub ADDR --admin USER --fingerprint FP --no-ssh` (also `--opt=value`).
+///
+/// # Errors
+/// [`ErrorKind::Usage`] for unknown options or a missing value;
+/// [`ErrorKind::BadInput`] for a value that fails validation.
+pub fn parse_join_opts(args: &[String]) -> Result<JoinOpts> {
+    let mut opts = JoinOpts::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let (name, inline) = match arg.split_once('=') {
+            Some((n, v)) => (n, Some(v.to_string())),
+            None => (arg.as_str(), None),
+        };
+        if name == "--no-ssh" && inline.is_none() {
+            opts.no_ssh = true;
+            continue;
+        }
+        let mut value =
+            || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| usage(format!("{name} needs a value")));
+        match name {
+            "--hub" => opts.hub = Some(validate_host(&value()?)?.to_string()),
+            "--admin" => opts.admin = Some(validate_user(&value()?)?.to_string()),
+            "--fingerprint" => opts.fingerprint = Some(validate_fingerprint(&value()?)?.to_string()),
+            _ => return Err(usage(format!("unknown option {arg}"))),
+        }
+    }
+    Ok(opts)
+}
+
+/// Accepts a host name or IPv4/IPv6 address: `[A-Za-z0-9.:-]`, not starting with `-`.
+///
+/// # Errors
+/// [`ErrorKind::BadInput`] otherwise.
+pub fn validate_host(s: &str) -> Result<&str> {
+    let ok = !s.is_empty()
+        && s.len() <= 253
+        && !s.starts_with('-')
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-'));
+    if ok {
+        Ok(s)
+    } else {
+        Err(Error::new(ErrorKind::BadInput, format!("bad hub address {s:?}")))
+    }
+}
+
+/// Accepts a login name: starts with a lowercase letter or `_`, then `[a-z0-9_-]`.
+///
+/// # Errors
+/// [`ErrorKind::BadInput`] otherwise.
+pub fn validate_user(s: &str) -> Result<&str> {
+    let mut chars = s.chars();
+    let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c == '_');
+    let rest_ok = chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-'));
+    if first_ok && rest_ok && s.len() <= 32 {
+        Ok(s)
+    } else {
+        Err(Error::new(ErrorKind::BadInput, format!("bad user name {s:?}")))
+    }
+}
+
+/// Accepts an OpenSSH fingerprint: `SHA256:` followed by unpadded base64.
+///
+/// # Errors
+/// [`ErrorKind::BadInput`] otherwise.
+pub fn validate_fingerprint(s: &str) -> Result<&str> {
+    let body = s.strip_prefix("SHA256:").unwrap_or("");
+    if body.len() >= 40 && body.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/')) {
+        Ok(s)
+    } else {
+        Err(Error::new(
+            ErrorKind::BadInput,
+            format!("bad fingerprint {s:?}: expected SHA256:... as ssh-keygen -l prints it"),
+        ))
+    }
+}
+
+// --- hub ----------------------------------------------------------------------
+
+/// `sudo stix setup hub`: the vitals account, its folder, the sshd block, the role.
+///
+/// # Errors
+/// Any failed step, with the tool's own message.
+pub fn setup_hub() -> Result<()> {
+    require_root(true, "setup hub")?;
+    ensure_vitals_user()?;
+    let ssh_dir = format!("{VITALS_HOME}/.ssh");
+    let auth = format!("{ssh_dir}/authorized_keys");
+    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "750", HUB_DIR])?;
+    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "700", &ssh_dir])?;
+    if !Path::new(&auth).exists() {
+        run_ok("install", &["-o", VITALS_USER, "-g", VITALS_USER, "-m", "600", "/dev/null", &auth])?;
+    }
+    say(&format!("vitals account and {HUB_DIR} ready"));
+    install_sshd_conf()?;
+    write_atomic(Path::new(DEFAULT_FILE), "STIX_ROLE=hub\n", 0o644)?;
+    say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
+    run_collector_once()?;
+    let host = short_hostname()?;
+    if Path::new(HUB_DIR).join(format!("{host}.vitals")).exists() {
+        say(&format!("the hub's own file {HUB_DIR}/{host}.vitals is written"));
+    }
+    let fp = local_fingerprint()?;
+    say("");
+    say(&format!("Hub ready. Host key fingerprint: {fp}"));
+    say("Nodes and clients will show this fingerprint and ask you to confirm it.");
+    say("Next, on each server:  sudo stix setup node --hub <this hub's address>");
+    say("and on each client:    stix setup client --hub <this hub's address>");
+    Ok(())
+}
+
+fn ensure_vitals_user() -> Result<()> {
+    if cmd::capture("id", &["-u", VITALS_USER], None, cmd::SHORT)?.ok() {
+        return Ok(());
+    }
+    run_ok("useradd", &["-r", "-m", "-d", VITALS_HOME, "-s", "/usr/sbin/nologin", VITALS_USER])?;
+    say("created the vitals user");
+    Ok(())
+}
+
+/// Writes `stix.conf`; if `sshd -t` rejects the result, puts the old file back.
+fn install_sshd_conf() -> Result<()> {
+    let conf = Path::new(SSHD_CONF);
+    let old = fs::read_to_string(conf).ok();
+    if old.as_deref() == Some(SSHD_CONF_TEXT) {
+        say(&format!("{SSHD_CONF} already in place"));
+        return Ok(());
+    }
+    write_atomic(conf, SSHD_CONF_TEXT, 0o644)?;
+    let test = cmd::capture(SSHD, &["-t"], None, cmd::SHORT)?;
+    if !test.ok() {
+        match &old {
+            Some(text) => write_atomic(conf, text, 0o644)?,
+            None => fs::remove_file(conf).ctx(|| format!("removing {SSHD_CONF}"))?,
+        }
+        return Err(Error::new(
+            ErrorKind::Command,
+            format!("sshd -t rejected {SSHD_CONF}; the previous state is restored: {}", test.stderr_line()),
+        ));
+    }
+    run_ok("systemctl", &["try-reload-or-restart", "ssh"])?;
+    say(&format!("{SSHD_CONF} written, checked with sshd -t, sshd reloaded"));
+    Ok(())
+}
+
+fn local_fingerprint() -> Result<String> {
+    let r = cmd::capture("ssh-keygen", &["-lf", HOST_KEY_PUB], None, cmd::SHORT)?;
+    fingerprint_of(&r.stdout)
+        .ok_or_else(|| Error::new(ErrorKind::Command, format!("cannot read the fingerprint of {HOST_KEY_PUB}")))
+}
+
+/// `sudo stix hub add-key '<key>' <label>`: add or replace one `authorized_keys` line.
+///
+/// # Errors
+/// [`ErrorKind::Usage`] for wrong arguments, [`ErrorKind::BadInput`] for a bad key
+/// or label, or the failing file step.
+pub fn hub_add_key(args: &[String]) -> Result<()> {
+    let [key, label] = args else {
+        return Err(usage("hub add-key needs exactly two arguments: '<ssh-ed25519 key>' <label>"));
+    };
+    require_root(true, "hub add-key")?;
+    let key = PublicKey::parse(key)?;
+    let label = Label::parse(label)?;
+    let ssh_dir = Path::new(VITALS_HOME).join(".ssh");
+    if !ssh_dir.is_dir() {
+        return Err(Error::new(ErrorKind::Command, "no vitals account here; run `sudo stix setup hub` first"));
+    }
+    let auth = ssh_dir.join("authorized_keys");
+    let existing = match fs::read_to_string(&auth) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", auth.display())),
+    };
+    let (content, replaced) = sshkey::replace_entry(&existing, &key, &label);
+    let tmp = ssh_dir.join(".authorized_keys.stix-tmp");
+    fs::write(&tmp, content).ctx(|| format!("writing {}", tmp.display()))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).ctx(|| format!("chmod {}", tmp.display()))?;
+    run_ok("chown", &[&format!("{VITALS_USER}:{VITALS_USER}"), &tmp.to_string_lossy()])?;
+    fs::rename(&tmp, &auth).ctx(|| format!("replacing {}", auth.display()))?;
+    say(&format!("{} the key for {label}", if replaced { "Replaced" } else { "Added" }));
+    Ok(())
+}
+
+// --- node and client ------------------------------------------------------------
+
+/// `sudo stix setup node` / `stix setup client`: trust the hub, make a key,
+/// register it, write the config, prove it works.
+///
+/// # Errors
+/// Any failed step; a failed registration also prints the command to run on the hub.
+pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
+    require_root(role == Role::Node, &format!("setup {}", role.as_str()))?;
+    if role == Role::Node && !Path::new(COLLECTOR).exists() {
+        return Err(not_installed());
+    }
+    let hub = match &opts.hub {
+        Some(h) => h.clone(),
+        None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
+    };
+    let label = Label::parse(&format!("{}-{}", role.as_str(), short_hostname()?))?;
+    let paths = Paths::for_role(role)?;
+    ensure_dir(&paths.dir, 0o700)?;
+    let key = ensure_key(&paths.key, &label)?;
+    trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
+    write_role_config(role, &hub)?;
+    let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
+    if opts.no_ssh {
+        say("Skipping registration (--no-ssh). On the hub, run:");
+        say(&format!("  {hub_cmd}"));
+        say(&next_step_after_manual(role));
+        return Ok(());
+    }
+    register(&hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd)?;
+    match role {
+        Role::Node => prove_delivery()?,
+        Role::Client => test_pull(&hub, &paths)?,
+    }
+    say(&format!("{} {label} joined the hub at {hub}.", if role == Role::Node { "Node" } else { "Client" }));
+    Ok(())
+}
+
+fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
+    if !path.exists() {
+        let comment = format!("stix:{label}");
+        let p = path.to_string_lossy();
+        run_ok("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f", &p])?;
+        say(&format!("created key {p}"));
+    }
+    let pub_path = path.with_extension("pub");
+    let line = fs::read_to_string(&pub_path).ctx(|| format!("reading {}", pub_path.display()))?;
+    PublicKey::parse(&line).ctx(|| pub_path.display().to_string())
+}
+
+/// Fetches the hub's ed25519 host key, has it confirmed, saves it as `known_hosts`.
+fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()> {
+    let scan = cmd::capture("ssh-keyscan", &["-T", "10", "-t", "ed25519", hub], None, cmd::NETWORK)?;
+    let lines = keyscan_lines(&scan.stdout);
+    if lines.is_empty() {
+        return Err(Error::new(
+            ErrorKind::Command,
+            format!("no ed25519 host key from {hub}; is it reachable and running sshd? {}", scan.stderr_line()),
+        ));
+    }
+    let fp_run = cmd::capture("ssh-keygen", &["-lf", "-"], Some(&lines), cmd::SHORT)?;
+    let fp = fingerprint_of(&fp_run.stdout)
+        .ok_or_else(|| Error::new(ErrorKind::Command, format!("cannot fingerprint {hub}'s host key")))?;
+    match expected {
+        Some(want) if want == fp => say(&format!("hub host key {fp} matches --fingerprint")),
+        Some(want) => {
+            return Err(Error::new(
+                ErrorKind::BadInput,
+                format!("{hub}'s host key is {fp}, not {want}; not trusting it"),
+            ))
+        }
+        None => {
+            say(&format!("The hub {hub} has host key {fp}"));
+            confirm("Does this match the fingerprint `sudo stix setup hub` printed? Type yes to trust it")?;
+        }
+    }
+    write_atomic(known_hosts, &lines, 0o644)?;
+    say(&format!("saved the hub's host key to {}", known_hosts.display()));
+    Ok(())
+}
+
+fn write_role_config(role: Role, hub: &str) -> Result<()> {
+    match role {
+        Role::Node => {
+            write_atomic(Path::new(DEFAULT_FILE), &render_node_default(hub), 0o644)?;
+            say(&format!("{DEFAULT_FILE}: STIX_ROLE=node, STIX_HUB_HOST={hub}"));
+        }
+        Role::Client => {
+            let path = home()?.join(".config/stix/config");
+            write_atomic(&path, &render_client_config(hub), 0o600)?;
+            say(&format!("{}: hub={hub}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Runs the hub's `add-key` over an interactive SSH session as the admin user.
+fn register(hub: &str, admin: Option<&str>, known_hosts: &Path, hub_cmd: &str) -> Result<()> {
+    let admin = match admin {
+        Some(a) => a.to_string(),
+        None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
+    };
+    say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
+    let kh = format!("UserKnownHostsFile={}", known_hosts.display());
+    let target = format!("{admin}@{hub}");
+    let status = cmd::interactive(
+        "ssh",
+        &["-t", "-o", &kh, "-o", "StrictHostKeyChecking=yes", &target, hub_cmd],
+        cmd::INTERACTIVE,
+    )?;
+    if !status.success() {
+        say("Registering failed. Run this on the hub yourself, then run this setup again:");
+        say(&format!("  {hub_cmd}"));
+        return Err(Error::new(ErrorKind::Command, format!("ssh {target} exited with {status}")));
+    }
+    Ok(())
+}
+
+fn prove_delivery() -> Result<()> {
+    let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
+    if !r.ok() {
+        return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {}", r.stderr_line())));
+    }
+    say("first delivery to the hub worked; cron sends a new file every 10 minutes");
+    Ok(())
+}
+
+fn test_pull(hub: &str, paths: &Paths) -> Result<()> {
+    let cache = home()?.join(".cache/stix");
+    ensure_dir(&cache, 0o700)?;
+    let src = format!("{VITALS_USER}@{hub}:{HUB_DIR}/*.vitals");
+    let kh = format!("UserKnownHostsFile={}", paths.known_hosts.display());
+    let key = paths.key.to_string_lossy();
+    let dest = cache.to_string_lossy();
+    let r = cmd::capture(
+        "scp",
+        &[
+            "-p",
+            "-q",
+            "-i",
+            &key,
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            &kh,
+            &src,
+            &dest,
+        ],
+        None,
+        cmd::NETWORK,
+    )?;
+    if r.ok() {
+        let n = fs::read_dir(&cache)?
+            .filter_map(std::result::Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".vitals"))
+            .count();
+        say(&format!("test pull worked: {n} vitals file(s) in {dest}"));
+        Ok(())
+    } else if r.stderr.contains("No such file") {
+        say("test pull reached the hub; it has no vitals files yet");
+        Ok(())
+    } else {
+        Err(Error::new(ErrorKind::Command, format!("test pull failed: {}", r.stderr_line())))
+    }
+}
+
+fn next_step_after_manual(role: Role) -> String {
+    match role {
+        Role::Node => format!("Then test delivery here with:  sudo {COLLECTOR}"),
+        Role::Client => "Then run `stix` here.".to_string(),
+    }
+}
+
+// --- pure helpers (unit-tested) ----------------------------------------------
+
+/// `/etc/default/stix` for a node.
+pub fn render_node_default(hub: &str) -> String {
+    format!("STIX_ROLE=node\nSTIX_HUB_HOST={hub}\n")
+}
+
+/// `~/.config/stix/config` for a client.
+pub fn render_client_config(hub: &str) -> String {
+    format!("hub={hub}\nuser={VITALS_USER}\n")
+}
+
+/// The `ssh-ed25519` lines of `ssh-keyscan` output, newline-terminated.
+pub fn keyscan_lines(out: &str) -> String {
+    out.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter(|l| l.split_whitespace().nth(1) == Some("ssh-ed25519"))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// The `SHA256:…` field of `ssh-keygen -l` output.
+pub fn fingerprint_of(out: &str) -> Option<String> {
+    out.split_whitespace().find(|f| f.starts_with("SHA256:")).map(str::to_string)
+}
+
+/// The effective user id from `/proc/self/status` text.
+pub fn euid_from_status(status: &str) -> Option<u32> {
+    let line = status.lines().find(|l| l.starts_with("Uid:"))?;
+    line.split_whitespace().nth(2)?.parse().ok()
+}
+
+// --- small effects ------------------------------------------------------------
+
+fn require_root(want_root: bool, what: &str) -> Result<()> {
+    let status = fs::read_to_string("/proc/self/status").ctx(|| "reading /proc/self/status".to_string())?;
+    let is_root = euid_from_status(&status) == Some(0);
+    match (want_root, is_root) {
+        (true, false) => Err(Error::new(ErrorKind::Privilege, format!("{what} needs root; run it with sudo"))),
+        (false, true) => Err(Error::new(ErrorKind::Privilege, format!("{what} runs as your normal user, not root"))),
+        _ => Ok(()),
+    }
+}
+
+fn short_hostname() -> Result<String> {
+    let r = cmd::capture("hostname", &["-s"], None, cmd::SHORT)?;
+    let h = r.stdout.trim().to_string();
+    if r.ok() && !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        Ok(h)
+    } else {
+        Err(Error::new(ErrorKind::Command, format!("unusable hostname {h:?}")))
+    }
+}
+
+fn home() -> Result<PathBuf> {
+    env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| Error::new(ErrorKind::Io, "HOME is not set"))
+}
+
+fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
+    fs::create_dir_all(path).ctx(|| format!("creating {}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", path.display()))
+}
+
+/// Writes `content` to a temp file beside `path`, sets `mode`, renames it into place.
+fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
+    fs::write(&tmp, content).ctx(|| format!("writing {}", tmp.display()))?;
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", tmp.display()))?;
+    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+}
+
+fn run_ok(prog: &str, args: &[&str]) -> Result<()> {
+    let r = cmd::capture(prog, args, None, cmd::SHORT)?;
+    if r.ok() {
+        Ok(())
+    } else {
+        Err(Error::new(ErrorKind::Command, format!("{prog} {} failed: {}", args.join(" "), r.stderr_line())))
+    }
+}
+
+fn run_collector_once() -> Result<()> {
+    if !Path::new(COLLECTOR).exists() {
+        return Err(not_installed());
+    }
+    let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
+    if r.ok() {
+        Ok(())
+    } else {
+        Err(Error::new(ErrorKind::Command, format!("collector run failed: {}", r.stderr_line())))
+    }
+}
+
+fn not_installed() -> Error {
+    Error::new(ErrorKind::Command, format!("{COLLECTOR} is missing; install stix first (scripts/install-from-git.sh)"))
+}
+
+fn ask(prompt: &str) -> Result<String> {
+    print!("{prompt}: ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().lock().read_line(&mut line)?;
+    let answer = line.trim().to_string();
+    if answer.is_empty() {
+        Err(Error::new(ErrorKind::Declined, "no answer given"))
+    } else {
+        Ok(answer)
+    }
+}
+
+fn confirm(prompt: &str) -> Result<()> {
+    match ask(prompt) {
+        Ok(a) if a == "yes" => Ok(()),
+        Ok(_) | Err(_) => Err(Error::new(ErrorKind::Declined, "host key not confirmed; nothing was trusted")),
+    }
+}
+
+fn say(msg: &str) {
+    println!("{msg}");
+}
+
+fn usage(msg: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Usage, msg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|x| (*x).to_string()).collect()
+    }
+
+    const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
+
+    #[test]
+    fn join_opts_parse_both_forms() {
+        let o =
+            parse_join_opts(&s(&["--hub", "10.77.0.1", "--admin=ubuntu", "--fingerprint", FP, "--no-ssh"])).unwrap();
+        assert_eq!(
+            o,
+            JoinOpts {
+                hub: Some("10.77.0.1".into()),
+                admin: Some("ubuntu".into()),
+                fingerprint: Some(FP.into()),
+                no_ssh: true
+            }
+        );
+        assert_eq!(parse_join_opts(&[]).unwrap(), JoinOpts::default());
+    }
+
+    #[test]
+    fn join_opts_errors() {
+        assert_eq!(parse_join_opts(&s(&["--hub"])).unwrap_err().kind(), ErrorKind::Usage);
+        assert_eq!(parse_join_opts(&s(&["--bogus"])).unwrap_err().kind(), ErrorKind::Usage);
+        assert_eq!(parse_join_opts(&s(&["--no-ssh=1"])).unwrap_err().kind(), ErrorKind::Usage);
+        assert_eq!(parse_join_opts(&s(&["--hub", "-oProxyCommand=x"])).unwrap_err().kind(), ErrorKind::BadInput);
+        assert_eq!(parse_join_opts(&s(&["--admin", "Root"])).unwrap_err().kind(), ErrorKind::BadInput);
+    }
+
+    #[test]
+    fn hosts_users_fingerprints() {
+        for ok in ["10.77.0.1", "hub.lan", "fd00::1", "silly-hub"] {
+            assert!(validate_host(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "-x", "a b", "a;b", "a/b", "$(x)", "user@hub"] {
+            assert!(validate_host(bad).is_err(), "{bad}");
+        }
+        for ok in ["ubuntu", "_svc", "admin-2"] {
+            assert!(validate_user(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "Ubuntu", "1admin", "a b", "a;b"] {
+            assert!(validate_user(bad).is_err(), "{bad}");
+        }
+        assert!(validate_fingerprint(FP).is_ok());
+        for bad in ["", "MD5:aa:bb", "SHA256:", "SHA256:short", "SHA256:has space in it xxxxxxxxxxxxxxxxxxxxxxxx"] {
+            assert!(validate_fingerprint(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn renders_config_files() {
+        assert_eq!(render_node_default("10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
+        assert_eq!(render_client_config("10.77.0.1"), "hub=10.77.0.1\nuser=vitals\n");
+    }
+
+    #[test]
+    fn sshd_block_matches_the_tested_one() {
+        // Phase 2 passed with exactly these directives (docs/tests/phase2-fb66dd1-20261218.md).
+        for line in [
+            "Match User vitals",
+            "    ForceCommand internal-sftp -u 0027",
+            "    PasswordAuthentication no",
+            "    PermitTTY no",
+            "    AllowTcpForwarding no",
+            "    X11Forwarding no",
+        ] {
+            assert!(SSHD_CONF_TEXT.lines().any(|l| l == line), "missing {line:?}");
+        }
+    }
+
+    #[test]
+    fn keyscan_and_fingerprint_parsing() {
+        let scan = "# 10.77.0.1:22 SSH-2.0-OpenSSH_10.0\n10.77.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n10.77.0.1 ssh-rsa AAAAB3\n";
+        assert_eq!(keyscan_lines(scan), "10.77.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n");
+        assert_eq!(keyscan_lines("# only a comment\n"), "");
+        assert_eq!(fingerprint_of(&format!("256 {FP} 10.77.0.1 (ED25519)\n")), Some(FP.to_string()));
+        assert_eq!(fingerprint_of("garbage"), None);
+    }
+
+    #[test]
+    fn euid_parsing() {
+        let status = "Name:\tstix\nUid:\t1000\t0\t0\t0\nGid:\t1000\t1000\t1000\t1000\n";
+        assert_eq!(euid_from_status(status), Some(0));
+        assert_eq!(euid_from_status("Uid:\t1000\t1000\t1000\t1000\n"), Some(1000));
+        assert_eq!(euid_from_status("nothing"), None);
+    }
+
+    #[test]
+    fn write_atomic_sets_mode_and_content() {
+        let dir = env::temp_dir().join(format!("stix-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        write_atomic(&path, "hub=x\n", 0o600).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hub=x\n");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!dir.join(".config.stix-tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

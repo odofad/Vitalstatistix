@@ -237,6 +237,202 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 
 **Clean up:** set `/etc/default/stix` on B back to `STIX_ROLE=node` and the real hub, or restore its backup. Keep `stix.conf`, the keys and `authorized_keys` (phase 3 builds on them) and list them in the report. If anything in phase 2 failed on the hub, restore `/etc/ssh/sshd_config.d.bak-stixtest`, run `sudo sshd -t` and reload ssh before leaving.
 
+## Phase 3 · Setup commands, built from git
+
+Run only when asked. Start from reset VMs ("Before every run"), with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
+
+**Toolchain (each VM):**
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc
+```
+
+On `silly_client` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
+
+**Admin access for the SSH steps (on elever).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys, and the next reset removes them.
+
+```bash
+K=~/.ssh/silly_vms_ed25519
+ssh -i $K ubuntu@192.168.122.11 'sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519 <<<y >/dev/null; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
+ssh -i $K ubuntu@192.168.122.13 'ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 <<<y >/dev/null; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
+```
+
+#### 3.1 · P3-01 · Rust checks (`silly_client`)
+
+```bash
+cd ~/vitalstatistix
+cargo fmt --check; echo "fmt rc=$?"
+cargo clippy --all-targets -- -D warnings; echo "clippy rc=$?"
+cargo test; echo "test rc=$?"
+```
+
+Pass when all three are `rc=0` and `cargo test` ends with `test result: ok`.
+
+#### 3.2 · P3-02 · Install from git (all four VMs)
+
+```bash
+cd ~/vitalstatistix && bash scripts/install-from-git.sh; echo "rc=$?"
+stix --version
+stat -c '%n %a %U' /usr/bin/stix /usr/lib/stix/collect_vitals.sh /etc/cron.d/stix /etc/default/stix
+wc -c < /etc/default/stix
+```
+
+Pass when `rc=0`, `stix 0.1.0`, modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
+
+#### 3.3 · P3-03 · `setup hub` (`silly_hub`)
+
+```bash
+cd ~/vitalstatistix
+sudo stix setup hub; echo "rc=$?"
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+sudo cat /etc/ssh/sshd_config.d/stix.conf
+sudo sshd -t && echo sshd-ok
+sudo bash tests/check_vitals.sh /var/server-status/sillyhub.vitals
+```
+
+Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` has the six lines from phase 2, `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
+
+#### 3.4 · P3-04 · `setup hub` again (`silly_hub`)
+
+```bash
+sudo md5sum /var/lib/vitals/.ssh/authorized_keys
+sudo stix setup hub; echo "rc=$?"
+sudo md5sum /var/lib/vitals/.ssh/authorized_keys
+```
+
+Pass when `rc=0`, the output says `stix.conf already in place`, and both checksums match.
+
+#### 3.5 · P3-05 · `sshd -t` failure is rolled back (`silly_hub`)
+
+Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` or restore the hub from its clean backup, and report it.
+
+```bash
+sudo sh -c '
+  echo "BogusDirective yes" > /etc/ssh/sshd_config.d/zz-stix-broken.conf
+  rm -f /etc/ssh/sshd_config.d/stix.conf
+  stix setup hub; echo "rc=$?"
+  [ -e /etc/ssh/sshd_config.d/stix.conf ] && echo "stix.conf present" || echo "stix.conf absent"
+  rm -f /etc/ssh/sshd_config.d/zz-stix-broken.conf
+  sshd -t && echo sshd-ok
+  stix setup hub >/dev/null; echo "rc2=$?"
+  sshd -t && echo sshd-ok-after'
+```
+
+Pass when `rc=1` with a line containing `sshd -t rejected`, then `stix.conf absent`, `sshd-ok`, `rc2=0`, `sshd-ok-after`.
+
+#### 3.6 · P3-06 · `hub add-key` refuses bad input (`silly_hub`)
+
+```bash
+A=/var/lib/vitals/.ssh/authorized_keys
+sudo md5sum $A
+sudo stix hub add-key 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ== x' node-x; echo "rc=$?"
+sudo stix hub add-key 'not a key' node-x; echo "rc=$?"
+sudo stix hub add-key "$(sudo cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)" 'bad;label'; echo "rc=$?"
+sudo stix hub add-key onlyone; echo "rc=$?"
+sudo md5sum $A
+```
+
+Pass when the four results are `rc=1`, `rc=1`, `rc=1`, `rc=2`, each with one `stix:` message, and both checksums match.
+
+#### 3.7 · P3-07 · `setup node` over SSH (`silly_server1`)
+
+```bash
+FP=<fingerprint from 3.3>
+sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+sudo stat -c '%n %a' /etc/stix/node_key
+sudo cat /etc/stix/known_hosts
+cat /etc/default/stix
+```
+
+Then on `silly_hub`:
+
+```bash
+cd ~/vitalstatistix
+sudo grep -c ' stix:node-sillyserver1$' /var/lib/vitals/.ssh/authorized_keys
+sudo bash tests/check_vitals.sh /var/server-status/sillyserver1.vitals
+sudo stat -c '%a' /var/server-status/sillyserver1.vitals
+```
+
+Pass when `rc=0` and the output ends with `Node node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. A "Pseudo-terminal will not be allocated" warning from `ssh` is expected when the bot has no terminal.
+
+#### 3.8 · P3-08 · `setup node --no-ssh` (`silly_server2`)
+
+```bash
+FP=<fingerprint from 3.3>
+sudo stix setup node --hub 10.77.0.1 --fingerprint "$FP" --no-ssh; echo "rc=$?"
+```
+
+Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from elever: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/sillyserver2.vitals`.
+
+Pass when every `rc=0`, the hub prints `Added the key for node-sillyserver2`, and `OK`.
+
+#### 3.9 · P3-09 · `setup client` over SSH (`silly_client`, as `ubuntu`)
+
+```bash
+FP=<fingerprint from 3.3>
+stix setup client --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+stat -c '%n %a' ~/.config/stix ~/.config/stix/id_ed25519 ~/.config/stix/config ~/.config/stix/known_hosts
+cat ~/.config/stix/config
+ls ~/.cache/stix/
+```
+
+Pass when `rc=0`, the output says `test pull worked: 3 vitals file(s)`, modes `700 600 600 644`, the config is `hub=10.77.0.1` and `user=vitals`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
+
+#### 3.10 · P3-10 · Wrong fingerprint refused (`silly_server1`)
+
+```bash
+sudo md5sum /etc/stix/known_hosts
+sudo stix setup node --hub 10.77.0.1 --fingerprint SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --no-ssh; echo "rc=$?"
+sudo md5sum /etc/stix/known_hosts
+```
+
+Pass when `rc=1` with `not trusting it`, and both checksums match.
+
+#### 3.11 · P3-11 · `setup node` again (`silly_server1`)
+
+```bash
+sudo md5sum /etc/stix/node_key.pub
+sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+sudo md5sum /etc/stix/node_key.pub
+```
+
+Then on the hub: `sudo grep -c ' stix:node-sillyserver1$' /var/lib/vitals/.ssh/authorized_keys`. Pass when `rc=0`, the output includes `Replaced the key for node-sillyserver1`, both checksums match, and the count is `1`.
+
+#### 3.12 · P3-12 · Privilege checks
+
+On `silly_server1`: `stix setup node --hub 10.77.0.1; echo "rc=$?"` (no sudo). On `silly_client`: `sudo stix setup client --hub 10.77.0.1; echo "rc=$?"`. Pass when both are `rc=1`, the first says `needs root; run it with sudo`, the second says `runs as your normal user, not root`.
+
+#### 3.13 · P3-13 · Cron delivers (`silly_hub`)
+
+Wait at least 21 minutes after the last setup step, then:
+
+```bash
+sudo sh -c 'now=$(date +%s); for f in /var/server-status/*.vitals; do echo "$f age=$(( now - $(stat -c %Y "$f") ))s $(grep ^history_count= "$f")"; done'
+```
+
+Pass when `sillyhub`, `sillyserver1` and `sillyserver2` each show `age` under `900s` and `history_count` of at least `2`.
+
+#### 3.14 · P3-14 · 24-hour soak (`silly_hub`)
+
+Start a logger (test scaffolding) right after 3.13. Leave elever and all four VMs running, and do **not** run "Before every run" when you come back.
+
+```bash
+echo '*/5 * * * * root stat -c "\%n \%Y" /var/server-status/*.vitals >> /var/tmp/stix-soak.log' | sudo tee /etc/cron.d/stix-soak
+```
+
+After at least 24 hours:
+
+```bash
+head -n 1 /var/tmp/stix-soak.log; tail -n 1 /var/tmp/stix-soak.log
+awk '{ if (($1 in last) && $2 != last[$1]) { g = $2 - last[$1]; if (g > max[$1]) max[$1] = g } last[$1] = $2 }
+     END { for (f in max) printf "%s max gap %d s\n", f, max[f] }' /var/tmp/stix-soak.log
+sudo rm /etc/cron.d/stix-soak
+```
+
+Pass when the log spans at least 24 hours and every file's `max gap` is at most `900 s`.
+
+**Report for phase 3:** write the report after 3.13 with P3-14 marked `PENDING`, then add the 3.14 result to the same report when the soak ends.
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:
@@ -271,4 +467,4 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed, nothing pushe
 <users, folders, files, keys, config changes still in place on each VM; the next run restores the clean backups>
 ```
 
-Mark a test **PASS**, **FAIL**, or **SKIP** (with the reason, e.g. "no ZFS on this machine"). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional.
+Mark a test **PASS**, **FAIL**, **SKIP** (with the reason, e.g. "no ZFS on this machine") or **PENDING** (phase 3's soak, until it ends). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional.

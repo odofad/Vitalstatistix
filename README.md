@@ -32,7 +32,19 @@ Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / 
 
 ## Install
 
-Ubuntu 26.04 (resolute) only. One package for every role, from the PPA:
+Ubuntu 26.04 (resolute) only. One package for every role.
+
+**For now, from git** (the package comes once the code is settled):
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get install -y git cargo rustc
+git clone https://github.com/odofad/Vitalstatistix.git && cd Vitalstatistix
+bash scripts/install-from-git.sh      # as your normal user; uses sudo to install
+```
+
+This installs `/usr/bin/stix`, the collector, its cron job and an empty `/etc/default/stix`, the same paths the package will use. Run it again after `git pull` to upgrade.
+
+**Later, from the PPA:**
 
 ```bash
 sudo add-apt-repository ppa:odofad/stable
@@ -48,13 +60,13 @@ Then, on each machine:
 | Each server | `sudo stix setup node` |
 | Each client | `stix setup client` |
 
-`setup node` and `setup client` ask for the hub's address and an admin user on it, then register their key over SSH. Passwords are typed only into `ssh` and `sudo` prompts; stix never sees or stores them.
+`setup hub` prints the hub's host key fingerprint. `setup node` and `setup client` ask for the hub's address, show the hub's fingerprint for you to confirm, and register their key over SSH as an admin user on the hub. Passwords are typed only into `ssh` and `sudo` prompts; stix never sees or stores them. Every setup command is safe to run again; `stix --help` lists the options.
 
-Updates arrive with `sudo apt update && sudo apt upgrade`.
+Once installed from the PPA, updates arrive with `sudo apt update && sudo apt upgrade`.
 
 ## Status
 
-Building. Phases 1 and 2 of 6 are done: the collector, the vitals file format and the locked-down hub account passed their tests on 26.04 (`docs/tests/`). Phase 3, the package and the setup commands, is next. The client and the package are not written yet, so the install steps above describe the planned release.
+Building. Phases 1 and 2 of 6 are done: the collector, the vitals file format and the locked-down hub account passed their tests on 26.04 (`docs/tests/`). Phase 3, the setup commands built from git, is written and waiting for its tests. The dashboard (phases 4–5) and the package (phase 6) are not written yet.
 
 ## Documentation
 
