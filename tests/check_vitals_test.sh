@@ -18,5 +18,17 @@ for f in "$here"/fixtures/*.vitals; do
       if [ "$rc" -ne 0 ]; then echo "FAIL $(basename "$f"):"; echo "$out"; fail=1; fi ;;
   esac
 done
+# App health keys (docs/app-health.md): a good pair passes, broken ones fail.
+base="$here/fixtures/healthy-resolute.vitals"
+tmp=$(mktemp -d)
+sed 's/^history_count=/app_magvault=problem\napp_magvault_problems=serve down|drive x failing\napps_dir=unsafe\nhistory_count=/' "$base" > "$tmp/good.vitals"
+sed 's/^history_count=/app_x=ok\napp_x_problems=serve down\napp_z=maybe\napp_z_problems=none\napp_w_problems=none\nhistory_count=/' "$base" > "$tmp/bad.vitals"
+if ! bash "$here/check_vitals.sh" "$tmp/good.vitals" >/dev/null; then echo "FAIL app keys: good pair rejected"; fail=1; fi
+out=$(bash "$here/check_vitals.sh" "$tmp/bad.vitals")
+for want in "app_x_problems must be none" "app_z: maybe" "app_w_problems has no state key"; do
+  grep -q "$want" <<<"$out" || { echo "FAIL app keys: missing '$want'"; fail=1; }
+done
+rm -rf "$tmp"
+
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"
 exit "$fail"

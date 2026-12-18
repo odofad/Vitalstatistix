@@ -33,6 +33,7 @@ The file is the only interface between the collector and the client, so it is fr
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
+- Clients ignore keys they don't know. Adding an optional key stays `schema=1`; removing a key, or changing what an existing key's values mean, bumps `schema` (rulebook §8).
 
 **Keys**
 
@@ -56,6 +57,9 @@ The file is the only interface between the collector and the client, so it is fr
 | gpu\_util | integer % (highest GPU), `not_present`, `unknown` | `not_present` |
 | fail2ban | `banned N`, `not_present`, `unknown` | `banned 0` |
 | smart | `healthy`, `warning`, `not_present` (no `smartctl`, or no SMART-capable disk), `unknown` | `healthy` |
+| app\_&lt;name&gt; | `ok`, `problem`, `unknown`; one per registered app (`docs/app-health.md`), optional | `app_magvault=ok` |
+| app\_&lt;name&gt;\_problems | 1–5 records separated by `\|`, or `none`; optional | `none` |
+| apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
@@ -99,8 +103,18 @@ State comes from the hub file’s modification time, which is the arrival time b
 | MEM | `mem_used_pct` > 90 in the same three samples | any is under |
 | GPU | `gpu_util` > 80 in the same three samples | any is under |
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
+| APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
+| APPS | `apps_dir=unsafe` | the key is gone |
+| HUB | the client cannot fetch from the hub | a fetch works |
 
 Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
+
+**How problems combine**
+
+- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. A **stale** server shows STALE plus the problems in its last file.
+- While the **hub is unreachable**, stix shows HUB and the problems from the last files it fetched, and does not judge fresh, stale or offline, because it cannot tell a dead server from a dead hub.
+- A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
+- The problem log (`~/.local/state/stix/problems.log`) starts with the line `# stix-problems/1` and holds one tab-separated line per event: UTC time, `appeared` or `resolved`, kind, server, subject (or `-`), detail.
 
 ## Hub
 
@@ -238,7 +252,7 @@ The file format and the collector come first because everything else reads them;
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
-**Between phases 3 and 4: app health.** Programs such as Magvault report their own health through a health file that the collector reads (`docs/app-health.md`, locked 18 December 2026). The collector part and its tests are built after the phase 3 soak; the APP problem rules join the other problem rules in phase 4. Until then, this plan's vitals contract and problem rules are unchanged.
+**Between phases 3 and 4: app health.** Programs such as Magvault report their own health through a health file that the collector reads (`docs/app-health.md`, locked 18 December 2026). The collector part and its tests are written; the APP and APPS rules are part of phase 4. Its testbed steps run after the phase 3 soak (`docs/test-bot.md`, app health).
 
 ### Phase 1 · Collector and file contract
 

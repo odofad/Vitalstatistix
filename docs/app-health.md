@@ -1,6 +1,6 @@
 # Stix app health specification
 
-Status: **locked**, 18 December 2026, agreed with the Magvault side. Built after the phase 3 soak, as its own step before phase 4 (`docs/PLAN.md`).
+Status: **locked**, 18 December 2026, agreed with the Magvault side. The collector side is written (`scripts/collect_vitals.sh`, `probe_apps`); its testbed tests run after the phase 3 soak (`docs/test-bot.md`, App health). The client's APP and APPS rules come with phase 4.
 
 ## Summary
 

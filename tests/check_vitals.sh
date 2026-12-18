@@ -54,6 +54,22 @@ check_file() {
       if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
+      # App health keys (docs/app-health.md): optional, one pair per app.
+      if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
+      for (k in val) {
+        if (k !~ /^app_[a-z0-9_]+$/ || k ~ /_problems$/) continue
+        st = val[k]; pk = k "_problems"
+        if (!oneof(st, "ok problem unknown")) bad(k ": " st)
+        if (!(pk in val)) { bad("missing " pk); continue }
+        pv = val[pk]; nrec = split(pv, recs, "|")
+        if (st == "ok" && pv != "none") bad(pk " must be none when " k "=ok")
+        if (st == "problem" && (pv == "none" || nrec > 5)) bad(pk " must hold 1-5 records when " k "=problem")
+        if (st == "unknown" && (pv == "none" || nrec != 1)) bad(pk " must hold one reason when " k "=unknown")
+        if (pv != "none") for (r = 1; r <= nrec; r++)
+          if (recs[r] == "" || length(recs[r]) > 120 || recs[r] ~ /[^ -~]/) bad(pk " record " r " is empty, too long or not ASCII")
+      }
+      for (k in val) if (k ~ /^app_[a-z0-9_]+_problems$/ && !(substr(k, 1, length(k) - 9) in val)) bad(k " has no state key")
+
       hc = val["history_count"]
       # Force a number: values from substr() are strings, and "8" > "12" as strings.
       if (int_ok(hc)) hc = hc + 0

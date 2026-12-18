@@ -132,6 +132,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Write to a temp file, then rename, on the same filesystem (collector on the hub, client cache, problem log export).
 - A vitals file is used only if its last line is `end=1` and every required key is present; otherwise the last good copy stays.
 - A check that cannot run reports `unknown`, never `healthy` or `0`.
+- App health (`docs/app-health.md`): only root-owned registrations in a root-owned `/etc/stix/apps.d` are read, and health files are read as `nobody`, so an app's file can never show the collector anything a normal user could not read.
 
 ## 13. One Write Path
 
@@ -153,6 +154,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - `stix hub add-key` runs as root through `sudo`: accept only one well-formed `ssh-ed25519` public key and a label of `[A-Za-z0-9._-]`; refuse everything else.
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
+- The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats
 

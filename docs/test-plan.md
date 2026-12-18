@@ -97,6 +97,25 @@ Machines are installed from git with `scripts/install-from-git.sh`; there is no 
 
 **Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
 
+### App health (between phases 3 and 4)
+
+Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`. `silly_server1` stays a node of `silly_hub`, as phase 3 left it. Spec: `docs/app-health.md`.
+
+| ID | Test | Pass when |
+|---|---|---|
+| AH-01 | Script tests | `shellcheck` clean; `bash tests/collector_test.sh` passes as `ubuntu` and with `sudo` (the root run reads health files as `nobody`); `check_vitals_test.sh` and `collector_run_test.sh` pass |
+| AH-02 | A real app, healthy | with a root-owned `/etc/stix/apps.d/demo` and a fresh `state: ok` health file, the hub file has `app_demo=ok` and `app_demo_problems=none`, and passes `check_vitals.sh` |
+| AH-03 | A real app with problems | after writing two `problem:` lines, the hub file has `app_demo=problem` and both records, in order |
+| AH-04 | Stale health file | a health file 10 minutes old with `max_age_minutes=5` gives `problem` / `not updating` |
+| AH-05 | Missing file, then no registration | a missing health file gives `not updating`; removing the registration removes both keys |
+| AH-06 | Health file others can't read | mode `0600` gives `unknown` / `health file not readable by others` |
+| AH-07 | Health file swapped for a link to `/etc/shadow` | `unknown` / `health file not readable by others`, and nothing from `/etc/shadow` in the hub file |
+| AH-08 | Health file is a FIFO | `unknown` / `health file is not a regular file`, and the collector run finishes within 20 seconds |
+| AH-09 | Registration not owned by root | `unknown` / `skipped: registration not owned by root` |
+| AH-10 | Unsafe `apps.d` | with the folder group-writable, `apps_dir=unsafe` and no `app_*` keys |
+
+**Gate:** AH-01 to AH-10 pass. The first real app, Magvault on serval, is tried separately once Magvault writes its health file.
+
 ### Phase 4 · Client core (outline)
 
 `cargo test` passes for every fixture and every problem type; a round-trip test for the vitals format and the problem log (rulebook §17). Detailed IDs are added when phase 4 starts.

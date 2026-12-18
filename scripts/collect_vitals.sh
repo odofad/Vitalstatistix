@@ -9,6 +9,8 @@
 #   Current keys: schema, hostname, timestamp, load, nproc, load_pct, mem_used_pct,
 #     root_pct, uptime, ips, zfs, failed_units, last_login, failed_logins,
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
+#   Optional, one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
+#     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
 #     failed_logins gpu_util smart
@@ -33,6 +35,9 @@ HUB_DIR="${STIX_HUB_DIR:-/var/server-status}"
 NODE_KEY="${STIX_NODE_KEY:-/etc/stix/node_key}"
 KNOWN_HOSTS="${STIX_KNOWN_HOSTS:-/etc/stix/known_hosts}"
 LOCK_FILE="${STIX_LOCK:-/run/stix.lock}"
+APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
+APPS_MAX=16
+APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
@@ -284,6 +289,171 @@ probe_smart() {
   echo "$verdict"
 }
 
+# --- app health (docs/app-health.md) ------------------------------------------
+
+# App names: 1-32 of [a-z0-9-], starting with a letter or digit.
+valid_app_name() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]
+}
+
+# app name -> vitals key: resolve-sync -> app_resolve_sync
+app_key() {
+  printf 'app_%s' "${1//-/_}"
+}
+
+# Problem lines on stdin -> at most 5 cleaned records joined with "|":
+# control characters removed, other non-ASCII bytes become "?", "|" and "="
+# removed, trimmed, blank lines dropped, each cut to 120 characters.
+clean_records() {
+  tr -d '\000-\011\013-\037\177' | tr -c '\n\040-\176' '?' \
+    | awk '{ gsub(/[|=]/, ""); sub(/^ +/, ""); sub(/ +$/, "")
+             if ($0 == "") next
+             out = out (n++ ? "|" : "") substr($0, 1, 120)
+             if (n == 5) exit }
+           END { print out }'
+}
+
+# A registration on stdin -> "ok <max_age_minutes> <health path>" or
+# "bad <reason>". Blank and # lines are ignored; anything else unknown is bad.
+parse_registration() {
+  awk 'BEGIN { max = 15 }
+       /^[ \t]*$/ || /^[ \t]*#/ { next }
+       /^health=/ { path = substr($0, 8); next }
+       /^max_age_minutes=/ { m = substr($0, 17); if (m !~ /^[0-9]+$/ || m + 0 < 2 || m + 0 > 2880) bad = "max_age_minutes must be 2-2880"; else max = m + 0; next }
+       { bad = "unexpected line" }
+       END {
+         if (bad == "" && path == "") bad = "health= missing"
+         if (bad == "" && (path !~ /^\/[A-Za-z0-9._\/-]+$/ || index(path, "..") > 0)) bad = "bad health path"
+         if (bad != "") print "bad", bad; else print "ok", max, path
+       }'
+}
+
+# A health file on stdin -> first line "ok", "problem" or "unknown <reason>",
+# then for "problem" the raw problem: lines (cleaned by the caller).
+parse_health() {
+  awk 'NR == 1 { sub(/\r$/, ""); if ($0 != "format: app-health/1") { print "unknown unknown format"; bad = 1; exit } next }
+       { sub(/\r$/, "") }
+       /^state: / { states++; st = substr($0, 8); next }
+       /^problem: / { p[++n] = substr($0, 10); next }
+       END {
+         if (bad) exit
+         if (NR == 0) { print "unknown unknown format"; exit }
+         if (states != 1 || (st != "ok" && st != "problem")) { print "unknown no state"; exit }
+         print st
+         if (st == "problem") for (i = 1; i <= n; i++) print p[i]
+       }'
+}
+
+# Owner uid, octal mode and type of a path, without following a final link.
+file_facts() {
+  stat -c '%u %a %F' -- "$1" 2>/dev/null
+}
+
+# True when a path's facts allow trusting it: the right type, owned by root
+# (or by the running user, for normal-user test runs), not writable by group
+# or others.
+trusted() {
+  local facts="$1" want="$2" uid mode type
+  read -r uid mode type <<<"$facts"
+  case "$want:$type" in
+    regular:"regular file"|regular:"regular empty file"|directory:directory) ;;
+    *) return 1 ;;
+  esac
+  [ "$uid" = "0" ] || [ "$uid" = "$(id -u)" ] || return 1
+  [ $(( 8#$mode & 8#022 )) -eq 0 ]
+}
+
+# Why a path failed trusted(), for the record.
+untrusted_reason() {
+  local uid mode type
+  read -r uid mode type <<<"$1"
+  if [ -z "$uid" ]; then echo "registration could not be read"
+  elif [ "$uid" != "0" ] && [ "$uid" != "$(id -u)" ]; then echo "registration not owned by root"
+  elif [ "$type" != "regular file" ] && [ "$type" != "regular empty file" ]; then echo "registration is not a regular file"
+  else echo "registration writable by group or others"
+  fi
+}
+
+# Reads a health file as nobody (or directly when not root): prints its
+# modification time, then at most 4 KB of it. Exit 4 = not readable by others,
+# 5 = not a regular file, 124 = too slow.
+read_health() {
+  local path="$1"
+  # Single quotes on purpose: "$1" is expanded by the inner sh, not here.
+  # shellcheck disable=SC2016
+  local script='test -r "$1" || exit 4; test -f "$1" || exit 5; stat -c %Y -- "$1" && head -c 4096 -- "$1"'
+  if is_root; then
+    timeout "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path" 2>/dev/null
+  else
+    timeout "$APP_READ_SECONDS" sh -c "$script" sh "$path" 2>/dev/null
+  fi
+}
+
+# One app -> "state<TAB>records" for its two keys.
+judge_app() {
+  local reg="$1" facts verdict max path out rc mtime body result records now
+  facts=$(file_facts "$reg")
+  if ! trusted "$facts" regular; then
+    printf 'unknown\tskipped: %s\n' "$(untrusted_reason "$facts")"
+    return
+  fi
+  verdict=$(parse_registration < "$reg")
+  case "$verdict" in
+    bad\ *) printf 'unknown\tbad registration: %s\n' "${verdict#bad }"; return ;;
+  esac
+  read -r _ max path <<<"$verdict"
+  [ -e "$path" ] || { printf 'problem\tnot updating\n'; return; }
+  out=$(read_health "$path"); rc=$?
+  case "$rc" in
+    0) ;;
+    4) printf 'unknown\thealth file not readable by others\n'; return ;;
+    5) printf 'unknown\thealth file is not a regular file\n'; return ;;
+    124|137) printf 'unknown\thealth file read timed out\n'; return ;;
+    *) printf 'unknown\thealth file could not be read\n'; return ;;
+  esac
+  mtime="${out%%$'\n'*}"
+  body="${out#*$'\n'}"
+  [ "$mtime" != "$out" ] || body=""
+  now=$(date +%s)
+  if ! [[ "$mtime" =~ ^[0-9]+$ ]] || [ $((now - mtime)) -gt $((max * 60)) ]; then
+    printf 'problem\tnot updating\n'; return
+  fi
+  result=$(printf '%s\n' "$body" | parse_health)
+  case "${result%%$'\n'*}" in
+    ok) printf 'ok\tnone\n' ;;
+    problem)
+      records=$(printf '%s\n' "$result" | tail -n +2 | clean_records)
+      printf 'problem\t%s\n' "${records:-problem reported, no details}" ;;
+    *) printf 'unknown\t%s\n' "${result#unknown }" ;;
+  esac
+}
+
+# All registered apps -> their vitals lines (through kv), in name order.
+probe_apps() {
+  local reg name key state records count=0 line
+  [ -e "$APPS_DIR" ] || return 0
+  if ! trusted "$(file_facts "$APPS_DIR")" directory; then
+    kv apps_dir unsafe
+    return 0
+  fi
+  for reg in "$APPS_DIR"/*; do
+    [ -e "$reg" ] || continue
+    name="${reg##*/}"
+    valid_app_name "$name" || continue
+    key=$(app_key "$name")
+    count=$((count + 1))
+    if [ "$count" -gt "$APPS_MAX" ]; then
+      line=$'unknown\tskipped: more than 16 apps'
+    else
+      line=$(judge_app "$reg")
+    fi
+    state="${line%%$'\t'*}"
+    records="${line#*$'\t'}"
+    kv "$key" "$state"
+    kv "${key}_problems" "$records"
+  done
+}
+
 # --- config and delivery -------------------------------------------------------
 
 # Read STIX_* settings without executing the file.
@@ -393,6 +563,7 @@ main() {
     kv last_upgrade "$(probe_last_upgrade)"
     kv updates_available "$(probe_updates)"
     kv fail2ban "$(probe_fail2ban)"
+    probe_apps
     kv history_count "$history_count"
     [ -z "$history_old" ] || printf '%s\n' "$history_old"
     kv end 1

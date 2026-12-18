@@ -126,5 +126,89 @@ check "history shift" $'history_2_load=0.1\nhistory_3_load=0.2\nhistory_12_load=
 check "history count" 4 "$(count_history <<<"$old")"
 check "history count empty" 0 "$(printf '\n' | count_history)"
 
+# --- app health: pure parts (docs/app-health.md) ---
+check "app name ok" yes "$(valid_app_name resolve-sync && echo yes || echo no)"
+for bad in "" "-x" "Upper" "a.b" "a_b" "$(printf 'a%.0s' $(seq 33))"; do
+  check "app name rejects '$bad'" no "$(valid_app_name "$bad" && echo yes || echo no)"
+done
+check "app key" app_resolve_sync "$(app_key resolve-sync)"
+check "clean records" "serve down|drive ??? failing|ab|ccccc" \
+  "$(printf 'serve down\n\n  drive \xc3\xa9\xc2 failing \x07\na|=b\nccccc\n' | clean_records)" 2>/dev/null
+check "clean records: 5 kept, 120 cut" "5 120" \
+  "$(for i in 1 2 3 4 5 6 7; do printf 'x%.0s' $(seq 200); echo; done | clean_records | awk -F'|' '{ print NF, length($1) }')"
+check "registration default max" "ok 15 /run/app/health" "$(printf 'health=/run/app/health\n' | parse_registration)"
+check "registration with max and comments" "ok 5 /run/magvault/health" \
+  "$(printf '# magvault\n\nhealth=/run/magvault/health\nmax_age_minutes=5\n' | parse_registration)"
+check "registration missing health" "bad health= missing" "$(printf 'max_age_minutes=5\n' | parse_registration)"
+check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
+check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
+check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
+check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
+check "health problem" $'problem\nserve down\ndrive failing' \
+  "$(printf 'format: app-health/1\nstate: problem\nproblem: serve down\nproblem: drive failing\nother: ignored\n' | parse_health)"
+check "health wrong format" "unknown unknown format" "$(printf 'format: magvault-health/1\nstate: ok\n' | parse_health)"
+check "health empty" "unknown unknown format" "$(printf '' | parse_health)"
+check "health no state" "unknown no state" "$(printf 'format: app-health/1\nproblem: x\n' | parse_health)"
+check "health odd state" "unknown no state" "$(printf 'format: app-health/1\nstate: degraded\n' | parse_health)"
+check "health two states" "unknown no state" "$(printf 'format: app-health/1\nstate: ok\nstate: problem\n' | parse_health)"
+me=$(id -u)
+check "trusted root file" yes "$(trusted '0 644 regular file' regular && echo yes || echo no)"
+check "trusted own file" yes "$(trusted "$me 644 regular file" regular && echo yes || echo no)"
+check "untrusted other owner" no "$(trusted '4242 644 regular file' regular && echo yes || echo no)"
+check "untrusted group-writable" no "$(trusted '0 664 regular file' regular && echo yes || echo no)"
+check "untrusted link" no "$(trusted '0 777 symbolic link' regular && echo yes || echo no)"
+check "trusted dir" yes "$(trusted '0 755 directory' directory && echo yes || echo no)"
+check "untrusted world-writable dir" no "$(trusted '0 1777 directory' directory && echo yes || echo no)"
+
+# --- app health: probe_apps on a temporary apps.d (root reads as nobody) ---
+T=$(mktemp -d); chmod 755 "$T"
+mkdir -m 755 "$T/apps.d" "$T/h"
+reg() { printf 'health=%s\n%b' "$T/h/$1" "${2:-}" > "$T/apps.d/$1"; chmod 644 "$T/apps.d/$1"; }
+health() { printf '%b' "$2" > "$T/h/$1"; chmod 644 "$T/h/$1"; }
+reg alpha;  health alpha 'format: app-health/1\nstate: ok\n'
+reg beta;   health beta  'format: app-health/1\nstate: problem\nproblem: one\nproblem: two|x\nproblem: three\nproblem: four\nproblem: five\nproblem: six\n'
+reg gamma;  health gamma 'format: app-health/1\nstate: ok\n'; touch -d '-20 min' "$T/h/gamma"
+reg delta
+reg eps;    health eps   'format: other/1\nstate: ok\n'
+reg zeta;   health zeta  'format: app-health/1\n'
+reg eta;    health eta   'format: app-health/1\nstate: ok\n'; chmod 664 "$T/apps.d/eta"
+reg theta 'max_age_minutes=1\n'
+reg iota;   health iota  'format: app-health/1\nstate: ok\n'; chmod 600 "$T/h/iota"
+reg kappa;  mkfifo -m 644 "$T/h/kappa"
+reg lambda; ln -s /etc/shadow "$T/h/lambda"
+printf 'health=/x\n' > "$T/apps.d/Bad.Name"; chmod 644 "$T/apps.d/Bad.Name"
+out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DIR"; probe_apps' _ "$here/../scripts/collect_vitals.sh")
+val() { grep "^$1=" <<<"$out" | cut -d= -f2-; }
+check "app ok" "ok none" "$(val app_alpha) $(val app_alpha_problems)"
+check "app problem keeps 5, strips |" "problem one|twox|three|four|five" "$(val app_beta) $(val app_beta_problems)"
+check "app stale" "problem not updating" "$(val app_gamma) $(val app_gamma_problems)"
+check "app missing file" "problem not updating" "$(val app_delta) $(val app_delta_problems)"
+check "app wrong format" "unknown unknown format" "$(val app_eps) $(val app_eps_problems)"
+check "app no state" "unknown no state" "$(val app_zeta) $(val app_zeta_problems)"
+check "app group-writable registration" "unknown skipped: registration writable by group or others" "$(val app_eta) $(val app_eta_problems)"
+check "app bad registration" "unknown bad registration: max_age_minutes must be 2-2880" "$(val app_theta) $(val app_theta_problems)"
+if [ "$(id -u)" -eq 0 ]; then
+  check "app 0600 health file (root reads as nobody)" "unknown health file not readable by others" "$(val app_iota) $(val app_iota_problems)"
+else
+  check "app 0600 health file (owner reads it)" "ok none" "$(val app_iota) $(val app_iota_problems)"
+fi
+check "app FIFO is not a regular file" "unknown health file is not a regular file" "$(val app_kappa) $(val app_kappa_problems)"
+check "app link to /etc/shadow" "unknown health file not readable by others" "$(val app_lambda) $(val app_lambda_problems)"
+check "nothing of /etc/shadow leaks" 0 "$(grep -c 'root:' <<<"$out")"
+check "bad name ignored" "" "$(grep -i 'bad' <<<"$out" | grep -v 'bad registration' || true)"
+check "keys in name order" "alpha beta delta eps eta gamma iota kappa lambda theta zeta" \
+  "$(grep -E '^app_[a-z]+=' <<<"$out" | sed 's/^app_//; s/=.*//' | paste -sd' ')"
+
+for i in $(seq -w 1 17); do printf 'health=%s\n' "$T/h/alpha" > "$T/apps.d/n$i"; chmod 644 "$T/apps.d/n$i"; done
+rm -f "$T/apps.d/"[a-z][a-z]*[a-z] 2>/dev/null; rm -f "$T/apps.d/Bad.Name"
+out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DIR"; probe_apps' _ "$here/../scripts/collect_vitals.sh")
+check "16 apps read" 16 "$(grep -c '^app_n[0-9]*=ok$' <<<"$out")"
+check "17th skipped" "unknown skipped: more than 16 apps" "$(val app_n17) $(val app_n17_problems)"
+chmod 777 "$T/apps.d"
+out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DIR"; probe_apps' _ "$here/../scripts/collect_vitals.sh")
+check "unsafe apps.d" "apps_dir=unsafe" "$out"
+rm -rf "$T"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

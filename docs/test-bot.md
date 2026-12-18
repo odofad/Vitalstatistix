@@ -435,6 +435,54 @@ Pass when the log spans at least 24 hours and every file's `max gap` is at most 
 
 **Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `silly_server1` and `silly_client`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `docs/tests/phase3-retest-<commit>-<YYYYMMDD>.md`.
 
+## App health (between phases 3 and 4)
+
+Run only when asked, and only **after the phase 3 soak has ended**: it reinstalls the collector on `silly_server1`. Do not reset the VMs: `silly_server1` must still be a node of `silly_hub` from phase 3. Spec: `docs/app-health.md`.
+
+**Set up on `silly_server1`:**
+
+```bash
+cd ~/vitalstatistix && git pull -q --ff-only && git log -1 --format='%h %s'
+bash scripts/install-from-git.sh
+sudo install -d -m 755 /etc/stix/apps.d
+sudo install -d -o ubuntu -g ubuntu -m 755 /run/stix-demo
+printf 'health=/run/stix-demo/health\nmax_age_minutes=5\n' | sudo tee /etc/stix/apps.d/demo >/dev/null
+sudo chmod 644 /etc/stix/apps.d/demo
+put() {   # put STATE [PROBLEM...]: write the demo health file atomically, as ubuntu
+  local st="$1"; shift
+  { printf 'format: app-health/1\nstate: %s\n' "$st"; for p in "$@"; do printf 'problem: %s\n' "$p"; done; } > /run/stix-demo/.health.tmp
+  chmod 644 /run/stix-demo/.health.tmp && mv -f /run/stix-demo/.health.tmp /run/stix-demo/health
+}
+deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
+```
+
+**On `silly_hub`**, to look at what arrived:
+
+```bash
+cd ~/vitalstatistix
+keys() { sudo grep -E '^(app_|apps_dir)' /var/server-status/sillyserver1.vitals; echo "--"; }
+chk() { sudo bash tests/check_vitals.sh /var/server-status/sillyserver1.vitals; }
+```
+
+After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step says) on `silly_hub`.
+
+| Step | Test ID | Do (on `silly_server1` unless stated) | Pass when (`keys` on the hub) |
+|---|---|---|---|
+| AH.1 | AH-01 | `shellcheck scripts/*.sh tests/*.sh; bash tests/collector_test.sh; sudo bash tests/collector_test.sh; bash tests/check_vitals_test.sh; bash tests/collector_run_test.sh` | no shellcheck output; both collector test runs end `0 failed`; `all fixtures as expected`; `collector_run_test: passed` |
+| AH.2 | AH-02 | `put ok; deliver`, then `chk` on the hub | `rc=0`; `app_demo=ok`, `app_demo_problems=none`; `OK` |
+| AH.3 | AH-03 | `put problem "serve not accepting commits" "drive 314AKTRKFWCC failing"; deliver` | `app_demo=problem`, `app_demo_problems=serve not accepting commits\|drive 314AKTRKFWCC failing` |
+| AH.4 | AH-04 | `put ok; touch -d '-10 min' /run/stix-demo/health; deliver` | `app_demo=problem`, `app_demo_problems=not updating` |
+| AH.5 | AH-05 | `rm /run/stix-demo/health; deliver`; then `sudo mv /etc/stix/apps.d/demo /tmp/demo.reg; deliver`; then `sudo mv /tmp/demo.reg /etc/stix/apps.d/demo` | first `not updating`; then no `app_` lines at all |
+| AH.6 | AH-06 | `put ok; chmod 600 /run/stix-demo/health; deliver` | `app_demo=unknown`, `app_demo_problems=health file not readable by others` |
+| AH.7 | AH-07 | `rm -f /run/stix-demo/health; ln -s /etc/shadow /run/stix-demo/health; deliver`; on the hub also `sudo grep -c 'root:' /var/server-status/sillyserver1.vitals`; then `rm /run/stix-demo/health` | `unknown`, `health file not readable by others`; the count is `0` |
+| AH.8 | AH-08 | `mkfifo -m 644 /run/stix-demo/health; time deliver; rm /run/stix-demo/health` | `rc=0` with `real` under 20 s; `unknown`, `health file is not a regular file` |
+| AH.9 | AH-09 | `put ok; sudo chown ubuntu /etc/stix/apps.d/demo; deliver; sudo chown root /etc/stix/apps.d/demo` | `unknown`, `skipped: registration not owned by root` |
+| AH.10 | AH-10 | `sudo chmod 775 /etc/stix/apps.d; deliver; sudo chmod 755 /etc/stix/apps.d` | only `apps_dir=unsafe`, no `app_` lines |
+
+The `\|` in AH.3 is a plain `|` in the file (escaped only for this table).
+
+**Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `docs/tests/app-health-<commit>-<YYYYMMDD>.md` in the report layout below, with one column (`silly_server1`).
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:
