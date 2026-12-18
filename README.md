@@ -56,7 +56,7 @@ Until the package is published, install from git with `scripts/install-from-git.
 
 Collector script started (critical bugs fixed). Client, packaging and full setup commands still to be written.
 
-See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`.
+See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`. How other programs report their health to stix: `docs/app-health.md`.
 
 ## License
 

@@ -238,6 +238,8 @@ The file format and the collector come first because everything else reads them;
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
+**Between phases 3 and 4: app health.** Programs such as Magvault report their own health through a health file that the collector reads (`docs/app-health.md`, locked 18 December 2026). The collector part and its tests are built after the phase 3 soak; the APP problem rules join the other problem rules in phase 4. Until then, this plan's vitals contract and problem rules are unchanged.
+
 ### Phase 1 · Collector and file contract
 
 - [x] Source `/etc/default/stix`; handle no role, `node` and `hub`
