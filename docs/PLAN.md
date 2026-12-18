@@ -245,10 +245,10 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 2 · Hub lock-down
 
-- [ ] Create `vitals` (nologin, no password) and `/var/server-status` (750)
-- [ ] Add `/etc/ssh/sshd_config.d/stix.conf`; `sshd -t`; reload
-- [ ] Add one node key and one client key by hand, with `restrict`
-- [ ] **Gate:** the node key can `scp` a file in; `ssh vitals@hub` gets no shell; the client key can copy the folder out
+- [x] Create `vitals` (nologin, no password) and `/var/server-status` (750)
+- [x] Add `/etc/ssh/sshd_config.d/stix.conf`; `sshd -t`; reload
+- [x] Add one node key and one client key by hand, with `restrict`
+- [x] **Gate:** the node key can `scp` a file in; `ssh vitals@hub` gets no shell; the client key can copy the folder out. Passed 2026-12-18 at `fb66dd1`: `docs/tests/phase2-fb66dd1-20261218.md`
 
 ### Phase 3 · Package and setup commands
 

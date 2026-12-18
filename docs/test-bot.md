@@ -213,7 +213,7 @@ Run the steps in the order below. Node delivery (P2-07) comes before the client 
 | 2.4 | P2-04 | `$NK -W localhost:22 vitals@HUB </dev/null; echo "rc=$?"` | `administratively prohibited` (or similar refusal), non-zero `rc` |
 | 2.5 | P2-05 | `sudo ssh -o BatchMode=yes -o PubkeyAuthentication=no -o UserKnownHostsFile=/etc/stix/known_hosts vitals@HUB true; echo "rc=$?"` | `Permission denied (publickey)` — `password` must not be in the list |
 | 2.6 | P2-07 | `sudo sh -c 'printf "STIX_ROLE=node\nSTIX_HUB_HOST=HUB\n" > /etc/default/stix'; run`, then on A `sudo bash tests/check_vitals.sh /var/server-status/<B>.vitals; sudo stat -c '%a' /var/server-status/<B>.vitals` | `rc=0`, then `OK`, then `640` |
-| 2.7 | P2-06 | as the client user: `mkdir -p /tmp/pull && scp -p -o StrictHostKeyChecking=accept-new -i ~/.config/stix/id_ed25519 'vitals@HUB:/var/server-status/*.vitals' /tmp/pull/ && stat -c '%n %Y' /tmp/pull/*`, then on A `sudo stat -c '%n %Y' /var/server-status/*.vitals` | modification times are identical |
+| 2.7 | P2-06 | as the client user: `mkdir -p /tmp/pull && scp -p -o StrictHostKeyChecking=accept-new -i ~/.config/stix/id_ed25519 'vitals@HUB:/var/server-status/*.vitals' /tmp/pull/ && stat -c '%n %Y' /tmp/pull/*`, then on A `sudo sh -c 'stat -c "%n %Y" /var/server-status/*.vitals'` (the folder is 750, so the glob must expand under sudo) | modification times are identical |
 | 2.8 | P2-08 | the "Wrong hub key" block below | one stderr line starting `collect_vitals: scp to vitals@HUB failed:`, `rc=1` |
 | 2.9 | P2-09 | the "Hub down" block below | `rc=1` within 70 s; `history_1_timestamp` changed |
 
