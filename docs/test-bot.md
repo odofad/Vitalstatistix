@@ -353,7 +353,7 @@ sudo bash tests/check_vitals.sh /var/server-status/sillyserver1.vitals
 sudo stat -c '%a' /var/server-status/sillyserver1.vitals
 ```
 
-Pass when `rc=0` and the output ends with `Node node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. A "Pseudo-terminal will not be allocated" warning from `ssh` is expected when the bot has no terminal.
+Pass when `rc=0` and the output ends with `Node node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
 
 #### 3.8 · P3-08 · `setup node --no-ssh` (`silly_server2`)
 
@@ -432,6 +432,8 @@ sudo rm /etc/cron.d/stix-soak
 Pass when the log spans at least 24 hours and every file's `max gap` is at most `900 s`.
 
 **Report for phase 3:** write the report after 3.13 with P3-14 marked `PENDING`, then add the 3.14 result to the same report when the soak ends.
+
+**Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `silly_server1` and `silly_client`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `docs/tests/phase3-retest-<commit>-<YYYYMMDD>.md`.
 
 ## Report
 

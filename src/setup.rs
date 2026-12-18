@@ -375,13 +375,10 @@ fn register(hub: &str, admin: Option<&str>, known_hosts: &Path, hub_cmd: &str) -
         None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
     };
     say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
-    let kh = format!("UserKnownHostsFile={}", known_hosts.display());
     let target = format!("{admin}@{hub}");
-    let status = cmd::interactive(
-        "ssh",
-        &["-t", "-o", &kh, "-o", "StrictHostKeyChecking=yes", &target, hub_cmd],
-        cmd::INTERACTIVE,
-    )?;
+    let args = registration_args(known_hosts, &target, hub_cmd, cmd::stdin_is_terminal());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let status = cmd::interactive("ssh", &args, cmd::INTERACTIVE)?;
     if !status.success() {
         say("Registering failed. Run this on the hub yourself, then run this setup again:");
         say(&format!("  {hub_cmd}"));
@@ -450,6 +447,25 @@ fn next_step_after_manual(role: Role) -> String {
 }
 
 // --- pure helpers (unit-tested) ----------------------------------------------
+
+/// The `ssh` arguments for registering a key. `-t` (a terminal on the hub, so
+/// `sudo` can prompt) only when we have a terminal ourselves; without one, `ssh`
+/// would warn and `sudo` could not prompt anyway.
+pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, tty: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    if tty {
+        args.push("-t".to_string());
+    }
+    args.extend([
+        "-o".to_string(),
+        format!("UserKnownHostsFile={}", known_hosts.display()),
+        "-o".to_string(),
+        "StrictHostKeyChecking=yes".to_string(),
+        target.to_string(),
+        hub_cmd.to_string(),
+    ]);
+    args
+}
 
 /// `/etc/default/stix` for a node.
 pub fn render_node_default(hub: &str) -> String {
@@ -660,6 +676,19 @@ mod tests {
         assert_eq!(keyscan_lines("# only a comment\n"), "");
         assert_eq!(fingerprint_of(&format!("256 {FP} 10.77.0.1 (ED25519)\n")), Some(FP.to_string()));
         assert_eq!(fingerprint_of("garbage"), None);
+    }
+
+    #[test]
+    fn registration_uses_t_only_with_a_terminal() {
+        let kh = Path::new("/etc/stix/known_hosts");
+        let cmd = "sudo stix hub add-key 'ssh-ed25519 AAAA' node-a";
+        let with = registration_args(kh, "ubuntu@10.77.0.1", cmd, true);
+        let without = registration_args(kh, "ubuntu@10.77.0.1", cmd, false);
+        assert_eq!(with.first().map(String::as_str), Some("-t"));
+        assert!(!without.iter().any(|a| a == "-t"));
+        assert_eq!(&with[1..], &without[..]);
+        assert_eq!(without.last().map(String::as_str), Some(cmd));
+        assert!(without.contains(&"UserKnownHostsFile=/etc/stix/known_hosts".to_string()));
     }
 
     #[test]

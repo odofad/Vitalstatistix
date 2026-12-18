@@ -95,7 +95,7 @@ Machines are installed from git with `scripts/install-from-git.sh`; there is no 
 | P3-13 | Cron delivers | 21 minutes after setup, each of `sillyhub`, `sillyserver1`, `sillyserver2` has a hub file under 15 minutes old and `history_count` of at least 2 |
 | P3-14 | 24-hour soak | over 24 hours, no hub file goes more than 15 minutes without a new modification time |
 
-**Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours.
+**Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
 
 ### Phase 4 · Client core (outline)
 

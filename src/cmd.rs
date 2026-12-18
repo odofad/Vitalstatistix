@@ -6,7 +6,7 @@
 //! password) must stay in the terminal's foreground group to read the keyboard,
 //! so on timeout only the tool itself is killed.
 
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
@@ -84,12 +84,27 @@ pub fn capture(prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) 
 
 /// Runs `prog` with `args` attached to the terminal, for password prompts.
 ///
+/// When stdin is not a terminal (stix run from a script), the tool gets an empty
+/// stdin instead of ours, so it cannot swallow the rest of the script. `ssh` and
+/// `sudo` read passwords from the terminal itself, so prompts still work when
+/// there is one (phase 3 report, P3-07).
+///
 /// # Errors
 /// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
 /// runs past `limit` (the tool is then killed).
 pub fn interactive(prog: &str, args: &[&str], limit: Duration) -> Result<ExitStatus> {
-    let mut child = Command::new(prog).args(args).env("LC_ALL", "C").spawn().map_err(|e| spawn_error(prog, &e))?;
+    let mut command = Command::new(prog);
+    command.args(args).env("LC_ALL", "C");
+    if !stdin_is_terminal() {
+        command.stdin(Stdio::null());
+    }
+    let mut child = command.spawn().map_err(|e| spawn_error(prog, &e))?;
     wait_with_limit(&mut child, limit, false).map_err(|()| timeout_error(prog, limit))
+}
+
+/// True when this process's standard input is a terminal.
+pub fn stdin_is_terminal() -> bool {
+    std::io::stdin().is_terminal()
 }
 
 /// Joins text into one line: blank lines dropped, control characters removed,
@@ -187,6 +202,17 @@ mod tests {
         let e = capture("stix-no-such-tool", &[], None, SHORT).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Command);
         assert!(e.to_string().contains("not installed"));
+    }
+
+    #[test]
+    fn interactive_leaves_piped_stdin_alone() {
+        // Only meaningful when stdin is a pipe or file, as for a scripted run.
+        if stdin_is_terminal() {
+            return;
+        }
+        // Exit 0 means the tool saw end-of-input: it was not handed our stdin.
+        let status = interactive("sh", &["-c", "if read -r _; then exit 1; fi"], SHORT).unwrap();
+        assert!(status.success());
     }
 
     #[test]
