@@ -1,0 +1,455 @@
+//! Judging the fleet: fresh, stale or offline, and every problem rule
+//! (docs/PLAN.md, "State and problem rules" and "How problems combine").
+//!
+//! Pure functions over parsed files and their ages, so every rule is tested
+//! without a hub or a terminal.
+
+use std::fmt;
+use std::time::Duration;
+
+use crate::vitals::{key, value, AppState, Vitals};
+
+/// Under this age a file is fresh.
+pub const FRESH_UNDER: Duration = Duration::from_secs(15 * 60);
+/// Over this age a file is offline; between the two it is stale.
+pub const OFFLINE_OVER: Duration = Duration::from_secs(35 * 60);
+/// LOGINS is raised at this many failed logins in the collector's window.
+pub const LOGINS_AT: u64 = 5;
+/// CPU: load above this many times the core count, for three samples.
+pub const LOAD_PER_CORE_OVER: f64 = 2.0;
+/// MEM: used memory above this percentage, for three samples.
+pub const MEM_PCT_OVER: f64 = 90.0;
+/// GPU: busy above this percentage, for three samples.
+pub const GPU_PCT_OVER: f64 = 80.0;
+/// Separator between app name and record in an APP problem's subject.
+const APP_SUBJECT_SEP: char = '|';
+
+/// How recent a server's file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    Fresh,
+    Stale,
+    Offline,
+}
+
+/// The state for a file of `age`.
+pub fn state_for_age(age: Duration) -> State {
+    if age < FRESH_UNDER {
+        State::Fresh
+    } else if age <= OFFLINE_OVER {
+        State::Stale
+    } else {
+        State::Offline
+    }
+}
+
+/// Kinds of problem, in the order the Problems list shows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ProblemKind {
+    Hub,
+    Offline,
+    Stale,
+    Unreadable,
+    Zfs,
+    Smart,
+    Unit,
+    Apps,
+    App,
+    Logins,
+    Fail2ban,
+    Cpu,
+    Mem,
+    Gpu,
+}
+
+impl ProblemKind {
+    /// Upper-case name, as in the Problems list and the problem log.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ProblemKind::Hub => "HUB",
+            ProblemKind::Offline => "OFFLINE",
+            ProblemKind::Stale => "STALE",
+            ProblemKind::Unreadable => "UNREADABLE",
+            ProblemKind::Zfs => "ZFS",
+            ProblemKind::Smart => "SMART",
+            ProblemKind::Unit => "UNIT",
+            ProblemKind::Apps => "APPS",
+            ProblemKind::App => "APP",
+            ProblemKind::Logins => "LOGINS",
+            ProblemKind::Fail2ban => "FAIL2BAN",
+            ProblemKind::Cpu => "CPU",
+            ProblemKind::Mem => "MEM",
+            ProblemKind::Gpu => "GPU",
+        }
+    }
+
+    /// The kind for an [`as_str`](Self::as_str) name, for reading the log.
+    pub fn from_name(name: &str) -> Option<Self> {
+        ALL_KINDS.iter().copied().find(|k| k.as_str() == name)
+    }
+}
+
+const ALL_KINDS: [ProblemKind; 14] = [
+    ProblemKind::Hub,
+    ProblemKind::Offline,
+    ProblemKind::Stale,
+    ProblemKind::Unreadable,
+    ProblemKind::Zfs,
+    ProblemKind::Smart,
+    ProblemKind::Unit,
+    ProblemKind::Apps,
+    ProblemKind::App,
+    ProblemKind::Logins,
+    ProblemKind::Fail2ban,
+    ProblemKind::Cpu,
+    ProblemKind::Mem,
+    ProblemKind::Gpu,
+];
+
+/// One current problem. Its identity is kind + server + subject; `detail`
+/// holds the changing numbers and is not part of it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    pub server: String,
+    /// Stable subject: the unit for UNIT, `app|record` for APP, empty otherwise.
+    pub subject: String,
+    pub detail: String,
+}
+
+impl Problem {
+    fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into() }
+    }
+
+    /// The label shown first on a Problems line: the kind, or for APP the app's name.
+    pub fn label(&self) -> String {
+        match self.kind {
+            ProblemKind::App => self.subject.split(APP_SUBJECT_SEP).next().unwrap_or_default().to_ascii_uppercase(),
+            other => other.as_str().to_string(),
+        }
+    }
+
+    /// The identity used by the problem log.
+    pub fn identity(&self) -> (ProblemKind, &str, &str) {
+        (self.kind, &self.server, &self.subject)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}  {}  {}", self.label(), self.server, self.detail)
+    }
+}
+
+/// What the client knows about one server.
+#[derive(Debug, Clone)]
+pub struct ServerView<'a> {
+    /// The file's name without `.vitals`.
+    pub name: &'a str,
+    /// The last good file, if any.
+    pub vitals: Option<&'a Vitals>,
+    /// Age of the file on the hub.
+    pub age: Duration,
+    /// The newest files failed to parse twice in a row, with the reason.
+    pub unreadable: Option<&'a str>,
+}
+
+/// What the client knows about the hub.
+#[derive(Debug, Clone, Copy)]
+pub struct HubView<'a> {
+    /// The hub's address, used as the HUB problem's server.
+    pub address: &'a str,
+    /// Why the last fetch failed; `None` when it worked.
+    pub error: Option<&'a str>,
+}
+
+/// Every current problem, sorted for display.
+pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
+    let mut out = Vec::new();
+    if let Some(err) = hub.error {
+        out.push(Problem::new(ProblemKind::Hub, hub.address, "", format!("unreachable: {err}")));
+    }
+    for s in servers {
+        if hub.error.is_none() {
+            let minutes = s.age.as_secs() / 60;
+            match state_for_age(s.age) {
+                State::Offline => {
+                    out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {minutes} min")));
+                    continue;
+                }
+                State::Stale => {
+                    out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {minutes} min")))
+                }
+                State::Fresh => {}
+            }
+        }
+        if let Some(why) = s.unreadable {
+            out.push(Problem::new(ProblemKind::Unreadable, s.name, "", why));
+        }
+        if let Some(v) = s.vitals {
+            out.extend(content_problems(s.name, v));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Problems read from one server's file.
+pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
+    let mut out = Vec::new();
+    if v.get(key::ZFS) == Some(value::NOT_HEALTHY) {
+        out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
+    }
+    if v.get(key::SMART) == Some(value::WARNING) {
+        out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
+    }
+    if let Some(units) = v.get(key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN | "")) {
+        for unit in units.split_whitespace() {
+            out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
+        }
+    }
+    if let Some(n) = v.get(key::FAILED_LOGINS).and_then(|n| n.parse::<u64>().ok()).filter(|n| *n >= LOGINS_AT) {
+        out.push(Problem::new(ProblemKind::Logins, server, "", format!("{n} failed SSH logins in the last hour")));
+    }
+    if let Some(n) = banned(v).filter(|n| *n > 0) {
+        out.push(Problem::new(ProblemKind::Fail2ban, server, "", format!("{n} addresses banned")));
+    }
+    out.extend(prolonged(server, v));
+    if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
+        out.push(Problem::new(ProblemKind::Apps, server, "", "/etc/stix/apps.d is unsafe; no app health read"));
+    }
+    for app in v.apps().into_iter().filter(|a| a.state == AppState::Problem) {
+        for record in app.records {
+            out.push(Problem::new(ProblemKind::App, server, format!("{}{APP_SUBJECT_SEP}{record}", app.name), record));
+        }
+    }
+    out
+}
+
+fn banned(v: &Vitals) -> Option<u64> {
+    v.get(key::FAIL2BAN)?.strip_prefix(value::BANNED_PREFIX)?.parse().ok()
+}
+
+/// CPU, MEM and GPU: over their limit now and in the two previous samples.
+fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
+    let mut out = Vec::new();
+    let nproc: f64 = v.get(key::NPROC).and_then(|n| n.parse().ok()).unwrap_or(0.0);
+    if nproc > 0.0 {
+        if let Some(load) = three_over(v, key::LOAD, LOAD_PER_CORE_OVER * nproc) {
+            out.push(Problem::new(
+                ProblemKind::Cpu,
+                server,
+                "",
+                format!("load {load} on {nproc} cores for 30 min", nproc = nproc as u64),
+            ));
+        }
+    }
+    if let Some(mem) = three_over(v, key::MEM_USED_PCT, MEM_PCT_OVER) {
+        out.push(Problem::new(ProblemKind::Mem, server, "", format!("memory {mem}% used for 30 min")));
+    }
+    if let Some(gpu) = three_over(v, key::GPU_UTIL, GPU_PCT_OVER) {
+        out.push(Problem::new(ProblemKind::Gpu, server, "", format!("GPU {gpu}% busy for 30 min")));
+    }
+    out
+}
+
+/// The current value of `k` if it and `history_1`/`history_2` are all over `limit`.
+fn three_over<'a>(v: &'a Vitals, k: &str, limit: f64) -> Option<&'a str> {
+    let now = v.get(k)?;
+    let over = |s: Option<&str>| s.and_then(|x| x.parse::<f64>().ok()).is_some_and(|x| x > limit);
+    (over(Some(now)) && over(v.history(1, k)) && over(v.history(2, k))).then_some(now)
+}
+
+/// The Problems list as text: one line per problem, columns aligned.
+pub fn format_problems(problems: &[Problem]) -> String {
+    let w_label = problems.iter().map(|p| p.label().len()).max().unwrap_or(0);
+    let w_server = problems.iter().map(|p| p.server.len()).max().unwrap_or(0);
+    problems.iter().map(|p| format!("{:<w_label$}  {:<w_server$}  {}\n", p.label(), p.server, p.detail)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    fn fixture(name: &str) -> Vitals {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        Vitals::parse(&fs::read_to_string(p).unwrap()).unwrap()
+    }
+
+    /// A real fixture with some lines replaced, for rules no fixture shows.
+    fn edited(name: &str, edits: &[(&str, &str)]) -> Vitals {
+        let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+        let mut text = fs::read_to_string(p).unwrap();
+        for (k, v) in edits {
+            let prefix = format!("{k}=");
+            let line = text.lines().find(|l| l.starts_with(&prefix)).map(str::to_string);
+            match line {
+                Some(old) => text = text.replacen(&format!("{old}\n"), &format!("{k}={v}\n"), 1),
+                None => text = text.replacen("history_count=", &format!("{k}={v}\nhistory_count="), 1),
+            }
+        }
+        Vitals::parse(&text).unwrap()
+    }
+
+    fn fresh<'a>(name: &'a str, v: &'a Vitals) -> ServerView<'a> {
+        ServerView { name, vitals: Some(v), age: 3 * MIN, unreadable: None }
+    }
+
+    const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
+
+    fn kinds(p: &[Problem]) -> Vec<ProblemKind> {
+        p.iter().map(|x| x.kind).collect()
+    }
+
+    #[test]
+    fn state_boundaries() {
+        assert_eq!(state_for_age(14 * MIN), State::Fresh);
+        assert_eq!(state_for_age(15 * MIN), State::Stale);
+        assert_eq!(state_for_age(35 * MIN), State::Stale);
+        assert_eq!(state_for_age(35 * MIN + Duration::from_secs(1)), State::Offline);
+    }
+
+    #[test]
+    fn healthy_and_unknown_fixtures_have_no_problems() {
+        for name in ["healthy-resolute.vitals", "healthy-f2b-resolute.vitals", "first-run.vitals", "unknowns.vitals"] {
+            let v = fixture(name);
+            assert!(judge(HUB, &[fresh("a", &v)]).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn failed_unit_fixture_gives_unit() {
+        let v = fixture("failed-unit.vitals");
+        let p = judge(HUB, &[fresh("test-a", &v)]);
+        assert_eq!(kinds(&p), vec![ProblemKind::Unit]);
+        assert_eq!(p[0].subject, "stix-fail.service");
+        assert_eq!(p[0].to_string(), "UNIT  test-a  stix-fail.service failed");
+    }
+
+    #[test]
+    fn stale_keeps_content_offline_replaces_it() {
+        let v = fixture("failed-unit.vitals");
+        let stale = ServerView { age: 20 * MIN, ..fresh("a", &v) };
+        assert_eq!(kinds(&judge(HUB, &[stale])), vec![ProblemKind::Stale, ProblemKind::Unit]);
+        let offline = ServerView { age: 47 * MIN, ..fresh("a", &v) };
+        let p = judge(HUB, &[offline]);
+        assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
+        assert_eq!(p[0].detail, "no vitals for 47 min");
+    }
+
+    #[test]
+    fn hub_unreachable_shows_hub_and_last_content_but_no_ages() {
+        let v = fixture("failed-unit.vitals");
+        let hub = HubView { address: "10.77.0.1", error: Some("Connection timed out") };
+        let old = ServerView { age: 120 * MIN, ..fresh("a", &v) };
+        let p = judge(hub, &[old]);
+        assert_eq!(kinds(&p), vec![ProblemKind::Hub, ProblemKind::Unit]);
+        assert_eq!(p[0].to_string(), "HUB  10.77.0.1  unreachable: Connection timed out");
+    }
+
+    #[test]
+    fn unreadable_is_reported_with_last_good_content() {
+        let v = fixture("healthy-resolute.vitals");
+        let s = ServerView { unreadable: Some("last line is not end=1 (incomplete upload)"), ..fresh("a", &v) };
+        assert_eq!(kinds(&judge(HUB, &[s])), vec![ProblemKind::Unreadable]);
+        let none = ServerView { name: "b", vitals: None, age: 2 * MIN, unreadable: Some("bad") };
+        assert_eq!(kinds(&judge(HUB, &[none])), vec![ProblemKind::Unreadable]);
+    }
+
+    #[test]
+    fn value_rules() {
+        let v = edited(
+            "healthy-resolute.vitals",
+            &[
+                ("zfs", "not_healthy"),
+                ("smart", "warning"),
+                ("failed_logins", "5"),
+                ("fail2ban", "banned 3"),
+                ("failed_units", "a.service b.service"),
+            ],
+        );
+        let p = content_problems("s", &v);
+        assert_eq!(
+            kinds(&p),
+            vec![
+                ProblemKind::Zfs,
+                ProblemKind::Smart,
+                ProblemKind::Unit,
+                ProblemKind::Unit,
+                ProblemKind::Logins,
+                ProblemKind::Fail2ban
+            ]
+        );
+        let below = edited(
+            "healthy-resolute.vitals",
+            &[("failed_logins", "4"), ("fail2ban", "banned 0"), ("failed_units", "unknown")],
+        );
+        assert!(content_problems("s", &below).is_empty());
+    }
+
+    #[test]
+    fn prolonged_needs_three_samples_over() {
+        // nproc=1 in the fixture, so CPU needs load > 2 now and in history 1 and 2.
+        let all = [("load", "2.5"), ("history_1_load", "2.1"), ("history_2_load", "3.0")];
+        assert_eq!(kinds(&content_problems("s", &edited("healthy-resolute.vitals", &all))), vec![ProblemKind::Cpu]);
+        let dip = [("load", "2.5"), ("history_1_load", "1.9"), ("history_2_load", "3.0")];
+        assert!(content_problems("s", &edited("healthy-resolute.vitals", &dip)).is_empty());
+        let mem = [("mem_used_pct", "95"), ("history_1_mem_used_pct", "91"), ("history_2_mem_used_pct", "99")];
+        let p = content_problems("s", &edited("healthy-resolute.vitals", &mem));
+        assert_eq!(p[0].to_string(), "MEM  s  memory 95% used for 30 min");
+        let gpu = [("gpu_util", "85"), ("history_1_gpu_util", "81"), ("history_2_gpu_util", "90")];
+        assert_eq!(kinds(&content_problems("s", &edited("healthy-resolute.vitals", &gpu))), vec![ProblemKind::Gpu]);
+        // A first run has no history, so nothing can be prolonged.
+        let first = edited("first-run.vitals", &[("load", "9"), ("mem_used_pct", "99")]);
+        assert!(content_problems("s", &first).is_empty());
+    }
+
+    #[test]
+    fn app_and_apps_rules() {
+        let v = edited(
+            "healthy-resolute.vitals",
+            &[
+                ("app_magvault", "problem"),
+                ("app_magvault_problems", "serve down|zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_resolve_sync", "unknown"),
+                ("app_resolve_sync_problems", "unknown format"),
+                ("apps_dir", "unsafe"),
+            ],
+        );
+        let p = content_problems("serval", &v);
+        assert_eq!(kinds(&p), vec![ProblemKind::Apps, ProblemKind::App, ProblemKind::App]);
+        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing");
+        assert_eq!(p[1].subject, "magvault|serve down");
+        let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
+        assert!(content_problems("serval", &ok).is_empty());
+    }
+
+    #[test]
+    fn identity_ignores_changing_numbers() {
+        let a = Problem::new(ProblemKind::Cpu, "s", "", "load 2.5 on 1 cores for 30 min");
+        let b = Problem::new(ProblemKind::Cpu, "s", "", "load 3.1 on 1 cores for 30 min");
+        assert_eq!(a.identity(), b.identity());
+    }
+
+    #[test]
+    fn kinds_round_trip_by_name() {
+        for k in ALL_KINDS {
+            assert_eq!(ProblemKind::from_name(k.as_str()), Some(k));
+        }
+        assert_eq!(ProblemKind::from_name("NOPE"), None);
+    }
+
+    #[test]
+    fn format_aligns_columns() {
+        let p = vec![
+            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x"),
+            Problem::new(ProblemKind::App, "serval", "magvault|drive failing", "drive failing"),
+        ];
+        assert_eq!(format_problems(&p), "HUB       10.77.0.1  unreachable: x\nMAGVAULT  serval     drive failing\n");
+    }
+}

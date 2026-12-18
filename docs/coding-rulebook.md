@@ -28,9 +28,10 @@ src/
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # stix setup hub|node|client, stix hub add-key
-  vitals.rs        # parse one .vitals file; key names as constants (phase 4)
-  status.rs        # fresh/stale/offline, problem rules (phase 4)
-  fetch.rs         # scp from the hub, cache, last good copy (phase 4)
+  vitals.rs        # parse one .vitals file; key names as constants
+  status.rs        # fresh/stale/offline, problem rules
+  fetch.rs         # scp from the hub, cache, last good copy
+  problemlog.rs    # appeared/resolved log, stix-problems/1
   tui.rs           # ratatui screens, split into tui/ when it grows (phase 5)
 scripts/
   collect_vitals.sh

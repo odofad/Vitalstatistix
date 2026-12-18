@@ -281,11 +281,12 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 4 · Client core
 
-- [ ] Fetch with `scp -p`; keep last copy on failure
-- [ ] Parser with `end=1` and required-key checks
-- [ ] State rules (15 / 35 minutes) and every problem rule
-- [ ] Appeared/resolved log in `~/.local/state/stix/`
-- [ ] **Gate:** unit tests pass for every fixture and every problem type
+- [x] Fetch with `scp -p`; keep last copy on failure (`fetch.rs`)
+- [x] Parser with `end=1` and required-key checks (`vitals.rs`)
+- [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`)
+- [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
+- [x] `stix status`: the same answer as text; exit 0 none, 1 problems, 3 could not check
+- [ ] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed
 
 ### Phase 5 · TUI
 

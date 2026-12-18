@@ -1,0 +1,326 @@
+//! One vitals file: parsing and key names (docs/PLAN.md, "Vitals file contract").
+//!
+//! Files are untrusted (rulebook §16): size and line length are capped, control
+//! characters are stripped from values, and a file must start with `schema=1`,
+//! end with `end=1` and hold every required key. Keys this client does not know
+//! are kept but ignored, so the format can grow within `schema=1`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+/// Vitals key names (rulebook §14): no key is spelled as a literal elsewhere.
+pub mod key {
+    pub const SCHEMA: &str = "schema";
+    pub const HOSTNAME: &str = "hostname";
+    pub const NPROC: &str = "nproc";
+    pub const TIMESTAMP: &str = "timestamp";
+    pub const LOAD: &str = "load";
+    pub const LOAD_PCT: &str = "load_pct";
+    pub const MEM_USED_PCT: &str = "mem_used_pct";
+    pub const ROOT_PCT: &str = "root_pct";
+    pub const ZFS: &str = "zfs";
+    pub const FAILED_UNITS: &str = "failed_units";
+    pub const FAILED_LOGINS: &str = "failed_logins";
+    pub const GPU_UTIL: &str = "gpu_util";
+    pub const SMART: &str = "smart";
+    pub const UPTIME: &str = "uptime";
+    pub const IPS: &str = "ips";
+    pub const LAST_LOGIN: &str = "last_login";
+    pub const SUDO_RECENT: &str = "sudo_recent";
+    pub const LAST_UPGRADE: &str = "last_upgrade";
+    pub const UPDATES_AVAILABLE: &str = "updates_available";
+    pub const FAIL2BAN: &str = "fail2ban";
+    pub const HISTORY_COUNT: &str = "history_count";
+    pub const END: &str = "end";
+    pub const APPS_DIR: &str = "apps_dir";
+    pub const APP_PREFIX: &str = "app_";
+    pub const PROBLEMS_SUFFIX: &str = "_problems";
+
+    /// Keys every file must have (the same list as `tests/check_vitals.sh`).
+    pub const REQUIRED: &[&str] = &[
+        SCHEMA,
+        HOSTNAME,
+        NPROC,
+        TIMESTAMP,
+        LOAD,
+        LOAD_PCT,
+        MEM_USED_PCT,
+        ROOT_PCT,
+        ZFS,
+        FAILED_UNITS,
+        FAILED_LOGINS,
+        GPU_UTIL,
+        SMART,
+        UPTIME,
+        IPS,
+        LAST_LOGIN,
+        SUDO_RECENT,
+        LAST_UPGRADE,
+        UPDATES_AVAILABLE,
+        FAIL2BAN,
+        HISTORY_COUNT,
+        END,
+    ];
+}
+
+/// Values the collector writes, compared by name rather than by literal.
+pub mod value {
+    pub const NONE: &str = "none";
+    pub const UNKNOWN: &str = "unknown";
+    pub const NOT_HEALTHY: &str = "not_healthy";
+    pub const WARNING: &str = "warning";
+    pub const UNSAFE: &str = "unsafe";
+    pub const BANNED_PREFIX: &str = "banned ";
+    pub const APP_OK: &str = "ok";
+    pub const APP_PROBLEM: &str = "problem";
+}
+
+/// The only schema this client reads.
+pub const SCHEMA_VERSION: &str = "1";
+/// Largest file accepted, in bytes.
+pub const MAX_FILE: usize = 64 * 1024;
+/// Longest line accepted, in bytes.
+pub const MAX_LINE: usize = 4096;
+const END_LINE: &str = "end=1";
+
+/// Why a file was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    /// Over [`MAX_FILE`] bytes.
+    TooLarge,
+    /// The first line is not `schema=...`.
+    NoSchema,
+    /// A schema this client does not know.
+    UnsupportedSchema(String),
+    /// The last line is not `end=1`: a half-written upload.
+    Truncated,
+    /// A line that is blank, too long or not `key=value` (1-based line number).
+    BadLine(usize),
+    /// A key that appears twice.
+    Duplicate(String),
+    /// A required key is missing.
+    Missing(&'static str),
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => write!(f, "file larger than {MAX_FILE} bytes"),
+            Self::NoSchema => f.write_str("first line is not schema="),
+            Self::UnsupportedSchema(v) => write!(f, "schema {v} is not supported"),
+            Self::Truncated => f.write_str("last line is not end=1 (incomplete upload)"),
+            Self::BadLine(n) => write!(f, "line {n} is not key=value"),
+            Self::Duplicate(k) => write!(f, "key {k} appears twice"),
+            Self::Missing(k) => write!(f, "missing key {k}"),
+        }
+    }
+}
+
+/// The state of one registered app (docs/app-health.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppState {
+    Ok,
+    Problem,
+    Unknown,
+}
+
+/// One app's health as written in the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppHealth {
+    /// App name as registered, e.g. `resolve-sync`.
+    pub name: String,
+    pub state: AppState,
+    /// Problem records, or the one reason for `unknown`; empty for `ok`.
+    pub records: Vec<String>,
+}
+
+/// A parsed vitals file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vitals {
+    values: BTreeMap<String, String>,
+}
+
+impl Vitals {
+    /// Parses a vitals file.
+    ///
+    /// # Errors
+    /// A [`ParseError`] saying why the file is not usable.
+    pub fn parse(text: &str) -> Result<Self, ParseError> {
+        if text.len() > MAX_FILE {
+            return Err(ParseError::TooLarge);
+        }
+        let lines: Vec<&str> = text.strip_suffix('\n').unwrap_or(text).split('\n').collect();
+        if lines.last() != Some(&END_LINE) {
+            return Err(ParseError::Truncated);
+        }
+        let mut values = BTreeMap::new();
+        for (i, line) in lines.iter().enumerate() {
+            let (k, v) = split_line(line).ok_or(ParseError::BadLine(i + 1))?;
+            if i == 0 && k != key::SCHEMA {
+                return Err(ParseError::NoSchema);
+            }
+            if values.insert(k.to_string(), clean_value(v)).is_some() {
+                return Err(ParseError::Duplicate(k.to_string()));
+            }
+        }
+        let schema = values.get(key::SCHEMA).map(String::as_str).unwrap_or_default();
+        if schema != SCHEMA_VERSION {
+            return Err(ParseError::UnsupportedSchema(schema.to_string()));
+        }
+        if let Some(missing) = key::REQUIRED.iter().find(|k| !values.contains_key(**k)) {
+            return Err(ParseError::Missing(missing));
+        }
+        Ok(Self { values })
+    }
+
+    /// The value of `key`, if present.
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.values.get(key).map(String::as_str)
+    }
+
+    /// The value of `key` in history sample `n` (1 = newest earlier sample).
+    pub fn history(&self, n: u32, key: &str) -> Option<&str> {
+        if n > self.history_count() {
+            return None;
+        }
+        self.get(&format!("history_{n}_{key}"))
+    }
+
+    /// How many history samples the file holds.
+    pub fn history_count(&self) -> u32 {
+        self.get(key::HISTORY_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// Every registered app in the file, by name.
+    pub fn apps(&self) -> Vec<AppHealth> {
+        self.values
+            .iter()
+            .filter_map(|(k, v)| {
+                let short = k.strip_prefix(key::APP_PREFIX)?;
+                if short.ends_with(key::PROBLEMS_SUFFIX) {
+                    return None;
+                }
+                let state = match v.as_str() {
+                    value::APP_OK => AppState::Ok,
+                    value::APP_PROBLEM => AppState::Problem,
+                    _ => AppState::Unknown,
+                };
+                let records = match self.get(&format!("{k}{}", key::PROBLEMS_SUFFIX)) {
+                    None | Some(value::NONE) => Vec::new(),
+                    Some(r) => r.split('|').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                };
+                Some(AppHealth { name: short.replace('_', "-"), state, records })
+            })
+            .collect()
+    }
+}
+
+/// `key=value` with a `[a-z0-9_]` key, within [`MAX_LINE`]; `None` otherwise.
+fn split_line(line: &str) -> Option<(&str, &str)> {
+    if line.len() > MAX_LINE {
+        return None;
+    }
+    let (k, v) = line.split_once('=')?;
+    let key_ok = !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    key_ok.then_some((k, v))
+}
+
+/// Values lose any control characters (rulebook §16).
+fn clean_value(v: &str) -> String {
+    v.chars().filter(|c| !c.is_control()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn fixtures() -> Vec<(String, String)> {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut out: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".vitals"))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), fs::read_to_string(e.path()).unwrap()))
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn healthy() -> String {
+        fixtures().into_iter().find(|(n, _)| n == "healthy-resolute.vitals").unwrap().1
+    }
+
+    #[test]
+    fn every_real_fixture_parses_except_truncated() {
+        let all = fixtures();
+        assert!(all.len() >= 5, "fixtures missing");
+        for (name, text) in all {
+            let r = Vitals::parse(&text);
+            if name == "truncated.vitals" {
+                assert_eq!(r.unwrap_err(), ParseError::Truncated);
+            } else {
+                assert!(r.is_ok(), "{name}: {:?}", r.err());
+            }
+        }
+    }
+
+    #[test]
+    fn reads_values_and_history() {
+        let v = Vitals::parse(&healthy()).unwrap();
+        assert_eq!(v.get(key::SCHEMA), Some("1"));
+        assert_eq!(v.get(key::HOSTNAME), Some("test-a"));
+        assert_eq!(v.history_count(), 12);
+        assert!(v.history(1, key::TIMESTAMP).is_some());
+        assert!(v.history(12, key::LOAD).is_some());
+        assert_eq!(v.history(13, key::LOAD), None);
+    }
+
+    #[test]
+    fn refuses_broken_files() {
+        let good = healthy();
+        let swap = |from: &str, to: &str| good.replacen(from, to, 1);
+        assert_eq!(
+            Vitals::parse(&swap("schema=1", "schema=2")).unwrap_err(),
+            ParseError::UnsupportedSchema("2".into())
+        );
+        assert_eq!(Vitals::parse(&swap("schema=1\n", "")).unwrap_err(), ParseError::NoSchema);
+        assert_eq!(Vitals::parse(&good.replace("end=1\n", "")).unwrap_err(), ParseError::Truncated);
+        assert_eq!(Vitals::parse(&swap("zfs=", "\nzfs=")).unwrap_err(), ParseError::BadLine(9));
+        assert_eq!(Vitals::parse(&swap("zfs=", "Zfs=")).unwrap_err(), ParseError::BadLine(9));
+        assert_eq!(Vitals::parse(&swap("smart=", "zfs=")).unwrap_err(), ParseError::Duplicate("zfs".into()));
+        let no_ips: String = good.lines().filter(|l| !l.starts_with("ips=")).map(|l| format!("{l}\n")).collect();
+        assert_eq!(Vitals::parse(&no_ips).unwrap_err(), ParseError::Missing(key::IPS));
+        let huge = format!("schema=1\nx={}\nend=1\n", "a".repeat(MAX_FILE));
+        assert_eq!(Vitals::parse(&huge).unwrap_err(), ParseError::TooLarge);
+    }
+
+    #[test]
+    fn unknown_keys_are_ignored_and_values_cleaned() {
+        let good = healthy();
+        let more = good.replacen("history_count=", "future_key=whatever\nhistory_count=", 1);
+        let v = Vitals::parse(&more).unwrap();
+        assert_eq!(v.get("future_key"), Some("whatever"));
+        let dirty = good.replacen("uptime=", "uptime=\u{1b}[31m", 1);
+        assert!(!Vitals::parse(&dirty).unwrap().get(key::UPTIME).unwrap().contains('\u{1b}'));
+    }
+
+    #[test]
+    fn reads_app_health() {
+        let text = healthy().replacen(
+            "history_count=",
+            "app_resolve_sync=ok\napp_resolve_sync_problems=none\napp_magvault=problem\napp_magvault_problems=serve down|drive x failing\napp_demo=unknown\napp_demo_problems=unknown format\nhistory_count=",
+            1,
+        );
+        let apps = Vitals::parse(&text).unwrap().apps();
+        assert_eq!(apps.len(), 3);
+        assert_eq!(
+            apps[0],
+            AppHealth { name: "demo".into(), state: AppState::Unknown, records: vec!["unknown format".into()] }
+        );
+        assert_eq!(apps[1].name, "magvault");
+        assert_eq!(apps[1].records, vec!["serve down".to_string(), "drive x failing".to_string()]);
+        assert_eq!(apps[2], AppHealth { name: "resolve-sync".into(), state: AppState::Ok, records: vec![] });
+    }
+}

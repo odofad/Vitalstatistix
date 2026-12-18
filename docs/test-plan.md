@@ -116,9 +116,24 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 
 **Gate:** AH-01 to AH-10 pass. The first real app, Magvault on serval, is tried separately once Magvault writes its health file.
 
-### Phase 4 · Client core (outline)
+### Phase 4 · Client core
 
-`cargo test` passes for every fixture and every problem type; a round-trip test for the vitals format and the problem log (rulebook §17). Detailed IDs are added when phase 4 starts.
+`stix status` gives the dashboard's answer as text, so the client core is tested through it on the real hub. Run after the phase 3 soak; P4-10 needs the app health set-up. `cargo test` covers every fixture, every problem rule and the round-trips of the vitals format and the problem log (rulebook §17).
+
+| ID | Test | Pass when |
+|---|---|---|
+| P4-01 | Rust checks on `silly_client` | fmt, clippy `-D warnings` and `cargo test` pass |
+| P4-02 | All healthy | `stix status` prints `no problems (3 servers)`, exit 0; `~/.local/state/stix/problems.log` holds only its header |
+| P4-03 | A failed unit appears and resolves | after a failed unit on `silly_server1` and a delivery: a `UNIT` line, exit 1, one `appeared` line in the log; after clearing it: exit 0 and one `resolved` line; a second `stix status` adds nothing |
+| P4-04 | Stale | with `sillyserver2.vitals` dated 20 minutes back on the hub: `STALE  sillyserver2  no vitals for 20 min`, exit 1 |
+| P4-05 | Offline replaces content | with a failed unit on `silly_server1` and its file dated 40 minutes back: only `OFFLINE  sillyserver1  no vitals for 40 min`, no `UNIT` line |
+| P4-06 | Hub unreachable | with the config pointing at an unused address: a `HUB … unreachable:` line, the last known problems, no `STALE` or `OFFLINE`, exit 1, within 30 seconds |
+| P4-07 | Unreadable needs two bad fetches | a truncated file on the hub: the first `stix status` does not show it; the second shows `UNREADABLE` |
+| P4-08 | A server leaving the hub | after that file is removed from the hub, `stix status` no longer lists it and the log resolves its problem |
+| P4-09 | Could not check | with the config moved away: `could not check`, exit 3 |
+| P4-10 | App problems | with the app health demo in `problem` on `silly_server1`: one `DEMO  sillyserver1  <record>` line per record |
+
+**Gate:** P4-01 to P4-10 pass.
 
 ### Phase 5 · TUI (outline)
 

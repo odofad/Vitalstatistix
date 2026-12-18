@@ -483,6 +483,93 @@ The `\|` in AH.3 is a plain `|` in the file (escaped only for this table).
 
 **Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `docs/tests/app-health-<commit>-<YYYYMMDD>.md` in the report layout below, with one column (`silly_server1`).
 
+## Phase 4 · Client core (`stix status`)
+
+Run only when asked, **after the phase 3 soak has ended and after the app health run** (it reuses that set-up for P4-10). Do not reset the VMs: phase 3 left `silly_hub` as the hub, both servers as nodes and `silly_client` set up as a client.
+
+**Set up on `silly_client` (as `ubuntu`):**
+
+```bash
+cd ~/vitalstatistix && git pull -q --ff-only && git log -1 --format='%h %s'
+bash scripts/install-from-git.sh
+rm -rf ~/.cache/stix ~/.local/state/stix      # start with an empty cache and log
+st()  { stix status; echo "rc=$?"; }
+plog() { cat ~/.local/state/stix/problems.log; }
+```
+
+On `silly_server1` and `silly_server2`: `cd ~/vitalstatistix && git pull -q --ff-only && bash scripts/install-from-git.sh`, and define `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`.
+
+`stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing.
+
+#### 4.1 · P4-01 · Rust checks (`silly_client`)
+
+```bash
+cargo fmt --check; echo "fmt rc=$?"
+cargo clippy --all-targets -- -D warnings; echo "clippy rc=$?"
+cargo test; echo "test rc=$?"
+```
+
+Pass when all three are `rc=0`.
+
+#### 4.2 · P4-02 · All healthy (`silly_client`)
+
+`st; plog`. Pass when it prints `no problems (3 servers)` and `rc=0`, and the log is just `# stix-problems/1`.
+
+#### 4.3 · P4-03 · A failed unit appears and resolves
+
+On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st; plog`.
+Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`. On `silly_client`: `st; st; plog`.
+
+Pass when the first `st` shows `UNIT  sillyserver1  stix-fail.service failed` with `rc=1` and the log gains one `appeared` line; then both `st` give `rc=0` and the log has exactly one `resolved` line after it, and nothing more.
+
+#### 4.4 · P4-04 · Stale
+
+On `silly_hub`: `sudo touch -d '-20 min' /var/server-status/sillyserver2.vitals`, then **at once** on `silly_client`: `st`. Then on `silly_server2`: `deliver`.
+
+Pass when `st` shows `STALE  sillyserver2  no vitals for 20 min` and `rc=1`.
+
+#### 4.5 · P4-05 · Offline replaces content
+
+On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
+
+Pass when `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
+
+#### 4.6 · P4-06 · Hub unreachable (`silly_client`)
+
+```bash
+cp ~/.config/stix/config ~/stix-config.bak
+sed -i 's/^hub=.*/hub=10.77.0.250/' ~/.config/stix/config
+time st
+mv ~/stix-config.bak ~/.config/stix/config
+st
+```
+
+Pass when the first `st` shows a line starting `HUB  10.77.0.250  unreachable:`, no `STALE` or `OFFLINE` lines, `rc=1`, `real` under 30 s; the second `st` is back to `rc=0`.
+
+#### 4.7 · P4-07 · Unreadable needs two bad fetches
+
+On `silly_hub`: `sudo sh -c 'head -n -3 /var/server-status/sillyhub.vitals > /var/server-status/fake.vitals; chmod 644 /var/server-status/fake.vitals'`. On `silly_client`: `st; st`.
+
+Pass when the first `st` has no `fake` line, and the second shows `UNREADABLE  fake  last line is not end=1 (incomplete upload)`.
+
+#### 4.8 · P4-08 · A server leaving the hub
+
+On `silly_hub`: `sudo rm /var/server-status/fake.vitals`. On `silly_client`: `st; grep -c 'resolved.UNREADABLE.fake' ~/.local/state/stix/problems.log`.
+
+Pass when `st` no longer mentions `fake` (`rc=0`) and the count is `1`.
+
+#### 4.9 · P4-09 · Could not check (`silly_client`)
+
+`mv ~/.config/stix/config ~/stix-config.bak; st; mv ~/stix-config.bak ~/.config/stix/config`. Pass when it says `could not check` and `rc=3`.
+
+#### 4.10 · P4-10 · App problems
+
+On `silly_server1`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive 314AKTRKFWCC failing"; deliver`. On `silly_client`: `st`. Then on `silly_server1`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `silly_client`: `st`.
+
+Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and `DEMO  sillyserver1  drive 314AKTRKFWCC failing`, `rc=1`; the second is `rc=0`.
+
+Write `docs/tests/phase4-<commit>-<YYYYMMDD>.md` in the report layout below, with one column.
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:

@@ -54,7 +54,7 @@ Until the package is published, install from git with `scripts/install-from-git.
 
 ## Status
 
-Collector script started (critical bugs fixed). Client, packaging and full setup commands still to be written.
+Phases 1–2 done (collector, hub lock-down). Phase 3 (setup commands, from git) passed its tests; its 24-hour soak is running. App health and phase 4 (`stix status`) are written and waiting for their testbed runs. The dashboard (phase 5) and the package (phase 6) are still to come.
 
 See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`. How other programs report their health to stix: `docs/app-health.md`.
 
