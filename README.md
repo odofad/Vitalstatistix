@@ -2,7 +2,7 @@
 
 Simple, exception-only server monitor. Stix for short.
 
-Every server, the hub included, drops a plain-text vitals file on a hub over WireGuard every 10 minutes. The `stix` client copies that folder and shows only what is broken, stale or offline. Healthy servers stay out of the problems list but are always visible in the Servers pane.
+Every server (node), the hub included, drops a plain-text vitals file on a hub over WireGuard every 10 minutes. The `stix` client copies that folder and shows only what is broken, stale or offline. Healthy servers stay out of the problems list but are always visible in the Servers pane.
 
 File presence is discovery. No host list, no database, no agents: SSH keys, cron and scp.
 
@@ -32,19 +32,7 @@ Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / 
 
 ## Install
 
-Ubuntu 26.04 (resolute) only. One package for every role.
-
-**For now, from git** (the package comes once the code is settled):
-
-```bash
-sudo NEEDRESTART_MODE=l apt-get install -y git cargo rustc
-git clone https://github.com/odofad/Vitalstatistix.git && cd Vitalstatistix
-bash scripts/install-from-git.sh      # as your normal user; uses sudo to install
-```
-
-This installs `/usr/bin/stix`, the collector, its cron job and an empty `/etc/default/stix`, the same paths the package will use. Run it again after `git pull` to upgrade.
-
-**Later, from the PPA:**
+Ubuntu 26.04 (resolute) only. One package for every role, published to `ppa:odofad/stable`.
 
 ```bash
 sudo add-apt-repository ppa:odofad/stable
@@ -52,33 +40,26 @@ sudo apt update
 sudo apt install stix
 ```
 
-Then, on each machine:
+Then run the matching setup command on each machine:
 
-| Machine | Command |
-| --- | --- |
-| Hub (once) | `sudo stix setup hub` |
-| Each server | `sudo stix setup node` |
-| Each client | `stix setup client` |
+| Command | Run on | Does |
+|---------|--------|------|
+| `sudo stix setup hub` | hub | creates `vitals` user, `/var/server-status`, SFTP lock-down |
+| `sudo stix setup node` | each node | registers key with hub, sets cron |
+| `stix setup client` | each client | configures pull from hub |
 
-`setup hub` prints the hub's host key fingerprint. `setup node` and `setup client` ask for the hub's address, show the hub's fingerprint for you to confirm, and register their key over SSH as an admin user on the hub. Passwords are typed only into `ssh` and `sudo` prompts; stix never sees or stores them. Every setup command is safe to run again; `stix --help` lists the options.
+Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix.
 
-Once installed from the PPA, updates arrive with `sudo apt update && sudo apt upgrade`.
+Until the package is published, install from git with `scripts/install-from-git.sh`.
 
 ## Status
 
-Building. Phases 1 and 2 of 6 are done: the collector, the vitals file format and the locked-down hub account passed their tests on 26.04 (`docs/tests/`). Phase 3, the setup commands built from git, is written and waiting for its tests. The dashboard (phases 4–5) and the package (phase 6) are not written yet.
+Collector script started (critical bugs fixed). Client, packaging and full setup commands still to be written.
 
-## Documentation
-
-- `docs/PLAN.md`: the build plan, file format, rules and phases
-- `docs/coding-rulebook.md`: coding rules, laid out like Magvault's
-- `docs/mockups/stix.md`: TUI mockups
-- `docs/test-plan.md`: what each phase gate tests
-- `docs/test-bot.md`: step-by-step instructions for the test bot
-- `docs/technical-review.md`: the review behind the plan
-
-Built with Rust (edition 2021, minimum version 1.89) and ratatui 0.30.
+See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`.
 
 ## License
 
 Apache License 2.0. See LICENSE.
+
+Copyright 2026 Painted Dog TV (Pty) Ltd
