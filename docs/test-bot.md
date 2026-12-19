@@ -682,7 +682,7 @@ specific earlier commit use the target commit instead. Report one results table 
 section; a section that passes entirely needs only its table and the evidence for any
 step whose output differs from its last report.
 
-**Part 2 · Misuse and robustness.** MU-01 to MU-18 in `docs/test-plan.md`. They describe
+**Part 2 · Misuse and robustness.** MU-01 to MU-25 in `docs/test-plan.md`. They describe
 goals, not commands: choose the commands, and quote every one with its full output and
 exit code. Rules for this part:
 
@@ -692,6 +692,8 @@ exit code. Rules for this part:
 - MU-09: check `/tmp/pwned` on the node afterwards; it must not exist.
 - MU-12: never copy `/etc/shadow` content into the report; say only whether any of it
   appeared on screen.
+- MU-19, MU-20 and MU-24 change the hub's folder and the client's log: put them back
+  straight after (rmdir, chmod 640, `mv` back, restore the log from a copy taken first).
 - MU-17 and MU-18 change the hub's disk and the client's clock: undo them straight after,
   and check NTP is synchronized again.
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.

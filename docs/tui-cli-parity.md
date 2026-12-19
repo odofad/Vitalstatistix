@@ -14,7 +14,7 @@ the list.
 | `L` the log | `cat ~/.local/state/stix/problems.log` (UTC, tab-separated) | partial (no local time) |
 | `e` export the log | `cp ~/.local/state/stix/problems.log <file>` | partial (raw form) |
 | `c` clear the log | none; deleting the file also forgets open problems, which are then logged again as new | gap |
-| F1 help | `share/help.txt` in the source | partial |
+| F1 help | `/usr/share/doc/stix/help.txt` (`share/help.txt` in the source) | same text |
 | `a` About | `stix about` (with every crate by name) | same |
 
 Setup and the hub commands (`stix setup …`, `stix hub add-key`, `stix hub forget`) are

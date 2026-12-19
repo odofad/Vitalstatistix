@@ -9,7 +9,7 @@ Rules-Requires-Root: no
 
 Package: stix
 Architecture: any
-Depends: ${shlibs:Depends}, ${misc:Depends}, openssh-client, cron, util-linux
+Depends: ${shlibs:Depends}, ${misc:Depends}, openssh-client, cron, util-linux, iproute2
 Recommends: iputils-ping
 Suggests: smartmontools, zfsutils-linux, fail2ban, openssh-server
 Description: Simple, exception-only server monitor

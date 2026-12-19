@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix 0.1.0. Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.3). Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -9,7 +9,7 @@ Stix keeps its original shape: one account, scp, one package, a hub that only st
 ```text
 Nodes (and the hub)              Hub                              Clients (stix)
 cron as root, every 10 min       /var/server-status/              pull every 10 min and on r
-collect_vitals.sh       --scp--> one file per node     --scp -p-> state from hub mtime
+collect_vitals.sh       --scp--> one file per node     --sftp---> state from hub mtime
 12-sample history in file  as    vitals: SFTP only,      as       problems from history
 last line: end=1         vitals  no shell              vitals     skip files without end=1
 own key /etc/stix/node_key       writes its own file              own problem log
@@ -84,7 +84,7 @@ end=1
 
 ## State and problem rules
 
-State comes from the hub file’s modification time, which is the arrival time because nodes upload with plain `scp` and clients fetch with `scp -p`. Prolonged-high problems read the current values plus `history_1` and `history_2`.
+State comes from the hub file’s modification time, which is the arrival time because nodes upload with plain `scp` and clients fetch with `get -p`. Ages are measured against the hub's clock: each check reads it from the client's probe file (see Client), so a client with a wrong clock shows the right states and gets its own CLOCK line. Prolonged-high problems read the current values plus `history_1` and `history_2`.
 
 | State | File age |
 | --- | --- |
@@ -131,7 +131,7 @@ The hub needs one user, one folder and one sshd block; it runs the same collecto
 | Chroot | `/var/server-status/`, owner `root:vitals`, mode 750 (sshd requires root ownership) |
 | Folder | `/var/server-status/files/`, owner `vitals:vitals`, mode 750; the account sees it as `/files` |
 | Files | `{hostname}.vitals`, mode 640 or 600, owner `vitals` |
-| Keys | `/etc/stix/authorized_keys/vitals`, owner root, mode 644, one line per node or client, each starting `restrict`; only `stix hub add-key` writes it |
+| Keys | `/etc/stix/authorized_keys/vitals`, owner root, mode 644, one line per node or client, each starting `restrict`; only `stix hub add-key` and `stix hub forget` write it |
 
 The sshd block, in `/etc/ssh/sshd_config.d/stix.conf`:
 
@@ -139,7 +139,7 @@ The sshd block, in `/etc/ssh/sshd_config.d/stix.conf`:
 Match User vitals
     AuthorizedKeysFile /etc/stix/authorized_keys/%u
     ChrootDirectory /var/server-status
-    ForceCommand internal-sftp -u 0027
+    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
     PasswordAuthentication no
     PermitTTY no
     DisableForwarding yes
@@ -190,7 +190,8 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client.
 
-- **Fetch:** `scp -p -i ~/.config/stix/id_ed25519 'vitals@hub:/files/*.vitals' ~/.cache/stix/`. A failed fetch keeps the last copy and marks the hub unreachable.
+- **Fetch:** one `sftp -b` session with the client's key: `ls -1 /files`, write and read back the client's probe file `/files/.clock-<host>-<user>` (its time is the hub's clock), then `-get -p /files/*.vitals` into `~/.cache/stix/.incoming/`. Decided by sftp's exit code and what arrived, never by its message text: exit 255 is HUB "unreachable", exit 1 is HUB "folder can't be read" (missing or unreadable), and in both cases the cache stays as it was. A file the hub lists but that can't be copied is a bad fetch for that server only (UNREADABLE after two). One check runs at a time per user (a lock), so the dashboard and a cron `stix status` never collide.
+- **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 500 servers per fetch; the problem log is shortened past 1 MB, keeping every open problem.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
 - **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
@@ -219,11 +220,11 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 
 Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
 
-**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key 'ssh-ed25519 AAAA…' node-<host>` (or `client-<host>`). `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` accepts only one well-formed ed25519 key and a label of `[A-Za-z0-9._-]`, and writes `restrict ssh-ed25519 AAAA… stix:<label>`, replacing any older line with the same label or the same key.
+**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key 'ssh-ed25519 AAAA…' node-<host>` (or `client-<host>-<user>`, so two users on one machine keep their own keys). `add-key` takes no other labels. `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` accepts only one well-formed ed25519 key and a label of `[A-Za-z0-9._-]`, and writes `restrict ssh-ed25519 AAAA… stix:<label>`, replacing any older line with the same label or the same key.
 
 **The hub's host key** comes from `ssh-keyscan`, is shown as a fingerprint to compare with the one `setup hub` printed, and is saved only after you confirm it. The collector and the client then use `StrictHostKeyChecking=yes` against that file, so a spoofed hub is refused instead of trusted on first contact.
 
-**Installing from git** (until the package exists): `scripts/install-from-git.sh` builds with `cargo` and installs `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` and an empty `/etc/default/stix`, the same paths the package will use.
+**Installing from git** (development; it refuses to run over the package): `scripts/install-from-git.sh` builds with `cargo` and installs `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` and an empty `/etc/default/stix`, the same paths the package will use.
 
 ## Packaging and releasing
 
@@ -243,7 +244,7 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 **Each release**
 
-1. Update `debian/changelog` (`0.1.0-1~resolute1`) and commit it.
+1. Update `debian/changelog` (for example `0.1.3-1~resolute1`) and `STIX_COMMIT` in `debian/rules`, and commit them.
 2. `cargo vendor`, then `debuild -S`.
 3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
    proving ground, not an experimental PPA.
@@ -329,8 +330,8 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 ### Phase 6 · Package and release
 
 - [ ] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
-- [ ] `cargo vendor`; offline build passes with resolute's `rustc`
-- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1; 0.1.2-1 next); each build tested on the testbed from stable before real machines take it
+- [x] `cargo vendor`; offline build passes with resolute's `rustc` (0.1.0 to 0.1.2 built on Launchpad)
+- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 next); each build tested on the testbed from stable before real machines take it
 - [ ] Tag the commit; install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
@@ -348,5 +349,5 @@ These wait until v1 has run on real machines; none blocks the build.
 
 **Accepted risks**
 
-- Anyone holding a `vitals` key, from any node or client, can read, overwrite or delete any node’s file. They can’t get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders or change permissions or times (`internal-sftp -P`), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.

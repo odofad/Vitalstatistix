@@ -4,6 +4,40 @@ What changed in each release, for people running stix. The package's own history
 `debian/changelog`; how each part was built and tested is in `docs/PLAN.md` and
 `docs/tests/`.
 
+## 0.1.3 — fixes from the second security and maintenance audit (December 2026)
+
+Security
+- The hub writes its own file through the root-owned folder above `files/`, so a stolen key
+  can no longer race root into changing permissions on a system file.
+- The hub's `vitals` account can no longer delete, rename or link files, make folders, or
+  change permissions or times. Run `sudo stix setup hub` on the hub to apply this.
+- One odd entry on the hub (a folder named `x.vitals`, an unreadable file) no longer blinds
+  every client: that server shows UNREADABLE and everything else stays current.
+- A hand-made file can no longer flood clients: the collector's limits (apps, records, failed
+  units, servers) apply on the client too, and the problem log is kept under 1 MB, keeping
+  every open problem.
+- Invisible and right-to-left Unicode characters are stripped from server text; connections
+  to the hub trust only stix's own host key and offer only stix's key.
+
+Correctness
+- A missing folder on the hub is a HUB problem ("folder can't be read"), never
+  "no problems (0 servers)".
+- A client with a wrong clock shows every server's real state, plus one line saying its own
+  clock is off. Ages are measured by the hub's clock.
+- The dashboard and a cron `stix status` running at the same time no longer corrupt each
+  other: one check at a time.
+- `setup hub` refuses on a machine that is a node.
+- `hub forget` refuses key labels, says which key it removed, and finishes cleanly after a
+  rename. Client keys are labelled with the user too, so two users on one machine keep both.
+- A damaged problem log is reported, never treated as empty and logged again on every check.
+- App names ending in `-problems` are refused (they would hide themselves).
+- Smaller: no dead line when scrolling to the end; captured tool output is capped; the setup
+  test fetch is a real check.
+
+Package
+- Depends on `iproute2`; built from 81 crates instead of 163; the install hint shows only on
+  a fresh install; the source installer refuses to run over the package.
+
 ## 0.1.2 — fixes from the 0.1.1 install test (December 2026)
 
 - `setup node` refuses to run on the hub. On 0.1.1 it turned the hub into a node and made its

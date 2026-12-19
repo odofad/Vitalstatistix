@@ -31,7 +31,7 @@ src/
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # scp from the hub, cache, last good copy
+  fetch.rs         # sftp from the hub (list, clock probe, get), check lock, cache, last good copy
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
@@ -123,7 +123,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `scp`, `ssh`, `ping`, `date +%z` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.
@@ -146,7 +146,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 
 ## 13. One Write Path
 
-- Nodes write only their own file on the hub, through the collector. Clients never write to the hub. Only `stix hub add-key` writes the key list, `/etc/stix/authorized_keys/vitals` (root-owned; the `vitals` account never owns anything it authenticates with). Root never writes through a path the `vitals` account can change.
+- Nodes write only their own file on the hub, through the collector. Clients write only their own empty clock probe (`/files/.clock-<host>-<user>`), nothing else. Only `stix hub add-key` and `stix hub forget` write the key list, `/etc/stix/authorized_keys/vitals` (root-owned; the `vitals` account never owns anything it authenticates with). Root never writes through a path the `vitals` account can change.
 
 ## 14. Typed Vocabulary
 

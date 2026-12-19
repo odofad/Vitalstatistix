@@ -2,7 +2,7 @@
 #
 # Copy to /etc/stix/apps.d/<your-app-name>, owned by root, mode 644:
 #   sudo install -o root -g root -m 644 apps.d-example /etc/stix/apps.d/myapp
-# The file name is the app's name: 1-32 of a-z 0-9 -, no dots.
+# The file name is the app's name: 1-32 of a-z 0-9 -, no dots, not ending in -problems.
 # stix then shows MYAPP problems from the health file below.
 
 # Where the app keeps its health file (absolute path; /run/<app>/health is suggested).

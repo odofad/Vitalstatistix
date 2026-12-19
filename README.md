@@ -16,7 +16,7 @@ Ubuntu 26.04 (resolute). Terminal first (ratatui). Open source, Apache 2.0.
 ```text
 servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
                                                          |
-                                   stix (your laptop) <--scp -p as vitals
+                                   stix (your laptop) <--sftp as vitals
 ```
 
 - Each file carries the current values and the last 12 samples, so the hub is a plain

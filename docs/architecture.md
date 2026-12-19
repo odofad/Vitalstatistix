@@ -8,7 +8,7 @@ lives. Behaviour is specified in `docs/PLAN.md`; file formats in `docs/formats.m
 ```text
 Server (node), and the hub too          Hub                               Client
 cron as root, every 10 min              /var/server-status/files/         stix / stix status
-/usr/lib/stix/collect_vitals.sh         one <host>.vitals per server      scp -p the folder
+/usr/lib/stix/collect_vitals.sh         one <host>.vitals per server      sftp: list, probe, get
 writes <host>.vitals         --scp-->   account `vitals`: SFTP only,  --> judge every file
 12-sample history inside       as       chrooted, keys owned by root      problem log
 last line end=1              vitals                                       dashboard
@@ -27,7 +27,7 @@ last line end=1              vitals                                       dashbo
 | --- | --- |
 | `main.rs` | reads the command line and dispatches; nothing else |
 | `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
-| `fetch.rs` | client config and paths; `scp -p` from the hub into `.incoming`; keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
+| `fetch.rs` | client config and paths; one `sftp` session (list, clock probe, get) into `.incoming`; the check lock; keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
@@ -44,13 +44,20 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 
 ## One check, step by step
 
-1. `scp -p vitals@hub:/files/*.vitals` into `~/.cache/stix/.incoming/` (90-second limit).
-   A failure makes the hub "unreachable" and keeps the cache as it was.
-2. Each file is parsed. A good one replaces the cached copy and its machine id is noted; a bad
-   one is counted, and two bad fetches in a row make the server UNREADABLE.
-3. Servers the hub no longer has are dropped from the cache.
+0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user.
+1. One `sftp` session (90-second limit): list `/files`, write and read back this client's
+   probe file (its time is the hub's clock), copy every `*.vitals` into
+   `~/.cache/stix/.incoming/`. Exit 255 (no connection or login) is HUB "unreachable";
+   exit 1 (the folder can't be listed) is HUB "folder can't be read"; either way the cache
+   stays as it was. Never decided by sftp's message text.
+2. Each listed file is parsed. A good one replaces the cached copy and its machine id is
+   noted; a bad one, or one that couldn't be copied, is counted, and two bad fetches in a row
+   make that server UNREADABLE.
+3. Servers the hub no longer lists are dropped from the cache.
 4. Every cached server is judged: state from the file's age, problems from its values and
-   history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids.
+   history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids;
+   ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
+   its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.
 5. Changes against the log's open problems are appended to the log.
@@ -80,6 +87,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 - Vitals files are untrusted everywhere they are read: sizes and lines are capped, control
   characters stripped, names checked, and nothing from a file is passed to a tool unless it is
   checked first (ping takes only a parsed IP address).
-- Root never writes through a path the `vitals` account can change (security audit S1).
+- Root never writes through a path the `vitals` account can change (security audits S1 and
+  A-S1: the hub's own file is written in the root-owned folder above `files/`, then moved in).
 - App health files are read as `nobody`, so they show nothing a normal user could not read.
 - What a stolen node or client key can still do: `docs/PLAN.md`, "Accepted risks".

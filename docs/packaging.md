@@ -2,7 +2,7 @@
 
 What the `stix` package must do, for whoever builds the `.deb` and publishes it to
 Launchpad. The release steps are in `docs/PLAN.md`, "Packaging and releasing"; this page
-is the detail. Until the package exists, `scripts/install-from-git.sh` is the reference:
+is the detail. `scripts/install-from-git.sh` (development builds) is the reference:
 an installed package must leave a machine exactly as that script does.
 
 ## The package
@@ -11,7 +11,7 @@ an installed package must leave a machine exactly as that script does.
   only. Source format `3.0 (native)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with resolute's default `rustc` and `cargo` (`rust-version` is
   1.89).
-- The only crate dependency is ratatui 0.30, which brings 163 crates in all
+- The only crate dependency is ratatui 0.30, which brings 81 crates in all (default features off, only `crossterm`)
   (`share/third-party.txt`). Launchpad builds offline: vendor them into the source
   (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`) and build with
   `cargo build --release --offline --locked`.
@@ -41,7 +41,7 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   `export STIX_COMMIT = <short commit of the release>` and
   `export STIX_COMMIT_DATE = <its date, YYYY-MM-DD>` (write them when cutting the
   release, for example from `git log -1 --format='%h %cs'`).
-- **Tests during the build.** `cargo test --release --offline --locked` (81 tests) must
+- **Tests during the build.** `cargo test --release --offline --locked` (every test) must
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
   keep them (a native package does). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
   (`tests/collector_test.sh`, `tests/check_vitals_test.sh`) need only bash, awk and coreutils,
@@ -54,7 +54,7 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 | Field | Value | Why |
 | --- | --- | --- |
-| Depends | `openssh-client`, `cron`, `util-linux` | `scp`/`ssh`; the cron job; `flock`, `runuser`, `last` |
+| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `flock`, `runuser`, `last`; `ip` for the addresses |
 | Recommends | `iputils-ping` | the dashboard's ping (`p`) |
 | Suggests | `smartmontools`, `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
@@ -84,7 +84,7 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 The testbed bot can run these against the package as it ran them against the git build:
 
 1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
-   lists 163 crates.
+   lists 81 crates.
 2. The three files are in place with the modes above; `/etc/default/stix` does not exist on
    a fresh machine; the cron job runs and does nothing until setup.
 3. The phase 3 setup tests (P3-01 is replaced by the build's own tests) and the security

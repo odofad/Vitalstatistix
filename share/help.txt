@@ -151,8 +151,9 @@ and `stix status` always agree.
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
             readings can no longer be trusted.
 
-Ages are measured by the hub's clock, so a server with a wrong clock still shows the right
-state (and gets a CLOCK problem).
+Ages are measured by the hub's clock, which stix reads at every check. So a server with a
+wrong clock still shows the right state (and gets a CLOCK problem), and so does this
+machine: if its own clock is off, you see one line saying so, and nothing else changes.
 
 ## Problems, and what to do about them
 
@@ -239,7 +240,8 @@ Retire a server
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its
-  key to the new name). Then, on the hub, `sudo stix hub forget OLDNAME` removes the old file.
+  key to the new name). Then, on the hub, `sudo stix hub forget OLDNAME` removes the old file;
+  it says no key is left for the old name, which is right: the key moved.
 
 Watch from a new laptop
   Install stix and run `stix setup client --hub ADDR` as yourself.
@@ -377,8 +379,9 @@ copy in /usr/share/doc/stix/examples/.
     sudo apt remove stix    the program goes; its cron job stays but does nothing
     sudo apt purge stix     also its own settings and history
   The hub's files, keys and lock-down are left alone on purpose; on a retired hub remove
-  them by hand: /var/server-status, /etc/stix, /etc/ssh/sshd_config.d/stix.conf, and the
-  `vitals` user (`sudo userdel -r vitals`), then `sudo systemctl reload ssh`.
+  them by hand, the `vitals` user first (`sudo userdel -r vitals`), then
+  /etc/ssh/sshd_config.d/stix.conf (and `sudo systemctl reload ssh`), /var/server-status
+  and /etc/stix.
 
   Installed from the source: remove /usr/bin/stix, /usr/lib/stix, /etc/cron.d/stix,
   /etc/default/stix, /var/lib/stix and /etc/stix.

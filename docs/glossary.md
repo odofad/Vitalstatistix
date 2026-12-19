@@ -6,11 +6,14 @@ third-party software.
 **App health** — a program's own report on itself: a health file plus a registration in
 `/etc/stix/apps.d` (`docs/app-health.md`). Shows as APP problems.
 
-**Client** — a machine you watch from. It fetches the hub's files with `scp -p`, judges them and
+**Client** — a machine you watch from. It fetches the hub's files with `sftp`, judges them and
 shows the result (`stix`, `stix status`). Set up with `stix setup client`.
 
 **Check** — one fetch from the hub, judgement of every file, and the log update. Runs at start,
 every 10 minutes and on `r` in the dashboard; `stix status` runs one.
+
+**Clock probe** — an empty file each client writes on the hub at every check and reads back:
+its time is the hub's clock, which ages are measured against.
 
 **Collector** — `collect_vitals.sh`, run by cron as root every 10 minutes on every server. It
 writes the vitals file and delivers it to the hub.
@@ -39,7 +42,7 @@ the app and record for APP). The log records one appearance and one resolution p
 **Key list** — `/etc/stix/authorized_keys/vitals` on the hub: the keys allowed to send and fetch
 files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
 
-**Label** — the name a key carries in the key list: `node-<host>` or `client-<host>`.
+**Label** — the name a key carries in the key list: `node-<host>` or `client-<host>-<user>`.
 
 **Machine id** — `/etc/machine-id`, sent as `machine_id` to tell two machines with one hostname
 apart (DUPLICATE).

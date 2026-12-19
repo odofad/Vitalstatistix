@@ -45,13 +45,17 @@ version line can only change by changing that line, together with its readers an
 
 - **Writers:** `stix hub add-key`, `stix hub forget`. **Reader:** sshd (`AuthorizedKeysFile`).
 - Root-owned, mode 644. One line per node or client:
-  `restrict ssh-ed25519 <base64> stix:<label>`, label `node-<host>` or `client-<host>`.
+  `restrict ssh-ed25519 <base64> stix:<label>`, label `node-<host>` or `client-<host>-<user>`
+  (older clients: `client-<host>`). `add-key` takes no other labels.
 - Only ed25519 keys; a new line replaces any with the same label or the same key.
 
 ## Problem log — `~/.local/state/stix/problems.log`
 
 - **Writer and reader:** the client (`src/problemlog.rs`).
-- **Version:** the first line, `# stix-problems/1`.
+- **Version:** the first line, `# stix-problems/1`. A file with another first line is refused
+  (a newer version: "upgrade stix"; anything else: "move it away"), never read as empty.
+- Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
+  then the newest lines.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
   `resolved`, kind, server, subject (`-` when none), detail. Open problems are found by
   replaying the file, so there is no second state file.
@@ -61,11 +65,22 @@ version line can only change by changing that line, together with its readers an
 ## Client cache bookkeeping — `~/.cache/stix/`
 
 - `<server>.vitals`: the last good copy.
-- `.bad/<server>`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
+- `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
 - `.incoming/`: the fetch in progress.
 - Not a contract: deleting the cache only costs one check's worth of history.
+
+## Clock probe — `/files/.clock-<host>-<user>` (hub)
+
+- **Writer:** each client, at every check: an empty file, overwritten. **Reader:** the same
+  client, for the file's modification time, which is the hub's clock.
+- A dot file, so no client ever takes it for a server; one per client user. Not a contract.
+
+## Check lock — `~/.cache/stix/.lock`
+
+- Held by `stix status`, the dashboard's check and the log's Clear, so only one runs at a
+  time per user. Empty; not a contract.
 
 ## App health — health file and registration
 
