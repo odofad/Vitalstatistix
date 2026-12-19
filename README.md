@@ -9,7 +9,7 @@ File presence is discovery. No host list, no database, no agents: SSH keys, cron
 ## How it works
 
 ```
-nodes (cron, as root) --scp as vitals--> hub:/var/server-status/*.vitals
+nodes (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
                                                     |
                                      stix client <--scp -p as vitals
 ```
@@ -44,7 +44,7 @@ Then run the matching setup command on each machine:
 
 | Command | Run on | Does |
 |---------|--------|------|
-| `sudo stix setup hub` | hub | creates `vitals` user, `/var/server-status`, SFTP lock-down |
+| `sudo stix setup hub` | hub | creates `vitals` user, `/var/server-status`, SFTP lock-down (chroot, root-owned key list) |
 | `sudo stix setup node` | each node | registers key with hub, sets cron |
 | `stix setup client` | each client | configures pull from hub |
 

@@ -17,7 +17,9 @@ use crate::setup;
 use crate::vitals::{ParseError, Vitals};
 
 /// Folder of vitals files on the hub.
-pub const HUB_DIR: &str = "/var/server-status";
+/// The vitals folder as the hub's `vitals` account sees it: the account is
+/// chrooted to `/var/server-status`, so this is `/var/server-status/files`.
+pub const REMOTE_DIR: &str = "/files";
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 const SUFFIX: &str = ".vitals";
@@ -142,7 +144,7 @@ enum Pulled {
 }
 
 fn scp_from_hub(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> {
-    let src = format!("{}@{}:{HUB_DIR}/*{SUFFIX}", cfg.user, cfg.hub);
+    let src = format!("{}@{}:{REMOTE_DIR}/*{SUFFIX}", cfg.user, setup::scp_host(&cfg.hub));
     let key = paths.key.to_string_lossy();
     let kh = format!("UserKnownHostsFile={}", paths.known_hosts.display());
     let dest = incoming.to_string_lossy();
@@ -292,7 +294,8 @@ fn read_count(counter: &Path) -> u32 {
 fn read_bad(counter: &Path) -> (u32, String) {
     let text = fs::read_to_string(counter).unwrap_or_default();
     let mut lines = text.lines();
-    let n = lines.next().and_then(|l| l.parse().ok()).unwrap_or(0);
+    // A counter file exists only after a bad fetch, so an unreadable one counts as 1 (audit L3).
+    let n = lines.next().and_then(|l| l.parse().ok()).unwrap_or(if text.is_empty() { 0 } else { 1 });
     (n, lines.next().unwrap_or_default().to_string())
 }
 

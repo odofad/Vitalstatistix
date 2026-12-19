@@ -28,7 +28,7 @@ The file is the only interface between the collector and the client, so it is fr
 **Rules**
 
 - One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
-- Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records.
+- Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
@@ -119,29 +119,35 @@ Updates available is not a problem; it turns the node red in the Servers pane. `
 
 ## Hub
 
-The hub needs one user, one folder and one sshd block; it runs the same collector as every node. The sshd block is the only security addition: a stolen `vitals` key can move files but can’t open a shell.
+The hub needs one user, one folder and one sshd block; it runs the same collector as every node. The sshd block is the only security addition: a stolen `vitals` key can move files in one folder, but can’t open a shell, see the rest of the hub or change the key list.
 
 | Item | Value |
 | --- | --- |
 | User | `vitals`, no password, shell `/usr/sbin/nologin` |
-| Folder | `/var/server-status/`, owner `vitals:vitals`, mode 750 |
+| Chroot | `/var/server-status/`, owner `root:vitals`, mode 750 (sshd requires root ownership) |
+| Folder | `/var/server-status/files/`, owner `vitals:vitals`, mode 750; the account sees it as `/files` |
 | Files | `{hostname}.vitals`, mode 640 or 600, owner `vitals` |
-| Keys | `~vitals/.ssh/authorized_keys`, one line per node or client, each starting `restrict` |
+| Keys | `/etc/stix/authorized_keys/vitals`, owner root, mode 644, one line per node or client, each starting `restrict`; only `stix hub add-key` writes it |
 
 The sshd block, in `/etc/ssh/sshd_config.d/stix.conf`:
 
 ```text
 Match User vitals
+    AuthorizedKeysFile /etc/stix/authorized_keys/%u
+    ChrootDirectory /var/server-status
     ForceCommand internal-sftp -u 0027
     PasswordAuthentication no
     PermitTTY no
+    DisableForwarding yes
     AllowTcpForwarding no
     X11Forwarding no
 ```
 
+Why each line matters (security audit, `docs/security-audit-6a085d3.md`): a key list the account owned could be rewritten over SFTP, locking every other machine out (S2), and `hub add-key` running as root in a folder the account controlled could be tricked into overwriting any file (S1). The chroot keeps a stolen key from browsing the hub's world-readable files.
+
 This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
-**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
+**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/files/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
 
 ## Collector
 
@@ -154,7 +160,7 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 3. Run every check through `run()`, so one failing tool can’t stop the report.
 4. Shift the history ring and write the file, ending with `end=1`.
 5. Deliver under `timeout 60`:
-   - node: `scp -i /etc/stix/node_key -o ConnectTimeout=10 -o BatchMode=yes` to `vitals@hub:/var/server-status/{host}.vitals`;
+   - node: `scp -i /etc/stix/node_key -o ConnectTimeout=10 -o BatchMode=yes` to `vitals@hub:/files/{host}.vitals` (IPv6 hubs in brackets);
    - hub: `install` and `mv` as described under Hub.
 6. Silent on success; one stderr line on failure, which cron mails.
 
@@ -180,7 +186,7 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client.
 
-- **Fetch:** `scp -p -i ~/.config/stix/id_ed25519 'vitals@hub:/var/server-status/*.vitals' ~/.cache/stix/`. A failed fetch keeps the last copy and marks the hub unreachable.
+- **Fetch:** `scp -p -i ~/.config/stix/id_ed25519 'vitals@hub:/files/*.vitals' ~/.cache/stix/`. A failed fetch keeps the last copy and marks the hub unreachable.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
 - **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
@@ -201,10 +207,10 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 
 | Command | Run on | Does |
 | --- | --- | --- |
-| `sudo stix setup hub` | hub | creates `vitals`, `/var/server-status` and an empty `authorized_keys`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
+| `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
 | `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
 | `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/` |
-| `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `~vitals/.ssh/authorized_keys` |
+| `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
 
 Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
 
@@ -290,6 +296,12 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Fixes from the first run (`docs/tests/phase4-c77c696-20261219.md`): an unreachable hub shows the last shown problems and logs only HUB; app lines keep the app's order; `scp` runs without `-q`, so errors carry ssh's reason
 - [ ] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed. First run 10/10 at `c77c696`; P4-06 and P4-10 to be rerun after the fixes
 
+### Security audit (between phases 4 and 5)
+
+- [x] Independent audit at `6a085d3`: `docs/security-audit-6a085d3.md`
+- [x] Fixes: root-owned key list, chrooted `vitals` account, safe temp writes, `sudo_recent` without command lines, stricter host check, smaller items (see the audit's Response table)
+- [ ] **Gate:** "Security fix retest" in `docs/test-bot.md` passes (upgrade in place, confinement, fresh setup P3-01 to P3-13)
+
 ### Phase 5 · TUI
 
 - [ ] Dashboard: header, hub block, Problems, Servers
@@ -321,6 +333,5 @@ These wait until v1 has run on real machines; none blocks the build.
 
 **Accepted risks**
 
-- Anyone holding a `vitals` key, from any node or client, can overwrite or delete any node’s file. They can’t get a shell or reach anything outside SFTP.
-- `sudo_recent` copies raw command lines to the hub, readable with any `vitals` key. Avoid passing secrets on sudo command lines, or reduce the key to user, time and count.
+- Anyone holding a `vitals` key, from any node or client, can read, overwrite or delete any node’s file. They can’t get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/security-audit-6a085d3.md`).
 - Two nodes with the same short hostname overwrite each other’s file. Keep hostnames unique.

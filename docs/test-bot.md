@@ -58,7 +58,7 @@ Then, on each VM, set these for the rest of the run:
 ```bash
 cd ~/vitalstatistix
 H=$(hostname -s)
-F=/var/server-status/$H.vitals
+F=/var/server-status/files/$H.vitals
 run() { sudo bash scripts/collect_vitals.sh; echo "rc=$?"; }
 ```
 
@@ -71,7 +71,8 @@ Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). 
 ```bash
 [ -f /etc/default/stix ] && sudo cp -a /etc/default/stix /etc/default/stix.bak-stixtest
 id vitals 2>/dev/null || sudo useradd -r -m -d /var/lib/vitals -s /usr/sbin/nologin vitals
-sudo install -d -o vitals -g vitals -m 750 /var/server-status
+sudo install -d -o root -g vitals -m 750 /var/server-status
+sudo install -d -o vitals -g vitals -m 750 /var/server-status/files
 printf 'STIX_ROLE=hub\n' | sudo tee /etc/default/stix >/dev/null
 sudo rm -f /var/lib/stix/history /var/lib/stix/smart
 ```
@@ -83,7 +84,7 @@ On `silly_server1` only, also install the tools that P1-13 needs: `sudo NEEDREST
 | 1.1 | P1-01 | `shellcheck scripts/*.sh tests/*.sh; echo "rc=$?"` | no warnings, `rc=0` |
 | 1.2 | P1-02 | `bash tests/collector_test.sh; bash tests/check_vitals_test.sh; bash tests/collector_run_test.sh` (as `ubuntu`, not root) | `N passed, 0 failed`, then `check_vitals_test: all fixtures as expected`, then `collector_run_test: passed` |
 | 1.3 | P1-03 | `run; sudo ls /var/lib/stix` | no output except `rc=0`; the listing has no `out.*` files |
-| 1.4 | P1-04 | `sudo bash tests/check_vitals.sh "$F"` | `OK /var/server-status/<host>.vitals` |
+| 1.4 | P1-04 | `sudo bash tests/check_vitals.sh "$F"` | `OK /var/server-status/files/<host>.vitals` |
 | 1.5 | P1-05 | `sudo stat -c '%U:%G %a' "$F"` | `vitals:vitals 640` |
 | 1.6 | P1-06 | `sudo cat "$F"`, then compare with the commands below | every value agrees (see notes) |
 | 1.7 | P1-07 | `sudo rm -f /var/lib/stix/history`, then three times: `run; sudo grep -e '^timestamp=' -e '^history_count=' -e '^history_1_timestamp=' "$F"; sleep 2` | counts are 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
@@ -155,6 +156,8 @@ sudo systemctl reset-failed stix-fail.service 2>/dev/null; rm -rf "$T" /tmp/trun
 Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures in place; list them in the report.
 
 ## Phase 2 · Hub lock-down
+
+> **Historical.** Phase 2 was run by hand at `fb66dd1`, before the security audit moved the key list to `/etc/stix/authorized_keys/vitals` and chrooted the account to `/var/server-status` (data in `files/`, seen as `/files`). Its steps below use the old layout; later runs set the hub up with `sudo stix setup hub` (phase 3), never by hand.
 
 Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
 
@@ -287,7 +290,7 @@ sudo stix setup hub; echo "rc=$?"
 sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 sudo cat /etc/ssh/sshd_config.d/stix.conf
 sudo sshd -t && echo sshd-ok
-sudo bash tests/check_vitals.sh /var/server-status/sillyhub.vitals
+sudo bash tests/check_vitals.sh /var/server-status/files/sillyhub.vitals
 ```
 
 Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` has the six lines from phase 2, `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
@@ -295,9 +298,9 @@ Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-ke
 #### 3.4 · P3-04 · `setup hub` again (`silly_hub`)
 
 ```bash
-sudo md5sum /var/lib/vitals/.ssh/authorized_keys
+sudo md5sum /etc/stix/authorized_keys/vitals
 sudo stix setup hub; echo "rc=$?"
-sudo md5sum /var/lib/vitals/.ssh/authorized_keys
+sudo md5sum /etc/stix/authorized_keys/vitals
 ```
 
 Pass when `rc=0`, the output says `stix.conf already in place`, and both checksums match.
@@ -323,7 +326,7 @@ Pass when `rc=1` with a line containing `sshd -t rejected`, then `stix.conf abse
 #### 3.6 · P3-06 · `hub add-key` refuses bad input (`silly_hub`)
 
 ```bash
-A=/var/lib/vitals/.ssh/authorized_keys
+A=/etc/stix/authorized_keys/vitals
 sudo md5sum $A
 sudo stix hub add-key 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ== x' node-x; echo "rc=$?"
 sudo stix hub add-key 'not a key' node-x; echo "rc=$?"
@@ -348,9 +351,9 @@ Then on `silly_hub`:
 
 ```bash
 cd ~/vitalstatistix
-sudo grep -c ' stix:node-sillyserver1$' /var/lib/vitals/.ssh/authorized_keys
-sudo bash tests/check_vitals.sh /var/server-status/sillyserver1.vitals
-sudo stat -c '%a' /var/server-status/sillyserver1.vitals
+sudo grep -c ' stix:node-sillyserver1$' /etc/stix/authorized_keys/vitals
+sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver1.vitals
+sudo stat -c '%a' /var/server-status/files/sillyserver1.vitals
 ```
 
 Pass when `rc=0` and the output ends with `Node node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
@@ -362,7 +365,7 @@ FP=<fingerprint from 3.3>
 sudo stix setup node --hub 10.77.0.1 --fingerprint "$FP" --no-ssh; echo "rc=$?"
 ```
 
-Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from elever: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/sillyserver2.vitals`.
+Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from elever: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
 
 Pass when every `rc=0`, the hub prints `Added the key for node-sillyserver2`, and `OK`.
 
@@ -396,7 +399,7 @@ sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "r
 sudo md5sum /etc/stix/node_key.pub
 ```
 
-Then on the hub: `sudo grep -c ' stix:node-sillyserver1$' /var/lib/vitals/.ssh/authorized_keys`. Pass when `rc=0`, the output includes `Replaced the key for node-sillyserver1`, both checksums match, and the count is `1`.
+Then on the hub: `sudo grep -c ' stix:node-sillyserver1$' /etc/stix/authorized_keys/vitals`. Pass when `rc=0`, the output includes `Replaced the key for node-sillyserver1`, both checksums match, and the count is `1`.
 
 #### 3.12 · P3-12 · Privilege checks
 
@@ -407,7 +410,7 @@ On `silly_server1`: `stix setup node --hub 10.77.0.1; echo "rc=$?"` (no sudo). O
 Wait at least 21 minutes after the last setup step, then:
 
 ```bash
-sudo sh -c 'now=$(date +%s); for f in /var/server-status/*.vitals; do echo "$f age=$(( now - $(stat -c %Y "$f") ))s $(grep ^history_count= "$f")"; done'
+sudo sh -c 'now=$(date +%s); for f in /var/server-status/files/*.vitals; do echo "$f age=$(( now - $(stat -c %Y "$f") ))s $(grep ^history_count= "$f")"; done'
 ```
 
 Pass when `sillyhub`, `sillyserver1` and `sillyserver2` each show `age` under `900s` and `history_count` of at least `2`.
@@ -417,7 +420,7 @@ Pass when `sillyhub`, `sillyserver1` and `sillyserver2` each show `age` under `9
 Start a logger (test scaffolding) right after 3.13. Leave elever and all four VMs running, and do **not** run "Before every run" when you come back.
 
 ```bash
-echo '*/5 * * * * root stat -c "\%n \%Y" /var/server-status/*.vitals >> /var/tmp/stix-soak.log' | sudo tee /etc/cron.d/stix-soak
+echo '*/5 * * * * root stat -c "\%n \%Y" /var/server-status/files/*.vitals >> /var/tmp/stix-soak.log' | sudo tee /etc/cron.d/stix-soak
 ```
 
 After at least 24 hours:
@@ -460,8 +463,8 @@ deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
 
 ```bash
 cd ~/vitalstatistix
-keys() { sudo grep -E '^(app_|apps_dir)' /var/server-status/sillyserver1.vitals; echo "--"; }
-chk() { sudo bash tests/check_vitals.sh /var/server-status/sillyserver1.vitals; }
+keys() { sudo grep -E '^(app_|apps_dir)' /var/server-status/files/sillyserver1.vitals; echo "--"; }
+chk() { sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver1.vitals; }
 ```
 
 After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step says) on `silly_hub`.
@@ -474,7 +477,7 @@ After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step s
 | AH.4 | AH-04 | `put ok; touch -d '-10 min' /run/stix-demo/health; deliver` | `app_demo=problem`, `app_demo_problems=not updating` |
 | AH.5 | AH-05 | `rm /run/stix-demo/health; deliver`; then `sudo mv /etc/stix/apps.d/demo /tmp/demo.reg; deliver`; then `sudo mv /tmp/demo.reg /etc/stix/apps.d/demo` | first `not updating`; then no `app_` lines at all |
 | AH.6 | AH-06 | `put ok; chmod 600 /run/stix-demo/health; deliver` | `app_demo=unknown`, `app_demo_problems=health file not readable by others` |
-| AH.7 | AH-07 | `rm -f /run/stix-demo/health; ln -s /etc/shadow /run/stix-demo/health; deliver`; on the hub also `sudo grep -c 'root:' /var/server-status/sillyserver1.vitals`; then `rm /run/stix-demo/health` | `unknown`, `health file not readable by others`; the count is `0` |
+| AH.7 | AH-07 | `rm -f /run/stix-demo/health; ln -s /etc/shadow /run/stix-demo/health; deliver`; on the hub also `sudo grep -c 'root:' /var/server-status/files/sillyserver1.vitals`; then `rm /run/stix-demo/health` | `unknown`, `health file not readable by others`; the count is `0` |
 | AH.8 | AH-08 | `mkfifo -m 644 /run/stix-demo/health; time deliver; rm /run/stix-demo/health` | `rc=0` with `real` under 20 s; `unknown`, `health file is not a regular file` |
 | AH.9 | AH-09 | `put ok; sudo chown ubuntu /etc/stix/apps.d/demo; deliver; sudo chown root /etc/stix/apps.d/demo` | `unknown`, `skipped: registration not owned by root` |
 | AH.10 | AH-10 | `sudo chmod 775 /etc/stix/apps.d; deliver; sudo chmod 755 /etc/stix/apps.d` | only `apps_dir=unsafe`, no `app_` lines |
@@ -524,13 +527,13 @@ Pass when the first `st` shows `UNIT  sillyserver1  stix-fail.service failed` wi
 
 #### 4.4 · P4-04 · Stale
 
-On `silly_hub`: `sudo touch -d '-20 min' /var/server-status/sillyserver2.vitals`, then **at once** on `silly_client`: `st`. Then on `silly_server2`: `deliver`.
+On `silly_hub`: `sudo touch -d '-20 min' /var/server-status/files/sillyserver2.vitals`, then **at once** on `silly_client`: `st`. Then on `silly_server2`: `deliver`.
 
 Pass when `st` shows `STALE  sillyserver2  no vitals for 20 min` and `rc=1`.
 
 #### 4.5 · P4-05 · Offline replaces content
 
-On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
+On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
 
 Pass when `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
 
@@ -557,13 +560,13 @@ Pass when the first `st` shows `HUB  10.77.0.250  unreachable:` followed by ssh'
 
 #### 4.7 · P4-07 · Unreadable needs two bad fetches
 
-On `silly_hub`: `sudo sh -c 'head -n -3 /var/server-status/sillyhub.vitals > /var/server-status/fake.vitals; chmod 644 /var/server-status/fake.vitals'`. On `silly_client`: `st; st`.
+On `silly_hub`: `sudo sh -c 'head -n -3 /var/server-status/files/sillyhub.vitals > /var/server-status/files/fake.vitals; chmod 644 /var/server-status/files/fake.vitals'`. On `silly_client`: `st; st`.
 
 Pass when the first `st` has no `fake` line, and the second shows `UNREADABLE  fake  last line is not end=1 (incomplete upload)`.
 
 #### 4.8 · P4-08 · A server leaving the hub
 
-On `silly_hub`: `sudo rm /var/server-status/fake.vitals`. On `silly_client`: `st; grep -c 'resolved.UNREADABLE.fake' ~/.local/state/stix/problems.log`.
+On `silly_hub`: `sudo rm /var/server-status/files/fake.vitals`. On `silly_client`: `st; grep -c 'resolved.UNREADABLE.fake' ~/.local/state/stix/problems.log`.
 
 Pass when `st` no longer mentions `fake` (`rc=0`) and the count is `1`.
 
@@ -591,6 +594,35 @@ Run only when asked. No reset: start from the state phase 4 left. Rebuild from t
 | R.4 | P4-10 | 4.10 as written: the two `DEMO` lines in the app's order |
 
 Write `docs/tests/phase4-retest-<commit>-<YYYYMMDD>.md`, one column, quoting both new log tails from P4-06 in full.
+
+At `6a085d3` the hub still uses the old layout: vitals files sit directly in `/var/server-status/` (not `files/`). Read any hub path in these steps that way.
+
+## Security fix retest
+
+Run only when asked, after the phase 4 fix retest. It checks the fixes from the security audit (`docs/security-audit-6a085d3.md`). Hub layout now: the `vitals` account is chrooted to `/var/server-status` (root:vitals 750), the files are in `/var/server-status/files` (seen by the account as `/files`), and its key list is root's, in `/etc/stix/authorized_keys/vitals`.
+
+**Part A · Upgrade in place** (no reset; start from the state the phase 4 retest left). Rebuild all four VMs from the target commit, then:
+
+| Step | Test ID | Goal |
+|---|---|---|
+| A.1 | SEC-01 | `sudo stix setup hub` again on `silly_hub`: exit 0; it prints the note that keys in `/var/lib/vitals/.ssh` are no longer used; the old `*.vitals` files are gone from `/var/server-status` itself; owners and modes as above; `sudo sshd -T -C user=vitals,host=x,addr=10.77.0.2` shows `chrootdirectory /var/server-status` and `authorizedkeysfile /etc/stix/authorized_keys/%u` |
+| A.2 | SEC-02 | until machines register again, a node's delivery fails with one error line (`Permission denied (publickey)`) and `stix status` on the client shows `HUB … unreachable:` with ssh's reason |
+| A.3 | SEC-03 | `sudo stix setup node --hub 10.77.0.1` on both servers and `stix setup client --hub 10.77.0.1` on `silly_client`, registering each key with `hub add-key` as setup prints it: deliveries land in `/var/server-status/files/`, and `stix status` gives `rc=0` |
+
+**Part B · Confinement** (as Part A left things; on `silly_server1`, using the node key with `sftp -b -`):
+
+| Step | Test ID | Goal |
+|---|---|---|
+| B.1 | SEC-04 | `ls -la /` shows only `files`; `get /etc/passwd` fails; `put` to `/etc/stix/authorized_keys/vitals` fails; `put` to `/x` fails (permission denied); `put` to `/files/sec-test.txt` works (then remove it from the hub) |
+| B.2 | SEC-05 | `ssh` as `vitals` gets no shell (`sftp connections only`); `ssh -N -L 2999:127.0.0.1:22` is refused (look for `refused local port forward` in the hub journal or a failed connection on the forwarded port) |
+| B.3 | SEC-06 | a key added only to `/var/lib/vitals/.ssh/authorized_keys` on the hub (by hand, as root, for this test; remove it afterwards) is refused |
+| B.4 | SEC-07 | S1 regression on the hub: as root, create `/root/sec-target` holding `UNCHANGED` and a symlink `/etc/stix/authorized_keys/.vitals.stix-tmp -> /root/sec-target`, then run any `hub add-key` that setup printed: `/root/sec-target` still reads `UNCHANGED`, the symlink is gone, and the key list is a plain file, root, 644 |
+| B.5 | SEC-08 | after a `sudo` command on `silly_server1` and a delivery, `sudo_recent` in its hub file holds `<user> <UTC time>` records and no `COMMAND`, no `/usr/bin` path |
+| B.6 | SEC-09 | for the record, on `silly_server1` (no pass or fail): whether `/usr/lib/update-notifier/apt-check` exists, `updates_available` in the file, and the output of `sudo smartctl --scan` and `sudo smartctl --scan-open` |
+
+**Part C · Fresh setup.** Reset all four VMs ("Before every run"), build from the target commit, and run the phase 3 setup tests P3-01 to P3-14 as written (they now use the new paths). Skip the 24-hour soak.
+
+Write `docs/tests/security-<commit>-<YYYYMMDD>.md`, one column per part.
 
 ## Report
 

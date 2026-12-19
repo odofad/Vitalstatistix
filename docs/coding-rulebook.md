@@ -137,7 +137,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 
 ## 13. One Write Path
 
-- Nodes write only their own file on the hub, through the collector. Clients never write to the hub. Only `stix hub add-key` writes `authorized_keys`.
+- Nodes write only their own file on the hub, through the collector. Clients never write to the hub. Only `stix hub add-key` writes the key list, `/etc/stix/authorized_keys/vitals` (root-owned; the `vitals` account never owns anything it authenticates with). Root never writes through a path the `vitals` account can change.
 
 ## 14. Typed Vocabulary
 

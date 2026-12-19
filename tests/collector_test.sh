@@ -33,6 +33,7 @@ banner=$(for _ in $(seq 40); do echo '@ WARNING @'; done; echo 'Host key verific
 check "one_line keeps the end of a long banner" "Host key verification failed.; scp: Connection closed" \
   "$(one_line "$banner" | grep -o 'Host key.*')"
 check "one_line long text starts with ..." "..." "$(one_line "$banner" | cut -c1-3)"
+check "one_line masks non-ASCII bytes" "drive ?? failing" "$(one_line $'drive \xc3\xa9 failing')"
 check "one_line caps length" 300 "$(one_line "$(printf 'x%.0s' $(seq 400))" | awk '{ print length }')"
 
 # --- utc_iso ---
@@ -107,6 +108,9 @@ sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/
 2026-12-17T16:14:00+0200 gw02 sudo[1300]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/echo a|b'
 got=$(parse_sudo <<<"$sudo_log")
 check "sudo: only commands, two records" 2 "$(awk -F'|' '{ print NF }' <<<"$got")"
+check "sudo: user and UTC time, no command line" "admin 2026-12-17T14:11:00Z|admin 2026-12-17T14:14:00Z" "$got"
+check "sudo: odd user name masked" "? 2026-12-17T14:11:00Z" \
+  "$(parse_sudo <<<"2026-12-17T16:11:00+0200 gw02 sudo[1]: a\$b : TTY=pts/0 ; USER=root ; COMMAND=/bin/true")"
 check "sudo: none" "" "$(parse_sudo <<<'pam_unix(sudo:session): session opened')"
 
 # --- parse_gpu ---

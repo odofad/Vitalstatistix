@@ -31,7 +31,9 @@ readonly HISTORY_MAX=12
 
 CONFIG_FILE="${STIX_CONFIG:-/etc/default/stix}"
 STATE_DIR="${STIX_STATE_DIR:-/var/lib/stix}"
-HUB_DIR="${STIX_HUB_DIR:-/var/server-status}"
+# The hub's own disk path, and the same folder as the chrooted vitals account sees it.
+HUB_DIR="${STIX_HUB_DIR:-/var/server-status/files}"
+REMOTE_DIR="/files"
 NODE_KEY="${STIX_NODE_KEY:-/etc/stix/node_key}"
 KNOWN_HOSTS="${STIX_KNOWN_HOSTS:-/etc/stix/known_hosts}"
 LOCK_FILE="${STIX_LOCK:-/run/stix.lock}"
@@ -70,9 +72,10 @@ utc_iso() {
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
 # Join text into one line: newlines become "; ", control characters and
-# blank lines dropped, cut to its last 300 characters (ssh puts its verdict last).
+# blank lines dropped, bytes outside printable ASCII shown as "?" (so the cut
+# cannot split a character), cut to its last 300 characters (ssh puts its verdict last).
 one_line() {
-  printf '%s\n' "$1" | awk '{ gsub(/[[:cntrl:]]/, "") } NF { out = out (out == "" ? "" : "; ") $0 }
+  printf '%s\n' "$1" | LC_ALL=C awk '{ gsub(/[[:cntrl:]]/, ""); gsub(/[^ -~]/, "?") } NF { out = out (out == "" ? "" : "; ") $0 }
                              END { n = length(out); print (n <= 300 ? out : "..." substr(out, n - 296)) }'
 }
 
@@ -129,9 +132,16 @@ parse_failed_logins() {
        END { print n + 0 }'
 }
 
-# sudo journal lines (short-iso): the last 5 commands, "|"-separated, or nothing.
+# sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,
+# "user UTC-time" records "|"-separated, or nothing. Command lines are left out:
+# any vitals key can read every file on the hub (audit M5).
 parse_sudo() {
-  grep 'COMMAND=' | tail -n 5 | tr -d '|' | paste -sd '|' - || true
+  local t user out=""
+  while read -r t _ _ user _; do
+    case "$user" in ''|*[!A-Za-z0-9._-]*) user="?" ;; esac
+    out="${out:+$out|}$user $(utc_iso "$t")"
+  done < <(grep 'COMMAND=' | tail -n 5)
+  printf '%s\n' "$out"
 }
 
 # `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits` or
@@ -472,8 +482,9 @@ load_config() {
 }
 
 deliver_node() {
-  local file="$1" host="$2" err rc
-  case "$STIX_HUB_HOST" in ''|*[!A-Za-z0-9.:_-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
+  local file="$1" host="$2" err rc target
+  case "$STIX_HUB_HOST" in ''|-*|*[!A-Za-z0-9.:-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
+  case "$STIX_HUB_HOST" in *:*) target="[$STIX_HUB_HOST]" ;; *) target="$STIX_HUB_HOST" ;; esac
   case "$STIX_HUB_USER" in ''|*[!a-z0-9_-]*) die "bad STIX_HUB_USER in $CONFIG_FILE" ;; esac
   [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup node)"
   chmod 640 "$file"
@@ -482,7 +493,7 @@ deliver_node() {
   err=$(timeout 60 scp -i "$NODE_KEY" \
       -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
-      "$file" "${STIX_HUB_USER}@${STIX_HUB_HOST}:${HUB_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
+      "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
   rc=$?
   [ "$rc" -eq 124 ] && err="timed out after 60 s"
   die "scp to ${STIX_HUB_USER}@${STIX_HUB_HOST} failed: $(one_line "${err:-exit $rc}")"

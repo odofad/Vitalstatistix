@@ -63,11 +63,11 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | ID | Test | Pass when |
 |---|---|---|
 | P2-01 | `sshd -t` with `stix.conf` installed | no output, exit 0 |
-| P2-02 | Node key copies a file in | `scp` exits 0; file lands in `/var/server-status/` |
+| P2-02 | Node key copies a file in | `scp` exits 0; file lands in `/var/server-status/files/` (`/files` as the account sees it) |
 | P2-03 | Node key gets no shell | `ssh vitals@hub` and `ssh vitals@hub id` both fail to run a command |
 | P2-04 | No port forwarding | `ssh -W localhost:22 vitals@hub` is refused |
 | P2-05 | Password login refused for `vitals` | the server offers only `publickey` to `vitals` |
-| P2-06 | Client key copies the folder out (runs after P2-07, which delivers the first file) | `scp -p 'vitals@hub:/var/server-status/*.vitals' dir/` keeps modification times |
+| P2-06 | Client key copies the folder out (runs after P2-07, which delivers the first file) | `scp -p 'vitals@hub:/files/*.vitals' dir/` keeps modification times |
 | P2-07 | Node delivery end to end | `silly_server1` in node mode delivers; the hub file passes P1-04 and has mode 640 |
 | P2-08 | Unknown hub key refused | with a wrong entry in `/etc/stix/known_hosts`, the collector exits 1 with one stderr line |
 | P2-09 | Hub down | with the hub unreachable, the collector exits 1 within 70 s and writes the history anyway |
@@ -82,7 +82,7 @@ Machines are installed from git with `scripts/install-from-git.sh`; there is no 
 |---|---|---|
 | P3-01 | Rust checks on `silly_client` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all pass |
 | P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix 0.1.0`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
-| P3-03 | `sudo stix setup hub` on `silly_hub` | exit 0; prints a fingerprint equal to `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; `stix.conf` matches phase 2; `sshd -t` clean; the hub's own file passes `check_vitals.sh` |
+| P3-03 | `sudo stix setup hub` on `silly_hub` | exit 0; prints a fingerprint equal to `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; `stix.conf` matches the block in `docs/PLAN.md` (Hub); `sshd -t` clean; the hub's own file passes `check_vitals.sh` |
 | P3-04 | `setup hub` again | exit 0; says `stix.conf` is already in place; `authorized_keys` unchanged |
 | P3-05 | `sshd -t` failure is rolled back | with a broken extra sshd file present and `stix.conf` removed, `setup hub` exits 1 naming `sshd -t`, and `stix.conf` is absent afterwards; after removing the broken file, `setup hub` exits 0 |
 | P3-06 | `hub add-key` refuses bad input | an RSA key, junk, a bad label and a missing argument each exit non-zero; `authorized_keys` unchanged |

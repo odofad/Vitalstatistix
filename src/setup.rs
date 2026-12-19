@@ -7,7 +7,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::cmd;
@@ -17,9 +17,15 @@ use crate::sshkey::{self, Label, PublicKey};
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
 const DEFAULT_FILE: &str = "/etc/default/stix";
-const HUB_DIR: &str = "/var/server-status";
+/// The `vitals` account's chroot: root-owned, so the account sees nothing else.
+const CHROOT: &str = "/var/server-status";
+/// The vitals files on the hub's own disk, and as the `vitals` account sees them.
+const HUB_DIR: &str = "/var/server-status/files";
+const REMOTE_DIR: &str = crate::fetch::REMOTE_DIR;
 const VITALS_USER: &str = "vitals";
 const VITALS_HOME: &str = "/var/lib/vitals";
+/// Root-owned key list for `vitals` (audit S1/S2: the account must not own it).
+const KEYS_DIR: &str = "/etc/stix/authorized_keys";
 const SSHD: &str = "/usr/sbin/sshd";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
 const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
@@ -27,11 +33,15 @@ const NODE_DIR: &str = "/etc/stix";
 
 /// The sshd block that limits `vitals` to SFTP (docs/PLAN.md, "Hub").
 pub const SSHD_CONF_TEXT: &str = "\
-# Written by `stix setup hub`. The vitals account may only move files over SFTP.
+# Written by `stix setup hub`. The vitals account may only move files over SFTP,
+# inside /var/server-status, with a key list it cannot change.
 Match User vitals
+    AuthorizedKeysFile /etc/stix/authorized_keys/%u
+    ChrootDirectory /var/server-status
     ForceCommand internal-sftp -u 0027
     PasswordAuthentication no
     PermitTTY no
+    DisableForwarding yes
     AllowTcpForwarding no
     X11Forwarding no
 ";
@@ -119,19 +129,36 @@ pub fn parse_join_opts(args: &[String]) -> Result<JoinOpts> {
     Ok(opts)
 }
 
-/// Accepts a host name or IPv4/IPv6 address: `[A-Za-z0-9.:-]`, not starting with `-`.
+/// Accepts an IPv6 address, or a host name / IPv4 address: dot-separated
+/// labels of `[A-Za-z0-9-]`, 1 to 63 long, not starting or ending with `-`.
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] otherwise.
 pub fn validate_host(s: &str) -> Result<&str> {
-    let ok = !s.is_empty()
-        && s.len() <= 253
-        && !s.starts_with('-')
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-'));
+    let label = |l: &str| {
+        (1..=63).contains(&l.len())
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    let ok = if s.contains(':') {
+        s.parse::<std::net::Ipv6Addr>().is_ok()
+    } else {
+        s.len() <= 253 && s.split('.').all(label)
+    };
     if ok {
         Ok(s)
     } else {
         Err(Error::new(ErrorKind::BadInput, format!("bad hub address {s:?}")))
+    }
+}
+
+/// `host` as scp wants it in `user@host:path`: an IPv6 address in brackets.
+pub fn scp_host(host: &str) -> String {
+    if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
     }
 }
 
@@ -175,12 +202,18 @@ pub fn validate_fingerprint(s: &str) -> Result<&str> {
 pub fn setup_hub() -> Result<()> {
     require_root(true, "setup hub")?;
     ensure_vitals_user()?;
-    let ssh_dir = format!("{VITALS_HOME}/.ssh");
-    let auth = format!("{ssh_dir}/authorized_keys");
-    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "750", HUB_DIR])?;
-    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "700", &ssh_dir])?;
-    if !Path::new(&auth).exists() {
-        run_ok("install", &["-o", VITALS_USER, "-g", VITALS_USER, "-m", "600", "/dev/null", &auth])?;
+    prepare_chroot()?;
+    run_ok("install", &["-d", "-o", "root", "-g", "root", "-m", "755", NODE_DIR, KEYS_DIR])?;
+    let keys = Path::new(KEYS_DIR).join(VITALS_USER);
+    if !keys.exists() {
+        write_atomic(&keys, "", 0o644)?;
+    }
+    if Path::new(VITALS_HOME).join(".ssh/authorized_keys").exists() {
+        say(&format!(
+            "note: keys in {VITALS_HOME}/.ssh are no longer used; register each machine again \
+             (sudo stix hub add-key) so its key is in {}",
+            keys.display()
+        ));
     }
     say(&format!("vitals account and {HUB_DIR} ready"));
     install_sshd_conf()?;
@@ -198,6 +231,30 @@ pub fn setup_hub() -> Result<()> {
     say("Next, on each server:  sudo stix setup node --hub <this hub's address>");
     say("and on each client:    stix setup client --hub <this hub's address>");
     Ok(())
+}
+
+/// `CHROOT` root-owned (sshd requires it), the data in `HUB_DIR` owned by `vitals`.
+/// An older layout kept the files in `CHROOT` itself, owned by `vitals`; once
+/// `CHROOT` is root's, nothing the account planted there can be swapped any
+/// more, so its old entries are unlinked (never followed).
+fn prepare_chroot() -> Result<()> {
+    run_ok("install", &["-d", "-o", "root", "-g", VITALS_USER, "-m", "750", CHROOT])?;
+    let files = Path::new(HUB_DIR);
+    for entry in fs::read_dir(CHROOT).ctx(|| format!("reading {CHROOT}"))? {
+        let path = entry.ctx(|| format!("reading {CHROOT}"))?.path();
+        let meta = fs::symlink_metadata(&path).ctx(|| format!("checking {}", path.display()))?;
+        if path == files && meta.is_dir() {
+            continue;
+        }
+        if meta.is_dir() {
+            return Err(Error::new(
+                ErrorKind::Command,
+                format!("unexpected folder {}; remove it first", path.display()),
+            ));
+        }
+        fs::remove_file(&path).ctx(|| format!("removing {}", path.display()))?;
+    }
+    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "750", HUB_DIR])
 }
 
 fn ensure_vitals_user() -> Result<()> {
@@ -252,24 +309,26 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     require_root(true, "hub add-key")?;
     let key = PublicKey::parse(key)?;
     let label = Label::parse(label)?;
-    let ssh_dir = Path::new(VITALS_HOME).join(".ssh");
-    if !ssh_dir.is_dir() {
-        return Err(Error::new(ErrorKind::Command, "no vitals account here; run `sudo stix setup hub` first"));
+    let auth = Path::new(KEYS_DIR).join(VITALS_USER);
+    if !auth.is_file() {
+        return Err(Error::new(ErrorKind::Command, "no vitals key list here; run `sudo stix setup hub` first"));
     }
-    let auth = ssh_dir.join("authorized_keys");
-    let existing = match fs::read_to_string(&auth) {
+    let replaced = add_key_to(&auth, &key, &label)?;
+    say(&format!("{} the key for {label}", if replaced { "Replaced" } else { "Added" }));
+    Ok(())
+}
+
+/// Adds or replaces the line for `key`/`label` in the key list at `auth`.
+/// Returns whether a line was replaced. The list stays root-owned and 644.
+fn add_key_to(auth: &Path, key: &PublicKey, label: &Label) -> Result<bool> {
+    let existing = match fs::read_to_string(auth) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", auth.display())),
     };
-    let (content, replaced) = sshkey::replace_entry(&existing, &key, &label);
-    let tmp = ssh_dir.join(".authorized_keys.stix-tmp");
-    fs::write(&tmp, content).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).ctx(|| format!("chmod {}", tmp.display()))?;
-    run_ok("chown", &[&format!("{VITALS_USER}:{VITALS_USER}"), &tmp.to_string_lossy()])?;
-    fs::rename(&tmp, &auth).ctx(|| format!("replacing {}", auth.display()))?;
-    say(&format!("{} the key for {label}", if replaced { "Replaced" } else { "Added" }));
-    Ok(())
+    let (content, replaced) = sshkey::replace_entry(&existing, key, label);
+    write_atomic(auth, &content, 0o644)?;
+    Ok(replaced)
 }
 
 // --- node and client ------------------------------------------------------------
@@ -399,7 +458,7 @@ fn prove_delivery() -> Result<()> {
 fn test_pull(hub: &str, paths: &Paths) -> Result<()> {
     let cache = home()?.join(".cache/stix");
     ensure_dir(&cache, 0o700)?;
-    let src = format!("{VITALS_USER}@{hub}:{HUB_DIR}/*.vitals");
+    let src = format!("{VITALS_USER}@{}:{REMOTE_DIR}/*.vitals", scp_host(hub));
     let kh = format!("UserKnownHostsFile={}", paths.known_hosts.display());
     let key = paths.key.to_string_lossy();
     let dest = cache.to_string_lossy();
@@ -531,10 +590,25 @@ fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
 }
 
 /// Writes `content` to a temp file beside `path`, sets `mode`, renames it into place.
+/// Writes `path` through a temp file and a rename. The temp name is unlinked
+/// first and then created new, so a file or symlink planted there is never
+/// written through (audit S1).
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
-    fs::write(&tmp, content).ctx(|| format!("writing {}", tmp.display()))?;
+    match fs::remove_file(&tmp) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", tmp.display())),
+    }
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(&tmp)
+        .ctx(|| format!("creating {}", tmp.display()))?;
+    f.write_all(content.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
+    drop(f);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", tmp.display()))?;
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
 }
@@ -601,6 +675,7 @@ mod tests {
     }
 
     const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
+    const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVbXUiys61fp05wWaXvxugz4RjauynH/KfyoN0SgiwC test@host";
 
     #[test]
     fn join_opts_parse_both_forms() {
@@ -632,9 +707,11 @@ mod tests {
         for ok in ["10.77.0.1", "hub.lan", "fd00::1", "silly-hub"] {
             assert!(validate_host(ok).is_ok(), "{ok}");
         }
-        for bad in ["", "-x", "a b", "a;b", "a/b", "$(x)", "user@hub"] {
+        for bad in ["", "-x", "a b", "a;b", "a/b", "$(x)", "user@hub", ":::", "a..b", ".hub", "hub-", "fd00::1:/x"] {
             assert!(validate_host(bad).is_err(), "{bad}");
         }
+        assert_eq!(scp_host("fd00::1"), "[fd00::1]");
+        assert_eq!(scp_host("10.77.0.1"), "10.77.0.1");
         for ok in ["ubuntu", "_svc", "admin-2"] {
             assert!(validate_user(ok).is_ok(), "{ok}");
         }
@@ -708,5 +785,42 @@ mod tests {
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!dir.join(".config.stix-tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Regression for audit S1: a symlink planted at the temp name must not be
+    /// written through, and the key list ends up a plain 644 file.
+    #[test]
+    fn add_key_never_writes_through_a_planted_temp() {
+        let dir = env::temp_dir().join(format!("stix-keys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("secret");
+        fs::write(&target, "ROOT SECRET\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join(".vitals.stix-tmp")).unwrap();
+        let auth = dir.join("vitals");
+        let key = PublicKey::parse(KEY).unwrap();
+        let label = Label::parse("sillyserver1").unwrap();
+        assert!(!add_key_to(&auth, &key, &label).unwrap());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "ROOT SECRET\n");
+        let meta = fs::symlink_metadata(&auth).unwrap();
+        assert!(meta.is_file());
+        assert_eq!(meta.permissions().mode() & 0o777, 0o644);
+        assert!(fs::read_to_string(&auth).unwrap().contains("stix:sillyserver1"));
+        assert!(add_key_to(&auth, &key, &label).unwrap(), "same label again replaces");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn sshd_block_confines_vitals() {
+        for line in [
+            "AuthorizedKeysFile /etc/stix/authorized_keys/%u",
+            "ChrootDirectory /var/server-status",
+            "ForceCommand internal-sftp -u 0027",
+            "DisableForwarding yes",
+        ] {
+            assert!(SSHD_CONF_TEXT.contains(line), "{line}");
+        }
+        assert_eq!(format!("{KEYS_DIR}/{VITALS_USER}"), "/etc/stix/authorized_keys/vitals");
+        assert_eq!(format!("{CHROOT}{REMOTE_DIR}"), HUB_DIR);
     }
 }
