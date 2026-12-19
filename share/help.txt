@@ -162,15 +162,44 @@ in local time.
 
 ## Setting machines up
 
-  sudo stix setup hub                  once, on the hub
-  sudo stix setup node --hub ADDR      on each server
-  stix setup client --hub ADDR         as your normal user, on each machine you watch from
-  sudo stix hub add-key '<key>' NAME   on the hub; setup node and client print this line
-  sudo stix hub forget NAME            on the hub: a retired server's file and key go; it
-                                       leaves every client at their next check
+Set up the hub first, then each server (node), then each machine you watch from (client).
+Every machine needs stix installed, and nodes and clients must reach the hub, normally over
+WireGuard.
 
-Each setup step is safe to run again. Setup shows the hub's host key fingerprint and asks you
-to confirm it; compare it with the one `setup hub` printed.
+  1. The hub, once:
+       sudo stix setup hub
+     Creates the locked-down `vitals` account, its folder and its root-owned key list, adds
+     the sshd rule that limits it to copying files, and makes the hub report on itself. It
+     ends by printing the hub's host key fingerprint (SHA256:...): note it.
+
+  2. Each server:
+       sudo stix setup node --hub ADDR
+     Shows the hub's fingerprint and asks you to confirm it (or give --fingerprint SHA256:...).
+     Makes this server's key in /etc/stix/, writes /etc/default/stix, and registers the key
+     on the hub by running `ssh -t ADMIN@hub sudo stix hub add-key ...`: you type the hub
+     admin's passwords there, stix never sees them (--admin USER names the account). Then
+     cron delivers every 10 minutes.
+
+  3. Each machine you watch from, as your normal user (not root):
+       stix setup client --hub ADDR
+     The same check and registration, with the key in ~/.config/stix/; ends with a test pull
+     of every server's file. Then run `stix`. The hub can be a client too.
+
+  Options for setup node and setup client:
+    --hub ADDR                 the hub's address (asked for if missing)
+    --admin USER               an admin on the hub who can sudo (asked for if missing)
+    --fingerprint SHA256:...   the fingerprint `setup hub` printed; skips the question
+    --no-ssh                   don't log in to the hub; print the line to run there instead:
+                                 sudo stix hub add-key '<key>' node-NAME   (or client-NAME)
+
+  On the hub, later:
+    sudo stix hub add-key '<key>' NAME   allow a key (the line setup printed)
+    sudo stix hub forget NAME            a retired server's file and key go; it leaves every
+                                         client at their next check
+
+Every setup step is safe to run again: to point a node at a new hub, or to replace a lost key.
+If a server's delivery fails, run `sudo /usr/lib/stix/collect_vitals.sh` on it: it prints one
+line with ssh's reason (see HUB under Problems for what the usual reasons mean).
 
 ## stix status
 
