@@ -4,6 +4,20 @@ What changed in each release, for people running stix. The package's own history
 `debian/changelog`; how each part was built and tested is in `docs/PLAN.md` and
 `docs/tests/`.
 
+## 0.1.1 — fixes from the first install (December 2026)
+
+- Setting up against a hub that accepts only SSH keys: when the login fails, setup now says
+  everything else is done and prints the one line to run on the hub, on its own line so it
+  copies cleanly. The help explains `--no-ssh` for such hubs.
+- A server whose settings were purged and stix installed again no longer stops quietly: the
+  collector and the package both say to run `sudo stix setup node` again.
+- `stix <command> --help` shows the usage.
+- Servers pane: "last upgrade: <date> · updates waiting" instead of the confusing
+  "unknown (updates available)".
+- The ping window covers the Servers pane, so nothing shows through beside it.
+- The package now installs the README, the changelog, the help text and the app-health
+  examples in `/usr/share/doc/stix/`.
+
 ## 0.1.0 — first release (December 2026)
 
 The first release, for Ubuntu 26.04 (resolute).
