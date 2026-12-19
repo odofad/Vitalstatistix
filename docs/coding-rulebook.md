@@ -32,7 +32,9 @@ src/
   status.rs        # fresh/stale/offline, problem rules
   fetch.rs         # scp from the hub, cache, last good copy
   problemlog.rs    # appeared/resolved log, stix-problems/1
-  tui.rs           # ratatui screens, split into tui/ when it grows (phase 5)
+  check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
+  clock.rs         # UTC parsing and local-time display, without a date library
+  tui/             # ratatui dashboard: app (state, keys), view, run, widgets, tests
 scripts/
   collect_vitals.sh
   install-from-git.sh   # build and install from a checkout, until the .deb (phase 6)

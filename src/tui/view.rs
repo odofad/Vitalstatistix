@@ -1,0 +1,231 @@
+//! Drawing the dashboard (docs/mockups/stix.md). Pure: it reads the [`App`] only.
+
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::Frame;
+
+use super::app::{state_word, App, Login, Pane, ServerRow};
+use super::widgets::{bad, cut, dim, fit, good, pane, sel, top_for, warn};
+use super::{MIN_H, MIN_W, REFRESH};
+use crate::clock;
+use crate::status::{ProblemKind, State};
+
+/// Rows one server takes in the Servers pane: a separator and four lines.
+const SERVER_ROWS: usize = 5;
+/// The Problems pane shows "since" from this inner width (the 150×42 layout).
+const SINCE_FROM: usize = 70;
+const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · ? help · q quit";
+
+pub fn draw(f: &mut Frame, app: &App) {
+    let area = f.area();
+    if area.width < MIN_W || area.height < MIN_H {
+        let msg = format!(
+            "The terminal is {}×{}; stix needs at least {MIN_W}×{MIN_H}. Make the window larger, or press q to quit.",
+            area.width, area.height
+        );
+        f.render_widget(Paragraph::new(msg).wrap(ratatui::widgets::Wrap { trim: true }), area);
+        return;
+    }
+    let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let [left, right] = Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(body);
+    let [top, hub, problems] =
+        Layout::vertical([Constraint::Length(3), Constraint::Length(5), Constraint::Min(0)]).areas(left);
+    let [time, name] = Layout::horizontal([Constraint::Length(24), Constraint::Min(0)]).areas(top);
+
+    let now = app.local.date_time(app.now).replacen(' ', "  ", 1);
+    f.render_widget(Paragraph::new(format!(" {now}")).block(pane("Time", false)), time);
+    let title = format!("Vitalstatistix  ·  stix {}", env!("CARGO_PKG_VERSION"));
+    f.render_widget(Paragraph::new(title).centered().block(pane("Vitalstatistix", false)), name);
+    draw_hub(f, app, hub);
+    draw_problems(f, app, problems);
+    draw_servers(f, app, right);
+    draw_hint(f, app, hint);
+}
+
+fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
+    let w = usize::from(area.width.saturating_sub(4));
+    let mut lines = Vec::new();
+    if app.checked.is_none() {
+        lines.push(Line::styled(format!(" ○ checking {} …", app.hub), dim()));
+    } else if let Some(err) = &app.hub_error {
+        lines.push(Line::from(vec![Span::styled(" ● unreachable", bad()), Span::raw(format!("   {}", app.hub))]));
+        lines.push(Line::styled(format!(" {}", cut(err, w)), bad()));
+    } else {
+        let own = match app.hub_server() {
+            Some(s) => {
+                let st = app.state(s);
+                format!("{} file: {} {} ago", s.name, state_word(st), clock::ago(app.now - s.seen))
+            }
+            None => "the hub's own file is not there".to_string(),
+        };
+        lines.push(Line::from(vec![Span::styled(" ● reachable", good()), Span::raw(format!("   {own}"))]));
+    }
+    let hp = app.hub_problems();
+    if hp.is_empty() {
+        lines.push(Line::raw(" Hub problems: none"));
+    } else {
+        let text: Vec<String> = hp.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect();
+        lines.push(Line::styled(format!(" Hub problems: {}", cut(&text.join("; "), w.saturating_sub(15))), warn()));
+    }
+    if let Some(e) = &app.error {
+        lines.push(Line::styled(format!(" {}", cut(e, w)), bad()));
+    }
+    f.render_widget(Paragraph::new(lines).block(pane("Hub", false)), area);
+}
+
+fn kind_style(k: ProblemKind) -> Style {
+    match k {
+        ProblemKind::Hub | ProblemKind::Offline | ProblemKind::Unreadable | ProblemKind::Zfs | ProblemKind::Smart => {
+            bad()
+        }
+        _ => warn(),
+    }
+}
+
+fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Pane::Problems;
+    let block = pane(&format!("Problems ({})", app.problems.len()), focused);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = usize::from(inner.width);
+    let rows = usize::from(inner.height).saturating_sub(1);
+    let mut lines = Vec::new();
+    if app.checked.is_none() {
+        lines.push(Line::styled("  checking …", dim()));
+    } else if app.problems.is_empty() {
+        lines.push(Line::styled("  No problems.", good()));
+    }
+    let lw = app.problems.iter().map(|r| r.problem.label().chars().count()).max().unwrap_or(0).clamp(8, 12);
+    let sw = app.problems.iter().map(|r| r.problem.server.chars().count()).max().unwrap_or(0).clamp(6, 14);
+    // The narrow layout drops "since" so the detail keeps its room (as in the 120×36 mockup).
+    let since_w = if w >= SINCE_FROM { 12 } else { 0 };
+    // " ▶ " + label + 2 + server + 2 + detail + (2 + since) + one space before the border.
+    let dw = w.saturating_sub(3 + lw + 2 + sw + 2 + if since_w > 0 { 2 + since_w } else { 0 } + 1);
+    let top = top_for(app.prob_sel, rows);
+    for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
+        let on = i == app.prob_sel;
+        let since = r.since.map(|t| format!("since {}", app.local.short(t, app.now))).unwrap_or_default();
+        let mut row_style = Style::default();
+        if on && focused {
+            row_style = row_style.add_modifier(Modifier::BOLD);
+        }
+        let mut spans = vec![
+            Span::raw(format!(" {}", sel(on && focused))),
+            Span::styled(fit(&r.problem.label(), lw), kind_style(r.problem.kind)),
+            Span::styled(format!("  {}  {}", fit(&r.problem.server, sw), fit(&r.problem.detail, dw)), row_style),
+        ];
+        if since_w > 0 {
+            spans.push(Span::styled(format!("  {since:>since_w$}"), dim()));
+        }
+        lines.push(Line::from(spans));
+    }
+    let more = app.problems.len().saturating_sub(top + rows);
+    while lines.len() < rows {
+        lines.push(Line::raw(""));
+    }
+    let foot = if more > 0 {
+        format!(" ↓ {more} more · current problems only; resolved ones are logged")
+    } else {
+        " Current problems only. Resolved ones are logged.".to_string()
+    };
+    lines.push(Line::styled(foot, dim()));
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn state_style(s: State) -> Style {
+    match s {
+        State::Fresh => good(),
+        State::Stale => warn(),
+        State::Offline => bad(),
+    }
+}
+
+fn server_lines(app: &App, s: &ServerRow, on: bool, focused: bool) -> Vec<Line<'static>> {
+    let st = app.state(s);
+    let name_style = if on && focused { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+    let mut first = vec![
+        Span::raw(format!(" {}", sel(on))),
+        Span::styled(fit(&s.name, 14), name_style),
+        Span::styled(fit(state_word(st), 9), state_style(st)),
+        Span::raw(format!("{} · {} ago", app.local.time(s.seen), clock::ago(app.now - s.seen))),
+    ];
+    if s.unreadable.is_some() {
+        first.push(Span::styled("  unreadable", bad()));
+    }
+    let ips = if s.ips.is_empty() { "no IPs reported".to_string() } else { s.ips.join("  ") };
+    let login = match &s.last_login {
+        Login::At(user, t) => format!("{user}  {}", app.local.date_time(*t)),
+        Login::None => "none".to_string(),
+        Login::Unknown => "unknown".to_string(),
+    };
+    let upgraded = s.last_upgrade.map_or_else(|| "unknown".to_string(), |t| app.local.date(t));
+    let updates = if s.updates_available {
+        Line::styled(format!("   updates: {upgraded}  (updates available)"), bad())
+    } else {
+        Line::raw(format!("   updates: {upgraded}"))
+    };
+    if s.no_vitals {
+        return vec![Line::from(first), Line::styled("   no readable file yet", dim()), Line::raw(""), Line::raw("")];
+    }
+    vec![
+        Line::from(first),
+        Line::raw(format!("   {ips}")),
+        Line::raw(format!("   up {}   last login: {login}", s.uptime)),
+        updates,
+    ]
+}
+
+fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Pane::Servers;
+    let block = pane(&format!("Servers ({})", app.servers.len()), focused);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = usize::from(inner.width);
+    let sep = Line::styled(format!(" {} ", "=".repeat(w.saturating_sub(2))), dim());
+    // A separator above each server, one below the last, and the footer line.
+    let fits = usize::from(inner.height).saturating_sub(2) / SERVER_ROWS;
+    let top = top_for(app.srv_sel, fits);
+    let mut lines = Vec::new();
+    if app.servers.is_empty() {
+        let msg = if app.checked.is_none() { "  checking …" } else { "  No server files on the hub yet." };
+        lines.push(Line::styled(msg, dim()));
+    }
+    for (i, s) in app.servers.iter().enumerate().skip(top).take(fits) {
+        lines.push(sep.clone());
+        lines.extend(server_lines(app, s, i == app.srv_sel, focused));
+    }
+    if !app.servers.is_empty() {
+        lines.push(sep);
+    }
+    let rows = usize::from(inner.height).saturating_sub(1);
+    lines.truncate(rows);
+    while lines.len() < rows {
+        lines.push(Line::raw(""));
+    }
+    let more = app.servers.len().saturating_sub(top + fits);
+    let foot = if more > 0 {
+        format!(" ↓ {more} more · fresh → stale → offline")
+    } else {
+        " fresh → stale → offline".to_string()
+    };
+    lines.push(Line::styled(foot, dim()));
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_hint(f: &mut Frame, app: &App, area: Rect) {
+    let status = if app.refreshing {
+        "refreshing … ".to_string()
+    } else if let Some(t) = app.checked {
+        let next = t + i64::try_from(REFRESH.as_secs()).unwrap_or(600);
+        format!("checked {} · next {} ", app.local.time(t), app.local.time(next))
+    } else {
+        String::new()
+    };
+    let w = usize::from(area.width);
+    let left = cut(HINT, w.saturating_sub(status.chars().count() + 1));
+    let pad = w.saturating_sub(left.chars().count() + status.chars().count());
+    let line = Line::from(vec![Span::raw(left), Span::raw(" ".repeat(pad)), Span::styled(status, dim())]);
+    f.render_widget(Paragraph::new(line).block(Block::default().borders(Borders::NONE)), area);
+}

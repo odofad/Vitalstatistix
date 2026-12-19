@@ -8,8 +8,10 @@ license = "Apache-2.0"
 repository = "https://github.com/odofad/Vitalstatistix"
 publish = false
 
-# No dependencies yet. Ratatui 0.30 (rulebook §11) arrives with the TUI in phase 5.
+# One dependency: ratatui 0.30 (with its crossterm backend) for the dashboard, the
+# same as Magvault (rulebook §11). Everything else is the standard library.
 [dependencies]
+ratatui = "0.30"
 
 [lints.clippy]
 too_many_lines = "warn"

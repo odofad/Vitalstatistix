@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
+
+use crate::clock::utc_iso;
 
 use crate::error::{Ctx, Result};
 use crate::status::{Problem, ProblemKind};
@@ -46,7 +48,8 @@ pub struct Entry {
     pub detail: String,
 }
 
-type Key = (ProblemKind, String, String);
+/// A problem's identity: kind, server, subject.
+pub type Key = (ProblemKind, String, String);
 
 impl Entry {
     fn key(&self) -> Key {
@@ -123,6 +126,12 @@ pub fn last_shown(path: &Path) -> Vec<Problem> {
     out
 }
 
+/// When each open problem appeared (UTC ISO), by identity; for the dashboard's "since".
+pub fn open_since(path: &Path) -> BTreeMap<Key, String> {
+    let log = fs::read_to_string(path).unwrap_or_default();
+    open_problems(&log).into_iter().map(|(k, e)| (k, e.at)).collect()
+}
+
 /// The entries that bring a log with `open` problems up to `current`.
 pub fn changes(open: &BTreeMap<Key, Entry>, current: &[Problem], at: &str) -> Vec<Entry> {
     let now: BTreeMap<Key, &Problem> = current
@@ -190,33 +199,10 @@ pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<E
     Ok(new)
 }
 
-/// `YYYY-MM-DDTHH:MM:SSZ` for a time, without a date library.
-pub fn utc_iso(t: SystemTime) -> String {
-    let secs = t.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let days = i64::try_from(secs / 86_400).unwrap_or(0);
-    let rem = secs % 86_400;
-    let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, rem % 3600 / 60, rem % 60)
-}
-
-/// Days since 1970-01-01 to a calendar date (Howard Hinnant's algorithm).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, u32::try_from(m).unwrap_or(1), u32::try_from(d).unwrap_or(1))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     fn p(kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Problem {
         Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into() }

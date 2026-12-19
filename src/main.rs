@@ -1,9 +1,10 @@
 //! stix: simple, exception-only server monitor.
 //!
-//! This file only reads the command line and dispatches. The dashboard arrives
-//! in phase 5; until then `stix` with no arguments says so, and `stix status`
-//! gives the same answer as text.
+//! This file only reads the command line and dispatches: `stix` alone opens the
+//! dashboard, and `stix status` gives the same answer as text.
 
+mod check;
+mod clock;
 mod cmd;
 mod error;
 mod fetch;
@@ -11,17 +12,16 @@ mod problemlog;
 mod setup;
 mod sshkey;
 mod status;
+mod tui;
 mod vitals;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::SystemTime;
 
 use error::{Error, ErrorKind, Result};
 
 const USAGE: &str = "\
 usage:
-  stix                                   the dashboard (not built yet; phase 5)
+  stix                                   the dashboard (at least 120x36)
   stix status                            fetch from the hub and print current problems
                                          (exit 0 none, 1 problems, 3 could not check)
   sudo stix setup hub                    set up this machine as the hub
@@ -64,7 +64,7 @@ fn main() -> ExitCode {
 fn run(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        [] => Err(Error::new(ErrorKind::Command, "the dashboard is not built yet (phase 5); see `stix --help`")),
+        [] => tui::run(),
         ["--help" | "-h" | "help"] => {
             print!("{USAGE}");
             Ok(())
@@ -84,29 +84,9 @@ fn run(args: &[String]) -> Result<()> {
 /// `stix status`: fetch, judge, record changes in the problem log, print.
 /// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
 fn status() -> Result<ExitCode> {
-    let home = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
-    let home = home.ok_or_else(|| Error::new(ErrorKind::Io, "HOME is not set"))?;
-    let xdg = |var: &str| std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let paths = fetch::Paths::under(&home, xdg("XDG_STATE_HOME"), xdg("XDG_CACHE_HOME"));
+    let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
-    let now = SystemTime::now();
-    let fetched = fetch::refresh(&cfg, &paths, now)?;
-    let views: Vec<status::ServerView<'_>> = fetched
-        .servers
-        .iter()
-        .map(|c| status::ServerView {
-            name: &c.name,
-            vitals: c.vitals.as_ref(),
-            age: c.age,
-            unreadable: c.unreadable.as_deref(),
-        })
-        .collect();
-    let hub = status::HubView { address: &cfg.hub, error: fetched.hub_error.as_deref() };
-    let mut problems = status::judge(hub, &views);
-    if fetched.hub_error.is_some() {
-        problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log));
-    }
-    problemlog::record(&paths.log, &problems, now)?;
+    let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
     if problems.is_empty() {
         println!("no problems ({} servers)", fetched.servers.len());
         Ok(ExitCode::SUCCESS)
