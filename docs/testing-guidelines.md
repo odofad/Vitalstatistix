@@ -1,0 +1,59 @@
+# Testing guidelines
+
+How stix is tested, from a single unit test to a release. Rules for writing tests are in the
+coding rulebook (§7); the list of tests per phase is `docs/test-plan.md`; the steps for the
+testbed are `docs/test-bot.md`.
+
+## 1. On your machine (every change)
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test                                  # unit tests, draw tests, the mockups test
+shellcheck scripts/*.sh tests/*.sh
+bash tests/collector_test.sh                # collector functions; run once as root too
+bash tests/check_vitals_test.sh             # the vitals checker against every fixture
+bash tests/collector_run_test.sh            # a full collector run in a temp folder (not as root)
+bash tests/third-party.sh                   # share/third-party.txt matches Cargo.lock
+```
+
+None of these touch the system: setup commands and root-only paths are tested against temp
+folders, and `stix setup` itself is never run on a developer machine.
+
+## 2. What the Rust tests cover
+
+- **Contracts:** vitals parsing, every state and problem rule, the problem log's format and
+  replay, against the real files in `tests/fixtures/`.
+- **Regressions:** a test for every bug found on the testbed, named after it (for example the
+  P4-06 unreachable-hub log test, the audit S1 symlink test).
+- **Screens:** the dashboard and every page drawn into ratatui's test backend at 150 x 42 and
+  120 x 36, plus the keys.
+- **Mockups:** `docs/mockups/stix.md` is drawn by the code; the `mockups` test fails when the
+  file and the screens differ. After a deliberate screen change:
+  `STIX_WRITE_MOCKUPS=1 cargo test mockups`, and commit the file with the change.
+
+## 3. Fixtures
+
+`tests/fixtures/*.vitals` are real collector output, saved on the testbed, with hostnames,
+addresses, login names and sudo records redacted (`tests/fixtures/README.md`). A new problem
+rule gets a fixture, or a test that edits one, never a hand-written file from scratch.
+
+## 4. The testbed
+
+Four Ubuntu 26.04 VMs on `elever`: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
+(.2), `silly_server2` (.3) and `silly_client` (.4), with clean backups to reset from. A test
+bot runs the steps in `docs/test-bot.md` against a named commit and writes a report to
+`docs/tests/<phase>-<commit>-<date>.md`.
+
+- Every report names the commit, quotes the output it relies on, lists failures with their
+  evidence, and says what was left on the machines.
+- A failure is fixed in the code, then retested at the new commit; the bot never retries a
+  failure until it passes.
+- The dashboard is tested in `tmux`, read with `tmux capture-pane`.
+
+## 5. Before a release
+
+- Everything in section 1 passes at the release commit.
+- The package checks in `docs/packaging.md` pass on testbed machines installed from
+  `ppa:odofad/experimental`, followed by a 24-hour run with no delivery gap over 15 minutes.
+- Then the same builds are copied to `ppa:odofad/stable`.

@@ -27,22 +27,29 @@ src/
   error.rs         # ErrorKind and context
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
-  setup.rs         # stix setup hub|node|client, stix hub add-key
+  setup.rs         # stix setup hub|node|client, stix hub add-key|forget
+  about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   status.rs        # fresh/stale/offline, problem rules
   fetch.rs         # scp from the hub, cache, last good copy
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app (state, keys), view, run, widgets, tests
+  tui/             # ratatui dashboard: app, keys, view, pages, run, widgets, mockups, tests
+build.rs           # stamps the commit (STIX_COMMIT) for --version and About
+share/
+  help.txt         # the help page, compiled in
+  third-party.txt  # the crates and their licences, from tests/third-party.sh
 scripts/
   collect_vitals.sh
-  install-from-git.sh   # build and install from a checkout, until the .deb (phase 6)
+  install-from-git.sh   # build and install from a checkout (development; releases use the package)
 packaging/
   stix.cron        # installed as /etc/cron.d/stix
 tests/
-  fixtures/        # sample .vitals files: healthy, every problem, every unknown
-debian/            # phase 6
+  fixtures/        # real .vitals files, redacted: healthy, every problem, every unknown
+  *.sh             # collector, checker and third-party tests
+docs/              # see docs/README.md
+debian/            # the package (docs/packaging.md)
 ```
 
 - `main.rs` stays short.
@@ -104,7 +111,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - The vitals file format is a contract once released. Changing a key or its values means bumping `schema` (§17) and updating the plan, the collector, the parser and the fixtures together.
 - Keep a module's public surface small.
 - Avoid deep trait hierarchies and heavy generics; concrete types are easier to read.
-- Formatting, refactoring and feature changes go in separate commits. Commit messages follow Magvault's `docs/commit-rulebook.md`.
+- Formatting, refactoring and feature changes go in separate commits. Commit messages follow `docs/commit-rulebook.md` (the same as Magvault's).
 
 ## 9. Logging & Observability
 
@@ -116,7 +123,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `scp`, `ssh`, `ping` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `scp`, `ssh`, `ping`, `date +%z` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.
@@ -191,12 +198,12 @@ Keyboard first, the same keys as Magvault where they overlap:
 | r | Refresh (re-fetch now) |
 | L | Full log screen |
 | c / e | Clear (asks first) / Export, on the log screen |
-| ? / F1 | Help |
+| ? / F1 | Help (and `a` there for About) |
 
 - One shared set of widgets. Popups sized from their wrapped lines.
-- Every TUI action has a CLI equivalent: `stix status` prints current problems and exits non-zero if there are any.
+- Every TUI action has a CLI equivalent, or is listed as a gap in `docs/tui-cli-parity.md`. `stix status` prints the current problems and exits non-zero if there are any.
 - Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
-- Hub state and last fetch time always visible at the top; a help line at the bottom of every screen.
+- Hub state always visible at the top; a key line at the bottom of every screen, with the last and next check on the dashboard.
 - No mouse required.
 
 ## 21. Checklist Before Merging
@@ -231,4 +238,4 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 ---
 
-Sources: the Magvault coding rulebook (same section layout), Official Rust API Guidelines and Rust Style Guide, and `docs/technical-review.md`.
+Sources: the Magvault coding rulebook (same section layout), Official Rust API Guidelines and Rust Style Guide, and `docs/audits/technical-review-20261217.md`.

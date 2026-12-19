@@ -1,0 +1,85 @@
+# Architecture
+
+How stix is put together: the pieces, how data moves between them, and where everything
+lives. Behaviour is specified in `docs/PLAN.md`; file formats in `docs/formats.md`.
+
+## The three roles
+
+```text
+Server (node), and the hub too          Hub                               Client
+cron as root, every 10 min              /var/server-status/files/         stix / stix status
+/usr/lib/stix/collect_vitals.sh         one <host>.vitals per server      scp -p the folder
+writes <host>.vitals         --scp-->   account `vitals`: SFTP only,  --> judge every file
+12-sample history inside       as       chrooted, keys owned by root      problem log
+last line end=1              vitals                                       dashboard
+```
+
+- **Collector** (bash, root, every server): gathers the vitals, keeps 12 samples of history in
+  `/var/lib/stix/history`, writes the file through a temp file, and delivers it. Quiet on
+  success; one stderr line on failure. Reads app health files as `nobody`.
+- **Hub**: a folder and a locked-down account. It judges nothing.
+- **Client** (Rust, the user): fetches, judges, logs and shows. `stix` and `stix status` run the
+  same check, so they always agree.
+
+## Rust modules
+
+| Module | Does |
+| --- | --- |
+| `main.rs` | reads the command line and dispatches; nothing else |
+| `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
+| `fetch.rs` | client config and paths; `scp -p` from the hub into `.incoming`; keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
+| `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
+| `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
+| `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
+| `clock.rs` | UTC parsing and local-time display without a date library |
+| `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
+| `sshkey.rs` | ed25519 key and label checks; key-list lines |
+| `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
+| `error.rs` | error kinds and context |
+| `about.rs` | the About page and `stix about` |
+| `tui/` | the dashboard: `app` (state), `keys`, `view` (dashboard), `pages` (detail, log, help, About, overlays), `run` (terminal loop, background check and ping), `widgets`, `mockups` and `tests` |
+
+The help text is `share/help.txt` and the crate list `share/third-party.txt`; both are compiled
+into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`).
+
+## One check, step by step
+
+1. `scp -p vitals@hub:/files/*.vitals` into `~/.cache/stix/.incoming/` (90-second limit).
+   A failure makes the hub "unreachable" and keeps the cache as it was.
+2. Each file is parsed. A good one replaces the cached copy and its machine id is noted; a bad
+   one is counted, and two bad fetches in a row make the server UNREADABLE.
+3. Servers the hub no longer has are dropped from the cache.
+4. Every cached server is judged: state from the file's age, problems from its values and
+   history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids.
+   With the hub unreachable, only HUB is new; the problems shown last time are kept as they
+   were.
+5. Changes against the log's open problems are appended to the log.
+6. `stix status` prints the list; the dashboard draws it. In the dashboard the check runs in a
+   background thread, so the screen keeps working.
+
+## Where things live
+
+| Where | What | Owner |
+| --- | --- | --- |
+| `/usr/bin/stix` | the program | package |
+| `/usr/lib/stix/collect_vitals.sh` | the collector | package |
+| `/etc/cron.d/stix` | runs the collector every 10 minutes | package |
+| `/etc/default/stix` | the machine's role and hub | `stix setup` |
+| `/etc/stix/node_key`, `known_hosts` | a node's key and the hub's host key | `stix setup node` |
+| `/etc/stix/apps.d/` | app health registrations | other packages, root |
+| `/var/lib/stix/` | the collector's history and daily SMART result | collector |
+| `/var/server-status/files/` | every server's file (hub) | `vitals` account |
+| `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
+| `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
+| `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids` | client |
+| `~/.local/state/stix/problems.log` | the problem log | client |
+
+## Trust boundaries
+
+- Vitals files are untrusted everywhere they are read: sizes and lines are capped, control
+  characters stripped, names checked, and nothing from a file is passed to a tool unless it is
+  checked first (ping takes only a parsed IP address).
+- Root never writes through a path the `vitals` account can change (security audit S1).
+- App health files are read as `nobody`, so they show nothing a normal user could not read.
+- What a stolen node or client key can still do: `docs/PLAN.md`, "Accepted risks".

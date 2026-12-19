@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: build plan, 2026-12-17. Replaces the earlier design notes; see `docs/technical-review.md` for the review behind it.
+Status: the design reference for stix 0.1.0. Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -19,7 +19,7 @@ own key /etc/stix/node_key       writes its own file              own problem lo
 - **History rides in the file.** Each file carries the last 12 samples, so the hub stays a plain folder and a client is right the moment it starts.
 - **One account, locked to SFTP.** Nodes and clients both use `vitals`; it can move files and nothing else.
 - **Wrong is worse than missing.** A check that can’t run says `unknown`, never `healthy` or `0`.
-- **Setup runs on each machine.** `ssh-copy-id` asks for any password; stix never handles one.
+- **Setup runs on each machine.** It registers the machine's key on the hub over `ssh`; any password is typed into `ssh` and `sudo`, never into stix.
 
 ## Vitals file contract
 
@@ -147,7 +147,7 @@ Match User vitals
     X11Forwarding no
 ```
 
-Why each line matters (security audit, `docs/security-audit-6a085d3.md`): a key list the account owned could be rewritten over SFTP, locking every other machine out (S2), and `hub add-key` running as root in a folder the account controlled could be tricked into overwriting any file (S1). The chroot keeps a stolen key from browsing the hub's world-readable files.
+Why each line matters (security audit, `docs/audits/security-audit-6a085d3.md`): a key list the account owned could be rewritten over SFTP, locking every other machine out (S2), and `hub add-key` running as root in a folder the account controlled could be tricked into overwriting any file (S1). The chroot keeps a stolen key from browsing the hub's world-readable files.
 
 This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
@@ -305,7 +305,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Security audit (between phases 4 and 5)
 
-- [x] Independent audit at `6a085d3`: `docs/security-audit-6a085d3.md`
+- [x] Independent audit at `6a085d3`: `docs/audits/security-audit-6a085d3.md`
 - [x] Fixes: root-owned key list, chrooted `vitals` account, safe temp writes, `sudo_recent` without command lines, stricter host check, smaller items (see the audit's Response table)
 - [x] **Gate:** "Security fix retest" in `docs/test-bot.md` passes (upgrade in place, confinement, fresh setup P3-01 to P3-13). Passed 2026-12-19 at `7378f92`: A 3/3, B 5/5, C 13/13 (`docs/tests/security-7378f92-20261219.md`)
 
@@ -326,7 +326,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 6 · Package and release
 
-- [ ] `debian/` folder: control, rules, changelog, cron file, as `docs/packaging.md` (built by the maintainer)
+- [ ] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
 - [ ] `cargo vendor`; offline build passes with resolute's `rustc`
 - [ ] Upload to `ppa:odofad/experimental`; install on two machines, run for a day
 - [ ] Copy the same builds to `ppa:odofad/stable`; tag the commit; install on every machine
@@ -346,5 +346,5 @@ These wait until v1 has run on real machines; none blocks the build.
 
 **Accepted risks**
 
-- Anyone holding a `vitals` key, from any node or client, can read, overwrite or delete any node’s file. They can’t get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/security-audit-6a085d3.md`).
+- Anyone holding a `vitals` key, from any node or client, can read, overwrite or delete any node’s file. They can’t get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.

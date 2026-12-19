@@ -425,15 +425,15 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                                                                                      ║
 ║  Getting started                                                                                                     ║
 ║                                                                                                                      ║
-║  1. Install stix on every machine.                                                                                   ║
+║  1. Install stix on every machine:                                                                                   ║
+║       sudo add-apt-repository ppa:odofad/stable                                                                      ║
+║       sudo apt install stix                                                                                          ║
+║     Upgrades come with the normal `sudo apt upgrade`.                                                                ║
 ║                                                                                                                      ║
-║     Until the package is released, build it from the source (as your normal user):                                   ║
+║     To build from the source instead (as your normal user):                                                          ║
 ║       sudo apt install git cargo rustc                                                                               ║
 ║       git clone https://github.com/odofad/Vitalstatistix                                                             ║
 ║       cd Vitalstatistix                                                                                              ║
-║       bash scripts/install-from-git.sh                                                                               ║
-║                                                                                                                      ║
-║     To upgrade later: `git pull`, then run the install script again.                                                 ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
  ↑↓ PgUp/PgDn scroll · a About stix · Esc back
 ```

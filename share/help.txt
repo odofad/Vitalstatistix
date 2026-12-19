@@ -21,18 +21,17 @@ first file, and a retired one is removed with one command on the hub.
 
 ## Getting started
 
-1. Install stix on every machine.
+1. Install stix on every machine:
+     sudo add-apt-repository ppa:odofad/stable
+     sudo apt install stix
+   Upgrades come with the normal `sudo apt upgrade`.
 
-   Until the package is released, build it from the source (as your normal user):
+   To build from the source instead (as your normal user):
      sudo apt install git cargo rustc
      git clone https://github.com/odofad/Vitalstatistix
      cd Vitalstatistix
      bash scripts/install-from-git.sh
-
-   To upgrade later: `git pull`, then run the install script again.
-   Once the package is out:
-     sudo add-apt-repository ppa:odofad/stable
-     sudo apt install stix
+   To upgrade a source build: `git pull`, then run the install script again.
 
    Nodes and clients must be able to reach the hub, normally over WireGuard.
 

@@ -1,66 +1,76 @@
 # Vitalstatistix
 
-Simple, exception-only server monitor. Stix for short.
+A simple, exception-only server monitor. Stix for short.
 
-Every server (node), the hub included, drops a plain-text vitals file on a hub over WireGuard every 10 minutes. The `stix` client copies that folder and shows only what is broken, stale or offline. Healthy servers stay out of the problems list but are always visible in the Servers pane.
+Every server sends a small plain-text vitals file to one hub every 10 minutes. The `stix`
+dashboard fetches those files and shows only what needs attention: a healthy server stays
+out of the Problems list, but every server is always listed in the Servers pane.
 
-File presence is discovery. No host list, no database, no agents: SSH keys, cron and scp.
+No database, no agents, no list of servers to keep: SSH keys, cron and scp. A server appears
+when it sends its first file.
+
+Ubuntu 26.04 (resolute). Terminal first (ratatui). Open source, Apache 2.0.
 
 ## How it works
 
+```text
+servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
+                                                         |
+                                   stix (your laptop) <--scp -p as vitals
 ```
-nodes (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
-                                                    |
-                                     stix client <--scp -p as vitals
-```
 
-- Each vitals file carries the current values plus the last 12 samples, so the hub stays a plain folder and a client is right the moment it starts.
-- The hub's `vitals` account is limited to SFTP: a key can copy files but never get a shell.
-- State comes from the file's age on the hub: under 15 min fresh, 15–35 min stale, over 35 min offline.
-- High CPU, memory or GPU is a problem only when it lasts three drops in a row (about 30 minutes).
-
-## The dashboard
-
-- **Problems** (left): current problems only. Offline, stale, ZFS, SMART, failed units, failed logins, fail2ban bans, prolonged high CPU/memory/GPU, unreadable files. Each appearance and resolution is logged.
-- **Servers** (right): every server with a file, fresh → stale → offline, with IPs (WireGuard first), last seen, uptime, last login and update status. ↑↓ selects; `p` pings it.
-- **Hub block**: hub reachable or not, and when the folder was last fetched.
-- Detail view (`d` / Enter) and the full log (`L`, with clear and export).
-
-Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / ←→ switch panes, Enter / d detail, p ping, r refresh, L log, F1 or ? help (and `a` there for About). The help text is `share/help.txt`; `stix about` prints the version, licence and third-party software.
-
-`stix status` prints the current problems and exits non-zero if there are any.
+- Each file carries the current values and the last 12 samples, so the hub is a plain
+  folder and a client is right the moment it starts.
+- A server is fresh (reported in the last 15 minutes), stale (15 to 35) or offline (over 35).
+- It reports problems such as failed services, full disks, ZFS and SMART trouble, failed
+  logins, a wrong clock, and load, memory or GPU busy for half an hour. Other programs can
+  report their own problems through a health file (`docs/app-health.md`).
+- The hub's `vitals` account can only copy files in one folder: no shell, no forwarding, and
+  it can't change its own keys. stix never handles a password.
 
 ## Install
 
-Ubuntu 26.04 (resolute) only. One package for every role, published to `ppa:odofad/stable`.
-
 ```bash
 sudo add-apt-repository ppa:odofad/stable
-sudo apt update
 sudo apt install stix
 ```
 
-Then run the matching setup command on each machine:
+One package for every role. Then set the machines up, hub first:
 
-| Command | Run on | Does |
-|---------|--------|------|
-| `sudo stix setup hub` | hub | creates `vitals` user, `/var/server-status`, SFTP lock-down (chroot, root-owned key list) |
-| `sudo stix setup node` | each node | registers key with hub, sets cron |
-| `sudo stix hub forget <name>` | hub | removes a retired server's file and key |
-| `stix setup client` | each client | configures pull from hub |
+| On | Run | Does |
+| --- | --- | --- |
+| the hub, once | `sudo stix setup hub` | creates the locked-down `vitals` account and prints the hub's fingerprint |
+| each server | `sudo stix setup node --hub ADDR` | confirms the hub's fingerprint, makes a key, registers it on the hub |
+| each machine you watch from | `stix setup client --hub ADDR` | the same, for your user, then a test fetch |
+| the hub, later | `sudo stix hub forget NAME` | retires a server: its file and key go |
 
-Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix.
+Then run `stix`. Press F1 for the full guide: every screen, every problem and what to do
+about it, everyday tasks, and troubleshooting.
 
-Until the package is published, install from git with `scripts/install-from-git.sh`.
+To build from source instead (developers, or before the package reaches you):
+`bash scripts/install-from-git.sh` in a checkout, as your normal user (needs `cargo`).
 
-## Status
+## Using it
 
-Phases 1–5 done: collector, hub lock-down, setup commands from git (with a 24-hour soak), `stix status`, and the dashboard (`stix`, F1 for help). App health is tested, and the fixes from an independent security audit have passed on the testbed. The package (phase 6) is still to come; until then, install from git with `scripts/install-from-git.sh`.
+- `stix` — the dashboard: hub, Problems, Servers, details (Enter), the problem log (L),
+  ping (p), help (F1), About (`a` in help). At least 120 x 36.
+- `stix status` — the same answer as text. Exit 0: no problems; 1: problems; 3: could not
+  check. Handy for cron mail (see the help, "Everyday tasks").
+- `stix about` — version, licence and third-party software.
 
-See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`. How other programs report their health to stix: `docs/app-health.md`.
+Keys follow Magvault's: Esc back, q quit, ↑↓ move, Tab switch panes, F1 help.
+
+## Documentation
+
+- `share/help.txt` — the operations guide (the same text as F1 in the dashboard)
+- `docs/README.md` — the index: design, architecture, file formats, glossary, rulebooks,
+  testing, packaging, audits and test reports
+- `CHANGELOG.md` — what is in each release
+
+Built with Rust edition 2021; minimum Rust version 1.89, the same as Magvault.
 
 ## License
 
-Apache License 2.0. See LICENSE.
+Apache License 2.0. See `LICENSE`.
 
 Copyright 2026 Painted Dog TV (Pty) Ltd

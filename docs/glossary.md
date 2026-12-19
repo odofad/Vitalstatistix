@@ -1,0 +1,72 @@
+# Glossary
+
+**About page** — the page behind `a` in the help (and `stix about`): version, commit, licence,
+third-party software.
+
+**App health** — a program's own report on itself: a health file plus a registration in
+`/etc/stix/apps.d` (`docs/app-health.md`). Shows as APP problems.
+
+**Client** — a machine you watch from. It fetches the hub's files with `scp -p`, judges them and
+shows the result (`stix`, `stix status`). Set up with `stix setup client`.
+
+**Check** — one fetch from the hub, judgement of every file, and the log update. Runs at start,
+every 10 minutes and on `r` in the dashboard; `stix status` runs one.
+
+**Collector** — `collect_vitals.sh`, run by cron as root every 10 minutes on every server. It
+writes the vitals file and delivers it to the hub.
+
+**Delivery** — the collector copying its file to the hub (`scp` as `vitals`; a local `install`
+and `mv` on the hub itself).
+
+**Detail** — a problem's changing part, such as a load figure or minutes. Not part of its
+identity.
+
+**Fingerprint** — the hub's SSH host key in `SHA256:...` form. `setup hub` prints it; every node
+and client confirms it at setup.
+
+**Fresh, stale, offline** — a server's state from its file's age on the hub: under 15 minutes,
+15 to 35, over 35.
+
+**History** — the last 12 samples carried in each vitals file (`history_1_...` is the newest
+earlier one). Kept on the server in `/var/lib/stix/history`.
+
+**Hub** — the machine that collects every server's file in `/var/server-status/files`. Set up
+with `stix setup hub`. It reports on itself too.
+
+**Identity** — what makes two problems "the same": kind, server and subject (the unit for UNIT,
+the app and record for APP). The log records one appearance and one resolution per identity.
+
+**Key list** — `/etc/stix/authorized_keys/vitals` on the hub: the keys allowed to send and fetch
+files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
+
+**Label** — the name a key carries in the key list: `node-<host>` or `client-<host>`.
+
+**Machine id** — `/etc/machine-id`, sent as `machine_id` to tell two machines with one hostname
+apart (DUPLICATE).
+
+**Node** — a server being watched. Set up with `stix setup node`.
+
+**Problem** — something wrong now, shown in the Problems list until it is fixed: HUB, OFFLINE,
+STALE, UNREADABLE, DUPLICATE, ZFS, SMART, DISK, UNIT, APPS, APP, LOGINS, FAIL2BAN, CLOCK, CPU,
+MEM, GPU.
+
+**Problem log** — `~/.local/state/stix/problems.log` on each client: one line per appearance or
+resolution.
+
+**Role** — what a machine is to stix: `STIX_ROLE=hub` or `node` in `/etc/default/stix`, or a
+client (a user with `~/.config/stix/config`). A machine can have more than one.
+
+**Schema** — the vitals file's format version (`schema=1`). Adding an optional key keeps it;
+removing a key or changing what a value means bumps it.
+
+**Skew** — a server's clock minus the hub's, from the file's `timestamp` against its arrival.
+More than 5 minutes is CLOCK.
+
+**Testbed** — the four Silly VMs on `elever` (`silly_hub`, `silly_server1`, `silly_server2`,
+`silly_client`) where every phase is tested (`docs/test-bot.md`).
+
+**Vitals file** — `<hostname>.vitals`: one `key=value` per line, `schema=1` first, `end=1` last
+(`docs/formats.md`).
+
+**`vitals` account** — the hub's locked-down user: SFTP only, chrooted to `/var/server-status`,
+no shell, no forwarding.

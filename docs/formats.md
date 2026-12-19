@@ -1,0 +1,81 @@
+# File formats
+
+Every file stix writes or reads, who owns it, and how its format is versioned. A format with a
+version line can only change by changing that line, together with its readers and tests
+(coding rulebook §17).
+
+## Vitals file — `<hostname>.vitals`
+
+- **Writer:** the collector. **Readers:** the client (`src/vitals.rs`), `tests/check_vitals.sh`.
+- **Where:** the hub's `/var/server-status/files/`, and each client's `~/.cache/stix/`.
+- **Version:** `schema=1`, the first line. Adding an optional key keeps `schema=1`; removing a
+  key, or changing what a value means, bumps it. Clients ignore keys they don't know.
+- **Shape:** one `key=value` per line, split on the first `=`; no blank lines, comments or
+  quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
+  without it, or without a required key, is not used.
+- **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
+  `machine_id`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
+  (`docs/app-health.md`).
+- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
+- **Limits on reading:** 64 KB per file, 4 KB per line.
+- **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
+
+## Collector state — `/var/lib/stix/`
+
+- `history`: the last samples as `history_<N>_<key>=value` lines, the ring the next file
+  carries. Root only (folder mode 700).
+- `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
+  again after 24 hours.
+- Not a contract: only the collector reads them; they can be deleted (history restarts).
+
+## Server settings — `/etc/default/stix`
+
+- **Writer:** `stix setup hub` / `stix setup node`. **Reader:** the collector (read, never
+  sourced).
+- `STIX_ROLE=hub` or `STIX_ROLE=node`; a node also has `STIX_HUB_HOST=<address>` and may have
+  `STIX_HUB_USER=<user>` (default `vitals`). Missing file or no role: the collector does nothing.
+
+## Client config — `~/.config/stix/config`
+
+- **Writer:** `stix setup client`. **Reader:** `src/fetch.rs`. Mode 600.
+- `hub=<address>` (required) and `user=<user>` (default `vitals`). Blank lines and `#` comments
+  are allowed; any other line is an error.
+
+## Key list — `/etc/stix/authorized_keys/vitals` (hub)
+
+- **Writers:** `stix hub add-key`, `stix hub forget`. **Reader:** sshd (`AuthorizedKeysFile`).
+- Root-owned, mode 644. One line per node or client:
+  `restrict ssh-ed25519 <base64> stix:<label>`, label `node-<host>` or `client-<host>`.
+- Only ed25519 keys; a new line replaces any with the same label or the same key.
+
+## Problem log — `~/.local/state/stix/problems.log`
+
+- **Writer and reader:** the client (`src/problemlog.rs`).
+- **Version:** the first line, `# stix-problems/1`.
+- One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
+  `resolved`, kind, server, subject (`-` when none), detail. Open problems are found by
+  replaying the file, so there is no second state file.
+- **Export** (`e` on the log page): `~/stix-log-<date>-<time>.txt`, the log as the screen shows
+  it, for people; not read back.
+
+## Client cache bookkeeping — `~/.cache/stix/`
+
+- `<server>.vitals`: the last good copy.
+- `.bad/<server>`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
+  the newest bad copy, for its age.
+- `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
+- `.incoming/`: the fetch in progress.
+- Not a contract: deleting the cache only costs one check's worth of history.
+
+## App health — health file and registration
+
+- **Health file:** written by the program; first line `format: app-health/1`, then
+  `state: ok` or `state: problem`, and `problem:` lines. **Registration:**
+  `/etc/stix/apps.d/<name>`, root-owned, with `health=<absolute path>` and
+  `max_age_minutes=<2..2880>`. Full rules: `docs/app-health.md`.
+
+## Third-party list — `share/third-party.txt`
+
+- **Writer:** `tests/third-party.sh --update`, from `Cargo.lock`. **Reader:** the About page.
+- **Version:** first line `format: stix-third-party/1`; then `# ` comments; then one crate per
+  line: name, version, licence (SPDX).
