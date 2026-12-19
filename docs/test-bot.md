@@ -661,7 +661,7 @@ Run only when asked. No reset. Rebuild **all four** VMs from the target commit w
 | Step | Test ID | Goal |
 |---|---|---|
 | S.1 | SA-01 | on `silly_client`: fmt, clippy, `cargo test` (81 tests or more); `bash tests/collector_test.sh` as `ubuntu` and with `sudo`; `bash tests/check_vitals_test.sh` |
-| S.2 | SA-02 | on the hub, for each of the three files: `machine_id=` equals `cat /etc/machine-id` on that VM; `sudo bash tests/check_vitals.sh` says `OK` |
+| S.2 | SA-02 | on the hub, for each of the three files: `machine_id=` equals `cat /etc/machine-id` on that VM; `sudo bash tests/check_vitals.sh /var/server-status/files/*.vitals` (the glob under `sudo sh -c`) says `OK` for each |
 | S.3 | SA-03 | on the hub: copy `sillyserver2.vitals` to `fake-disk.vitals` with `root_pct=93`; `stix status` shows `DISK  fake-disk  root disk 93% full`; set it to 89 (copy again); DISK is gone; remove the file |
 | S.4 | SA-04 | on `silly_server2`: `sudo timedatectl set-ntp false; sudo date -s '+10 min'`, deliver; `stix status` shows `CLOCK  sillyserver2  clock N min ahead of the hub's` with N from 9 to 11; then `sudo timedatectl set-ntp true`, wait until `timedatectl` says synchronized (or `sudo date -s '-10 min'`), deliver; CLOCK resolves |
 | S.5 | SA-05 | on the hub: copy `sillyserver2.vitals` to `fake-dup.vitals` with `machine_id=` set to 32 `a`s; `stix status`; again with 32 `b`s; `stix status` (no DUPLICATE); again with 32 `a`s; `stix status` shows `DUPLICATE  fake-dup  two machines report as fake-dup (machine ids aaaaaaaa…, bbbbbbbb…)`; remove the file and run `stix status` once more |

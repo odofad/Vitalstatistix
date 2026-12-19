@@ -322,7 +322,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] DISK (root disk ≥ 90 %) and CLOCK (server clock more than 5 minutes from the hub's) problems, client rules only
 - [x] Optional `machine_id` key (schema stays 1) and the DUPLICATE problem
 - [x] `sudo stix hub forget <name>` for retired servers
-- [ ] **Gate:** the testbed run in `docs/test-bot.md`, "Small additions"
+- [x] **Gate:** the testbed run in `docs/test-bot.md`, "Small additions". Passed 2026-12-19 at `8186a05`, SA-01 to SA-06 (`docs/tests/small-additions-8186a05-20261219.md`)
 
 ### Phase 6 · Package and release
 
