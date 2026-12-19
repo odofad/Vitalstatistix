@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    echo "next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)"
+fi
+
+#DEBHELPER#
+exit 0

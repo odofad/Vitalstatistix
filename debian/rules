@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+export DH_VERBOSE = 1
+export CARGO_HOME = $(CURDIR)/debian/.cargo-home
+export STIX_COMMIT = 756ad4e
+export STIX_COMMIT_DATE = 2026-12-19
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release --offline --locked
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cargo test --release --offline --locked
+endif
+
+override_dh_auto_install:
+	install -Dm755 target/release/stix debian/stix/usr/bin/stix
+	install -Dm755 scripts/collect_vitals.sh debian/stix/usr/lib/stix/collect_vitals.sh
+	install -Dm644 packaging/stix.cron debian/stix/etc/cron.d/stix
+
+override_dh_auto_clean:
+	rm -rf target debian/.cargo-home
+	dh_auto_clean

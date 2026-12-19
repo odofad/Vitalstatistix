@@ -1,0 +1,40 @@
+stix for Debian / Ubuntu
+========================
+
+After installing the package, configure the machine's role:
+
+  - Hub:    sudo stix setup hub
+  - Node:   sudo stix setup node
+  - Client: stix setup client
+
+Until setup writes /etc/default/stix, the cron job (/etc/cron.d/stix) runs
+and exits quietly.
+
+Removing stix completely
+------------------------
+
+`apt purge stix` removes only the package's own files and collector state:
+
+  - /etc/default/stix
+  - /var/lib/stix
+  - /run/stix.lock
+
+It intentionally leaves behind configuration, keys, collected status data,
+and SSH lock-down created by `stix setup` or other packages. To remove
+those by hand on a retired node or hub:
+
+1. Remove node/hub keys and app registrations:
+     sudo rm -rf /etc/stix
+
+2. On a retired hub, remove collected server status files:
+     sudo rm -rf /var/server-status
+
+3. On a retired hub, remove the SSH SFTP lock-down and reload sshd:
+     sudo rm -f /etc/ssh/sshd_config.d/stix.conf
+     sudo sshd -t && sudo systemctl reload ssh
+
+4. On a retired hub, remove the vitals system user:
+     sudo userdel vitals
+
+5. On a client machine, remove per-user config, cache, and state (as each user):
+     rm -rf ~/.config/stix ~/.cache/stix ~/.local/state/stix
