@@ -233,7 +233,7 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
     press(&mut a, &[KeyCode::F(1)]);
     assert_eq!(a.screen, Screen::Help);
     let s = screen(&a, 150, 42);
-    for want in ["Help · stix", "What stix does", "a About stix", "Esc back"] {
+    for want in ["Help · stix", "stix in a nutshell", "a About stix", "Esc back"] {
         assert!(s.contains(want), "help lacks {want:?}:\n{s}");
     }
     press(&mut a, &[KeyCode::Char('a')]);

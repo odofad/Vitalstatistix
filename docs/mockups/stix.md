@@ -402,38 +402,38 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ Help · stix ═════════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║                                                                                                                      ║
-║  What stix does                                                                                                      ║
+║  stix in a nutshell                                                                                                  ║
 ║                                                                                                                      ║
-║  stix watches your servers and shows only what needs attention. Every server writes a small                          ║
-║  "vitals" file every 10 minutes and copies it to the hub. stix fetches the hub's files, judges                       ║
-║  them, and lists the problems. A healthy server never appears in the Problems list; it stays                         ║
-║  quiet in the Servers pane, where every server with a file is always listed.                                         ║
+║  stix keeps an eye on your servers and tells you only what needs attention.                                          ║
 ║                                                                                                                      ║
-║  A server exists for stix because its file exists on the hub. There is no list of servers to                         ║
-║  keep: set a machine up as a node and it appears; `sudo stix hub forget NAME` on the hub                             ║
-║  removes a retired one.                                                                                              ║
+║  Every server writes a small "vitals" file every 10 minutes (load, memory, disks, failed                             ║
+║  services, logins, updates and more) and copies it to one central machine, the hub. Whenever                         ║
+║  you look, stix fetches those files from the hub, checks them, and lists what is wrong.                              ║
 ║                                                                                                                      ║
-║  The dashboard                                                                                                       ║
+║    - Nothing to see means nothing is wrong. A healthy server never appears under Problems.                           ║
+║    - Every server is still listed in the Servers pane, so you can always check on one.                               ║
+║    - Each problem stays on the list until it is fixed, and every change is written to a log.                         ║
 ║                                                                                                                      ║
-║    Time        the local date and time.                                                                              ║
-║    Hub         whether the hub can be reached, how old the hub's own file is, and any                                ║
-║                problems on the hub machine itself. When the hub can't be reached, the                                ║
-║                reason ssh gave is shown in red (for example "No route to host").                                     ║
-║    Problems    the current problems, one per line: kind, server, what is wrong and, in a                             ║
-║                wide terminal, when it appeared. A problem that is fixed disappears from the                          ║
-║                list and is written to the log as resolved.                                                           ║
-║    Servers     every server, freshest first: name, state, when it last reported, its                                 ║
-║                addresses (WireGuard first), uptime, last login, and when it was last                                 ║
-║                upgraded. The updates line is red when updates are waiting.                                           ║
+║  There are three roles. A machine can have more than one.                                                            ║
 ║                                                                                                                      ║
-║  The line at the bottom shows the keys, when the last check ran and when the next one is due.                        ║
-║  The dashboard needs a terminal of at least 120 x 36; a smaller one says so.                                         ║
+║    hub      collects the files. One per network. It also reports on itself.                                          ║
+║    node     a server being watched. It sends its file to the hub every 10 minutes.                                   ║
+║    client   a machine you watch from, such as your laptop. It reads the hub's files.                                 ║
 ║                                                                                                                      ║
-║  Keys                                                                                                                ║
+║  There is no list of servers to keep up to date: a server shows up as soon as it sends its                           ║
+║  first file, and a retired one is removed with one command on the hub.                                               ║
 ║                                                                                                                      ║
-║    Dashboard                                                                                                         ║
-║      Tab, Left, Right    switch between the Problems and the Servers pane                                            ║
-║      Up, Down, Home      move in the focused pane                                                                    ║
+║  Getting started                                                                                                     ║
+║                                                                                                                      ║
+║  1. Install stix on every machine.                                                                                   ║
+║                                                                                                                      ║
+║     Until the package is released, build it from the source (as your normal user):                                   ║
+║       sudo apt install git cargo rustc                                                                               ║
+║       git clone https://github.com/odofad/Vitalstatistix                                                             ║
+║       cd Vitalstatistix                                                                                              ║
+║       bash scripts/install-from-git.sh                                                                               ║
+║                                                                                                                      ║
+║     To upgrade later: `git pull`, then run the install script again.                                                 ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝
  ↑↓ PgUp/PgDn scroll · a About stix · Esc back
 ```
