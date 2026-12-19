@@ -135,9 +135,25 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 
 **Gate:** P4-01 to P4-10 pass.
 
-### Phase 5 · TUI (outline)
+### Phase 5 · TUI
 
-Screens match the mockups at 120×36 and 150×42; every key in rulebook §20 works; `stix status` matches the Problems pane; runs against the live hub for a day.
+The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder servers, and the `mockups` test fails when they differ, so P5-01 covers "matches the mockups" for every screen. The testbed runs check the real thing: the dashboard in `tmux` on `silly_client` against the live hub, read with `tmux capture-pane`.
+
+| ID | Test | Pass when |
+|---|---|---|
+| P5-01 | Rust checks | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (the `mockups` test included) and `tests/third-party.sh` pass |
+| P5-02 | Version and About | `stix --version` prints `stix 0.1.0 (<commit>)` with the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
+| P5-03 | Dashboard at 150×42 | against the live hub: `● reachable`, `sillyhub file: fresh`, `Servers (3)` with the three testbed servers freshest first, `No problems.`, the bottom line `checked HH:MM · next HH:MM`; the layout as the mockup (titles, borders, columns) |
+| P5-04 | 120×36 and too small | 120×36 draws the same panes without the "since" column; 119×36 shows `stix needs at least 120×36` |
+| P5-05 | A problem and its detail | a failed unit on `silly_server1`, then `r`: a `UNIT  sillyserver1  stix-fail.service failed` line with `since HH:MM`; Enter on it opens `Detail · sillyserver1` with `failed units   stix-fail.service` and `Current problems (1)`; Esc returns |
+| P5-06 | Log, Export and Clear | `L` shows the UNIT line as APPEARED; `e` writes `~/stix-log-<date>-<time>.txt` holding it; `c` then `n` keeps the log; `c` then `y` keeps only the open UNIT line; after the unit is reset and `r`, the log shows it RESOLVED |
+| P5-07 | Ping | Servers pane, `sillyserver1`, `p`: the overlay shows 4 packets to `10.77.0.2` with 0% loss; any key closes it |
+| P5-08 | Help, About, quit | F1 opens `Help · stix`; PgDn scrolls; `a` opens `About stix` with the same commit as `--version`; Esc twice returns to the dashboard; `q` exits with status 0 and the tmux pane shows the shell again |
+| P5-09 | Hub unreachable | with the config at an unused address: the Hub block shows `● unreachable` and ssh's reason, the Problems pane `HUB`; F1 pressed during the check still opens help (the screen does not freeze) |
+| P5-10 | Refreshes by itself | left open 11 minutes with no key: the bottom line's `checked` time has moved on by about 10 minutes |
+| P5-11 | `stix status` agrees | after P5-05, `stix status` lists the same problems as the Problems pane |
+
+**Gate:** P5-01 to P5-11 pass.
 
 ### Phase 6 · Release (outline)
 

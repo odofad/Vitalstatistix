@@ -22,19 +22,21 @@ use crate::vitals::Vitals;
 const NOW: i64 = 1_797_687_960;
 const MIN: u64 = 60;
 
-/// A real fixture with some values replaced.
-fn vitals(name: &str, edits: &[(&str, &str)]) -> Vitals {
+/// A real fixture with some values replaced (or added, before `history_count`).
+pub(super) fn vitals(name: &str, edits: &[(&str, &str)]) -> Vitals {
     let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
     let mut text = fs::read_to_string(p).unwrap();
     for (k, v) in edits {
         let prefix = format!("{k}=");
-        let old = text.lines().find(|l| l.starts_with(&prefix)).unwrap().to_string();
-        text = text.replacen(&format!("{old}\n"), &format!("{k}={v}\n"), 1);
+        match text.lines().find(|l| l.starts_with(&prefix)).map(str::to_string) {
+            Some(old) => text = text.replacen(&format!("{old}\n"), &format!("{k}={v}\n"), 1),
+            None => text = text.replacen("history_count=", &format!("{k}={v}\nhistory_count="), 1),
+        }
     }
     Vitals::parse(&text).unwrap()
 }
 
-fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
+pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
     Cached { name: name.into(), vitals: Some(v), age: Duration::from_secs(age_min * MIN), unreadable: None }
 }
 
@@ -80,7 +82,7 @@ fn app(c: &Check) -> App {
     a
 }
 
-fn screen(a: &App, w: u16, h: u16) -> String {
+pub(super) fn screen(a: &App, w: u16, h: u16) -> String {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
     t.draw(|f| draw(f, a)).unwrap();
     let buf = t.backend().buffer();
@@ -90,7 +92,7 @@ fn screen(a: &App, w: u16, h: u16) -> String {
         .join("\n")
 }
 
-fn key(c: KeyCode) -> KeyEvent {
+pub(super) fn key(c: KeyCode) -> KeyEvent {
     KeyEvent::new(c, KeyModifiers::NONE)
 }
 

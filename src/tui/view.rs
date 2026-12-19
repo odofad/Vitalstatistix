@@ -17,7 +17,7 @@ use crate::status::{ProblemKind, State};
 const SERVER_ROWS: usize = 5;
 /// The Problems pane shows "since" from this inner width (the 150×42 layout).
 const SINCE_FROM: usize = 70;
-const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · ? help · q quit";
+const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();

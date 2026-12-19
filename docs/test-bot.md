@@ -624,6 +624,36 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 
 Write `docs/tests/security-<commit>-<YYYYMMDD>.md`, one column per part.
 
+## Phase 5 · Dashboard
+
+Run only when asked. No reset: start from the fresh setup the security retest left (all four VMs at the phase 3 state, cron running). Rebuild `silly_client`, `silly_server1` and `silly_server2` from the target commit with `scripts/install-from-git.sh` (the build now downloads ratatui's crates, so the VMs need internet); the hub keeps its install. On `silly_client`, `sudo NEEDRESTART_MODE=l apt-get install -y tmux`.
+
+Drive the dashboard in tmux on `silly_client` and read it as text:
+
+```bash
+show() { tmux capture-pane -p -t stix; }             # the screen as text
+k() { tmux send-keys -t stix "$@"; sleep 1; }        # press keys, let it redraw
+start() { tmux kill-session -t stix 2>/dev/null; tmux new-session -d -s stix -x "$1" -y "$2" stix; sleep "${3:-5}"; }
+```
+
+Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and plain letters (`k L`, `k q`). Quote every `show` you rely on in the report.
+
+| Step | Test ID | Goal |
+|---|---|---|
+| 5.1 | P5-01 | on `silly_client`: fmt, clippy, `cargo test` (77 tests or more, `mockups` among them) and `bash tests/third-party.sh` |
+| 5.2 | P5-02 | `stix --version` matches `git rev-parse --short HEAD`; `stix about` head and crate count |
+| 5.3 | P5-03 | `start 150 42`; `show` |
+| 5.4 | P5-04 | `start 120 36` then `start 119 36` |
+| 5.5 | P5-05 | on `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; sudo /usr/lib/stix/collect_vitals.sh`; then `start 150 42`, `k r`, wait 5 s, `show`; select the UNIT line (`k Down` as needed) and `k Enter`; `show`; `k Escape` |
+| 5.6 | P5-06 | `k L`, `show`; `k e`, then `ls ~/stix-log-*.txt` and `cat` it; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
+| 5.7 | P5-07 | `k Escape`; `k Tab`, move to `sillyserver1`, `k p`, wait 10 s, `show`; `k x` |
+| 5.8 | P5-08 | `k F1`, `show`; `k PageDown`, `show`; `k a`, `show`; `k Escape`, `k Escape`, `show`; `k q`; `tmux has-session -t stix` should fail (the program ended) |
+| 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub=10.77.0.250`; `start 150 42 1`; at once `k F1` and `show` (help opens while checking); `k Escape`, wait 15 s, `show`; `k q`; restore the config |
+| 5.10 | P5-10 | `start 150 42`; `show` (note `checked`); wait 11 minutes with no keys; `show`; `k q` |
+| 5.11 | P5-11 | after 5.5 (before the reset in 5.6): `stix status` lists the same problems as the Problems pane |
+
+Write `docs/tests/phase5-<commit>-<YYYYMMDD>.md`. Remove `~/stix-log-*.txt` afterwards and list anything else left on the machines.
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:

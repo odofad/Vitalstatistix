@@ -1,0 +1,283 @@
+//! `docs/mockups/stix.md` is drawn by this code: the screens below, with placeholder
+//! servers, at 150×42 and 120×36. The test fails when the drawing and the file differ;
+//! `STIX_WRITE_MOCKUPS=1 cargo test mockups` writes the file again.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, UNIX_EPOCH};
+
+use ratatui::crossterm::event::KeyCode;
+
+use super::app::{App, Pane};
+use super::tests::{cached, key, screen, vitals};
+use crate::check::Check;
+use crate::clock::Local;
+use crate::fetch::{Cached, Fetched};
+use crate::problemlog::{Entry, Event};
+use crate::status::{self, HubView, ProblemKind, ServerView};
+
+/// 2026-12-17 15:32 UTC; the placeholder screens run at UTC+2 (17:32).
+const NOW: i64 = 1_797_521_520;
+
+fn server(name: &str, age_min: u64, ips: &str, login: &str, edits: &[(&str, &str)]) -> Cached {
+    let mut e: Vec<(&str, &str)> = vec![
+        ("hostname", name),
+        ("ips", ips),
+        ("last_login", login),
+        ("last_upgrade", "2026-12-14T06:00:00Z"),
+        ("updates_available", "no"),
+        ("uptime", "41d 2h"),
+        ("sudo_recent", "admin 2026-12-17T14:11:00Z|admin 2026-12-17T14:14:00Z"),
+    ];
+    e.extend_from_slice(edits);
+    cached(name, vitals("healthy-resolute.vitals", &e), age_min)
+}
+
+/// Nine placeholder servers with one of each kind of problem.
+fn sample() -> Check {
+    let servers = vec![
+        server("hub01", 1, "10.8.0.1", "admin 2026-12-17T07:05:00Z", &[]),
+        server(
+            "dl385",
+            2,
+            "10.8.0.12 192.168.1.50",
+            "admin 2026-12-17T12:22:00Z",
+            &[
+                ("zfs", "not_healthy"),
+                ("smart", "warning"),
+                ("updates_available", "yes"),
+                ("uptime", "14d 3h"),
+                ("app_magvault", "problem"),
+                ("app_magvault_problems", "zmag-02 drive 314AKTRKFWCC failing"),
+            ],
+        ),
+        server(
+            "gw02",
+            2,
+            "10.8.0.20 203.0.113.7",
+            "admin 2026-12-17T14:10:00Z",
+            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h")],
+        ),
+        server(
+            "build01",
+            3,
+            "10.8.0.31",
+            "ci 2026-12-17T15:02:00Z",
+            &[
+                ("nproc", "8"),
+                ("load", "19.5"),
+                ("history_1_load", "18.2"),
+                ("history_2_load", "17.9"),
+                ("mem_used_pct", "93"),
+                ("history_1_mem_used_pct", "92"),
+                ("history_2_mem_used_pct", "95"),
+                ("uptime", "5d 1h"),
+            ],
+        ),
+        server(
+            "media01",
+            3,
+            "10.8.0.40 192.168.1.60",
+            "admin 2026-12-16T19:48:00Z",
+            &[("failed_units", "jellyfin.service")],
+        ),
+        server(
+            "ai01",
+            4,
+            "10.8.0.55",
+            "admin 2026-12-17T11:40:00Z",
+            &[("gpu_util", "91"), ("history_1_gpu_util", "88"), ("history_2_gpu_util", "90"), ("uptime", "3d 20h")],
+        ),
+        server("pve02", 26, "10.8.0.14 192.168.1.51", "admin 2026-12-09T18:11:00Z", &[("updates_available", "yes")]),
+        server("nas01", 47, "10.8.0.16", "admin 2026-12-15T08:00:00Z", &[]),
+        server("backup02", 15 * 60, "10.8.0.18", "none", &[]),
+    ];
+    let views: Vec<ServerView<'_>> = servers
+        .iter()
+        .map(|c| ServerView { name: &c.name, vitals: c.vitals.as_ref(), age: c.age, unreadable: None })
+        .collect();
+    let problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
+    let appeared = |server: &str| match server {
+        "backup02" => "2026-12-16T10:31:00Z",
+        "nas01" => "2026-12-17T14:58:00Z",
+        "pve02" => "2026-12-17T15:22:00Z",
+        "dl385" => "2026-12-17T15:10:00Z",
+        "media01" => "2026-12-17T14:40:00Z",
+        "gw02" => "2026-12-17T15:05:00Z",
+        _ => "2026-12-17T15:00:00Z",
+    };
+    let since: BTreeMap<_, _> = problems
+        .iter()
+        .map(|p| {
+            let (k, s, sub) = p.identity();
+            ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
+        })
+        .collect();
+    let fetched = Fetched { servers, hub_error: None };
+    Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
+}
+
+fn entry(at: &str, ev: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
+    Entry { at: at.into(), event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+}
+
+fn sample_log() -> Vec<Entry> {
+    use Event::{Appeared as A, Resolved as R};
+    use ProblemKind::{Gpu, Offline, Smart, Stale, Unit, Zfs};
+    vec![
+        entry("2026-12-16T21:10:00Z", A, Unit, "media01", "plex.service", "plex.service failed"),
+        entry("2026-12-16T21:40:00Z", R, Unit, "media01", "plex.service", "plex.service failed"),
+        entry("2026-12-17T09:22:00Z", A, Stale, "pve02", "", "no vitals for 16 min"),
+        entry("2026-12-17T09:48:00Z", R, Stale, "pve02", "", "no vitals for 16 min"),
+        entry("2026-12-17T12:02:00Z", A, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
+        entry("2026-12-17T13:20:00Z", R, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
+        entry("2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
+        entry("2026-12-17T14:58:00Z", A, Offline, "nas01", "", "no vitals for 36 min"),
+        entry("2026-12-17T15:10:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
+        entry("2026-12-17T15:10:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
+    ]
+}
+
+fn sample_app() -> App {
+    let mut a = App::new("10.8.0.1", Local { offset: 7200 }, NOW);
+    a.set_check(&sample());
+    a
+}
+
+/// The commit and its date change with every build; the file shows placeholders.
+fn steady(s: &str) -> String {
+    s.replace(env!("STIX_COMMIT"), "abc1234").replace(env!("STIX_COMMIT_DATE"), "2026-12-19")
+}
+
+/// Every screen in the file: heading, then the drawing.
+fn screens() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (w, h) in [(150, 42), (120, 36)] {
+        let mut a = sample_app();
+        a.prob_sel = 5;
+        out.push((format!("Dashboard, {w}x{h}"), screen(&a, w, h)));
+        a.focus = Pane::Servers;
+        a.srv_sel = 2;
+        a.on_key(key(KeyCode::Enter));
+        out.push((format!("Server detail (Enter or d), {w}x{h}"), screen(&a, w, h)));
+        a.on_key(key(KeyCode::Esc));
+        a.on_key(key(KeyCode::Char('L')));
+        a.log = sample_log();
+        out.push((format!("Full log (L), {w}x{h}"), screen(&a, w, h)));
+        a.on_key(key(KeyCode::Char('c')));
+        if w == 150 {
+            out.push((format!("Clear the log (c on the log screen), {w}x{h}"), screen(&a, w, h)));
+        }
+    }
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
+    a.srv_sel = 2;
+    a.on_key(key(KeyCode::Char('p')));
+    if let Some(p) = &mut a.ping {
+        p.done = true;
+        p.lines = [
+            "PING 10.8.0.20 (10.8.0.20) 56(84) bytes of data.",
+            "64 bytes from 10.8.0.20: icmp_seq=1 ttl=64 time=0.412 ms",
+            "64 bytes from 10.8.0.20: icmp_seq=2 ttl=64 time=0.388 ms",
+            "64 bytes from 10.8.0.20: icmp_seq=3 ttl=64 time=0.401 ms",
+            "64 bytes from 10.8.0.20: icmp_seq=4 ttl=64 time=0.395 ms",
+            "",
+            "--- 10.8.0.20 ping statistics ---",
+            "4 packets transmitted, 4 received, 0% packet loss, time 3004ms",
+        ]
+        .iter()
+        .filter(|l| !l.is_empty())
+        .map(|l| (*l).to_string())
+        .collect::<Vec<_>>();
+    }
+    out.push(("Ping (p), 150x42".into(), screen(&a, 150, 42)));
+    let mut a = sample_app();
+    a.on_key(key(KeyCode::F(1)));
+    out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
+    a.on_key(key(KeyCode::Char('a')));
+    out.push(("About (a in help), 120x36".into(), steady(&screen(&a, 120, 36))));
+    // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
+    let mut c = sample();
+    let reason = "ssh: connect to host 10.8.0.1 port 22: No route to host; scp: Connection closed";
+    let hub = status::judge(HubView { address: "10.8.0.1", error: Some(reason) }, &[]);
+    c.problems = status::with_last_shown(hub, c.problems.clone());
+    c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), "2026-12-17T15:31:00Z".into());
+    c.fetched.hub_error = Some(reason.into());
+    let mut a = sample_app();
+    a.set_check(&c);
+    out.push(("Hub unreachable, 120x36".into(), screen(&a, 120, 36)));
+    out.push(("Terminal too small".into(), screen(&a, 100, 12)));
+    out
+}
+
+const HEAD: &str = "\
+# Vitalstatistix (stix) TUI mockups (ratatui)
+
+> **Drawn by the code.** Every screen below is the real dashboard drawn into ratatui's test
+> backend with placeholder servers (`src/tui/mockups.rs`); a test fails when the code and this
+> file differ. After a deliberate change: `STIX_WRITE_MOCKUPS=1 cargo test mockups`.
+> Colours do not show here: problems and offline servers are red, stale servers and warnings
+> yellow, fresh servers and resolved log lines green, the updates line red when updates wait.
+
+Behaviour source of truth is `docs/PLAN.md`; the help text is `share/help.txt`. Exception-only:
+the Problems list shows only what is wrong; every server stays visible in the Servers pane.
+
+## Layout
+
+- **Top row:** the local time, and the program name and version.
+- **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
+  server whose IPs include the hub address), and problems on the hub machine itself.
+- **Problems:** current problems only, ordered by kind, then server; an app's lines in the
+  app's own order. \"since\" (from the problem log) shows in the wide layout only.
+- **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+- **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
+  recent sudo use (who and when, never the command) and its current problems.
+- **Log** (L): newest first in local time; c clears but keeps open problems (asks first),
+  e exports to `~/stix-log-<date>-<time>.txt`.
+- **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
+- **Help** (F1 or ?) and **About** (a in help), as in Magvault.
+- Below 120x36 the screen says so instead of drawing.
+
+## Keys
+
+| Key | Meaning |
+|-----|---------|
+| Esc | Back (detail, log, help, about); any key closes the ping overlay |
+| q | Quit (dashboard only) |
+| Up / Down / Home | Move in the focused pane; scroll a page (also PgUp / PgDn / End) |
+| Tab / Left / Right | Switch panes |
+| Enter / d | Detail |
+| p | Ping |
+| r | Check the hub now (also every 10 minutes) |
+| L | Log; there c clear, e export |
+| F1 / ? | Help; there a About |
+";
+
+fn document() -> String {
+    let mut doc = HEAD.to_string();
+    for (title, s) in screens() {
+        doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
+    }
+    doc
+}
+
+#[test]
+fn mockups() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/mockups/stix.md");
+    let want = document();
+    if std::env::var_os("STIX_WRITE_MOCKUPS").is_some() {
+        std::fs::write(&path, &want).unwrap();
+        return;
+    }
+    let have = std::fs::read_to_string(&path).unwrap_or_default();
+    if have != want {
+        let at = have.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
+        panic!(
+            "docs/mockups/stix.md differs from the drawing at line {}:\n file: {:?}\n code: {:?}\n\
+             If the change is meant, run: STIX_WRITE_MOCKUPS=1 cargo test mockups",
+            at + 1,
+            have.lines().nth(at).unwrap_or(""),
+            want.lines().nth(at).unwrap_or("")
+        );
+    }
+}

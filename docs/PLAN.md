@@ -306,8 +306,9 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [x] Dashboard: header, hub block, Problems, Servers (`src/tui/`; checks run in a background thread; below 120×36 it says so)
 - [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`)
-- [ ] Auto-refresh every 10 minutes
-- [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub
+- [x] Auto-refresh every 10 minutes (and `r`; checks run in the background)
+- [x] Mockups drawn by the code (`src/tui/mockups.rs`); a test fails when `docs/mockups/stix.md` and the screens differ
+- [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub (P5-01 to P5-11, `docs/test-plan.md`)
 
 ### Phase 6 · Package and release
 

@@ -176,11 +176,11 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.age.as_secs() / 60;
         match state_for_age(s.age) {
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {minutes} min")));
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", silence(minutes))));
                 continue;
             }
             State::Stale => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {minutes} min")));
+                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", silence(minutes))));
             }
             State::Fresh => {}
         }
@@ -208,6 +208,15 @@ pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Pr
 /// keep the order the app wrote them in (most serious first, docs/app-health.md).
 fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
+}
+
+/// How long a server has been silent: minutes up to two hours, then hours, then days.
+fn silence(minutes: u64) -> String {
+    match minutes {
+        0..=119 => format!("{minutes} min"),
+        120..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    }
 }
 
 /// Problems read from one server's file.
@@ -467,6 +476,14 @@ mod tests {
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
         assert!(content_problems("serval", &ok).is_empty());
+    }
+
+    #[test]
+    fn silence_reads_in_minutes_hours_or_days() {
+        assert_eq!(silence(47), "47 min");
+        assert_eq!(silence(119), "119 min");
+        assert_eq!(silence(900), "15 h");
+        assert_eq!(silence(3 * 1440 + 5), "3 days");
     }
 
     #[test]

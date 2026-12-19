@@ -24,4 +24,6 @@ pub const MIN_H: u16 = 36;
 pub const REFRESH: Duration = Duration::from_secs(600);
 
 #[cfg(test)]
+mod mockups;
+#[cfg(test)]
 mod tests;
