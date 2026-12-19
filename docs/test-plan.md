@@ -172,7 +172,7 @@ DISK, CLOCK, `machine_id` with DUPLICATE, and `stix hub forget` (`docs/PLAN.md`)
 
 ### Phase 6 · Release (outline)
 
-The builds copied to `ppa:odofad/stable` are the ones tested in experimental; every machine upgrades and keeps reporting.
+Each build is uploaded to `ppa:odofad/stable` and tested on the testbed from there (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting.
 
 ## Rules
 

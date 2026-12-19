@@ -245,9 +245,11 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 1. Update `debian/changelog` (`0.1.0-1~resolute1`) and commit it.
 2. `cargo vendor`, then `debuild -S`.
-3. `dput ppa:odofad/experimental`; install on two machines and run for a day.
-4. In Launchpad, copy the same builds to `ppa:odofad/stable`.
-5. Tag the commit, e.g. `debian/0.1.0-1`.
+3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
+   proving ground, not an experimental PPA.
+4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
+   Only when they pass do real machines (such as RTMPRelay) upgrade.
+5. Tag the commit, e.g. `debian/0.1.2-1`.
 
 To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
@@ -328,8 +330,8 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [ ] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
 - [ ] `cargo vendor`; offline build passes with resolute's `rustc`
-- [ ] Upload to `ppa:odofad/experimental`; install on two machines, run for a day
-- [ ] Copy the same builds to `ppa:odofad/stable`; tag the commit; install on every machine
+- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1; 0.1.2-1 next); each build tested on the testbed from stable before real machines take it
+- [ ] Tag the commit; install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
 ## Deferred work and accepted risks

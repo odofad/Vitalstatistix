@@ -233,7 +233,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 - `debian/changelog` is committed before every `dput`, so GitHub always matches the PPA.
 - Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`.
-- Every release goes to `ppa:odofad/experimental` first, runs on two machines for a day, then the same builds are copied to `ppa:odofad/stable`.
+- Every release goes to `ppa:odofad/stable`. The testbed installs it from there and passes its checks before any real machine upgrades.
 - Each upload is tagged (`debian/<version>`).
 
 ---

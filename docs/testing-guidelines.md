@@ -54,6 +54,6 @@ bot runs the steps in `docs/test-bot.md` against a named commit and writes a rep
 ## 5. Before a release
 
 - Everything in section 1 passes at the release commit.
-- The package checks in `docs/packaging.md` pass on testbed machines installed from
-  `ppa:odofad/experimental`, followed by a 24-hour run with no delivery gap over 15 minutes.
-- Then the same builds are copied to `ppa:odofad/stable`.
+- The build is uploaded to `ppa:odofad/stable`, and the package checks in `docs/packaging.md`
+  pass on testbed machines installed from there, including an upgrade from the version before.
+- Only then do real machines upgrade.
