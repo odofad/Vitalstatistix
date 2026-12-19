@@ -144,11 +144,6 @@ fn sample_app() -> App {
     a
 }
 
-/// The commit and its date change with every build; the file shows placeholders.
-fn steady(s: &str) -> String {
-    s.replace(env!("STIX_COMMIT"), "abc1234").replace(env!("STIX_COMMIT_DATE"), "2026-12-19")
-}
-
 /// Every screen in the file: heading, then the drawing.
 fn screens() -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -195,7 +190,7 @@ fn screens() -> Vec<(String, String)> {
     a.on_key(key(KeyCode::F(1)));
     out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
     a.on_key(key(KeyCode::Char('a')));
-    out.push(("About (a in help), 120x36".into(), steady(&screen(&a, 120, 36))));
+    out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let reason = "ssh: connect to host 10.8.0.1 port 22: No route to host; scp: Connection closed";

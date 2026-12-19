@@ -308,7 +308,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`)
 - [x] Auto-refresh every 10 minutes (and `r`; checks run in the background)
 - [x] Mockups drawn by the code (`src/tui/mockups.rs`); a test fails when `docs/mockups/stix.md` and the screens differ
-- [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub (P5-01 to P5-11, `docs/test-plan.md`)
+- [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub (P5-01 to P5-11, `docs/test-plan.md`). First run at `9eb53f3`: 10/11 (`docs/tests/phase5-9eb53f3-20261219.md`); P5-01 failed on the About mockup, which depended on the build's commit string; fixed, P5-01 and P5-02 to be rerun
 
 ### Phase 6 · Package and release
 

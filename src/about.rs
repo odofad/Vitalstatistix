@@ -32,9 +32,20 @@ const TOOLS: [(&str, &str); 8] = [
     ("fail2ban (fail2ban-client)", "GPL-2.0"),
 ];
 
+/// The commit this program is built from, and its date (build.rs). Tests use fixed
+/// values, so drawings such as the mockups never depend on how the build was made.
+#[cfg(not(test))]
+const COMMIT: &str = env!("STIX_COMMIT");
+#[cfg(not(test))]
+const COMMIT_DATE: &str = env!("STIX_COMMIT_DATE");
+#[cfg(test)]
+const COMMIT: &str = "abc1234";
+#[cfg(test)]
+const COMMIT_DATE: &str = "2026-12-19";
+
 /// `0.1.0 (4a9d61a)`: the version and the commit it is built from.
 pub fn version() -> String {
-    format!("{} ({})", env!("CARGO_PKG_VERSION"), env!("STIX_COMMIT"))
+    format!("{} ({COMMIT})", env!("CARGO_PKG_VERSION"))
 }
 
 /// One crate of the third-party list.
@@ -63,12 +74,7 @@ fn head() -> Vec<String> {
     l.push(String::new());
     l.push(format!("{NAME}      exception-only server monitor"));
     l.push(String::new());
-    l.push(format!(
-        "Version    {}, built from commit {} of {}",
-        env!("CARGO_PKG_VERSION"),
-        env!("STIX_COMMIT"),
-        env!("STIX_COMMIT_DATE")
-    ));
+    l.push(format!("Version    {}, built from commit {COMMIT} of {COMMIT_DATE}", env!("CARGO_PKG_VERSION")));
     l.push("Copyright  © 2026 Painted Dog TV (Pty) Ltd".into());
     l.push("Licence    Apache License 2.0, the LICENSE file in the source".into());
     l.push("Source     https://github.com/odofad/Vitalstatistix".into());

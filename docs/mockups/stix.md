@@ -452,7 +452,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                                                                                      ║
 ║     V I T A L S T A T I S T I X      exception-only server monitor                                                   ║
 ║                                                                                                                      ║
-║  Version    0.1.0, built from commit abc1234 of 2026-12-19                                                     ║
+║  Version    0.1.0, built from commit abc1234 of 2026-12-19                                                           ║
 ║  Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                          ║
 ║  Licence    Apache License 2.0, the LICENSE file in the source                                                       ║
 ║  Source     https://github.com/odofad/Vitalstatistix                                                                 ║
