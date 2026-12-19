@@ -407,7 +407,6 @@ fn test_pull(hub: &str, paths: &Paths) -> Result<()> {
         "scp",
         &[
             "-p",
-            "-q",
             "-i",
             &key,
             "-o",

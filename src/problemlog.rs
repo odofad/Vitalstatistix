@@ -106,6 +106,23 @@ pub fn open_problems(log: &str) -> BTreeMap<Key, Entry> {
     open
 }
 
+/// The problems the log says are open, in the order they appeared: the list
+/// shown last time, used while the hub cannot be reached.
+pub fn last_shown(path: &Path) -> Vec<Problem> {
+    let log = fs::read_to_string(path).unwrap_or_default();
+    let open = open_problems(&log);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for e in log.lines().filter_map(Entry::from_line) {
+        if let Some(o) = open.get(&e.key()).filter(|o| **o == e) {
+            if seen.insert(e.key()) {
+                out.push(Problem::new(o.kind, &o.server, o.subject.clone(), o.detail.clone()));
+            }
+        }
+    }
+    out
+}
+
 /// The entries that bring a log with `open` problems up to `current`.
 pub fn changes(open: &BTreeMap<Key, Entry>, current: &[Problem], at: &str) -> Vec<Entry> {
     let now: BTreeMap<Key, &Problem> = current
@@ -116,8 +133,12 @@ pub fn changes(open: &BTreeMap<Key, Entry>, current: &[Problem], at: &str) -> Ve
         })
         .collect();
     let mut out = Vec::new();
-    for (k, p) in &now {
-        if !open.contains_key(k) {
+    // New problems in the order shown, so an app's records keep its order.
+    let mut written = std::collections::BTreeSet::new();
+    for p in current {
+        let (kind, server, subject) = p.identity();
+        let k = (kind, server.to_string(), subject.to_string());
+        if !open.contains_key(&k) && written.insert(k) {
             out.push(entry(at, Event::Appeared, p.kind, &p.server, &p.subject, &p.detail));
         }
     }
@@ -249,6 +270,33 @@ mod tests {
         assert_eq!(text.lines().next(), Some(HEADER));
         assert_eq!(text.lines().count(), 4);
         assert_eq!(open_problems(&text).len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Regression for test report phase4-c77c696, P4-06: an unreachable hub
+    /// logged OFFLINE as resolved and an old UNIT as appeared again.
+    #[test]
+    fn unreachable_hub_logs_only_hub() {
+        let dir = std::env::temp_dir().join(format!("stix-log-hub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("problems.log");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        let app1 = p(ProblemKind::App, "a", "demo|serve down", "serve down");
+        let app2 = p(ProblemKind::App, "a", "demo|drive failing", "drive failing");
+        let offline = p(ProblemKind::Offline, "b", "", "no vitals for 40 min");
+        record(&path, &[app1.clone(), app2.clone(), offline.clone()], t).unwrap();
+
+        let hub = p(
+            ProblemKind::Hub,
+            "10.77.0.250",
+            "",
+            "unreachable: ssh: connect to host 10.77.0.250 port 22: No route to host",
+        );
+        let shown = crate::status::with_last_shown(vec![hub.clone()], last_shown(&path));
+        assert_eq!(shown, vec![hub.clone(), offline, app1, app2], "HUB first, then last shown, app order kept");
+        let logged = record(&path, &shown, t).unwrap();
+        assert_eq!(logged.len(), 1);
+        assert_eq!((logged[0].event, logged[0].kind), (Event::Appeared, ProblemKind::Hub));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

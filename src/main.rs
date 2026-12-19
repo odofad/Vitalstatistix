@@ -102,7 +102,10 @@ fn status() -> Result<ExitCode> {
         })
         .collect();
     let hub = status::HubView { address: &cfg.hub, error: fetched.hub_error.as_deref() };
-    let problems = status::judge(hub, &views);
+    let mut problems = status::judge(hub, &views);
+    if fetched.hub_error.is_some() {
+        problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log));
+    }
     problemlog::record(&paths.log, &problems, now)?;
     if problems.is_empty() {
         println!("no problems ({} servers)", fetched.servers.len());

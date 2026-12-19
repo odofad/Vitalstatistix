@@ -118,7 +118,7 @@ pub struct Problem {
 }
 
 impl Problem {
-    fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
+    pub fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
         Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into() }
     }
 
@@ -166,23 +166,23 @@ pub struct HubView<'a> {
 
 /// Every current problem, sorted for display.
 pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
-    let mut out = Vec::new();
     if let Some(err) = hub.error {
-        out.push(Problem::new(ProblemKind::Hub, hub.address, "", format!("unreachable: {err}")));
+        // Nothing new is known while the hub is unreachable; the caller adds
+        // the problems shown last time (see `with_last_shown`).
+        return vec![Problem::new(ProblemKind::Hub, hub.address, "", format!("unreachable: {err}"))];
     }
+    let mut out = Vec::new();
     for s in servers {
-        if hub.error.is_none() {
-            let minutes = s.age.as_secs() / 60;
-            match state_for_age(s.age) {
-                State::Offline => {
-                    out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {minutes} min")));
-                    continue;
-                }
-                State::Stale => {
-                    out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {minutes} min")))
-                }
-                State::Fresh => {}
+        let minutes = s.age.as_secs() / 60;
+        match state_for_age(s.age) {
+            State::Offline => {
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {minutes} min")));
+                continue;
             }
+            State::Stale => {
+                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {minutes} min")));
+            }
+            State::Fresh => {}
         }
         if let Some(why) = s.unreadable {
             out.push(Problem::new(ProblemKind::Unreadable, s.name, "", why));
@@ -191,8 +191,23 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
             out.extend(content_problems(s.name, v));
         }
     }
-    out.sort();
+    sort_stable(&mut out);
     out
+}
+
+/// The list for an unreachable hub: the HUB line from [`judge`] plus the
+/// problems shown last time, unchanged. Re-judging cached files would log
+/// changes that never happened (test report phase4-c77c696, P4-06).
+pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Problem> {
+    hub_only.extend(last.into_iter().filter(|p| p.kind != ProblemKind::Hub));
+    sort_stable(&mut hub_only);
+    hub_only
+}
+
+/// Orders by kind, then server. The sort is stable, so the records of one app
+/// keep the order the app wrote them in (most serious first, docs/app-health.md).
+fn sort_stable(p: &mut [Problem]) {
+    p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
 /// Problems read from one server's file.
@@ -343,13 +358,38 @@ mod tests {
     }
 
     #[test]
-    fn hub_unreachable_shows_hub_and_last_content_but_no_ages() {
+    fn hub_unreachable_shows_only_hub_and_last_shown() {
         let v = fixture("failed-unit.vitals");
-        let hub = HubView { address: "10.77.0.1", error: Some("Connection timed out") };
+        let hub = HubView {
+            address: "10.77.0.1",
+            error: Some("ssh: connect to host 10.77.0.1 port 22: Connection timed out"),
+        };
         let old = ServerView { age: 120 * MIN, ..fresh("a", &v) };
+        // The cached file (with a failed unit, two hours old) is not judged at all.
         let p = judge(hub, &[old]);
-        assert_eq!(kinds(&p), vec![ProblemKind::Hub, ProblemKind::Unit]);
-        assert_eq!(p[0].to_string(), "HUB  10.77.0.1  unreachable: Connection timed out");
+        assert_eq!(kinds(&p), vec![ProblemKind::Hub]);
+        assert_eq!(
+            p[0].to_string(),
+            "HUB  10.77.0.1  unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"
+        );
+        let last = vec![
+            Problem::new(ProblemKind::Offline, "a", "", "no vitals for 40 min"),
+            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "older hub line"),
+        ];
+        let shown = with_last_shown(p, last);
+        assert_eq!(kinds(&shown), vec![ProblemKind::Hub, ProblemKind::Offline]);
+        assert_eq!(shown[0].detail, "unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out");
+    }
+
+    #[test]
+    fn app_records_keep_the_apps_order() {
+        let v = edited(
+            "healthy-resolute.vitals",
+            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive 314AKTRKFWCC failing")],
+        );
+        let p = judge(HUB, &[fresh("a", &v)]);
+        let details: Vec<&str> = p.iter().map(|x| x.detail.as_str()).collect();
+        assert_eq!(details, vec!["serve not accepting commits", "drive 314AKTRKFWCC failing"]);
     }
 
     #[test]

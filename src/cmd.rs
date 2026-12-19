@@ -108,7 +108,7 @@ pub fn stdin_is_terminal() -> bool {
 }
 
 /// Joins text into one line: blank lines dropped, control characters removed,
-/// lines separated by "; ", at most 300 characters.
+/// lines separated by "; ", at most 300 characters (the end is kept, after "...").
 pub fn one_line(text: &str) -> String {
     let joined = text
         .lines()
@@ -117,8 +117,18 @@ pub fn one_line(text: &str) -> String {
         .map(|l| l.trim().to_string())
         .collect::<Vec<_>>()
         .join("; ");
-    joined.chars().take(300).collect()
+    // Keep the end: ssh puts its verdict last, after any long warning banner.
+    let n = joined.chars().count();
+    if n <= ONE_LINE_MAX {
+        joined
+    } else {
+        let tail: String = joined.chars().skip(n - (ONE_LINE_MAX - 3)).collect();
+        format!("...{tail}")
+    }
 }
+
+/// Longest error line [`one_line`] gives.
+const ONE_LINE_MAX: usize = 300;
 
 fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
@@ -222,5 +232,8 @@ mod tests {
             "scp: Connection closed; Host key verification failed."
         );
         assert_eq!(one_line(&"x".repeat(400)).chars().count(), 300);
+        let banner = format!("{}\nHost key verification failed.\nscp: Connection closed\n", "@ WARNING @\n".repeat(40));
+        assert!(one_line(&banner).ends_with("Host key verification failed.; scp: Connection closed"));
+        assert!(one_line(&banner).starts_with("..."));
     }
 }

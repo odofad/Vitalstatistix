@@ -25,6 +25,14 @@ check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/ap
 check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
   "$(one_line $'scp: Connection closed\n\nHost key verification failed.\r')"
 check "one_line single line unchanged" "timed out after 60 s" "$(one_line 'timed out after 60 s')"
+# Regression (P4-06 / P2-08): scp -q also hides ssh's own reason for a failure.
+check "deliver keeps ssh's error text (no scp -q)" 0 "$(grep -c 'scp -q' "$here/../scripts/collect_vitals.sh")"
+check "one_line keeps ssh reason" "ssh: connect to host 10.77.0.250 port 22: No route to host; scp: Connection closed" \
+  "$(one_line "$(printf 'ssh: connect to host 10.77.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
+banner=$(for _ in $(seq 40); do echo '@ WARNING @'; done; echo 'Host key verification failed.'; echo 'scp: Connection closed')
+check "one_line keeps the end of a long banner" "Host key verification failed.; scp: Connection closed" \
+  "$(one_line "$banner" | grep -o 'Host key.*')"
+check "one_line long text starts with ..." "..." "$(one_line "$banner" | cut -c1-3)"
 check "one_line caps length" 300 "$(one_line "$(printf 'x%.0s' $(seq 400))" | awk '{ print length }')"
 
 # --- utc_iso ---

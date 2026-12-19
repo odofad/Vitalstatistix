@@ -148,7 +148,6 @@ fn scp_from_hub(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> 
     let dest = incoming.to_string_lossy();
     let args = [
         "-p",
-        "-q",
         "-i",
         &key,
         "-o",

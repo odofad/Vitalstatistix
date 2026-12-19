@@ -214,7 +214,7 @@ Run the steps in the order below. Node delivery (P2-07) comes before the client 
 | 2.5 | P2-05 | `sudo ssh -o BatchMode=yes -o PubkeyAuthentication=no -o UserKnownHostsFile=/etc/stix/known_hosts vitals@HUB true; echo "rc=$?"` | `Permission denied (publickey)` — `password` must not be in the list |
 | 2.6 | P2-07 | `sudo sh -c 'printf "STIX_ROLE=node\nSTIX_HUB_HOST=HUB\n" > /etc/default/stix'; run`, then on A `sudo bash tests/check_vitals.sh /var/server-status/<B>.vitals; sudo stat -c '%a' /var/server-status/<B>.vitals` | `rc=0`, then `OK`, then `640` |
 | 2.7 | P2-06 | as the client user: `mkdir -p /tmp/pull && scp -p -o StrictHostKeyChecking=accept-new -i ~/.config/stix/id_ed25519 'vitals@HUB:/var/server-status/*.vitals' /tmp/pull/ && stat -c '%n %Y' /tmp/pull/*`, then on A `sudo sh -c 'stat -c "%n %Y" /var/server-status/*.vitals'` (the folder is 750, so the glob must expand under sudo) | modification times are identical |
-| 2.8 | P2-08 | the "Wrong hub key" block below | one stderr line starting `collect_vitals: scp to vitals@HUB failed:`, `rc=1` |
+| 2.8 | P2-08 | the "Wrong hub key" block below | one stderr line starting `collect_vitals: scp to vitals@HUB failed:` and containing `Host key verification failed`, `rc=1` |
 | 2.9 | P2-09 | the "Hub down" block below | `rc=1` within 70 s; `history_1_timestamp` changed |
 
 **Wrong hub key (2.8)** — puts B's own host key in place of the hub's:
@@ -534,17 +534,26 @@ On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`.
 
 Pass when `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
 
-#### 4.6 · P4-06 · Hub unreachable (`silly_client`)
+#### 4.6 · P4-06 · Hub unreachable
+
+Shows that an unreachable hub repeats what was shown last time and logs nothing but HUB, even when a problem was fixed on the server in the meantime.
+
+1. On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st` shows `UNIT  sillyserver1  stix-fail.service failed`.
+2. On `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver` (fixed on the server; the client has not looked yet).
+3. On `silly_client`:
 
 ```bash
+L=~/.local/state/stix/problems.log; n=$(wc -l < "$L")
 cp ~/.config/stix/config ~/stix-config.bak
 sed -i 's/^hub=.*/hub=10.77.0.250/' ~/.config/stix/config
 time st
+tail -n +$((n + 1)) "$L"; n=$(wc -l < "$L")
 mv ~/stix-config.bak ~/.config/stix/config
 st
+tail -n +$((n + 1)) "$L"
 ```
 
-Pass when the first `st` shows a line starting `HUB  10.77.0.250  unreachable:`, no `STALE` or `OFFLINE` lines, `rc=1`, `real` under 30 s; the second `st` is back to `rc=0`.
+Pass when the first `st` shows `HUB  10.77.0.250  unreachable:` followed by ssh's own reason (a `ssh:` text such as `No route to host` or `Connection timed out`, not only `scp: Connection closed`), plus the `UNIT  sillyserver1  stix-fail.service failed` line shown in step 1, no `STALE` or `OFFLINE` lines, `rc=1`, `real` under 30 s; the log gains exactly one line, `appeared HUB`. The second `st` is `rc=0`, and the log gains exactly `resolved HUB` and `resolved UNIT … stix-fail.service`.
 
 #### 4.7 · P4-07 · Unreadable needs two bad fetches
 
@@ -566,9 +575,22 @@ Pass when `st` no longer mentions `fake` (`rc=0`) and the count is `1`.
 
 On `silly_server1`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive 314AKTRKFWCC failing"; deliver`. On `silly_client`: `st`. Then on `silly_server1`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `silly_client`: `st`.
 
-Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and `DEMO  sillyserver1  drive 314AKTRKFWCC failing`, `rc=1`; the second is `rc=0`.
+Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and then `DEMO  sillyserver1  drive 314AKTRKFWCC failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
 
 Write `docs/tests/phase4-<commit>-<YYYYMMDD>.md` in the report layout below, with one column.
+
+## Phase 4 fix retest
+
+Run only when asked. No reset: start from the state phase 4 left. Rebuild from the target commit with `scripts/install-from-git.sh` on `silly_server1`, `silly_server2` and `silly_client` (the hub keeps its install).
+
+| Step | Test ID | Goal |
+|---|---|---|
+| R.1 | P4-01 | Rust checks (fmt, clippy, test) and `tests/collector_test.sh` as `ubuntu` and with `sudo` |
+| R.2 | P2-08 | the wrong-hub-key block from phase 2, on `silly_server1`: the single error line now contains `Host key verification failed` |
+| R.3 | P4-06 | the new 4.6 steps above |
+| R.4 | P4-10 | 4.10 as written: the two `DEMO` lines in the app's order |
+
+Write `docs/tests/phase4-retest-<commit>-<YYYYMMDD>.md`, one column, quoting both new log tails from P4-06 in full.
 
 ## Report
 

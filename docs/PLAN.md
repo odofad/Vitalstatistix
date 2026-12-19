@@ -112,7 +112,8 @@ Updates available is not a problem; it turns the node red in the Servers pane. `
 **How problems combine**
 
 - An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. A **stale** server shows STALE plus the problems in its last file.
-- While the **hub is unreachable**, stix shows HUB and the problems from the last files it fetched, and does not judge fresh, stale or offline, because it cannot tell a dead server from a dead hub.
+- While the **hub is unreachable**, stix shows HUB plus exactly the problems it showed last time (the open problems in its log), and judges nothing else: it cannot tell a dead server from a dead hub, and re-judging old copies would log changes that never happened. Only HUB appearing and resolving is logged; once the hub is back, normal judging resumes.
+- An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
 - The problem log (`~/.local/state/stix/problems.log`) starts with the line `# stix-problems/1` and holds one tab-separated line per event: UTC time, `appeared` or `resolved`, kind, server, subject (or `-`), detail.
 
@@ -286,7 +287,8 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`)
 - [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
 - [x] `stix status`: the same answer as text; exit 0 none, 1 problems, 3 could not check
-- [ ] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed
+- [x] Fixes from the first run (`docs/tests/phase4-c77c696-20261219.md`): an unreachable hub shows the last shown problems and logs only HUB; app lines keep the app's order; `scp` runs without `-q`, so errors carry ssh's reason
+- [ ] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed. First run 10/10 at `c77c696`; P4-06 and P4-10 to be rerun after the fixes
 
 ### Phase 5 · TUI
 
