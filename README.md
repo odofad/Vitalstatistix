@@ -54,7 +54,7 @@ Until the package is published, install from git with `scripts/install-from-git.
 
 ## Status
 
-Phases 1–4 done (collector, hub lock-down, setup commands from git with a 24-hour soak, and `stix status`), and app health is tested. An independent security audit followed, and its fixes have passed on the testbed. The dashboard (phase 5) and the package (phase 6) are still to come.
+Phases 1–5 done: collector, hub lock-down, setup commands from git (with a 24-hour soak), `stix status`, and the dashboard (`stix`, F1 for help). App health is tested, and the fixes from an independent security audit have passed on the testbed. The package (phase 6) is still to come; until then, install from git with `scripts/install-from-git.sh`.
 
 See `docs/PLAN.md` for the full design. Mockups in `docs/mockups/stix.md`. How other programs report their health to stix: `docs/app-health.md`.
 
