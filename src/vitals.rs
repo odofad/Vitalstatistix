@@ -33,6 +33,8 @@ pub mod key {
     pub const HISTORY_COUNT: &str = "history_count";
     pub const END: &str = "end";
     pub const APPS_DIR: &str = "apps_dir";
+    /// Optional: `/etc/machine-id`, to tell two machines with one hostname apart.
+    pub const MACHINE_ID: &str = "machine_id";
     pub const APP_PREFIX: &str = "app_";
     pub const PROBLEMS_SUFFIX: &str = "_problems";
 

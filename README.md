@@ -46,6 +46,7 @@ Then run the matching setup command on each machine:
 |---------|--------|------|
 | `sudo stix setup hub` | hub | creates `vitals` user, `/var/server-status`, SFTP lock-down (chroot, root-owned key list) |
 | `sudo stix setup node` | each node | registers key with hub, sets cron |
+| `sudo stix hub forget <name>` | hub | removes a retired server's file and key |
 | `stix setup client` | each client | configures pull from hub |
 
 Passwords are only ever typed into `ssh` and `sudo` prompts, never into stix.

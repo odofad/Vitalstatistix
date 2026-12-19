@@ -60,6 +60,7 @@ The file is the only interface between the collector and the client, so it is fr
 | app\_&lt;name&gt; | `ok`, `problem`, `unknown`; one per registered app (`docs/app-health.md`), optional | `app_magvault=ok` |
 | app\_&lt;name&gt;\_problems | 1–5 records separated by `\|`, or `none`; optional | `none` |
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
+| machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
@@ -96,6 +97,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | OFFLINE / STALE | state as above | file is fresh |
 | ZFS | `zfs=not_healthy` | `healthy` |
 | SMART | `smart=warning` | `healthy` |
+| DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
@@ -103,6 +105,8 @@ State comes from the hub file’s modification time, which is the arrival time b
 | MEM | `mem_used_pct` > 90 in the same three samples | any is under |
 | GPU | `gpu_util` > 80 in the same three samples | any is under |
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
+| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off | within 5 minutes |
+| DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |
 | HUB | the client cannot fetch from the hub | a fetch works |
@@ -211,6 +215,7 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 | `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
 | `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/` |
 | `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
+| `sudo stix hub forget <name>` | hub | removes a retired server's file and its `node-<name>` key, so it drops off every client and can't report again; refuses the hub's own name; safe to repeat |
 
 Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
 
@@ -310,6 +315,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Mockups drawn by the code (`src/tui/mockups.rs`); a test fails when `docs/mockups/stix.md` and the screens differ
 - [x] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub (P5-01 to P5-11, `docs/test-plan.md`). Passed 2026-12-19: P5-02 to P5-11 at `9eb53f3` (`docs/tests/phase5-9eb53f3-20261219.md`); P5-01 failed there on the About mockup depending on the build's commit string, fixed and passed with P5-02 at `ac17eb7` (`docs/tests/phase5-retest-ac17eb7-20261219.md`)
 
+### Small additions before packaging
+
+- [x] DISK (root disk ≥ 90 %) and CLOCK (server clock more than 5 minutes from the hub's) problems, client rules only
+- [x] Optional `machine_id` key (schema stays 1) and the DUPLICATE problem
+- [x] `sudo stix hub forget <name>` for retired servers
+- [ ] **Gate:** the testbed run in `docs/test-bot.md`, "Small additions"
+
 ### Phase 6 · Package and release
 
 - [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
@@ -327,12 +339,10 @@ These wait until v1 has run on real machines; none blocks the build.
 | Remote `stix install node` from a client | Setting up each node on the node itself works and needs no remote-install code |
 | Separate read-only account for clients | Every client is the owner's own machine |
 | One hub account per node | Only matters if a node is compromised |
-| Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable |
-| DISK and CLOCK problems, `machine_id` key | Useful, but each is a small addition later |
+| Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable (`stix status` already gives the answer as an exit code) |
 | bats tests for the collector | `shellcheck` plus fixtures cover phase 1 |
-| A “forget server” key for retired nodes | Delete the file on the hub by hand for now |
 
 **Accepted risks**
 
 - Anyone holding a `vitals` key, from any node or client, can read, overwrite or delete any node’s file. They can’t get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/security-audit-6a085d3.md`).
-- Two nodes with the same short hostname overwrite each other’s file. Keep hostnames unique.
+- Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.

@@ -104,6 +104,21 @@ pub fn replace_entry(existing: &str, key: &PublicKey, label: &Label) -> (String,
     (out, replaced)
 }
 
+/// `existing` without the line(s) labelled `label`, and whether any was removed.
+pub fn remove_label(existing: &str, label: &str) -> (String, bool) {
+    let mut removed = false;
+    let mut out = String::new();
+    for line in existing.lines() {
+        if label_of(line) == Some(label) {
+            removed = true;
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    (out, removed)
+}
+
 /// The stix label at the end of an `authorized_keys` line, if it has one.
 fn label_of(line: &str) -> Option<&str> {
     line.split_whitespace().last()?.strip_prefix(LABEL_PREFIX)
@@ -278,5 +293,17 @@ mod tests {
         assert!(decode_base64("A=AA").is_none());
         assert!(decode_base64("AAA").is_none());
         assert!(decode_base64("AA==AAAA").is_none());
+    }
+
+    #[test]
+    fn remove_label_drops_only_that_label() {
+        let a = key_line(1);
+        let b = key_line(2);
+        let list = format!("restrict {a} stix:node-a\nrestrict {b} stix:node-b\n");
+        let (left, removed) = remove_label(&list, "node-a");
+        assert!(removed);
+        assert_eq!(left, format!("restrict {b} stix:node-b\n"));
+        assert_eq!(remove_label(&left, "node-a"), (left.clone(), false));
+        assert_eq!(remove_label(&left, "node-"), (left.clone(), false), "whole labels only");
     }
 }

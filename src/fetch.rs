@@ -11,10 +11,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use crate::clock;
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::setup;
-use crate::vitals::{ParseError, Vitals};
+use crate::vitals::{key, ParseError, Vitals};
 
 /// Folder of vitals files on the hub.
 /// The vitals folder as the hub's `vitals` account sees it: the account is
@@ -22,6 +23,12 @@ use crate::vitals::{ParseError, Vitals};
 pub const REMOTE_DIR: &str = "/files";
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
+/// Per server: when its `machine_id` changed, to spot two machines writing one file.
+const IDS: &str = ".ids";
+/// A machine id seen again within this long after another one: DUPLICATE.
+const DUPLICATE_WINDOW: i64 = 24 * 3600;
+/// Changes kept per server.
+const IDS_KEPT: usize = 10;
 const SUFFIX: &str = ".vitals";
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
@@ -70,6 +77,8 @@ pub struct Cached {
     pub age: Duration,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
+    /// Two machines write this server's file: their machine ids took turns lately.
+    pub duplicate: Option<String>,
 }
 
 /// The result of one fetch.
@@ -195,7 +204,10 @@ pub fn integrate(incoming: &Path, cache: &Path) -> Result<Vec<String>> {
         let parsed = read_vitals(&file);
         let counter = bad_dir.join(&name);
         match parsed {
-            Ok(_) => {
+            Ok(v) => {
+                if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
+                    note_machine_id(cache, &name, id, clock::epoch(SystemTime::now()))?;
+                }
                 fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
                 let _ = fs::remove_file(&counter);
                 let _ = fs::remove_file(bad_dir.join(format!("{name}{SUFFIX}")));
@@ -210,6 +222,7 @@ pub fn integrate(incoming: &Path, cache: &Path) -> Result<Vec<String>> {
         seen.push(name);
     }
     for gone in vitals_names(cache)?.into_iter().filter(|n| !seen.contains(n)) {
+        let _ = fs::remove_file(cache.join(IDS).join(&gone));
         let _ = fs::remove_file(cache.join(format!("{gone}{SUFFIX}")));
         let _ = fs::remove_file(bad_dir.join(&gone));
         let _ = fs::remove_file(bad_dir.join(format!("{gone}{SUFFIX}")));
@@ -244,9 +257,67 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         if vitals.is_none() && unreadable.is_none() {
             continue; // one bad fetch and nothing good yet: wait for the next
         }
-        out.push(Cached { name, vitals, age, unreadable });
+        let duplicate = duplicate_of(cache, &name, clock::epoch(now));
+        out.push(Cached { name, vitals, age, unreadable, duplicate });
     }
     Ok(out)
+}
+
+/// A machine id as systemd writes it: 32 lowercase hex digits.
+pub fn valid_machine_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Records `id` for `name` if it differs from the last one seen: one `<epoch> <id>`
+/// line per change, the last [`IDS_KEPT`] kept.
+///
+/// # Errors
+/// File-system failures.
+pub fn note_machine_id(cache: &Path, name: &str, id: &str, now: i64) -> Result<()> {
+    let dir = cache.join(IDS);
+    fs::create_dir_all(&dir).ctx(|| format!("creating {}", dir.display()))?;
+    let path = dir.join(name);
+    let mut changes = read_ids(&path);
+    if changes.last().is_some_and(|(_, last)| last == id) {
+        return Ok(());
+    }
+    changes.push((now, id.to_string()));
+    let skip = changes.len().saturating_sub(IDS_KEPT);
+    let text: String = changes.iter().skip(skip).map(|(t, i)| format!("{t} {i}\n")).collect();
+    fs::write(&path, text).ctx(|| format!("writing {}", path.display()))
+}
+
+fn read_ids(path: &Path) -> Vec<(i64, String)> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (t, id) = l.split_once(' ')?;
+            valid_machine_id(id).then(|| Some((t.parse().ok()?, id.to_string())))?
+        })
+        .collect()
+}
+
+/// DUPLICATE when a machine id came back after another one, the last time within
+/// [`DUPLICATE_WINDOW`]: two machines take turns writing the file. One change alone
+/// is a reinstall, not a duplicate.
+pub fn duplicate_of(cache: &Path, name: &str, now: i64) -> Option<String> {
+    let changes = read_ids(&cache.join(IDS).join(name));
+    let back = changes
+        .iter()
+        .enumerate()
+        .any(|(j, (t, id))| now - t <= DUPLICATE_WINDOW && changes[..j].iter().any(|(_, old)| old == id));
+    if !back {
+        return None;
+    }
+    let mut ids: Vec<&str> = Vec::new();
+    for (_, id) in changes.iter().rev() {
+        if !ids.contains(&id.as_str()) {
+            ids.push(id);
+        }
+    }
+    let short: Vec<&str> = ids.iter().take(2).map(|i| &i[..8]).collect();
+    Some(format!("two machines report as {name} (machine ids {}…)", short.join("…, ")))
 }
 
 /// `.vitals` files directly in `dir` with safe names, without the suffix, sorted.
@@ -423,6 +494,30 @@ mod tests {
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
         assert!(integrate(&d.join(INCOMING), &d).unwrap().is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn machine_ids_flag_two_machines_not_a_reinstall() {
+        let d = std::env::temp_dir().join(format!("stix-ids-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let a = "0123456789abcdef0123456789abcdef";
+        let b = "fedcba9876543210fedcba9876543210";
+        let t = 1_797_600_000;
+        note_machine_id(&d, "gw02", a, t).unwrap();
+        note_machine_id(&d, "gw02", a, t + 600).unwrap();
+        assert_eq!(duplicate_of(&d, "gw02", t + 600), None, "one id");
+        note_machine_id(&d, "gw02", b, t + 1200).unwrap();
+        assert_eq!(duplicate_of(&d, "gw02", t + 1200), None, "a reinstall changes the id once");
+        note_machine_id(&d, "gw02", a, t + 1800).unwrap();
+        assert_eq!(
+            duplicate_of(&d, "gw02", t + 1800).as_deref(),
+            Some("two machines report as gw02 (machine ids 01234567…, fedcba98…)")
+        );
+        assert_eq!(duplicate_of(&d, "gw02", t + 1800 + 25 * 3600), None, "clears a day after the last turn");
+        assert_eq!(fs::read_to_string(d.join(IDS).join("gw02")).unwrap().lines().count(), 3);
+        assert!(!valid_machine_id("0123"));
+        assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));
         fs::remove_dir_all(&d).unwrap();
     }
 }

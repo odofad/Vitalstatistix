@@ -54,6 +54,9 @@ check_file() {
       if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
+      # machine_id: optional; 32 lowercase hex digits or unknown.
+      if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
+      if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
       # App health keys (docs/app-health.md): optional, one pair per app.
       if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
       for (k in val) {

@@ -654,6 +654,21 @@ Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and
 
 Write `docs/tests/phase5-<commit>-<YYYYMMDD>.md`. Remove `~/stix-log-*.txt` afterwards and list anything else left on the machines.
 
+## Small additions
+
+Run only when asked. No reset. Rebuild **all four** VMs from the target commit with `scripts/install-from-git.sh` (the hub too: its collector now sends `machine_id`), then wait for one cron delivery from every server (or run the collector by hand on each). Use `stix status` on `silly_client` unless a step says otherwise. Fake files on the hub are written as root: `sudo install -o vitals -g vitals -m 640 <src> /var/server-status/files/<name>.vitals`, and removed at the end.
+
+| Step | Test ID | Goal |
+|---|---|---|
+| S.1 | SA-01 | on `silly_client`: fmt, clippy, `cargo test` (81 tests or more); `bash tests/collector_test.sh` as `ubuntu` and with `sudo`; `bash tests/check_vitals_test.sh` |
+| S.2 | SA-02 | on the hub, for each of the three files: `machine_id=` equals `cat /etc/machine-id` on that VM; `sudo bash tests/check_vitals.sh` says `OK` |
+| S.3 | SA-03 | on the hub: copy `sillyserver2.vitals` to `fake-disk.vitals` with `root_pct=93`; `stix status` shows `DISK  fake-disk  root disk 93% full`; set it to 89 (copy again); DISK is gone; remove the file |
+| S.4 | SA-04 | on `silly_server2`: `sudo timedatectl set-ntp false; sudo date -s '+10 min'`, deliver; `stix status` shows `CLOCK  sillyserver2  clock N min ahead of the hub's` with N from 9 to 11; then `sudo timedatectl set-ntp true`, wait until `timedatectl` says synchronized (or `sudo date -s '-10 min'`), deliver; CLOCK resolves |
+| S.5 | SA-05 | on the hub: copy `sillyserver2.vitals` to `fake-dup.vitals` with `machine_id=` set to 32 `a`s; `stix status`; again with 32 `b`s; `stix status` (no DUPLICATE); again with 32 `a`s; `stix status` shows `DUPLICATE  fake-dup  two machines report as fake-dup (machine ids aaaaaaaa…, bbbbbbbb…)`; remove the file and run `stix status` once more |
+| S.6 | SA-06 | on the hub: `sudo stix hub forget sillyhub` (refused, rc 1) and `sudo stix hub forget ../x` (refused); `sudo stix hub forget sillyserver2`: rc 0, the file is gone, `grep -c node-sillyserver2 /etc/stix/authorized_keys/vitals` is 0; `stix status` no longer lists it; a delivery on `silly_server2` fails with one line containing `Permission denied (publickey)`; then `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh` on `silly_server2` and the printed `add-key` on the hub: its delivery works and `stix status` lists it again |
+
+Write `docs/tests/small-additions-<commit>-<YYYYMMDD>.md`. List anything left on the machines (no fake files should remain; `silly_server2`'s clock back in sync).
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:

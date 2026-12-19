@@ -155,6 +155,21 @@ The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder ser
 
 **Gate:** P5-01 to P5-11 pass.
 
+### Small additions before packaging
+
+DISK, CLOCK, `machine_id` with DUPLICATE, and `stix hub forget` (`docs/PLAN.md`).
+
+| ID | Test | Pass when |
+|---|---|---|
+| SA-01 | Checks | Rust checks; `tests/collector_test.sh` as a user and with sudo; `tests/check_vitals_test.sh` |
+| SA-02 | `machine_id` arrives | every hub file has `machine_id` equal to that machine's `/etc/machine-id`, and passes `check_vitals.sh` |
+| SA-03 | DISK | a copy of a server's file with `root_pct=93`: `DISK  <name>  root disk 93% full`; with 89 it is gone |
+| SA-04 | CLOCK | a server's clock set 10 minutes ahead: `CLOCK  <name>  clock 10 min ahead of the hub's` (9 to 11 min); after the clock is put right and it delivers again, resolved |
+| SA-05 | DUPLICATE | one file name written with machine id A, then B: no DUPLICATE (a reinstall); then A again: `DUPLICATE … two machines report as …` |
+| SA-06 | `hub forget` | removes the file and the `node-<name>` key; the server leaves `stix status`; its next delivery is refused (`Permission denied (publickey)`); refuses the hub's own name and a bad name; after `setup node` and `add-key` it reports again |
+
+**Gate:** SA-01 to SA-06 pass.
+
 ### Phase 6 · Release (outline)
 
 The builds copied to `ppa:odofad/stable` are the ones tested in experimental; every machine upgrades and keeps reporting.

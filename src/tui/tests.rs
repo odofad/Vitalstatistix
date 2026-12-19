@@ -37,7 +37,13 @@ pub(super) fn vitals(name: &str, edits: &[(&str, &str)]) -> Vitals {
 }
 
 pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
-    Cached { name: name.into(), vitals: Some(v), age: Duration::from_secs(age_min * MIN), unreadable: None }
+    Cached {
+        name: name.into(),
+        vitals: Some(v),
+        age: Duration::from_secs(age_min * MIN),
+        unreadable: None,
+        duplicate: None,
+    }
 }
 
 /// The testbed: the hub, one server with a failed unit, one stale server.
@@ -64,7 +70,14 @@ fn testbed(hub_error: Option<&str>) -> Check {
     ];
     let views: Vec<ServerView<'_>> = servers
         .iter()
-        .map(|c| ServerView { name: &c.name, vitals: c.vitals.as_ref(), age: c.age, unreadable: None })
+        .map(|c| ServerView {
+            name: &c.name,
+            vitals: c.vitals.as_ref(),
+            age: c.age,
+            unreadable: None,
+            skew: None,
+            duplicate: None,
+        })
         .collect();
     let problems = status::judge(HubView { address: "10.77.0.1", error: hub_error }, &views);
     let mut since = BTreeMap::new();

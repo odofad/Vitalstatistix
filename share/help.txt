@@ -6,7 +6,8 @@ them, and lists the problems. A healthy server never appears in the Problems lis
 quiet in the Servers pane, where every server with a file is always listed.
 
 A server exists for stix because its file exists on the hub. There is no list of servers to
-keep: set a machine up as a node and it appears; delete its file on the hub and it goes.
+keep: set a machine up as a node and it appears; `sudo stix hub forget NAME` on the hub
+removes a retired one.
 
 ## The dashboard
 
@@ -89,10 +90,18 @@ The age is the age of the file on the hub, so a server's own clock does not matt
               required key). stix keeps showing its last good copy. Usually a disk-full or
               an interrupted copy on the server; run the collector by hand to see.
 
+  DUPLICATE   Two machines have the same hostname and take turns writing one file on the
+              hub (their machine ids alternate). Give one of them another hostname; until
+              then, the file shows whichever wrote last. A reinstall changes the id once
+              and does not count. Clears a day after the ids stop taking turns.
+
   ZFS         A ZFS pool is not healthy. Run `zpool status -x` on the server.
 
   SMART       A drive reports a SMART failure. Run `sudo smartctl -H` on each drive and
               plan to replace the failing one.
+
+  DISK        The root disk is 90 % full or more. Find what grew: `sudo du -xhd1 / | sort -h`;
+              old kernels, logs (`journalctl --vacuum-size=500M`) and caches are common.
 
   UNIT        A systemd unit failed; one line per unit. Run `systemctl status <unit>`.
               It clears when the unit runs again or after `systemctl reset-failed <unit>`.
@@ -102,6 +111,10 @@ The age is the age of the file on the hub, so a server's own clock does not matt
 
   FAIL2BAN    fail2ban has banned addresses. Usually fine (it is doing its job); look when
               the count is high or a known address is banned.
+
+  CLOCK       The server's clock is more than 5 minutes from the hub's (the time it wrote in
+              its file against when the file arrived). Check `timedatectl` on both; times
+              in logs and on screen are wrong until it is fixed.
 
   CPU         Load above 2 x the number of cores in the last three reports (30 minutes).
   MEM         Memory more than 90 % used in the last three reports.
@@ -153,6 +166,8 @@ in local time.
   sudo stix setup node --hub ADDR      on each server
   stix setup client --hub ADDR         as your normal user, on each machine you watch from
   sudo stix hub add-key '<key>' NAME   on the hub; setup node and client print this line
+  sudo stix hub forget NAME            on the hub: a retired server's file and key go; it
+                                       leaves every client at their next check
 
 Each setup step is safe to run again. Setup shows the hub's host key fingerprint and asks you
 to confirm it; compare it with the one `setup hub` printed.

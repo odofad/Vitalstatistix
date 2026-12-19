@@ -318,6 +318,55 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `sudo stix hub forget <name>`: a retired server's file and its node key go, so
+/// it drops off every client at their next check and can't report again.
+///
+/// # Errors
+/// [`ErrorKind::Usage`] or [`ErrorKind::BadInput`] for the argument, or a failing file step.
+pub fn hub_forget(args: &[String]) -> Result<()> {
+    let [name] = args else {
+        return Err(usage("hub forget needs exactly one argument: the server's name as the Servers pane shows it"));
+    };
+    require_root(true, "hub forget")?;
+    if !crate::fetch::safe_name(name) {
+        return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
+    }
+    let auth = Path::new(KEYS_DIR).join(VITALS_USER);
+    if !auth.is_file() {
+        return Err(Error::new(ErrorKind::Command, "no vitals key list here; run this on the hub"));
+    }
+    if short_hostname()? == *name {
+        return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
+    }
+    let (file_gone, key_gone) = forget_in(Path::new(HUB_DIR), &auth, name)?;
+    let label = format!("node-{name}");
+    say(&if file_gone { format!("removed {HUB_DIR}/{name}.vitals") } else { format!("no file for {name} on the hub") });
+    if key_gone {
+        say(&format!("removed the key {label}: {name} can't report again"));
+    } else {
+        say(&format!("no key labelled {label}; if {name} still runs, it will report again within 10 minutes"));
+    }
+    say("Clients drop it at their next check.");
+    Ok(())
+}
+
+/// The work of [`hub_forget`] in `dir` and the key list `auth`: returns whether the
+/// file and the key were there. The file is unlinked, never followed.
+fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, bool)> {
+    let file = dir.join(format!("{name}.vitals"));
+    let file_gone = match fs::remove_file(&file) {
+        Ok(()) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", file.display())),
+    };
+    let existing = fs::read_to_string(auth).ctx(|| format!("reading {}", auth.display()))?;
+    let (content, key_gone) = sshkey::remove_label(&existing, &format!("node-{name}"));
+    if key_gone {
+        write_atomic(auth, &content, 0o644)?;
+    }
+    Ok((file_gone, key_gone))
+}
+
 /// Adds or replaces the line for `key`/`label` in the key list at `auth`.
 /// Returns whether a line was replaced. The list stays root-owned and 644.
 fn add_key_to(auth: &Path, key: &PublicKey, label: &Label) -> Result<bool> {
@@ -822,5 +871,28 @@ mod tests {
         }
         assert_eq!(format!("{KEYS_DIR}/{VITALS_USER}"), "/etc/stix/authorized_keys/vitals");
         assert_eq!(format!("{CHROOT}{REMOTE_DIR}"), HUB_DIR);
+    }
+
+    #[test]
+    fn forget_removes_the_file_and_the_node_key() {
+        let dir = env::temp_dir().join(format!("stix-forget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let auth = dir.join("vitals");
+        let key = PublicKey::parse(KEY).unwrap();
+        add_key_to(&auth, &key, &Label::parse("node-old1").unwrap()).unwrap();
+        fs::write(dir.join("old1.vitals"), "x").unwrap();
+        // A symlink in place of another server's file is unlinked, not followed.
+        let target = dir.join("target");
+        fs::write(&target, "KEEP").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("old2.vitals")).unwrap();
+        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (true, true));
+        assert!(!dir.join("old1.vitals").exists());
+        assert!(!fs::read_to_string(&auth).unwrap().contains("node-old1"));
+        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (false, false), "safe to repeat");
+        assert_eq!(forget_in(&dir, &auth, "old2").unwrap(), (true, false));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
+        assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

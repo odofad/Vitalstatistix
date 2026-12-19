@@ -28,6 +28,11 @@ out=$(bash "$here/check_vitals.sh" "$tmp/bad.vitals")
 for want in "app_x_problems must be none" "app_z: maybe" "app_w_problems has no state key"; do
   grep -q "$want" <<<"$out" || { echo "FAIL app keys: missing '$want'"; fail=1; }
 done
+# machine_id: optional; 32 lowercase hex digits or unknown.
+sed 's/^history_count=/machine_id=0123456789abcdef0123456789abcdef\nhistory_count=/' "$base" > "$tmp/id-good.vitals"
+sed 's/^history_count=/machine_id=XYZ\nhistory_count=/' "$base" > "$tmp/id-bad.vitals"
+if ! bash "$here/check_vitals.sh" "$tmp/id-good.vitals" >/dev/null; then echo "FAIL machine_id: good id rejected"; fail=1; fi
+grep -q "machine_id: XYZ" <<<"$(bash "$here/check_vitals.sh" "$tmp/id-bad.vitals")" || { echo "FAIL machine_id: bad id accepted"; fail=1; }
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"

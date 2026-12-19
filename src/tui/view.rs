@@ -87,9 +87,13 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
 
 fn kind_style(k: ProblemKind) -> Style {
     match k {
-        ProblemKind::Hub | ProblemKind::Offline | ProblemKind::Unreadable | ProblemKind::Zfs | ProblemKind::Smart => {
-            bad()
-        }
+        ProblemKind::Hub
+        | ProblemKind::Offline
+        | ProblemKind::Unreadable
+        | ProblemKind::Duplicate
+        | ProblemKind::Zfs
+        | ProblemKind::Smart
+        | ProblemKind::Disk => bad(),
         _ => warn(),
     }
 }

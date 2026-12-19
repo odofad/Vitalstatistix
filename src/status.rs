@@ -21,6 +21,11 @@ pub const LOAD_PER_CORE_OVER: f64 = 2.0;
 pub const MEM_PCT_OVER: f64 = 90.0;
 /// GPU: busy above this percentage, for three samples.
 pub const GPU_PCT_OVER: f64 = 80.0;
+/// DISK from this root-disk use, in percent (no three-sample rule: disks fill, they don't spike).
+pub const DISK_PCT_AT: f64 = 90.0;
+/// CLOCK when a server's clock is further than this from the hub's. The collector
+/// takes a minute or two to finish and deliver, so smaller gaps are normal.
+pub const CLOCK_OFF_OVER: i64 = 5 * 60;
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
 
@@ -50,13 +55,16 @@ pub enum ProblemKind {
     Offline,
     Stale,
     Unreadable,
+    Duplicate,
     Zfs,
     Smart,
+    Disk,
     Unit,
     Apps,
     App,
     Logins,
     Fail2ban,
+    Clock,
     Cpu,
     Mem,
     Gpu,
@@ -70,6 +78,9 @@ impl ProblemKind {
             ProblemKind::Offline => "OFFLINE",
             ProblemKind::Stale => "STALE",
             ProblemKind::Unreadable => "UNREADABLE",
+            ProblemKind::Duplicate => "DUPLICATE",
+            ProblemKind::Disk => "DISK",
+            ProblemKind::Clock => "CLOCK",
             ProblemKind::Zfs => "ZFS",
             ProblemKind::Smart => "SMART",
             ProblemKind::Unit => "UNIT",
@@ -89,13 +100,16 @@ impl ProblemKind {
     }
 }
 
-const ALL_KINDS: [ProblemKind; 14] = [
+const ALL_KINDS: [ProblemKind; 17] = [
     ProblemKind::Hub,
     ProblemKind::Offline,
     ProblemKind::Stale,
     ProblemKind::Unreadable,
+    ProblemKind::Duplicate,
     ProblemKind::Zfs,
     ProblemKind::Smart,
+    ProblemKind::Disk,
+    ProblemKind::Clock,
     ProblemKind::Unit,
     ProblemKind::Apps,
     ProblemKind::App,
@@ -153,6 +167,11 @@ pub struct ServerView<'a> {
     pub age: Duration,
     /// The newest files failed to parse twice in a row, with the reason.
     pub unreadable: Option<&'a str>,
+    /// The server's clock minus the hub's, in seconds: the file's `timestamp`
+    /// against when it arrived on the hub. `None` when either is unknown.
+    pub skew: Option<i64>,
+    /// Two machines write this file (their `machine_id`s alternate), with the detail.
+    pub duplicate: Option<&'a str>,
 }
 
 /// What the client knows about the hub.
@@ -186,6 +205,14 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         }
         if let Some(why) = s.unreadable {
             out.push(Problem::new(ProblemKind::Unreadable, s.name, "", why));
+        }
+        if let Some(d) = s.duplicate {
+            out.push(Problem::new(ProblemKind::Duplicate, s.name, "", d));
+        }
+        if let Some(off) = s.skew.filter(|o| o.abs() > CLOCK_OFF_OVER) {
+            let way = if off > 0 { "ahead of" } else { "behind" };
+            let min = off.abs() / 60;
+            out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("clock {min} min {way} the hub's")));
         }
         if let Some(v) = s.vitals {
             out.extend(content_problems(s.name, v));
@@ -227,6 +254,9 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
     }
     if v.get(key::SMART) == Some(value::WARNING) {
         out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
+    }
+    if let Some(pct) = v.get(key::ROOT_PCT).filter(|p| p.parse::<f64>().is_ok_and(|x| x >= DISK_PCT_AT)) {
+        out.push(Problem::new(ProblemKind::Disk, server, "", format!("root disk {pct}% full")));
     }
     if let Some(units) = v.get(key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN | "")) {
         for unit in units.split_whitespace() {
@@ -321,7 +351,7 @@ mod tests {
     }
 
     fn fresh<'a>(name: &'a str, v: &'a Vitals) -> ServerView<'a> {
-        ServerView { name, vitals: Some(v), age: 3 * MIN, unreadable: None }
+        ServerView { name, vitals: Some(v), age: 3 * MIN, unreadable: None, skew: None, duplicate: None }
     }
 
     const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
@@ -406,7 +436,7 @@ mod tests {
         let v = fixture("healthy-resolute.vitals");
         let s = ServerView { unreadable: Some("last line is not end=1 (incomplete upload)"), ..fresh("a", &v) };
         assert_eq!(kinds(&judge(HUB, &[s])), vec![ProblemKind::Unreadable]);
-        let none = ServerView { name: "b", vitals: None, age: 2 * MIN, unreadable: Some("bad") };
+        let none = ServerView { name: "b", vitals: None, age: 2 * MIN, unreadable: Some("bad"), ..fresh("b", &v) };
         assert_eq!(kinds(&judge(HUB, &[none])), vec![ProblemKind::Unreadable]);
     }
 
@@ -476,6 +506,24 @@ mod tests {
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
         assert!(content_problems("serval", &ok).is_empty());
+    }
+
+    #[test]
+    fn disk_and_clock() {
+        let full = edited("healthy-resolute.vitals", &[("root_pct", "93")]);
+        let p = content_problems("s", &full);
+        assert_eq!(p[0].to_string(), "DISK  s  root disk 93% full");
+        assert!(content_problems("s", &edited("healthy-resolute.vitals", &[("root_pct", "89")])).is_empty());
+        assert!(content_problems("s", &edited("healthy-resolute.vitals", &[("root_pct", "unknown")])).is_empty());
+        let v = fixture("healthy-resolute.vitals");
+        let ahead = ServerView { skew: Some(7 * 60 + 5), ..fresh("s", &v) };
+        assert_eq!(judge(HUB, &[ahead])[0].to_string(), "CLOCK  s  clock 7 min ahead of the hub's");
+        let behind = ServerView { skew: Some(-20 * 60), ..fresh("s", &v) };
+        assert_eq!(judge(HUB, &[behind])[0].detail, "clock 20 min behind the hub's");
+        let ok = ServerView { skew: Some(-4 * 60), ..fresh("s", &v) };
+        assert!(judge(HUB, &[ok]).is_empty(), "collection takes a minute or two");
+        let dup = ServerView { duplicate: Some("two machines report as s"), ..fresh("s", &v) };
+        assert_eq!(kinds(&judge(HUB, &[dup])), vec![ProblemKind::Duplicate]);
     }
 
     #[test]

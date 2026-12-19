@@ -9,7 +9,8 @@
 #   Current keys: schema, hostname, timestamp, load, nproc, load_pct, mem_used_pct,
 #     root_pct, uptime, ips, zfs, failed_units, last_login, failed_logins,
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
-#   Optional, one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
+#   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
+#   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
@@ -193,6 +194,20 @@ probe_failed_units() {
 probe_failed_logins() {
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
   run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins
+}
+
+# /etc/machine-id: 32 lowercase hex digits, or unknown.
+parse_machine_id() {
+  local id
+  IFS= read -r id || true
+  case "$id" in
+    *[!0-9a-f]*|'') echo unknown ;;
+    *) [ "${#id}" -eq 32 ] && echo "$id" || echo unknown ;;
+  esac
+}
+
+probe_machine_id() {
+  parse_machine_id < /etc/machine-id 2>/dev/null || echo unknown
 }
 
 probe_sudo() {
@@ -566,6 +581,7 @@ main() {
   {
     kv schema "$SCHEMA"
     kv hostname "$host"
+    kv machine_id "$(probe_machine_id)"
     kv nproc "$nproc"
     printf '%s\n' "$current"
     kv uptime "$uptime_h"

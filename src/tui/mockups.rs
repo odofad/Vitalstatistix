@@ -33,7 +33,7 @@ fn server(name: &str, age_min: u64, ips: &str, login: &str, edits: &[(&str, &str
     cached(name, vitals("healthy-resolute.vitals", &e), age_min)
 }
 
-/// Nine placeholder servers with one of each kind of problem.
+/// Nine placeholder servers with most kinds of problem.
 fn sample() -> Check {
     let servers = vec![
         server("hub01", 1, "10.8.0.1", "admin 2026-12-17T07:05:00Z", &[]),
@@ -79,7 +79,7 @@ fn sample() -> Check {
             3,
             "10.8.0.40 192.168.1.60",
             "admin 2026-12-16T19:48:00Z",
-            &[("failed_units", "jellyfin.service")],
+            &[("failed_units", "jellyfin.service"), ("root_pct", "93")],
         ),
         server(
             "ai01",
@@ -94,7 +94,15 @@ fn sample() -> Check {
     ];
     let views: Vec<ServerView<'_>> = servers
         .iter()
-        .map(|c| ServerView { name: &c.name, vitals: c.vitals.as_ref(), age: c.age, unreadable: None })
+        .map(|c| ServerView {
+            name: &c.name,
+            vitals: c.vitals.as_ref(),
+            age: c.age,
+            unreadable: None,
+            // build01's clock runs 7 minutes fast.
+            skew: (c.name == "build01").then_some(7 * 60 + 12),
+            duplicate: None,
+        })
         .collect();
     let problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
     let appeared = |server: &str| match server {

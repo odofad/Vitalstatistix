@@ -29,6 +29,7 @@ usage:
   sudo stix setup node   [options]       set up this server to report to the hub
   stix setup client      [options]       set up this user to read the hub
   sudo stix hub add-key '<key>' <label>  on the hub: allow one node or client key
+  sudo stix hub forget <name>            on the hub: remove a retired server's file and key
   stix about                             version, licence and third-party software
   stix --version | --help
 
@@ -85,6 +86,7 @@ fn run(args: &[String]) -> Result<()> {
         ["setup", "node", ..] => setup::join(setup::Role::Node, &setup::parse_join_opts(&args[2..])?),
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
+        ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
         _ => Err(Error::new(ErrorKind::Usage, format!("unknown command: {}", args.join(" ")))),
     }
 }

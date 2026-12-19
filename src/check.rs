@@ -7,10 +7,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::clock;
 use crate::error::{Error, ErrorKind, Result};
-use crate::fetch::{self, Config, Fetched, Paths};
+use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog::{self, Key};
 use crate::status::{self, Problem};
+use crate::vitals::key;
 
 /// The result of one check.
 #[derive(Debug, Clone)]
@@ -34,6 +36,18 @@ pub fn paths_from_env() -> Result<Paths> {
     Ok(Paths::under(&home, xdg("XDG_STATE_HOME"), xdg("XDG_CACHE_HOME")))
 }
 
+/// The server's clock minus the hub's: the file's `timestamp` against when it
+/// arrived on the hub (its modification time, kept by `scp -p`). Only for a good,
+/// current copy: an unreadable server's age is from another file.
+fn skew(c: &Cached, now: SystemTime) -> Option<i64> {
+    if c.unreadable.is_some() {
+        return None;
+    }
+    let written = clock::parse_utc_iso(c.vitals.as_ref()?.get(key::TIMESTAMP)?)?;
+    let arrived = clock::epoch(now) - i64::try_from(c.age.as_secs()).ok()?;
+    Some(written - arrived)
+}
+
 /// Fetches, judges and records.
 ///
 /// # Errors
@@ -49,6 +63,8 @@ pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
             vitals: c.vitals.as_ref(),
             age: c.age,
             unreadable: c.unreadable.as_deref(),
+            skew: skew(c, now),
+            duplicate: c.duplicate.as_deref(),
         })
         .collect();
     let hub = status::HubView { address: &cfg.hub, error: fetched.hub_error.as_deref() };

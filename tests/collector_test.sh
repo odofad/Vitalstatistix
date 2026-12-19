@@ -113,6 +113,12 @@ check "sudo: odd user name masked" "? 2026-12-17T14:11:00Z" \
   "$(parse_sudo <<<"2026-12-17T16:11:00+0200 gw02 sudo[1]: a\$b : TTY=pts/0 ; USER=root ; COMMAND=/bin/true")"
 check "sudo: none" "" "$(parse_sudo <<<'pam_unix(sudo:session): session opened')"
 
+# --- parse_machine_id ---
+check "machine id" 0123456789abcdef0123456789abcdef "$(parse_machine_id <<<0123456789abcdef0123456789abcdef)"
+check "machine id: upper case refused" unknown "$(parse_machine_id <<<0123456789ABCDEF0123456789ABCDEF)"
+check "machine id: short" unknown "$(parse_machine_id <<<0123)"
+check "machine id: empty" unknown "$(parse_machine_id </dev/null)"
+
 # --- parse_gpu ---
 check "gpu nvidia max of all" 91 "$(parse_gpu <<<$'12\n91\n40')"
 check "gpu rocm" 5 "$(parse_gpu <<<'GPU[0]          : GPU use (%): 5')"
