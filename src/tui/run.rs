@@ -25,7 +25,14 @@ pub fn run() -> Result<()> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let mut app = App::new(&cfg.hub, Local { offset: clock::local_offset() }, clock::epoch(SystemTime::now()));
-    let mut terminal = ratatui::init();
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err(Error::new(
+            ErrorKind::Command,
+            "the dashboard needs a terminal; `stix status` gives the same answer as text",
+        ));
+    }
+    let mut terminal = ratatui::try_init().map_err(|e| term_err(&e))?;
     let res = event_loop(&mut terminal, &mut app, &cfg, &paths);
     ratatui::restore();
     res

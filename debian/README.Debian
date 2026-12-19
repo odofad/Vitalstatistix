@@ -8,7 +8,15 @@ After installing the package, configure the machine's role:
   - Client: stix setup client
 
 Until setup writes /etc/default/stix, the cron job (/etc/cron.d/stix) runs
-and exits quietly.
+and exits quietly. Never run `setup node` on the hub: the hub reports on
+itself, and setup refuses.
+
+In this folder: help.txt (the guide behind F1 in the dashboard), README.md,
+CHANGELOG.md, app-health.md (for programs that report their own health)
+and examples/ (an app registration and a health file to copy).
+
+`apt remove stix` leaves /etc/cron.d/stix in place until purge; it does
+nothing while the collector is not installed.
 
 Removing stix completely
 ------------------------

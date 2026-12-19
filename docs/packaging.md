@@ -25,7 +25,7 @@ an installed package must leave a machine exactly as that script does.
 | `/etc/cron.d/stix` | 644, conffile | `packaging/stix.cron` |
 | `/usr/share/doc/stix/examples/apps.d-example` | 644 | `packaging/examples/apps.d-example` (`debian/stix.examples`) |
 | `/usr/share/doc/stix/examples/health-example` | 644 | `packaging/examples/health-example` |
-| `/usr/share/doc/stix/README.md`, `CHANGELOG.md`, `help.txt` | 644 | `debian/stix.docs` (`dh_installdocs`) |
+| `/usr/share/doc/stix/README.md`, `CHANGELOG.md`, `help.txt`, `app-health.md` | 644 | `debian/stix.docs` (`dh_installdocs`); README, help and app-health are kept uncompressed (`override_dh_compress`) |
 
 Do **not** ship `/etc/default/stix`. `stix setup` writes it, and a missing file means "no role
 yet": the collector exits quietly. Shipping it as a conffile would make dpkg ask about it on
@@ -65,7 +65,8 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   `stix setup node` and `stix setup client` do that, and only when the admin runs them.
   Print the same hint as the installer if you like:
   `next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)`.
-- **remove:** the shipped files go; the cron job stops with them.
+- **remove:** the shipped files go. `/etc/cron.d/stix` is a conffile, so dpkg keeps it until
+  purge; its line runs the collector only if it is installed (`[ -x … ] && …`).
 - **purge:** also remove what the collector keeps for itself: `/etc/default/stix`,
   `/var/lib/stix`, `/run/stix.lock`. Leave alone, because they belong to the hub or to the
   admin's setup, not to the package:

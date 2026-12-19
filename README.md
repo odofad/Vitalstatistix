@@ -62,10 +62,16 @@ Keys follow Magvault's: Esc back, q quit, ↑↓ move, Tab switch panes, F1 help
 
 ## Documentation
 
-- `share/help.txt` — the operations guide (the same text as F1 in the dashboard)
-- `docs/README.md` — the index: design, architecture, file formats, glossary, rulebooks,
-  testing, packaging, audits and test reports
+Installed with the package, in `/usr/share/doc/stix/`:
+
+- `help.txt` — the operations guide (the same text as F1 in the dashboard)
 - `CHANGELOG.md` — what is in each release
+- `app-health.md` and `examples/` — for programs that report their own health
+- `README.Debian` — removing stix completely
+
+In the source (https://github.com/odofad/Vitalstatistix), `docs/README.md` indexes the rest:
+design, architecture, file formats, glossary, rulebooks, testing, packaging, audits and test
+reports.
 
 Built with Rust edition 2021; minimum Rust version 1.89, the same as Magvault.
 

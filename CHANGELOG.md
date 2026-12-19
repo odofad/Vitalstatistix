@@ -4,6 +4,21 @@ What changed in each release, for people running stix. The package's own history
 `debian/changelog`; how each part was built and tested is in `docs/PLAN.md` and
 `docs/tests/`.
 
+## 0.1.2 — fixes from the 0.1.1 install test (December 2026)
+
+- `setup node` refuses to run on the hub. On 0.1.1 it turned the hub into a node and made its
+  key list unreadable, so every server and client was refused. If that happened, run
+  `sudo stix setup hub` on the hub to put it right.
+- `apt remove` no longer leaves a cron job that runs a missing collector every 10 minutes.
+- `hub add-key` takes only `node-<host>` and `client-<host>` labels, as setup prints them, and
+  `hub forget` also finds older keys added without `node-`. It now fails when it finds no key.
+- No more crash when the output is cut short (`stix about | head`), the disk is full, or the
+  dashboard is started without a terminal.
+- Clearer messages: a missing admin name, why the hub can't be reached during setup,
+  `hub forget` with an unknown name, and `stix setup` or `stix hub` on their own.
+- The package keeps `help.txt` readable (not gzipped) and ships `app-health.md`; the README
+  points to what is installed.
+
 ## 0.1.1 — fixes from the first install (December 2026)
 
 - Setting up against a hub that accepts only SSH keys: when the login fails, setup now says

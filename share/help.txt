@@ -77,7 +77,8 @@ If the hub accepts only SSH keys (no passwords), the login in step 3 or 4 fails.
 setup prints the same line after the failed login; running it on the hub finishes the job.
 
 Every setup command is safe to run again. Running it again is also how you point a machine
-at a new hub, or fix a key.
+at a new hub, or fix a key. Never run `setup node` on the hub: the hub already reports on
+itself, and setup refuses. To watch from the hub, run `stix setup client` there.
 
 ## The dashboard
 
@@ -159,7 +160,9 @@ HUB - the hub can't be reached
   The red line in the Hub box says why:
     No route to host, Connection timed out   the hub is down, or WireGuard is not connected
     Permission denied (publickey)            this machine's key is not on the hub:
-                                             run `stix setup client` again
+                                             run `stix setup client` again. If every
+                                             machine gets it at once, the hub's own setup
+                                             is damaged: run `sudo stix setup hub` there
     Host key verification failed             the hub was reinstalled, or this is not your
                                              hub. Check with whoever runs it, then run
                                              setup again and confirm the new fingerprint
@@ -231,7 +234,8 @@ Add a server
 
 Retire a server
   On the hub: `sudo stix hub forget NAME`. Its file and its key are removed, so it leaves
-  every client at their next check and can't report again.
+  every client at their next check and can't report again. If it finds no key for NAME it
+  says so and exits with an error, because the server could still report.
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its
@@ -279,7 +283,9 @@ A server stopped reporting after stix was removed and installed again
 
 The whole list is stale or offline at once
   Probably the hub, not the servers: is the hub up, and is its own file fresh? On the hub,
-  `sudo ls -l /var/server-status/files` shows when each file last arrived.
+  `sudo ls -l /var/server-status/files` shows when each file last arrived. If every machine
+  gets "Permission denied (publickey)", run `sudo stix setup hub` on the hub: it puts its
+  key list and lock-down right again, and keeps the keys.
 
 `stix` says "config not found; run `stix setup client` first"
   This machine (or this user) is not set up as a client yet. Run `stix setup client`.
@@ -328,7 +334,8 @@ and is registered once with a root-owned file /etc/stix/apps.d/NAME:
 
 stix reads the file every 10 minutes as the user `nobody`, never runs the program's code,
 and shows each problem line as an APP problem. A file older than max_age_minutes shows as
-"not updating". The full rules are in docs/app-health.md in the source.
+"not updating". The full rules are in /usr/share/doc/stix/app-health.md, with examples to
+copy in /usr/share/doc/stix/examples/.
 
 ## Files and places
 
@@ -367,7 +374,7 @@ and shows each problem line as an APP problem. A file older than max_age_minutes
 ## Removing stix
 
   Installed from the package:
-    sudo apt remove stix    the program and its cron job go
+    sudo apt remove stix    the program goes; its cron job stays but does nothing
     sudo apt purge stix     also its own settings and history
   The hub's files, keys and lock-down are left alone on purpose; on a retired hub remove
   them by hand: /var/server-status, /etc/stix, /etc/ssh/sshd_config.d/stix.conf, and the

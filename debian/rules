@@ -20,6 +20,10 @@ override_dh_auto_install:
 	install -Dm755 scripts/collect_vitals.sh debian/stix/usr/lib/stix/collect_vitals.sh
 	install -Dm644 packaging/stix.cron debian/stix/etc/cron.d/stix
 
+# The README, help and app-health spec are pointed to by name; keep them readable as is.
+override_dh_compress:
+	dh_compress -XREADME.md -Xhelp.txt -Xapp-health.md
+
 override_dh_auto_clean:
 	rm -rf target debian/.cargo-home
 	dh_auto_clean

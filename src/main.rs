@@ -46,7 +46,7 @@ fn main() -> ExitCode {
         return match status() {
             Ok(code) => code,
             Err(e) => {
-                eprintln!("stix: could not check: {e}");
+                cmd::err_line(&format!("stix: could not check: {e}"));
                 ExitCode::from(3)
             }
         };
@@ -54,11 +54,11 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e.kind() == ErrorKind::Usage => {
-            eprintln!("stix: {e}\n\n{USAGE}");
+            cmd::err_line(&format!("stix: {e}\n\n{USAGE}"));
             ExitCode::from(2)
         }
         Err(e) => {
-            eprintln!("stix: {e}");
+            cmd::err_line(&format!("stix: {e}"));
             ExitCode::FAILURE
         }
     }
@@ -68,23 +68,21 @@ fn run(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     // `--help` anywhere (`stix setup --help`, `stix hub forget -h`) shows the usage.
     if words.iter().any(|w| matches!(*w, "--help" | "-h")) {
-        print!("{USAGE}");
+        cmd::out(USAGE)?;
         return Ok(());
     }
     match words.as_slice() {
         [] => tui::run(),
         ["--help" | "-h" | "help"] => {
-            print!("{USAGE}");
+            cmd::out(USAGE)?;
             Ok(())
         }
         ["--version" | "-V"] => {
-            println!("stix {}", about::version());
+            cmd::out(&format!("stix {}\n", about::version()))?;
             Ok(())
         }
         ["about"] => {
-            for line in about::full() {
-                println!("{line}");
-            }
+            cmd::out(&about::full().into_iter().map(|l| l + "\n").collect::<String>())?;
             Ok(())
         }
         ["setup", "hub"] => setup::setup_hub(),
@@ -92,6 +90,8 @@ fn run(args: &[String]) -> Result<()> {
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
         ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
+        ["setup", ..] => Err(Error::new(ErrorKind::Usage, "setup needs a role: setup hub, setup node or setup client")),
+        ["hub", ..] => Err(Error::new(ErrorKind::Usage, "hub needs a command: hub add-key or hub forget")),
         _ => Err(Error::new(ErrorKind::Usage, format!("unknown command: {}", args.join(" ")))),
     }
 }
@@ -103,10 +103,10 @@ fn status() -> Result<ExitCode> {
     let cfg = fetch::load_config(&paths)?;
     let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
     if problems.is_empty() {
-        println!("no problems ({} servers)", fetched.servers.len());
+        cmd::out(&format!("no problems ({} servers)\n", fetched.servers.len()))?;
         Ok(ExitCode::SUCCESS)
     } else {
-        print!("{}", status::format_problems(&problems));
+        cmd::out(&status::format_problems(&problems))?;
         Ok(ExitCode::from(1))
     }
 }

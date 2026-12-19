@@ -180,6 +180,26 @@ fn timeout_error(prog: &str, limit: Duration) -> Error {
     Error::new(ErrorKind::Timeout, format!("{prog} did not finish within {} s", limit.as_secs()))
 }
 
+/// Writes to standard output. A closed pipe (`stix status | head -1`) ends the output
+/// quietly instead of panicking, as `println!` would; a full disk is an error.
+///
+/// # Errors
+/// Any write failure other than a closed pipe.
+pub fn out(text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        r => r,
+    }
+}
+
+/// One line to standard error; a failure to write it is ignored (there is nowhere else to say so).
+pub fn err_line(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

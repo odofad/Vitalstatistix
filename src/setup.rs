@@ -309,6 +309,13 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     require_root(true, "hub add-key")?;
     let key = PublicKey::parse(key)?;
     let label = Label::parse(label)?;
+    if !(label.as_str().starts_with("node-") || label.as_str().starts_with("client-")) {
+        // `hub forget NAME` finds a server's key by `node-NAME` (PPA test of 0.1.1, bug 3).
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            format!("the label must be node-<hostname> or client-<hostname>, as setup prints it, not {label}"),
+        ));
+    }
     let auth = Path::new(KEYS_DIR).join(VITALS_USER);
     if !auth.is_file() {
         return Err(Error::new(ErrorKind::Command, "no vitals key list here; run `sudo stix setup hub` first"));
@@ -340,14 +347,31 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
     }
     let (file_gone, key_gone) = forget_in(Path::new(HUB_DIR), &auth, name)?;
     let label = format!("node-{name}");
-    say(&if file_gone { format!("removed {HUB_DIR}/{name}.vitals") } else { format!("no file for {name} on the hub") });
-    if key_gone {
-        say(&format!("removed the key {label}: {name} can't report again"));
-    } else {
-        say(&format!("no key labelled {label}; if {name} still runs, it will report again within 10 minutes"));
+    match (file_gone, key_gone) {
+        (false, false) => Err(Error::new(
+            ErrorKind::BadInput,
+            format!("no file and no key {label} on this hub; check the name as the Servers pane shows it"),
+        )),
+        (_, false) => {
+            say(&format!("removed {HUB_DIR}/{name}.vitals"));
+            Err(Error::new(
+                ErrorKind::Command,
+                format!(
+                    "but no key labelled {label}, so if {name} still runs it reports again within 10 minutes; \
+                     find its line in {} and remove it",
+                    auth.display()
+                ),
+            ))
+        }
+        (_, true) => {
+            if file_gone {
+                say(&format!("removed {HUB_DIR}/{name}.vitals"));
+            }
+            say(&format!("removed the key {label}: {name} can't report again"));
+            say("Clients drop it at their next check.");
+            Ok(())
+        }
     }
-    say("Clients drop it at their next check.");
-    Ok(())
 }
 
 /// The work of [`hub_forget`] in `dir` and the key list `auth`: returns whether the
@@ -360,7 +384,10 @@ fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, bool)> {
         Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", file.display())),
     };
     let existing = fs::read_to_string(auth).ctx(|| format!("reading {}", auth.display()))?;
-    let (content, key_gone) = sshkey::remove_label(&existing, &format!("node-{name}"));
+    // `node-NAME` as setup writes it; a bare `NAME` from before add-key checked labels.
+    let (content, node) = sshkey::remove_label(&existing, &format!("node-{name}"));
+    let (content, bare) = sshkey::remove_label(&content, name);
+    let key_gone = node || bare;
     if key_gone {
         write_atomic(auth, &content, 0o644)?;
     }
@@ -392,13 +419,23 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     if role == Role::Node && !Path::new(COLLECTOR).exists() {
         return Err(not_installed());
     }
+    if role == Role::Node && is_hub(Path::new(DEFAULT_FILE), Path::new(SSHD_CONF)) {
+        // Turning the hub into a node locked every machine out (PPA test of 0.1.1, bug 1).
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            "this machine is the hub, and the hub already reports on itself; \
+             to watch from here, run `stix setup client` as your normal user",
+        ));
+    }
     let hub = match &opts.hub {
         Some(h) => h.clone(),
         None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
     };
     let label = Label::parse(&format!("{}-{}", role.as_str(), short_hostname()?))?;
     let paths = Paths::for_role(role)?;
-    ensure_dir(&paths.dir, 0o700)?;
+    // A client's folder is private. /etc/stix stays 755: it also holds the hub's key
+    // list on a hub, which sshd reads as `vitals`; the node key itself is 600.
+    ensure_dir(&paths.dir, if role == Role::Node { 0o755 } else { 0o700 })?;
     let key = ensure_key(&paths.key, &label)?;
     trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
     write_role_config(role, &hub)?;
@@ -408,7 +445,11 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         say(&manual_step(&hub_cmd, role));
         return Ok(());
     }
-    if let Err(e) = register(&hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd) {
+    let admin = match &opts.admin {
+        Some(a) => a.clone(),
+        None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
+    };
+    if let Err(e) = register(&hub, &admin, &paths.known_hosts, &hub_cmd) {
         // Everything else is in place; only the key is missing on the hub. Running setup
         // again would fail the same way (a hub that takes only keys, for example), so say
         // how to finish instead (testbed PPA run, 19 Dec 2026).
@@ -439,6 +480,29 @@ fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
     PublicKey::parse(&line).ctx(|| pub_path.display().to_string())
 }
 
+/// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
+fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
+    let role_hub = fs::read_to_string(default_file).is_ok_and(|t| t.lines().any(|l| l.trim() == "STIX_ROLE=hub"));
+    role_hub || sshd_conf.exists()
+}
+
+/// Why `ssh-keyscan` got nothing: a plain connection to port 22 says what the network
+/// does (refused, timed out, no route), which `ssh-keyscan` keeps to itself.
+fn why_no_ssh(hub: &str, keyscan_err: &str) -> String {
+    use std::net::{TcpStream, ToSocketAddrs};
+    let target = if hub.contains(':') { format!("[{hub}]:22") } else { format!("{hub}:22") };
+    let addrs = match target.to_socket_addrs() {
+        Ok(a) => a.collect::<Vec<_>>(),
+        Err(e) => return format!("can't resolve {hub}: {e}"),
+    };
+    let Some(addr) = addrs.first() else { return format!("can't resolve {hub}") };
+    match TcpStream::connect_timeout(addr, std::time::Duration::from_secs(5)) {
+        Err(e) => format!("can't connect to port 22: {e}"),
+        Ok(_) if keyscan_err.is_empty() => "port 22 answers, but sshd offered no ed25519 host key".into(),
+        Ok(_) => format!("port 22 answers, but: {keyscan_err}"),
+    }
+}
+
 /// Fetches the hub's ed25519 host key, has it confirmed, saves it as `known_hosts`.
 fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()> {
     let scan = cmd::capture("ssh-keyscan", &["-T", "10", "-t", "ed25519", hub], None, cmd::NETWORK)?;
@@ -446,7 +510,7 @@ fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()
     if lines.is_empty() {
         return Err(Error::new(
             ErrorKind::Command,
-            format!("no ed25519 host key from {hub}; is it reachable and running sshd? {}", scan.stderr_line()),
+            format!("no ed25519 host key from {hub}: {}", why_no_ssh(hub, &scan.stderr_line())),
         ));
     }
     let fp_run = cmd::capture("ssh-keygen", &["-lf", "-"], Some(&lines), cmd::SHORT)?;
@@ -486,11 +550,7 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
 }
 
 /// Runs the hub's `add-key` over an interactive SSH session as the admin user.
-fn register(hub: &str, admin: Option<&str>, known_hosts: &Path, hub_cmd: &str) -> Result<()> {
-    let admin = match admin {
-        Some(a) => a.to_string(),
-        None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
-    };
+fn register(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<()> {
     say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
     let target = format!("{admin}@{hub}");
     let args = registration_args(known_hosts, &target, hub_cmd, cmd::stdin_is_terminal());
@@ -694,12 +754,14 @@ fn run_collector_once() -> Result<()> {
 }
 
 fn not_installed() -> Error {
-    Error::new(ErrorKind::Command, format!("{COLLECTOR} is missing; install stix first (scripts/install-from-git.sh)"))
+    Error::new(
+        ErrorKind::Command,
+        format!("{COLLECTOR} is missing; install the stix package first (or scripts/install-from-git.sh)"),
+    )
 }
 
 fn ask(prompt: &str) -> Result<String> {
-    print!("{prompt}: ");
-    io::stdout().flush()?;
+    cmd::out(&format!("{prompt}: "))?;
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line)?;
     let answer = line.trim().to_string();
@@ -718,7 +780,7 @@ fn confirm(prompt: &str) -> Result<()> {
 }
 
 fn say(msg: &str) {
-    println!("{msg}");
+    let _ = cmd::out(&format!("{msg}\n"));
 }
 
 fn usage(msg: impl Into<String>) -> Error {
@@ -901,6 +963,9 @@ mod tests {
         assert!(!fs::read_to_string(&auth).unwrap().contains("node-old1"));
         assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (false, false), "safe to repeat");
         assert_eq!(forget_in(&dir, &auth, "old2").unwrap(), (true, false));
+        // A key added before labels were checked, without `node-`, is found too.
+        add_key_to(&auth, &key, &Label::parse("old3").unwrap()).unwrap();
+        assert_eq!(forget_in(&dir, &auth, "old3").unwrap(), (false, true));
         assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
         assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
         fs::remove_dir_all(&dir).unwrap();
@@ -914,5 +979,30 @@ mod tests {
         assert_eq!((lines[0], lines[2]), ("", ""));
         assert!(lines[3].ends_with("collect_vitals.sh"));
         assert!(manual_step("x", Role::Client).ends_with("Then run `stix status` here."));
+    }
+
+    #[test]
+    fn a_hub_is_recognised_by_its_role_or_its_sshd_block() {
+        let dir = env::temp_dir().join(format!("stix-is-hub-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (def, conf) = (dir.join("stix"), dir.join("stix.conf"));
+        assert!(!is_hub(&def, &conf), "nothing set up");
+        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
+        assert!(!is_hub(&def, &conf));
+        fs::write(&def, "STIX_ROLE=hub\n").unwrap();
+        assert!(is_hub(&def, &conf));
+        fs::write(&def, "").unwrap();
+        fs::write(&conf, "Match User vitals\n").unwrap();
+        assert!(is_hub(&def, &conf), "the lock-down alone is enough");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn no_ssh_says_why() {
+        // Port 22 on 127.0.0.1 is closed in the test sandbox, or answers: either way a reason.
+        let why = why_no_ssh("127.0.0.1", "");
+        assert!(why.starts_with("can't connect to port 22: ") || why.starts_with("port 22 answers"), "{why}");
+        assert!(why_no_ssh("no-such-host.invalid", "").starts_with("can't resolve"));
     }
 }

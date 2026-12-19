@@ -6,4 +6,6 @@
 # fail2ban-client live; without this line they would read as not_present.
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-*/10 * * * * root /usr/lib/stix/collect_vitals.sh
+# `apt remove` keeps this file (it is a conffile) until `apt purge`, so the job
+# runs the collector only while it is installed.
+*/10 * * * * root [ -x /usr/lib/stix/collect_vitals.sh ] && /usr/lib/stix/collect_vitals.sh
