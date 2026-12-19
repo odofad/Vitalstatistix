@@ -669,6 +669,37 @@ Run only when asked. No reset. Rebuild **all four** VMs from the target commit w
 
 Write `docs/tests/small-additions-<commit>-<YYYYMMDD>.md`. List anything left on the machines (no fake files should remain; `silly_server2`'s clock back in sync).
 
+## Release regression and misuse
+
+Run only when asked. Reset all four VMs from the clean backups (`silly-restore`, then put
+back claude-vm's key through elever; retry SSH for up to a minute after "started"). Build
+the target commit from git with `scripts/install-from-git.sh` on all four.
+
+**Part 1 · Regression.** Run, in order and without the 24-hour soak, the sections above:
+Phase 1 (collector), Phase 3 (setup from git), App health, Phase 4, the Security fix
+retest Part B, Phase 5 (Dashboard) and Small additions. Steps that were written for a
+specific earlier commit use the target commit instead. Report one results table per
+section; a section that passes entirely needs only its table and the evidence for any
+step whose output differs from its last report.
+
+**Part 2 · Misuse and robustness.** MU-01 to MU-18 in `docs/test-plan.md`. They describe
+goals, not commands: choose the commands, and quote every one with its full output and
+exit code. Rules for this part:
+
+- Look for crashes everywhere: `echo rc=$?` after every command, and search all output for
+  `panicked` and `rc=101`.
+- Put every machine right after each test (the documented fix, or a restore) and say how.
+- MU-09: check `/tmp/pwned` on the node afterwards; it must not exist.
+- MU-12: never copy `/etc/shadow` content into the report; say only whether any of it
+  appeared on screen.
+- MU-17 and MU-18 change the hub's disk and the client's clock: undo them straight after,
+  and check NTP is synchronized again.
+- A failure here is a finding, not a reason to stop: record it with its evidence and go on.
+
+Write `docs/tests/release-regression-<commit>-<YYYYMMDD>.md`: Part 1 tables, then Part 2
+with one row per MU test and a findings list ordered by how much each would hurt a real
+user.
+
 ## Report
 
 Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:

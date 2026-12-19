@@ -170,6 +170,41 @@ DISK, CLOCK, `machine_id` with DUPLICATE, and `stix hub forget` (`docs/PLAN.md`)
 
 **Gate:** SA-01 to SA-06 pass.
 
+### Misuse and robustness (before RTMPRelay)
+
+The two package runs found bugs only where nothing had looked: misuse, the package's life
+cycle, and the command line under strain. This set looks there on purpose. Some pass
+conditions describe what stix *should* do and may not do yet; a failure here is a finding
+for the next fix, not a broken test.
+
+**General pass rule for every MU test:** no crash (no exit 101, no `panicked`); every refusal
+is one `stix:` or `collect_vitals:` line that says what is wrong and what to do; a refused
+command changes nothing; whatever a mistake changed is put right by running the documented
+command again; nothing from a file or an argument is executed.
+
+| ID | Test | Pass when |
+|---|---|---|
+| MU-01 | `setup hub` on a node | refused or clearly warned (a node turned hub stops reporting to the real hub); the node keeps reporting |
+| MU-02 | `setup node` twice in a row, and `setup client` twice | the second run succeeds; one key line per machine on the hub, not two |
+| MU-03 | A node before the hub is set up | stix installed on the hub, `setup hub` not run: `setup node` says the hub is not set up yet (no key list); after `setup hub`, running `setup node` again works |
+| MU-04 | Hub stopped, address mistyped | sshd stopped on the hub; `--hub 10.77.0.99`; `--hub hubb`: each gives the reason (refused, timed out or no route, can't resolve) and writes nothing (`/etc/default/stix`, `/etc/stix/` unchanged) |
+| MU-05 | Ctrl-C in the middle of setup | at the fingerprint question and at the admin question: nothing half-written (no `.stix-tmp` files, `/etc/default/stix` as before); the next run works |
+| MU-06 | `add-key` misuse | the same key under a second label: one line, the newer label; an RSA key: refused; a label already used with another key: replaced, and it says "Replaced" |
+| MU-07 | `forget` misuse | the hub's own name: refused; a client's name (`sillyclient`): rc 1, "no file and no key", the client's key untouched; the same server twice: the second is rc 1 |
+| MU-08 | Broken client config | `~/.config/stix/config` empty, with a garbage line, without `hub=`, made a directory: `stix status` rc 3 with one line naming the file; `stix` the same; `stix setup client` puts it right |
+| MU-09 | Broken `/etc/default/stix` | `STIX_ROLE=banana`; a line `STIX_HUB_HOST=$(touch /tmp/pwned)`; the file made a directory: the collector prints one error line, `/tmp/pwned` never exists; `setup node` puts it right |
+| MU-10 | Broken key list on the hub | deleted: every machine is refused, and `sudo stix setup hub` makes a new empty list and says to register machines again; a garbage line added by hand: `add-key` and `forget` still work and keep the good lines |
+| MU-11 | Broken problem log | garbage lines, a wrong first line, deleted, made a directory, mode 000: `stix status` still answers (0 or 1) or says rc 3 with the reason; never crashes; the dashboard the same |
+| MU-12 | Broken cache | `~/.cache/stix` deleted while the dashboard is open; mode 000; a file named `x.vitals` that is a directory or a symlink to `/etc/shadow`: the next check copes (rebuilds, or rc 3 with the reason); nothing from `/etc/shadow` is shown |
+| MU-13 | Lost node key | `/etc/stix/node_key` deleted on a node: the collector prints one line; `setup node` makes a new key and prints a new `add-key` line |
+| MU-14 | Command line under strain | every command with `| head -0`, `> /dev/full` and `< /dev/null`; and odd arguments: `stix status extra`, `stix --version --help`, `stix setup node --hub` (no value), `--hub=` (empty), a 10 000-character argument, non-ASCII text: no crash, a clear line, the documented exit code |
+| MU-15 | Dashboard under strain | in tmux: resized 150x42 → 100x30 → 120x36 while running; 200 key presses as fast as tmux sends them; WireGuard down on the hub for two checks and back: the screen follows each size, shows HUB and then clears it, never freezes, and `q` quits |
+| MU-16 | A node renamed without new setup | `hostnamectl set-hostname` on a node, no setup: a new server appears under the new name if its key still works, the old name goes OFFLINE; the help's "Rename a server" steps then leave one entry |
+| MU-17 | The hub's disk full | on the hub, fill the root disk with `fallocate` until under 1 % is free: deliveries fail with one line naming the problem; the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle |
+| MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: stix does not call fresh servers offline, or it says the client's own clock is off; after the clock is put right, the next check is correct |
+
+**Gate:** every MU test passes, or its failure is fixed and passes in a retest.
+
 ### Phase 6 · Release (outline)
 
 Each build is uploaded to `ppa:odofad/stable` and tested on the testbed from there (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting.
