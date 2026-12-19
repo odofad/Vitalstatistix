@@ -5,7 +5,7 @@ Independent audit of the `stix` project at commit `6a085d3`
 
 ## Response (fixes after this audit)
 
-Fixed in the commit after `6a085d3`; testbed checks are in `docs/test-bot.md`, "Security fix retest".
+Fixed in `7378f92`; passed on the testbed (`docs/tests/security-7378f92-20261219.md`).
 
 | Finding | Outcome |
 |---|---|
@@ -14,7 +14,7 @@ Fixed in the commit after `6a085d3`; testbed checks are in `docs/test-bot.md`, "
 | S3 | Reduced. Not in the audit: the account could also browse the hub's world-readable files. It is now chrooted to `/var/server-status` (root:vitals 750) with the data in `files/` (seen as `/files`); `DisableForwarding yes` added. Reading, overwriting or deleting other nodes' files remains an accepted risk, now stated in `docs/PLAN.md`. |
 | M5 | Fixed. `sudo_recent` holds `<user> <UTC time>` records, never the command line. |
 | M1, M2 | No change needed (as the audit says). |
-| M3, M4 | Kept; the retest records `apt-check` and `smartctl --scan` / `--scan-open` on 26.04 before deciding. |
+| M3, M4 | Kept. On 26.04 `apt-check` is present (so the `apt-get -s` fallback is rarely used) and gave `updates_available=no` as expected. `smartctl` is not installed on the testbed, so `--scan` vs `--scan-open` is still unchecked; revisit with a real disk. |
 | L1 | Fixed. Host names are checked label by label, IPv6 must parse, and scp targets put IPv6 hubs in brackets (they would have failed before). |
 | L2 | Partly: user names in `sudo_recent` outside `[A-Za-z0-9._-]` become `?`. `last_login` stays display-only. |
 | L3 | Fixed. An unreadable counter counts as 1. |

@@ -300,7 +300,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [x] Independent audit at `6a085d3`: `docs/security-audit-6a085d3.md`
 - [x] Fixes: root-owned key list, chrooted `vitals` account, safe temp writes, `sudo_recent` without command lines, stricter host check, smaller items (see the audit's Response table)
-- [ ] **Gate:** "Security fix retest" in `docs/test-bot.md` passes (upgrade in place, confinement, fresh setup P3-01 to P3-13)
+- [x] **Gate:** "Security fix retest" in `docs/test-bot.md` passes (upgrade in place, confinement, fresh setup P3-01 to P3-13). Passed 2026-12-19 at `7378f92`: A 3/3, B 5/5, C 13/13 (`docs/tests/security-7378f92-20261219.md`)
 
 ### Phase 5 · TUI
 
