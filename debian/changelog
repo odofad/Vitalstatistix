@@ -1,3 +1,15 @@
+stix (0.1.2-1~resolute1) resolute; urgency=medium
+
+  * New upstream release 0.1.2 (commit e50af8e); the upstream fixes are in
+    CHANGELOG.md.
+  * Ship docs/app-health.md in /usr/share/doc/stix/ (debian/stix.docs).
+  * debian/rules: override_dh_compress keeps README.md, help.txt and
+    app-health.md uncompressed.
+  * debian/README.Debian: document the installed docs, the cron job after
+    apt remove, and the warning against running setup node on the hub.
+
+ -- Wium Dörnbrack <odofad@gmail.com>  Sat, 19 Dec 2026 21:35:00 +0000
+
 stix (0.1.1-1~resolute1) resolute; urgency=medium
 
   * New upstream release 0.1.1 (commit 6de00fe); the upstream fixes are in
