@@ -26,6 +26,8 @@ pub const DISK_PCT_AT: f64 = 90.0;
 /// CLOCK when a server's clock is further than this from the hub's. The collector
 /// takes a minute or two to finish and deliver, so smaller gaps are normal.
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
+/// Failed units shown one per line; more fold into one line.
+pub const MAX_UNITS: usize = 20;
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
 
@@ -48,77 +50,58 @@ pub fn state_for_age(age: Duration) -> State {
     }
 }
 
-/// Kinds of problem, in the order the Problems list shows them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ProblemKind {
-    Hub,
-    Offline,
-    Stale,
-    Unreadable,
-    Duplicate,
-    Zfs,
-    Smart,
-    Disk,
-    Unit,
-    Apps,
-    App,
-    Logins,
-    Fail2ban,
-    Clock,
-    Cpu,
-    Mem,
-    Gpu,
-}
-
-impl ProblemKind {
-    /// Upper-case name, as in the Problems list and the problem log.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ProblemKind::Hub => "HUB",
-            ProblemKind::Offline => "OFFLINE",
-            ProblemKind::Stale => "STALE",
-            ProblemKind::Unreadable => "UNREADABLE",
-            ProblemKind::Duplicate => "DUPLICATE",
-            ProblemKind::Disk => "DISK",
-            ProblemKind::Clock => "CLOCK",
-            ProblemKind::Zfs => "ZFS",
-            ProblemKind::Smart => "SMART",
-            ProblemKind::Unit => "UNIT",
-            ProblemKind::Apps => "APPS",
-            ProblemKind::App => "APP",
-            ProblemKind::Logins => "LOGINS",
-            ProblemKind::Fail2ban => "FAIL2BAN",
-            ProblemKind::Cpu => "CPU",
-            ProblemKind::Mem => "MEM",
-            ProblemKind::Gpu => "GPU",
+/// Declares [`ProblemKind`] and its names in one list, so a new kind can never be
+/// left out of reading the log back (audit A-M12).
+macro_rules! problem_kinds {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        /// Kinds of problem, in the order the Problems list shows them.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum ProblemKind {
+            $($kind),+
         }
-    }
 
-    /// The kind for an [`as_str`](Self::as_str) name, for reading the log.
-    pub fn from_name(name: &str) -> Option<Self> {
-        ALL_KINDS.iter().copied().find(|k| k.as_str() == name)
-    }
+        impl ProblemKind {
+            /// Upper-case name, as in the Problems list and the problem log.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(ProblemKind::$kind => $name),+
+                }
+            }
+
+            /// The kind for an [`as_str`](Self::as_str) name, for reading the log.
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(ProblemKind::$kind),)+
+                    _ => None,
+                }
+            }
+        }
+
+        /// Every kind, in order (for tests).
+        #[cfg(test)]
+        const ALL_KINDS: &[ProblemKind] = &[$(ProblemKind::$kind),+];
+    };
 }
 
-const ALL_KINDS: [ProblemKind; 17] = [
-    ProblemKind::Hub,
-    ProblemKind::Offline,
-    ProblemKind::Stale,
-    ProblemKind::Unreadable,
-    ProblemKind::Duplicate,
-    ProblemKind::Zfs,
-    ProblemKind::Smart,
-    ProblemKind::Disk,
-    ProblemKind::Clock,
-    ProblemKind::Unit,
-    ProblemKind::Apps,
-    ProblemKind::App,
-    ProblemKind::Logins,
-    ProblemKind::Fail2ban,
-    ProblemKind::Cpu,
-    ProblemKind::Mem,
-    ProblemKind::Gpu,
-];
+problem_kinds! {
+    Hub => "HUB",
+    Offline => "OFFLINE",
+    Stale => "STALE",
+    Unreadable => "UNREADABLE",
+    Duplicate => "DUPLICATE",
+    Zfs => "ZFS",
+    Smart => "SMART",
+    Disk => "DISK",
+    Unit => "UNIT",
+    Apps => "APPS",
+    App => "APP",
+    Logins => "LOGINS",
+    Fail2ban => "FAIL2BAN",
+    Clock => "CLOCK",
+    Cpu => "CPU",
+    Mem => "MEM",
+    Gpu => "GPU",
+}
 
 /// One current problem. Its identity is kind + server + subject; `detail`
 /// holds the changing numbers and is not part of it.
@@ -179,7 +162,8 @@ pub struct ServerView<'a> {
 pub struct HubView<'a> {
     /// The hub's address, used as the HUB problem's server.
     pub address: &'a str,
-    /// Why the last fetch failed; `None` when it worked.
+    /// The HUB problem's detail when the last fetch failed (`fetch::HubError::detail`);
+    /// `None` when it worked.
     pub error: Option<&'a str>,
 }
 
@@ -188,7 +172,7 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     if let Some(err) = hub.error {
         // Nothing new is known while the hub is unreachable; the caller adds
         // the problems shown last time (see `with_last_shown`).
-        return vec![Problem::new(ProblemKind::Hub, hub.address, "", format!("unreachable: {err}"))];
+        return vec![Problem::new(ProblemKind::Hub, hub.address, "", err.to_string())];
     }
     let mut out = Vec::new();
     for s in servers {
@@ -233,7 +217,7 @@ pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Pr
 
 /// Orders by kind, then server. The sort is stable, so the records of one app
 /// keep the order the app wrote them in (most serious first, docs/app-health.md).
-fn sort_stable(p: &mut [Problem]) {
+pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
@@ -259,8 +243,14 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
         out.push(Problem::new(ProblemKind::Disk, server, "", format!("root disk {pct}% full")));
     }
     if let Some(units) = v.get(key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN | "")) {
-        for unit in units.split_whitespace() {
-            out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
+        // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
+        let all: Vec<&str> = units.split_whitespace().collect();
+        for unit in all.iter().take(MAX_UNITS) {
+            out.push(Problem::new(ProblemKind::Unit, server, *unit, format!("{unit} failed")));
+        }
+        if all.len() > MAX_UNITS {
+            let more = all.len() - MAX_UNITS;
+            out.push(Problem::new(ProblemKind::Unit, server, "+more", format!("and {more} more failed units")));
         }
     }
     if let Some(n) = v.get(key::FAILED_LOGINS).and_then(|n| n.parse::<u64>().ok()).filter(|n| *n >= LOGINS_AT) {
@@ -401,7 +391,7 @@ mod tests {
         let v = fixture("failed-unit.vitals");
         let hub = HubView {
             address: "10.77.0.1",
-            error: Some("ssh: connect to host 10.77.0.1 port 22: Connection timed out"),
+            error: Some("unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"),
         };
         let old = ServerView { age: 120 * MIN, ..fresh("a", &v) };
         // The cached file (with a failed unit, two hours old) is not judged at all.
@@ -509,6 +499,26 @@ mod tests {
     }
 
     #[test]
+    fn a_flooding_file_is_bounded() {
+        let units: Vec<String> = (0..300).map(|i| format!("u{i}")).collect();
+        let records: Vec<String> = (0..10).map(|i| format!("r{i} {}", "x".repeat(150))).collect();
+        let mut edits: Vec<(String, String)> = vec![("failed_units".into(), units.join(" "))];
+        for a in 0..30 {
+            edits.push((format!("app_a{a}"), "problem".into()));
+            edits.push((format!("app_a{a}_problems"), records.join("|")));
+        }
+        let refs: Vec<(&str, &str)> = edits.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let v = edited("healthy-resolute.vitals", &refs);
+        let p = content_problems("s", &v);
+        let units = p.iter().filter(|x| x.kind == ProblemKind::Unit).count();
+        let apps = p.iter().filter(|x| x.kind == ProblemKind::App).count();
+        assert_eq!(units, MAX_UNITS + 1, "20 units and one 'and 280 more' line");
+        assert!(p.iter().any(|x| x.detail == "and 280 more failed units"));
+        assert_eq!(apps, crate::vitals::MAX_APPS * crate::vitals::MAX_RECORDS);
+        assert!(p.iter().all(|x| x.detail.chars().count() <= crate::vitals::MAX_RECORD_CHARS.max(40)));
+    }
+
+    #[test]
     fn disk_and_clock() {
         let full = edited("healthy-resolute.vitals", &[("root_pct", "93")]);
         let p = content_problems("s", &full);
@@ -544,8 +554,9 @@ mod tests {
     #[test]
     fn kinds_round_trip_by_name() {
         for k in ALL_KINDS {
-            assert_eq!(ProblemKind::from_name(k.as_str()), Some(k));
+            assert_eq!(ProblemKind::from_name(k.as_str()), Some(*k));
         }
+        assert!(ALL_KINDS.windows(2).all(|w| w[0] < w[1]), "declared in display order");
         assert_eq!(ProblemKind::from_name("NOPE"), None);
     }
 

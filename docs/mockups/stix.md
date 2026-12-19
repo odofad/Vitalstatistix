@@ -43,7 +43,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ┌ Time ────────────────┐┌ Vitalstatistix ──────────────────────────────────────┐┌ Servers (9) ───────────────────────────────────────────────────────┐
-│ 2026-12-17  17:32    ││             Vitalstatistix  ·  stix 0.1.2            ││ ================================================================== │
+│ 2026-12-17  17:32    ││             Vitalstatistix  ·  stix 0.1.3            ││ ================================================================== │
 └──────────────────────┘└──────────────────────────────────────────────────────┘│ ▶ hub01         fresh    17:31 · 1m ago                            │
 ┌ Hub ─────────────────────────────────────────────────────────────────────────┐│   10.8.0.1                                                         │
 │ ● reachable   hub01 file: fresh 1m ago                                       ││   up 41d 2h   last login: admin  2026-12-17 09:05                  │
@@ -231,7 +231,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ┌ Time ────────────────┐┌ Vitalstatistix ──────────────────────┐┌ Servers (9) ─────────────────────────────────────────┐
-│ 2026-12-17  17:32    ││     Vitalstatistix  ·  stix 0.1.2    ││ ==================================================== │
+│ 2026-12-17  17:32    ││     Vitalstatistix  ·  stix 0.1.3    ││ ==================================================== │
 └──────────────────────┘└──────────────────────────────────────┘│ ▶ hub01         fresh    17:31 · 1m ago              │
 ┌ Hub ─────────────────────────────────────────────────────────┐│   10.8.0.1                                           │
 │ ● reachable   hub01 file: fresh 1m ago                       ││   up 41d 2h   last login: admin  2026-12-17 09:05    │
@@ -354,7 +354,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ┌ Time ────────────────┐┌ Vitalstatistix ──────────────────────────────────────┐╔ Ping · gw02 10.8.0.20 ═════════════════════════════════════════════╗
-│ 2026-12-17  17:32    ││             Vitalstatistix  ·  stix 0.1.2            │║                                                                    ║
+│ 2026-12-17  17:32    ││             Vitalstatistix  ·  stix 0.1.3            │║                                                                    ║
 └──────────────────────┘└──────────────────────────────────────────────────────┘║  PING 10.8.0.20 (10.8.0.20) 56(84) bytes of data.                  ║
 ┌ Hub ─────────────────────────────────────────────────────────────────────────┐║  64 bytes from 10.8.0.20: icmp_seq=1 ttl=64 time=0.412 ms          ║
 │ ● reachable   hub01 file: fresh 1m ago                                       │║  64 bytes from 10.8.0.20: icmp_seq=2 ttl=64 time=0.388 ms          ║
@@ -452,17 +452,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                                                                                      ║
 ║     V I T A L S T A T I S T I X      exception-only server monitor                                                   ║
 ║                                                                                                                      ║
-║  Version    0.1.2, built from commit abc1234 of 2026-12-19                                                           ║
+║  Version    0.1.3, built from commit abc1234 of 2026-12-19                                                           ║
 ║  Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                          ║
 ║  Licence    Apache License 2.0, the LICENSE file in the source                                                       ║
 ║  Source     https://github.com/odofad/Vitalstatistix                                                                 ║
 ║  Family     Magvault (camera media archive), MagPlay (player), MagStudio (rules, backups)                            ║
 ║                                                                                                                      ║
-║  Built from 163 Rust crates (every one by name: stix about):                                                         ║
-║    103  Apache-2.0 OR MIT                                                                                            ║
-║     47  MIT                                                                                                          ║
+║  Built from 81 Rust crates (every one by name: stix about):                                                          ║
+║     55  Apache-2.0 OR MIT                                                                                            ║
+║     20  MIT                                                                                                          ║
 ║      2  Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT                                                          ║
-║     11  under other open licences                                                                                    ║
+║      4  under other open licences                                                                                    ║
 ║                                                                                                                      ║
 ║  Runs, not included (each only where it is installed):                                                               ║
 ║    OpenSSH (scp, ssh, sshd)            BSD               systemd (journalctl, systemctl)     LGPL-2.1+               ║
@@ -483,11 +483,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ┌ Time ────────────────┐┌ Vitalstatistix ──────────────────────┐┌ Servers (9) ─────────────────────────────────────────┐
-│ 2026-12-17  17:32    ││     Vitalstatistix  ·  stix 0.1.2    ││ ==================================================== │
+│ 2026-12-17  17:32    ││     Vitalstatistix  ·  stix 0.1.3    ││ ==================================================== │
 └──────────────────────┘└──────────────────────────────────────┘│ ▶ hub01         fresh    17:31 · 1m ago              │
 ┌ Hub ─────────────────────────────────────────────────────────┐│   10.8.0.1                                           │
 │ ● unreachable   10.8.0.1                                     ││   up 41d 2h   last login: admin  2026-12-17 09:05    │
-│ ssh: connect to host 10.8.0.1 port 22: No route to host; sc… ││   last upgrade: 2026-12-14                           │
+│ ssh: connect to host 10.8.0.1 port 22: No route to host; Co… ││   last upgrade: 2026-12-14                           │
 │ Hub problems: none                                           ││ ==================================================== │
 └──────────────────────────────────────────────────────────────┘│   dl385         fresh    17:30 · 2m ago              │
 ╔ Problems (15) ═══════════════════════════════════════════════╗│   10.8.0.12  192.168.1.50                            │

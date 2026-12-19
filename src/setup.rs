@@ -1,4 +1,4 @@
-//! The setup commands: `stix setup hub|node|client` and `stix hub add-key`.
+//! The setup commands: `stix setup hub|node|client`, `stix hub add-key` and `stix hub forget`.
 //!
 //! Each machine is set up where it stands (docs/PLAN.md, "Setup commands").
 //! Every step is safe to repeat. Passwords are only typed into `ssh` and `sudo`
@@ -21,6 +21,7 @@ const DEFAULT_FILE: &str = "/etc/default/stix";
 const CHROOT: &str = "/var/server-status";
 /// The vitals files on the hub's own disk, and as the `vitals` account sees them.
 const HUB_DIR: &str = "/var/server-status/files";
+#[cfg(test)]
 const REMOTE_DIR: &str = crate::fetch::REMOTE_DIR;
 const VITALS_USER: &str = "vitals";
 const VITALS_HOME: &str = "/var/lib/vitals";
@@ -34,11 +35,12 @@ const NODE_DIR: &str = "/etc/stix";
 /// The sshd block that limits `vitals` to SFTP (docs/PLAN.md, "Hub").
 pub const SSHD_CONF_TEXT: &str = "\
 # Written by `stix setup hub`. The vitals account may only move files over SFTP,
-# inside /var/server-status, with a key list it cannot change.
+# inside /var/server-status, with a key list it cannot change. It can't make folders
+# or links, rename, delete or change permissions or times either (-P).
 Match User vitals
     AuthorizedKeysFile /etc/stix/authorized_keys/%u
     ChrootDirectory /var/server-status
-    ForceCommand internal-sftp -u 0027
+    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
     PasswordAuthentication no
     PermitTTY no
     DisableForwarding yes
@@ -201,6 +203,16 @@ pub fn validate_fingerprint(s: &str) -> Result<&str> {
 /// Any failed step, with the tool's own message.
 pub fn setup_hub() -> Result<()> {
     require_root(true, "setup hub")?;
+    if let Some(hub) = node_of(Path::new(DEFAULT_FILE))? {
+        // A node turned hub stops reporting to the real hub (audit A-M4).
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            format!(
+                "this machine is a node reporting to {hub}; setup hub would stop that. \
+                 To make it the hub instead, remove {DEFAULT_FILE} first"
+            ),
+        ));
+    }
     ensure_vitals_user()?;
     prepare_chroot()?;
     run_ok("install", &["-d", "-o", "root", "-g", "root", "-m", "755", NODE_DIR, KEYS_DIR])?;
@@ -308,14 +320,7 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     };
     require_root(true, "hub add-key")?;
     let key = PublicKey::parse(key)?;
-    let label = Label::parse(label)?;
-    if !(label.as_str().starts_with("node-") || label.as_str().starts_with("client-")) {
-        // `hub forget NAME` finds a server's key by `node-NAME` (PPA test of 0.1.1, bug 3).
-        return Err(Error::new(
-            ErrorKind::BadInput,
-            format!("the label must be node-<hostname> or client-<hostname>, as setup prints it, not {label}"),
-        ));
-    }
+    let label = registration_label(label)?;
     let auth = Path::new(KEYS_DIR).join(VITALS_USER);
     if !auth.is_file() {
         return Err(Error::new(ErrorKind::Command, "no vitals key list here; run `sudo stix setup hub` first"));
@@ -323,6 +328,24 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     let replaced = add_key_to(&auth, &key, &label)?;
     say(&format!("{} the key for {label}", if replaced { "Replaced" } else { "Added" }));
     Ok(())
+}
+
+/// A label `hub add-key` accepts: `node-<host>` or `client-<host>-<user>`, as setup
+/// prints them. `hub forget NAME` finds a server's key by `node-NAME`, so a bare label
+/// would hide a key from it (PPA test of 0.1.1, bug 3).
+///
+/// # Errors
+/// [`ErrorKind::BadInput`] for any other label.
+fn registration_label(s: &str) -> Result<Label> {
+    let label = Label::parse(s)?;
+    let rest = label.as_str().strip_prefix("node-").or_else(|| label.as_str().strip_prefix("client-"));
+    if rest.is_none_or(str::is_empty) {
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            format!("the label must be node-<hostname> or client-<hostname>-<user>, as setup prints it, not {label}"),
+        ));
+    }
+    Ok(label)
 }
 
 /// `sudo stix hub forget <name>`: a retired server's file and its node key go, so
@@ -338,6 +361,13 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
     if !crate::fetch::safe_name(name) {
         return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
     }
+    if name.starts_with("node-") || name.starts_with("client-") {
+        // A label, not a server name: `forget client-x` would revoke a client (audit A-M7).
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            format!("give the server's name as the Servers pane shows it, not a key label ({name})"),
+        ));
+    }
     let auth = Path::new(KEYS_DIR).join(VITALS_USER);
     if !auth.is_file() {
         return Err(Error::new(ErrorKind::Command, "no vitals key list here; run this on the hub"));
@@ -345,25 +375,24 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
     if short_hostname()? == *name {
         return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
     }
-    let (file_gone, key_gone) = forget_in(Path::new(HUB_DIR), &auth, name)?;
-    let label = format!("node-{name}");
-    match (file_gone, key_gone) {
-        (false, false) => Err(Error::new(
+    let (file_gone, removed) = forget_in(Path::new(HUB_DIR), &auth, name)?;
+    match (file_gone, removed) {
+        (false, None) => Err(Error::new(
             ErrorKind::BadInput,
-            format!("no file and no key {label} on this hub; check the name as the Servers pane shows it"),
+            format!("no file and no key node-{name} on this hub; check the name as the Servers pane shows it"),
         )),
-        (_, false) => {
+        (true, None) => {
+            // After a rename, setup already moved the key to the new name (audit A-M7).
             say(&format!("removed {HUB_DIR}/{name}.vitals"));
-            Err(Error::new(
-                ErrorKind::Command,
-                format!(
-                    "but no key labelled {label}, so if {name} still runs it reports again within 10 minutes; \
-                     find its line in {} and remove it",
-                    auth.display()
-                ),
-            ))
+            say(&format!(
+                "no key node-{name} is left: if {name} was renamed, its key moved with it and nothing more \
+                 is needed; if it still runs as {name}, it reports again (find its key in {})",
+                auth.display()
+            ));
+            say("Clients drop it at their next check.");
+            Ok(())
         }
-        (_, true) => {
+        (_, Some(label)) => {
             if file_gone {
                 say(&format!("removed {HUB_DIR}/{name}.vitals"));
             }
@@ -376,7 +405,7 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
 
 /// The work of [`hub_forget`] in `dir` and the key list `auth`: returns whether the
 /// file and the key were there. The file is unlinked, never followed.
-fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, bool)> {
+fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, Option<String>)> {
     let file = dir.join(format!("{name}.vitals"));
     let file_gone = match fs::remove_file(&file) {
         Ok(()) => true,
@@ -385,13 +414,20 @@ fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, bool)> {
     };
     let existing = fs::read_to_string(auth).ctx(|| format!("reading {}", auth.display()))?;
     // `node-NAME` as setup writes it; a bare `NAME` from before add-key checked labels.
-    let (content, node) = sshkey::remove_label(&existing, &format!("node-{name}"));
-    let (content, bare) = sshkey::remove_label(&content, name);
-    let key_gone = node || bare;
-    if key_gone {
+    let node = format!("node-{name}");
+    let (content, by_node) = sshkey::remove_label(&existing, &node);
+    let (content, by_bare) = sshkey::remove_label(&content, name);
+    let removed = if by_node {
+        Some(node)
+    } else if by_bare {
+        Some(name.to_string())
+    } else {
+        None
+    };
+    if removed.is_some() {
         write_atomic(auth, &content, 0o644)?;
     }
-    Ok((file_gone, key_gone))
+    Ok((file_gone, removed))
 }
 
 /// Adds or replaces the line for `key`/`label` in the key list at `auth`.
@@ -431,7 +467,12 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         Some(h) => h.clone(),
         None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
     };
-    let label = Label::parse(&format!("{}-{}", role.as_str(), short_hostname()?))?;
+    // A client's label names its user too, so two users on one machine don't replace
+    // each other's key (audit A-M8).
+    let label = match role {
+        Role::Node => Label::parse(&format!("node-{}", short_hostname()?))?,
+        Role::Client => Label::parse(&format!("client-{}-{}", short_hostname()?, current_user()?))?,
+    };
     let paths = Paths::for_role(role)?;
     // A client's folder is private. /etc/stix stays 755: it also holds the hub's key
     // list on a hub, which sshd reads as `vitals`; the node key itself is 600.
@@ -462,7 +503,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     }
     match role {
         Role::Node => prove_delivery()?,
-        Role::Client => test_pull(&hub, &paths)?,
+        Role::Client => test_pull()?,
     }
     say(&format!("{} {label} joined the hub at {hub}.", if role == Role::Node { "Node" } else { "Client" }));
     Ok(())
@@ -478,6 +519,23 @@ fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
     let pub_path = path.with_extension("pub");
     let line = fs::read_to_string(&pub_path).ctx(|| format!("reading {}", pub_path.display()))?;
     PublicKey::parse(&line).ctx(|| pub_path.display().to_string())
+}
+
+/// The hub a node reports to, when `default_file` says this machine is a node.
+///
+/// # Errors
+/// The file exists but can't be read.
+fn node_of(default_file: &Path) -> Result<Option<String>> {
+    let text = match fs::read_to_string(default_file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", default_file.display())),
+    };
+    if !text.lines().any(|l| l.trim() == "STIX_ROLE=node") {
+        return Ok(None);
+    }
+    let hub = text.lines().find_map(|l| l.trim().strip_prefix("STIX_HUB_HOST=")).unwrap_or("its hub");
+    Ok(Some(hub.to_string()))
 }
 
 /// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
@@ -571,46 +629,22 @@ fn prove_delivery() -> Result<()> {
     Ok(())
 }
 
-fn test_pull(hub: &str, paths: &Paths) -> Result<()> {
-    let cache = home()?.join(".cache/stix");
-    ensure_dir(&cache, 0o700)?;
-    let src = format!("{VITALS_USER}@{}:{REMOTE_DIR}/*.vitals", scp_host(hub));
-    let kh = format!("UserKnownHostsFile={}", paths.known_hosts.display());
-    let key = paths.key.to_string_lossy();
-    let dest = cache.to_string_lossy();
-    let r = cmd::capture(
-        "scp",
-        &[
-            "-p",
-            "-i",
-            &key,
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            &kh,
-            &src,
-            &dest,
-        ],
-        None,
-        cmd::NETWORK,
-    )?;
-    if r.ok() {
-        let n = fs::read_dir(&cache)?
-            .filter_map(std::result::Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".vitals"))
-            .count();
-        say(&format!("test pull worked: {n} vitals file(s) in {dest}"));
-        Ok(())
-    } else if r.stderr.contains("No such file") {
-        say("test pull reached the hub; it has no vitals files yet");
-        Ok(())
-    } else {
-        Err(Error::new(ErrorKind::Command, format!("test pull failed: {}", r.stderr_line())))
+/// One real check with the new config: the same fetch, lock and folders as `stix`
+/// and `stix status` use (audit A-M10).
+fn test_pull() -> Result<()> {
+    let paths = crate::check::paths_from_env()?;
+    let cfg = crate::fetch::load_config(&paths)?;
+    let c = crate::check::run(&cfg, &paths)?;
+    if let Some(e) = &c.fetched.hub_error {
+        return Err(Error::new(ErrorKind::Command, format!("test fetch failed: {}", e.detail())));
     }
+    let n = c.fetched.servers.len();
+    if n == 0 {
+        say("test fetch reached the hub; it has no vitals files yet");
+    } else {
+        say(&format!("test fetch worked: {n} server(s) on the hub; run `stix` to see them"));
+    }
+    Ok(())
 }
 
 /// The hub command on a line of its own (no indent, blank lines around, so it copies
@@ -635,7 +669,9 @@ pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, tty: b
     }
     args.extend([
         "-o".to_string(),
-        format!("UserKnownHostsFile={}", known_hosts.display()),
+        format!("UserKnownHostsFile=\"{}\"", known_hosts.display()),
+        "-o".to_string(),
+        "GlobalKnownHostsFile=/dev/null".to_string(),
         "-o".to_string(),
         "StrictHostKeyChecking=yes".to_string(),
         target.to_string(),
@@ -686,7 +722,14 @@ fn require_root(want_root: bool, what: &str) -> Result<()> {
     }
 }
 
-fn short_hostname() -> Result<String> {
+/// The user running stix (`id -un`): checked, as a label part.
+fn current_user() -> Result<String> {
+    let r = cmd::capture("id", &["-un"], None, cmd::SHORT)?;
+    Ok(validate_user(r.stdout.trim())?.to_string())
+}
+
+/// This machine's short hostname (`hostname -s`), as the collector names its file.
+pub fn short_hostname() -> Result<String> {
     let r = cmd::capture("hostname", &["-s"], None, cmd::SHORT)?;
     let h = r.stdout.trim().to_string();
     if r.ok() && !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
@@ -727,9 +770,15 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
         .open(&tmp)
         .ctx(|| format!("creating {}", tmp.display()))?;
     f.write_all(content.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
+    // On disk before the rename, so a power cut can't leave an empty key list (audit A-S6).
+    f.sync_all().ctx(|| format!("syncing {}", tmp.display()))?;
     drop(f);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        fs::File::open(dir).and_then(|d| d.sync_all()).ctx(|| format!("syncing {}", dir.display()))?;
+    }
+    Ok(())
 }
 
 fn run_ok(prog: &str, args: &[&str]) -> Result<()> {
@@ -853,10 +902,10 @@ mod tests {
 
     #[test]
     fn sshd_block_matches_the_tested_one() {
-        // Phase 2 passed with exactly these directives (docs/tests/phase2-fb66dd1-20261218.md).
+        // The lock-down tested on the testbed (phase 2, the security retest), plus -P.
         for line in [
             "Match User vitals",
-            "    ForceCommand internal-sftp -u 0027",
+            "    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
             "    PasswordAuthentication no",
             "    PermitTTY no",
             "    AllowTcpForwarding no",
@@ -885,7 +934,8 @@ mod tests {
         assert!(!without.iter().any(|a| a == "-t"));
         assert_eq!(&with[1..], &without[..]);
         assert_eq!(without.last().map(String::as_str), Some(cmd));
-        assert!(without.contains(&"UserKnownHostsFile=/etc/stix/known_hosts".to_string()));
+        assert!(without.contains(&"UserKnownHostsFile=\"/etc/stix/known_hosts\"".to_string()));
+        assert!(without.contains(&"GlobalKnownHostsFile=/dev/null".to_string()));
     }
 
     #[test]
@@ -936,7 +986,7 @@ mod tests {
         for line in [
             "AuthorizedKeysFile /etc/stix/authorized_keys/%u",
             "ChrootDirectory /var/server-status",
-            "ForceCommand internal-sftp -u 0027",
+            "ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
             "DisableForwarding yes",
         ] {
             assert!(SSHD_CONF_TEXT.contains(line), "{line}");
@@ -958,14 +1008,14 @@ mod tests {
         let target = dir.join("target");
         fs::write(&target, "KEEP").unwrap();
         std::os::unix::fs::symlink(&target, dir.join("old2.vitals")).unwrap();
-        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (true, true));
+        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (true, Some("node-old1".to_string())));
         assert!(!dir.join("old1.vitals").exists());
         assert!(!fs::read_to_string(&auth).unwrap().contains("node-old1"));
-        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (false, false), "safe to repeat");
-        assert_eq!(forget_in(&dir, &auth, "old2").unwrap(), (true, false));
+        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (false, None), "safe to repeat");
+        assert_eq!(forget_in(&dir, &auth, "old2").unwrap(), (true, None));
         // A key added before labels were checked, without `node-`, is found too.
         add_key_to(&auth, &key, &Label::parse("old3").unwrap()).unwrap();
-        assert_eq!(forget_in(&dir, &auth, "old3").unwrap(), (false, true));
+        assert_eq!(forget_in(&dir, &auth, "old3").unwrap(), (false, Some("old3".to_string())), "says which label went");
         assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
         assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
         fs::remove_dir_all(&dir).unwrap();
@@ -995,6 +1045,9 @@ mod tests {
         fs::write(&def, "").unwrap();
         fs::write(&conf, "Match User vitals\n").unwrap();
         assert!(is_hub(&def, &conf), "the lock-down alone is enough");
+        assert_eq!(node_of(&def).unwrap(), None);
+        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
+        assert_eq!(node_of(&def).unwrap().as_deref(), Some("10.77.0.1"), "setup hub refuses on a node (A-M4)");
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1004,5 +1057,15 @@ mod tests {
         let why = why_no_ssh("127.0.0.1", "");
         assert!(why.starts_with("can't connect to port 22: ") || why.starts_with("port 22 answers"), "{why}");
         assert!(why_no_ssh("no-such-host.invalid", "").starts_with("can't resolve"));
+    }
+
+    #[test]
+    fn add_key_takes_only_setup_labels() {
+        for ok in ["node-sillyserver1", "client-sillyclient-ubuntu", "client-old"] {
+            assert!(registration_label(ok).is_ok(), "{ok}");
+        }
+        for bad in ["sillyserver2", "node-", "client-", "nodes-x", "-node-x", "node x"] {
+            assert!(registration_label(bad).is_err(), "{bad}");
+        }
     }
 }

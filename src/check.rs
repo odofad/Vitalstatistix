@@ -11,7 +11,8 @@ use crate::clock;
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog::{self, Key};
-use crate::status::{self, Problem};
+use crate::setup;
+use crate::status::{self, Problem, ProblemKind};
 use crate::vitals::key;
 
 /// The result of one check.
@@ -37,15 +38,32 @@ pub fn paths_from_env() -> Result<Paths> {
 }
 
 /// The server's clock minus the hub's: the file's `timestamp` against when it
-/// arrived on the hub (its modification time, kept by `scp -p`). Only for a good,
-/// current copy: an unreadable server's age is from another file.
-fn skew(c: &Cached, now: SystemTime) -> Option<i64> {
+/// arrived on the hub (its modification time, kept by `-get -p`). `hub_now` is the hub's
+/// clock, so this client's clock plays no part (audit A-M2). Only for a good, current
+/// copy: an unreadable server's age is from another file.
+fn skew(c: &Cached, hub_now: SystemTime) -> Option<i64> {
     if c.unreadable.is_some() {
         return None;
     }
     let written = clock::parse_utc_iso(c.vitals.as_ref()?.get(key::TIMESTAMP)?)?;
-    let arrived = clock::epoch(now) - i64::try_from(c.age.as_secs()).ok()?;
+    let arrived = clock::epoch(hub_now) - i64::try_from(c.age.as_secs()).ok()?;
     Some(written - arrived)
+}
+
+/// Lines about this client and the hub's folder, beside the servers' own problems.
+fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
+    let mut out = Vec::new();
+    if let Some(off) = fetched.clock_offset.filter(|o| o.abs() > status::CLOCK_OFF_OVER) {
+        // off = hub minus client: positive means this client is behind.
+        let way = if off > 0 { "behind" } else { "ahead of" };
+        let me = setup::short_hostname().unwrap_or_else(|_| "this client".into());
+        let detail = format!("this client's clock is {} min {way} the hub's", off.abs() / 60);
+        out.push(Problem::new(ProblemKind::Clock, &me, "client", detail));
+    }
+    for w in &fetched.warnings {
+        out.push(Problem::new(ProblemKind::Hub, &cfg.hub, "files", w.clone()));
+    }
+    out
 }
 
 /// Fetches, judges and records.
@@ -53,6 +71,8 @@ fn skew(c: &Cached, now: SystemTime) -> Option<i64> {
 /// # Errors
 /// Local file problems; an unreachable hub is a HUB problem, not an error.
 pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
+    // One check at a time: the dashboard and a cron `stix status` share the cache and log.
+    let _lock = fetch::lock(paths)?;
     let now = SystemTime::now();
     let fetched = fetch::refresh(cfg, paths, now)?;
     let views: Vec<status::ServerView<'_>> = fetched
@@ -63,16 +83,20 @@ pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
             vitals: c.vitals.as_ref(),
             age: c.age,
             unreadable: c.unreadable.as_deref(),
-            skew: skew(c, now),
+            skew: skew(c, fetched.hub_now),
             duplicate: c.duplicate.as_deref(),
         })
         .collect();
-    let hub = status::HubView { address: &cfg.hub, error: fetched.hub_error.as_deref() };
+    let hub_detail = fetched.hub_error.as_ref().map(fetch::HubError::detail);
+    let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
     if fetched.hub_error.is_some() {
-        problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log));
+        problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log)?);
+    } else {
+        problems.extend(client_problems(cfg, &fetched));
+        status::sort_stable(&mut problems);
     }
     problemlog::record(&paths.log, &problems, now)?;
-    let since = problemlog::open_since(&paths.log);
+    let since = problemlog::open_since(&paths.log)?;
     Ok(Check { fetched, problems, since, at: now })
 }

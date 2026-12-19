@@ -43,7 +43,14 @@ fn page(app: &App, width: usize) -> (String, Vec<Line<'static>>, &'static str) {
 /// How far the open page can scroll in `area` (the run loop keeps `scroll` within it).
 pub fn max_scroll(app: &App, area: Rect) -> usize {
     let (_, lines, _) = page(app, usize::from(area.width.saturating_sub(4)));
-    lines.len().saturating_sub(usize::from(area.height.saturating_sub(4)))
+    lines.len().saturating_sub(page_rows(area))
+}
+
+/// Rows of text a page shows in `area`: the same rectangle [`draw_page`] uses, so End
+/// leaves no dead line (audit A-M13).
+fn page_rows(area: Rect) -> usize {
+    let [body, _] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    usize::from(pane("", true).inner(body).height)
 }
 
 /// Draws the open page over the whole screen.

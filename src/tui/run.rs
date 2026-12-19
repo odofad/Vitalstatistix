@@ -90,16 +90,32 @@ fn export_log(app: &App) -> Result<String> {
     Ok(format!("~/{name}"))
 }
 
+/// Reads the log for the log page; a log that can't be read says why instead of
+/// looking empty.
+fn load_log(app: &mut App, paths: &Paths) {
+    match problemlog::entries(&paths.log) {
+        Ok(l) => app.log = l,
+        Err(e) => {
+            app.log.clear();
+            app.message = Some(format!("can't read the log: {e}"));
+        }
+    }
+}
+
 /// Does what a key asked for that needs files or tools.
 fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<Vec<String>>>) {
     match a {
-        Action::LoadLog => app.log = problemlog::entries(&paths.log),
+        Action::LoadLog => load_log(app, paths),
         Action::ClearLog => {
-            app.message = Some(match problemlog::clear_keep_open(&paths.log) {
-                Ok(n) => format!("log cleared; {n} open problem(s) kept"),
+            app.message = Some(match fetch::try_lock(paths) {
+                Ok(None) => "a check is running; press c again in a moment".to_string(),
                 Err(e) => format!("could not clear the log: {e}"),
+                Ok(Some(_lock)) => match problemlog::clear_keep_open(&paths.log) {
+                    Ok(n) => format!("log cleared; {n} open problem(s) kept"),
+                    Err(e) => format!("could not clear the log: {e}"),
+                },
             });
-            app.log = problemlog::entries(&paths.log);
+            load_log(app, paths);
             app.scroll = 0;
         }
         Action::ExportLog => {
@@ -125,7 +141,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
                     Ok(c) => {
                         app.set_check(&c);
                         if app.screen == super::app::Screen::Log {
-                            app.log = problemlog::entries(&paths.log);
+                            load_log(app, paths);
                         }
                     }
                     Err(e) => app.error = Some(format!("could not check: {e}")),

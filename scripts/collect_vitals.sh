@@ -318,7 +318,9 @@ probe_smart() {
 
 # App names: 1-32 of [a-z0-9-], starting with a letter or digit.
 valid_app_name() {
-  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]
+  # Not ending in -problems: app_<name>_problems is the problems key of app <name>, so
+  # such an app would hide itself or clash with another (audit A-M6).
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] && [[ "$1" != *-problems ]]
 }
 
 # app name -> vitals key: resolve-sync -> app_resolve_sync
@@ -507,7 +509,8 @@ deliver_node() {
   # no -q, which would hide ssh's reason ("Connection timed out", "Host key verification failed").
   err=$(timeout 60 scp -i "$NODE_KEY" \
       -o BatchMode=yes -o ConnectTimeout=10 \
-      -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$KNOWN_HOSTS" \
+      -o StrictHostKeyChecking=yes -o UserKnownHostsFile="\"$KNOWN_HOSTS\"" \
+      -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes \
       "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
   rc=$?
   [ "$rc" -eq 124 ] && err="timed out after 60 s"
@@ -515,15 +518,19 @@ deliver_node() {
 }
 
 deliver_hub() {
-  local file="$1" host="$2"
+  local file="$1" host="$2" tmp
+  # The temp file goes in the folder above, which only root can write (the chroot,
+  # /var/server-status). In $HUB_DIR the vitals account could swap it for a symlink
+  # between install's chown and chmod, and root would chmod the link's target
+  # (audit A-S1). The rename into $HUB_DIR replaces a link, never follows one.
+  tmp="${HUB_DIR%/*}/.${host}.tmp"
   if is_root; then
-    install -o vitals -g vitals -m 640 "$file" "$HUB_DIR/.${host}.tmp" \
-      || die "cannot write $HUB_DIR/.${host}.tmp"
+    install -o vitals -g vitals -m 640 "$file" "$tmp" || die "cannot write $tmp"
   else
     # Test runs as a normal user (see docs/test-bot.md): no owner change.
-    install -m 640 "$file" "$HUB_DIR/.${host}.tmp" || die "cannot write $HUB_DIR/.${host}.tmp"
+    install -m 640 "$file" "$tmp" || die "cannot write $tmp"
   fi
-  mv -f "$HUB_DIR/.${host}.tmp" "$HUB_DIR/${host}.vitals"
+  mv -f "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
 }
 
 # --- main ----------------------------------------------------------------------

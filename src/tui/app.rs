@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use crate::check::Check;
 use crate::clock::{self, Local};
-use crate::fetch::Cached;
+use crate::fetch::{Cached, HubError};
 use crate::problemlog::Entry;
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
@@ -99,7 +99,7 @@ pub struct App {
     pub problems: Vec<ProblemRow>,
     pub servers: Vec<ServerRow>,
     /// The hub's reason, while it can't be reached.
-    pub hub_error: Option<String>,
+    pub hub_error: Option<HubError>,
     /// When the last check ran; `None` before the first one finishes.
     pub checked: Option<i64>,
     pub refreshing: bool,

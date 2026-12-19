@@ -1,6 +1,6 @@
 [package]
 name = "stix"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.89"
 description = "Simple, exception-only server monitor"
@@ -8,10 +8,11 @@ license = "Apache-2.0"
 repository = "https://github.com/odofad/Vitalstatistix"
 publish = false
 
-# One dependency: ratatui 0.30 (with its crossterm backend) for the dashboard, the
-# same as Magvault (rulebook §11). Everything else is the standard library.
+# One dependency: ratatui 0.30 for the dashboard, the same as Magvault (rulebook §11),
+# with only its crossterm backend (no default features: 81 crates instead of 163).
+# Everything else is the standard library.
 [dependencies]
-ratatui = "0.30"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 
 [lints.clippy]
 too_many_lines = "warn"

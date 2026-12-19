@@ -112,7 +112,7 @@ pub fn stdin_is_terminal() -> bool {
 pub fn one_line(text: &str) -> String {
     let joined = text
         .lines()
-        .map(|l| l.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|l| l.chars().filter(|c| !crate::vitals::hidden(*c)).collect::<String>())
         .filter(|l| !l.trim().is_empty())
         .map(|l| l.trim().to_string())
         .collect::<Vec<_>>()
@@ -130,11 +130,30 @@ pub fn one_line(text: &str) -> String {
 /// Longest error line [`one_line`] gives.
 const ONE_LINE_MAX: usize = 300;
 
+/// Most bytes kept from one output stream: the last [`CAPTURE_MAX`], so a tool that floods
+/// its output can't fill memory before its time limit (audit A-M17). The pipe is still
+/// read to the end, so the tool never blocks on it.
+const CAPTURE_MAX: usize = 1024 * 1024;
+
 fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
     thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+            let mut chunk = [0u8; 8192];
+            loop {
+                match p.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.len() > 2 * CAPTURE_MAX {
+                            buf.drain(..buf.len() - CAPTURE_MAX);
+                        }
+                    }
+                }
+            }
+            if buf.len() > CAPTURE_MAX {
+                buf.drain(..buf.len() - CAPTURE_MAX);
+            }
         }
         buf
     })
@@ -186,7 +205,6 @@ fn timeout_error(prog: &str, limit: Duration) -> Error {
 /// # Errors
 /// Any write failure other than a closed pipe.
 pub fn out(text: &str) -> std::io::Result<()> {
-    use std::io::Write;
     let mut o = std::io::stdout().lock();
     match o.write_all(text.as_bytes()).and_then(|()| o.flush()) {
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
@@ -196,7 +214,6 @@ pub fn out(text: &str) -> std::io::Result<()> {
 
 /// One line to standard error; a failure to write it is ignored (there is nowhere else to say so).
 pub fn err_line(text: &str) {
-    use std::io::Write;
     let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
@@ -211,6 +228,35 @@ mod tests {
         assert_eq!(r.stderr, "err\n");
         assert_eq!(r.status.code(), Some(3));
         assert!(!r.ok());
+    }
+
+    #[test]
+    fn out_to_a_closed_pipe_is_not_an_error() {
+        // `stix about | head -0`: the reader is gone. Run in a child, so this test's own
+        // stdout stays open; the child exits 0 instead of panicking (exit 101).
+        let exe = std::env::current_exe().unwrap();
+        let r = capture(
+            "sh",
+            &["-c", &format!("{} --exact cmd::tests::print_lots --nocapture | head -c 1 >/dev/null", exe.display())],
+            None,
+            Duration::from_secs(60),
+        )
+        .unwrap();
+        assert!(!r.stderr.contains("panicked"), "{}", r.stderr);
+    }
+
+    #[test]
+    fn print_lots() {
+        for _ in 0..10_000 {
+            out("a line of output that the reader will never see\n").unwrap();
+        }
+    }
+
+    #[test]
+    fn capture_keeps_only_the_tail_of_a_flood() {
+        let r = capture("sh", &["-c", "head -c 3000000 /dev/zero; echo END"], None, SHORT).unwrap();
+        assert_eq!(r.stdout.len(), CAPTURE_MAX);
+        assert!(r.stdout.ends_with("END\n"));
     }
 
     #[test]

@@ -12,7 +12,7 @@ use super::app::{App, Pane};
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
 use crate::clock::Local;
-use crate::fetch::{Cached, Fetched};
+use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
 use crate::status::{self, HubView, ProblemKind, ServerView};
 
@@ -121,8 +121,12 @@ fn sample() -> Check {
             ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
         })
         .collect();
-    let fetched = Fetched { servers, hub_error: None };
+    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
+}
+
+fn now() -> std::time::SystemTime {
+    UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0))
 }
 
 fn entry(at: &str, ev: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
@@ -201,11 +205,12 @@ fn screens() -> Vec<(String, String)> {
     out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
-    let reason = "ssh: connect to host 10.8.0.1 port 22: No route to host; scp: Connection closed";
-    let hub = status::judge(HubView { address: "10.8.0.1", error: Some(reason) }, &[]);
+    let failure =
+        HubError::Unreachable("ssh: connect to host 10.8.0.1 port 22: No route to host; Connection closed".into());
+    let hub = status::judge(HubView { address: "10.8.0.1", error: Some(&failure.detail()) }, &[]);
     c.problems = status::with_last_shown(hub, c.problems.clone());
     c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), "2026-12-17T15:31:00Z".into());
-    c.fetched.hub_error = Some(reason.into());
+    c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
     a.set_check(&c);
     out.push(("Hub unreachable, 120x36".into(), screen(&a, 120, 36)));

@@ -23,6 +23,9 @@ use crate::vitals::{key, ParseError, Vitals};
 pub const REMOTE_DIR: &str = "/files";
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
+/// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
+/// `<name>.vitals`, so no name's counter is another name's copy (audit A-S4).
+const COUNT: &str = ".count";
 /// Per server: when its `machine_id` changed, to spot two machines writing one file.
 const IDS: &str = ".ids";
 /// A machine id seen again within this long after another one: DUPLICATE.
@@ -30,6 +33,8 @@ const DUPLICATE_WINDOW: i64 = 24 * 3600;
 /// Changes kept per server.
 const IDS_KEPT: usize = 10;
 const SUFFIX: &str = ".vitals";
+/// The most servers one fetch takes in; more are named in a warning (audit A-S3).
+pub const MAX_SERVERS: usize = 500;
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
 
@@ -81,12 +86,44 @@ pub struct Cached {
     pub duplicate: Option<String>,
 }
 
+/// Why a fetch got nothing from the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubError {
+    /// No connection, or no login (sftp's exit 255, or the time limit).
+    Unreachable(String),
+    /// Connected, but the folder can't be listed (missing or unreadable).
+    FolderUnreadable(String),
+}
+
+impl HubError {
+    /// The reason as the tool gave it.
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Unreachable(r) | Self::FolderUnreadable(r) => r,
+        }
+    }
+
+    /// The HUB problem's detail.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::Unreachable(r) => format!("unreachable: {r}"),
+            Self::FolderUnreadable(r) => format!("reachable, but its {REMOTE_DIR} folder can't be read: {r}"),
+        }
+    }
+}
+
 /// The result of one fetch.
 #[derive(Debug, Clone)]
 pub struct Fetched {
     pub servers: Vec<Cached>,
-    /// Why the hub could not be reached; `None` when the fetch worked.
-    pub hub_error: Option<String>,
+    /// Why the hub's folder could not be read; `None` when the fetch worked.
+    pub hub_error: Option<HubError>,
+    /// The hub's clock minus this client's, in seconds, from the probe; `None` when unknown.
+    pub clock_offset: Option<i64>,
+    /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
+    pub hub_now: SystemTime,
+    /// Something about the hub's folder worth a line of its own (too many files).
+    pub warnings: Vec<String>,
 }
 
 /// Parses `~/.config/stix/config` (`hub=`, optional `user=`).
@@ -124,140 +161,273 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 
 /// Copies the hub's vitals files into the cache and reads them back.
 ///
+/// The caller holds [`lock`] for the whole check, so two checks (the dashboard and a
+/// cron `stix status`) never share the download folder (audit A-M3).
+///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
 /// [`Fetched::hub_error`] with the last good cache.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
     fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
     let incoming = paths.cache.join(INCOMING);
-    if incoming.exists() {
-        fs::remove_dir_all(&incoming).ctx(|| format!("clearing {}", incoming.display()))?;
+    match fs::remove_dir_all(&incoming) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("clearing {}", incoming.display())),
     }
     fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
 
-    let hub_error = match scp_from_hub(cfg, paths, &incoming)? {
-        Pulled::Files | Pulled::Empty => {
-            integrate(&incoming, &paths.cache)?;
-            None
+    let mut warnings = Vec::new();
+    let (hub_error, clock_offset) = match pull(cfg, paths, &incoming)? {
+        Pulled::Listed { mut names, hub_now } => {
+            if names.len() > MAX_SERVERS {
+                warnings
+                    .push(format!("the hub has {} vitals files; only the first {MAX_SERVERS} are shown", names.len()));
+                names.truncate(MAX_SERVERS);
+            }
+            integrate(&incoming, &paths.cache, Some(&names))?;
+            (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
-        Pulled::Failed(why) => Some(why),
+        Pulled::Failed(why) => (Some(why), None),
     };
+    // Best effort: the next check clears it anyway.
     let _ = fs::remove_dir_all(&incoming);
-    Ok(Fetched { servers: load_cache(&paths.cache, now)?, hub_error })
+    let hub_now = clock_offset.map_or(now, |off| shift(now, off));
+    Ok(Fetched { servers: load_cache(&paths.cache, hub_now)?, hub_error, clock_offset, hub_now, warnings })
 }
 
+/// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+///
+/// # Errors
+/// The lock file can't be created or locked.
+pub fn lock(paths: &Paths) -> Result<fs::File> {
+    let (f, path) = lock_file(paths)?;
+    f.lock().ctx(|| format!("locking {}", path.display()))?;
+    Ok(f)
+}
+
+/// The check lock if it is free now, `None` if a check holds it: for the dashboard's
+/// log Clear, which must not wait behind a slow check.
+///
+/// # Errors
+/// The lock file can't be created or locked for another reason.
+pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
+    let (f, path) = lock_file(paths)?;
+    match f.try_lock() {
+        Ok(()) => Ok(Some(f)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(Error::from(e)).ctx(|| format!("locking {}", path.display())),
+    }
+}
+
+/// The lock file `<cache>/.lock`, created if needed, and its path.
+fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
+    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    let path = paths.cache.join(".lock");
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .ctx(|| format!("opening {}", path.display()))?;
+    Ok((f, path))
+}
+
+/// `t` moved by `secs` seconds.
+fn shift(t: SystemTime, secs: i64) -> SystemTime {
+    let d = Duration::from_secs(secs.unsigned_abs());
+    if secs >= 0 {
+        t + d
+    } else {
+        t.checked_sub(d).unwrap_or(t)
+    }
+}
+
+/// What one session with the hub gave.
 enum Pulled {
-    Files,
-    Empty,
-    Failed(String),
+    /// The hub's folder was listed (safe names only, sorted); the files that could be
+    /// copied are in the download folder. `hub_now` is the hub's clock, from the probe.
+    Listed { names: Vec<String>, hub_now: Option<SystemTime> },
+    /// No connection, refused login, or the folder can't be read.
+    Failed(HubError),
 }
 
-fn scp_from_hub(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> {
-    let src = format!("{}@{}:{REMOTE_DIR}/*{SUFFIX}", cfg.user, setup::scp_host(&cfg.hub));
-    let key = paths.key.to_string_lossy();
-    let kh = format!("UserKnownHostsFile={}", paths.known_hosts.display());
-    let dest = incoming.to_string_lossy();
-    let args = [
-        "-p",
-        "-i",
-        &key,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "StrictHostKeyChecking=yes",
-        "-o",
-        &kh,
-        &src,
-        &dest,
-    ];
-    let r = match cmd::capture("scp", &args, None, cmd::NETWORK) {
+/// One `sftp` session: write the clock probe and read its time back (the hub's clock),
+/// list the folder, copy every `*.vitals`. Decided by sftp's exit code and by what
+/// arrived, never by its message text (audit A-M1, A-S2, A-M2):
+/// - 255: no connection or no login: the hub is unreachable;
+/// - 1: connected, but the folder can't be listed (missing, unreadable);
+/// - 0: listed. A listed file that didn't arrive is a bad fetch for that server only.
+fn pull(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> {
+    let probe_src = incoming.join(".probe");
+    fs::write(&probe_src, "").ctx(|| format!("writing {}", probe_src.display()))?;
+    let probe_back = incoming.join(".clock");
+    let probe = format!("{REMOTE_DIR}/.clock-{}", probe_name());
+    let q = |p: &Path| format!("\"{}\"", p.display());
+    let batch = format!(
+        "ls -1 {REMOTE_DIR}\n-put {src} {probe}\n-get -p {probe} {back}\n-get -p {REMOTE_DIR}/*{SUFFIX} {inc}/\n",
+        src = q(&probe_src),
+        back = q(&probe_back),
+        inc = q(incoming),
+    );
+    let batch_file = incoming.join(".batch");
+    fs::write(&batch_file, batch).ctx(|| format!("writing {}", batch_file.display()))?;
+    let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
+    // No -q: it would also hide ssh's own reason for a failed connection.
+    let mut args: Vec<String> = vec!["-b".into(), batch_file.to_string_lossy().into_owned()];
+    args.extend(ssh_options(&paths.key, &paths.known_hosts));
+    args.push(target);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let r = match cmd::capture("sftp", &args, None, cmd::NETWORK) {
         Ok(r) => r,
-        Err(e) if e.kind() == ErrorKind::Timeout => return Ok(Pulled::Failed(e.to_string())),
+        Err(e) if e.kind() == ErrorKind::Timeout => return Ok(Pulled::Failed(HubError::Unreachable(e.to_string()))),
         Err(e) => return Err(e),
     };
-    Ok(if r.ok() {
-        Pulled::Files
-    } else if r.stderr.contains("No such file") {
-        Pulled::Empty
-    } else {
-        Pulled::Failed(if r.stderr.trim().is_empty() {
-            format!("scp exited with {}", r.status)
+    if !r.ok() {
+        let why = if r.stderr.trim().is_empty() { format!("sftp exited with {}", r.status) } else { r.stderr_line() };
+        return Ok(Pulled::Failed(if r.status.code() == Some(255) {
+            HubError::Unreachable(why)
         } else {
-            r.stderr_line()
-        })
-    })
+            HubError::FolderUnreadable(why)
+        }));
+    }
+    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok();
+    Ok(Pulled::Listed { names: listed_names(&r.stdout), hub_now })
 }
 
-/// Moves good files from `incoming` into `cache`, counts bad ones, and drops
-/// cached servers the hub no longer has. Returns the names it saw.
+/// The ssh options every connection to the hub uses: our key only, the hub's host key
+/// only from our own file (audit A-S5), no questions.
+pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
+    [
+        "-i".to_string(),
+        key.to_string_lossy().into_owned(),
+        "-o".into(),
+        "BatchMode=yes".into(),
+        "-o".into(),
+        "ConnectTimeout=10".into(),
+        "-o".into(),
+        "StrictHostKeyChecking=yes".into(),
+        "-o".into(),
+        format!("UserKnownHostsFile=\"{}\"", known_hosts.display()),
+        "-o".into(),
+        "GlobalKnownHostsFile=/dev/null".into(),
+        "-o".into(),
+        "IdentitiesOnly=yes".into(),
+    ]
+    .into()
+}
+
+/// The server names in `ls -1` output: lines naming `/files/<name>.vitals` with a safe
+/// name. sftp echoes its commands as `sftp> …`; those lines don't match.
+fn listed_names(stdout: &str) -> Vec<String> {
+    let prefix = format!("{REMOTE_DIR}/");
+    let mut names: Vec<String> = stdout
+        .lines()
+        .filter_map(|l| l.trim_end().strip_prefix(&prefix)?.strip_suffix(SUFFIX))
+        .filter(|n| safe_name(n))
+        .map(str::to_string)
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// This client's probe file name on the hub: host and user, so clients never share one.
+fn probe_name() -> String {
+    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
+    let host = setup::short_hostname().unwrap_or_default();
+    let raw = format!("{host}-{user}");
+    raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
+}
+
+/// Takes in one fetch. `listed` is what the hub's folder holds (`None`: what arrived).
+/// A listed file that parses replaces the cached copy; one that doesn't, or that could
+/// not be copied, counts a bad fetch and leaves the last good copy; a cached server the
+/// hub no longer lists is dropped. Returns the names taken in.
 ///
 /// # Errors
 /// File-system failures only.
-pub fn integrate(incoming: &Path, cache: &Path) -> Result<Vec<String>> {
+pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Result<Vec<String>> {
     let bad_dir = cache.join(BAD);
     fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
-    let mut seen = Vec::new();
-    for name in vitals_names(incoming)? {
+    let arrived = vitals_names(incoming)?;
+    let listed: Vec<String> = listed.map_or_else(|| arrived.clone(), <[String]>::to_vec);
+    for name in &listed {
         let file = incoming.join(format!("{name}{SUFFIX}"));
-        let parsed = read_vitals(&file);
-        let counter = bad_dir.join(&name);
+        let parsed = if arrived.contains(name) {
+            read_vitals(&file)
+        } else {
+            Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
+        };
+        let counter = bad_dir.join(format!("{name}{COUNT}"));
         match parsed {
             Ok(v) => {
                 if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
-                    note_machine_id(cache, &name, id, clock::epoch(SystemTime::now()))?;
+                    note_machine_id(cache, name, id, clock::epoch(SystemTime::now()))?;
                 }
                 fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
-                let _ = fs::remove_file(&counter);
-                let _ = fs::remove_file(bad_dir.join(format!("{name}{SUFFIX}")));
+                remove_if_there(&counter)?;
+                remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
             }
             Err(why) => {
-                let n = read_count(&counter) + 1;
-                fs::write(&counter, format!("{n}\n{why}\n")).ctx(|| format!("writing {}", counter.display()))?;
-                // Keep the bad file beside the counter for its age, in case no good copy exists.
-                fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
+                let n = read_bad(&counter)?.0 + 1;
+                write_small(&counter, &format!("{n}\n{why}\n"))?;
+                if arrived.contains(name) {
+                    // Kept beside the counter for its age, in case no good copy exists.
+                    fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
+                }
             }
         }
-        seen.push(name);
     }
-    for gone in vitals_names(cache)?.into_iter().filter(|n| !seen.contains(n)) {
-        let _ = fs::remove_file(cache.join(IDS).join(&gone));
-        let _ = fs::remove_file(cache.join(format!("{gone}{SUFFIX}")));
-        let _ = fs::remove_file(bad_dir.join(&gone));
-        let _ = fs::remove_file(bad_dir.join(format!("{gone}{SUFFIX}")));
+    let mut known = vitals_names(cache)?;
+    known.extend(vitals_names(&bad_dir)?);
+    known.extend(names_with_suffix(&bad_dir, COUNT)?);
+    for gone in known.iter().filter(|n| !listed.contains(n)) {
+        for f in [
+            cache.join(IDS).join(gone),
+            cache.join(format!("{gone}{SUFFIX}")),
+            bad_dir.join(format!("{gone}{COUNT}")),
+            bad_dir.join(format!("{gone}{SUFFIX}")),
+        ] {
+            remove_if_there(&f)?;
+        }
     }
-    for gone in vitals_names(&bad_dir)?.into_iter().filter(|n| !seen.contains(n)) {
-        let _ = fs::remove_file(bad_dir.join(format!("{gone}{SUFFIX}")));
-        let _ = fs::remove_file(bad_dir.join(&gone));
-    }
-    Ok(seen)
+    Ok(listed)
 }
 
-/// Every server in the cache, by name.
+/// Every server in the cache, by name; ages against `now`, the hub's clock when known.
 ///
 /// # Errors
 /// File-system failures only.
 pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
     let bad_dir = cache.join(BAD);
     let mut names = vitals_names(cache)?;
-    if bad_dir.is_dir() {
-        names.extend(vitals_names(&bad_dir)?);
-    }
+    names.extend(vitals_names(&bad_dir)?);
+    // A file the hub lists but that could not be copied leaves only its counter.
+    names.extend(names_with_suffix(&bad_dir, COUNT)?);
     names.sort();
     names.dedup();
     let mut out = Vec::new();
     for name in names {
         let good = cache.join(format!("{name}{SUFFIX}"));
         let vitals = read_vitals(&good).ok();
-        let age_from = if vitals.is_some() { good } else { bad_dir.join(format!("{name}{SUFFIX}")) };
-        let age = age_of(&age_from, now);
-        let (count, why) = read_bad(&bad_dir.join(&name));
+        let bad_copy = bad_dir.join(format!("{name}{SUFFIX}"));
+        // The age comes from the good copy, else the bad copy, else the counter (the
+        // hub listed the file at the last check, so it exists now).
+        let age_from = if vitals.is_some() {
+            good
+        } else if bad_copy.exists() {
+            bad_copy
+        } else {
+            bad_dir.join(format!("{name}{COUNT}"))
+        };
+        let (count, why) = read_bad(&bad_dir.join(format!("{name}{COUNT}")))?;
         let unreadable = (count >= UNREADABLE_AFTER).then_some(why);
         if vitals.is_none() && unreadable.is_none() {
             continue; // one bad fetch and nothing good yet: wait for the next
         }
-        let duplicate = duplicate_of(cache, &name, clock::epoch(now));
+        let age = age_of(&age_from, now)?;
+        let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
         out.push(Cached { name, vitals, age, unreadable, duplicate });
     }
     Ok(out)
@@ -277,38 +447,40 @@ pub fn note_machine_id(cache: &Path, name: &str, id: &str, now: i64) -> Result<(
     let dir = cache.join(IDS);
     fs::create_dir_all(&dir).ctx(|| format!("creating {}", dir.display()))?;
     let path = dir.join(name);
-    let mut changes = read_ids(&path);
+    let mut changes = read_ids(&path)?;
     if changes.last().is_some_and(|(_, last)| last == id) {
         return Ok(());
     }
     changes.push((now, id.to_string()));
     let skip = changes.len().saturating_sub(IDS_KEPT);
     let text: String = changes.iter().skip(skip).map(|(t, i)| format!("{t} {i}\n")).collect();
-    fs::write(&path, text).ctx(|| format!("writing {}", path.display()))
+    write_small(&path, &text)
 }
 
-fn read_ids(path: &Path) -> Vec<(i64, String)> {
-    fs::read_to_string(path)
-        .unwrap_or_default()
+fn read_ids(path: &Path) -> Result<Vec<(i64, String)>> {
+    Ok(read_small(path)?
         .lines()
         .filter_map(|l| {
             let (t, id) = l.split_once(' ')?;
             valid_machine_id(id).then(|| Some((t.parse().ok()?, id.to_string())))?
         })
-        .collect()
+        .collect())
 }
 
 /// DUPLICATE when a machine id came back after another one, the last time within
 /// [`DUPLICATE_WINDOW`]: two machines take turns writing the file. One change alone
 /// is a reinstall, not a duplicate.
-pub fn duplicate_of(cache: &Path, name: &str, now: i64) -> Option<String> {
-    let changes = read_ids(&cache.join(IDS).join(name));
+///
+/// # Errors
+/// The record can't be read.
+pub fn duplicate_of(cache: &Path, name: &str, now: i64) -> Result<Option<String>> {
+    let changes = read_ids(&cache.join(IDS).join(name))?;
     let back = changes
         .iter()
         .enumerate()
         .any(|(j, (t, id))| now - t <= DUPLICATE_WINDOW && changes[..j].iter().any(|(_, old)| old == id));
     if !back {
-        return None;
+        return Ok(None);
     }
     let mut ids: Vec<&str> = Vec::new();
     for (_, id) in changes.iter().rev() {
@@ -317,11 +489,17 @@ pub fn duplicate_of(cache: &Path, name: &str, now: i64) -> Option<String> {
         }
     }
     let short: Vec<&str> = ids.iter().take(2).map(|i| &i[..8]).collect();
-    Some(format!("two machines report as {name} (machine ids {}…)", short.join("…, ")))
+    Ok(Some(format!("two machines report as {name} (machine ids {}…)", short.join("…, "))))
 }
 
 /// `.vitals` files directly in `dir` with safe names, without the suffix, sorted.
 fn vitals_names(dir: &Path) -> Result<Vec<String>> {
+    names_with_suffix(dir, SUFFIX)
+}
+
+/// Regular files `<name><suffix>` directly in `dir` with safe names, without the
+/// suffix, sorted.
+fn names_with_suffix(dir: &Path, suffix: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
@@ -330,7 +508,7 @@ fn vitals_names(dir: &Path) -> Result<Vec<String>> {
     };
     for entry in entries.filter_map(std::result::Result::ok) {
         let file = entry.file_name().to_string_lossy().into_owned();
-        if let Some(name) = file.strip_suffix(SUFFIX).filter(|n| safe_name(n)) {
+        if let Some(name) = file.strip_suffix(suffix).filter(|n| safe_name(n)) {
             if entry.file_type().is_ok_and(|t| t.is_file()) {
                 out.push(name.to_string());
             }
@@ -358,20 +536,46 @@ fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     Vitals::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())
 }
 
-fn read_count(counter: &Path) -> u32 {
-    read_bad(counter).0
-}
-
-fn read_bad(counter: &Path) -> (u32, String) {
-    let text = fs::read_to_string(counter).unwrap_or_default();
+/// A bad-fetch counter: the count and the last reason; no file is (0, "").
+fn read_bad(counter: &Path) -> Result<(u32, String)> {
+    let text = read_small(counter)?;
     let mut lines = text.lines();
-    // A counter file exists only after a bad fetch, so an unreadable one counts as 1 (audit L3).
+    // A counter file exists only after a bad fetch, so an unreadable count is 1 (audit L3).
     let n = lines.next().and_then(|l| l.parse().ok()).unwrap_or(if text.is_empty() { 0 } else { 1 });
-    (n, lines.next().unwrap_or_default().to_string())
+    Ok((n, lines.next().unwrap_or_default().to_string()))
 }
 
-fn age_of(path: &Path, now: SystemTime) -> Duration {
-    fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok()).unwrap_or_default()
+/// How old a cached file is against `now`; a time in the future reads as 0. A file that
+/// can't be read is an error, never "fresh" (audit A-M11).
+fn age_of(path: &Path, now: SystemTime) -> Result<Duration> {
+    let modified = fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))?;
+    Ok(now.duration_since(modified).unwrap_or_default())
+}
+
+/// A small bookkeeping file's text; a missing file is empty. Any other failure is an
+/// error, not an answer (Magvault rulebook: a read that fails is never "nothing").
+fn read_small(path: &Path) -> Result<String> {
+    match fs::read(path) {
+        Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(Error::from(e)).ctx(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Writes a small bookkeeping file through a temp file and a rename.
+fn write_small(path: &Path, text: &str) -> Result<()> {
+    let tmp = path.with_extension("stix-tmp");
+    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+}
+
+/// Removes a file; one that is already gone is fine.
+fn remove_if_there(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::from(e)).ctx(|| format!("removing {}", path.display())),
+    }
 }
 
 #[cfg(test)]
@@ -425,7 +629,7 @@ mod tests {
     fn good_files_are_cached_with_hub_age() {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
-        assert_eq!(integrate(&d.join(INCOMING), &d).unwrap(), vec!["a".to_string()]);
+        assert_eq!(integrate(&d.join(INCOMING), &d, None).unwrap(), vec!["a".to_string()]);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
@@ -438,20 +642,20 @@ mod tests {
         let d = tmp("bad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some());
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
@@ -461,10 +665,10 @@ mod tests {
         let d = tmp("newbad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some());
@@ -477,9 +681,9 @@ mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
         drop_file(&inc, "b", &healthy(), MIN);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d).unwrap();
+        integrate(&inc, &d, None).unwrap();
         let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
         fs::remove_dir_all(&d).unwrap();
@@ -493,7 +697,7 @@ mod tests {
         assert!(safe_name("sillyserver1") && safe_name("dl385.lan"));
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
-        assert!(integrate(&d.join(INCOMING), &d).unwrap().is_empty());
+        assert!(integrate(&d.join(INCOMING), &d, None).unwrap().is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -506,15 +710,15 @@ mod tests {
         let t = 1_797_600_000;
         note_machine_id(&d, "gw02", a, t).unwrap();
         note_machine_id(&d, "gw02", a, t + 600).unwrap();
-        assert_eq!(duplicate_of(&d, "gw02", t + 600), None, "one id");
+        assert_eq!(duplicate_of(&d, "gw02", t + 600).unwrap(), None, "one id");
         note_machine_id(&d, "gw02", b, t + 1200).unwrap();
-        assert_eq!(duplicate_of(&d, "gw02", t + 1200), None, "a reinstall changes the id once");
+        assert_eq!(duplicate_of(&d, "gw02", t + 1200).unwrap(), None, "a reinstall changes the id once");
         note_machine_id(&d, "gw02", a, t + 1800).unwrap();
         assert_eq!(
-            duplicate_of(&d, "gw02", t + 1800).as_deref(),
+            duplicate_of(&d, "gw02", t + 1800).unwrap().as_deref(),
             Some("two machines report as gw02 (machine ids 01234567…, fedcba98…)")
         );
-        assert_eq!(duplicate_of(&d, "gw02", t + 1800 + 25 * 3600), None, "clears a day after the last turn");
+        assert_eq!(duplicate_of(&d, "gw02", t + 1800 + 25 * 3600).unwrap(), None, "clears a day after the last turn");
         assert_eq!(fs::read_to_string(d.join(IDS).join("gw02")).unwrap().lines().count(), 3);
         assert!(!valid_machine_id("0123"));
         assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));

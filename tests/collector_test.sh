@@ -146,6 +146,8 @@ check "history count empty" 0 "$(printf '\n' | count_history)"
 
 # --- app health: pure parts (docs/app-health.md) ---
 check "app name ok" yes "$(valid_app_name resolve-sync && echo yes || echo no)"
+check "app name rejects a -problems name (A-M6)" no "$(valid_app_name backup-problems && echo yes || echo no)"
+check "app name allows problems inside" yes "$(valid_app_name problems-db && echo yes || echo no)"
 for bad in "" "-x" "Upper" "a.b" "a_b" "$(printf 'a%.0s' $(seq 33))"; do
   check "app name rejects '$bad'" no "$(valid_app_name "$bad" && echo yes || echo no)"
 done

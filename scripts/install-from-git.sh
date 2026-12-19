@@ -14,6 +14,10 @@ export LC_ALL=C
 die() { echo "install-from-git: $*" >&2; exit 1; }
 
 [ "$(id -u)" -ne 0 ] || die "run as your normal user; it uses sudo for the install steps"
+# Installing over the package would change files dpkg owns (the cron file is a conffile).
+if command -v dpkg >/dev/null && dpkg -S /usr/bin/stix >/dev/null 2>&1; then
+  die "stix is installed from the package; run 'sudo apt remove stix' first, or keep the package"
+fi
 command -v cargo >/dev/null 2>&1 \
   || die "cargo is missing: sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc"
 

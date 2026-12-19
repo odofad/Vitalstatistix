@@ -14,7 +14,7 @@ use super::app::{Action, App, Pane, Screen};
 use super::view::draw;
 use crate::check::Check;
 use crate::clock::{self, Local};
-use crate::fetch::{Cached, Fetched};
+use crate::fetch::{Cached, Fetched, HubError};
 use crate::status::{self, HubView, ServerView};
 use crate::vitals::Vitals;
 
@@ -79,13 +79,21 @@ fn testbed(hub_error: Option<&str>) -> Check {
             duplicate: None,
         })
         .collect();
-    let problems = status::judge(HubView { address: "10.77.0.1", error: hub_error }, &views);
+    let hub_failure = hub_error.map(|r| HubError::Unreachable(r.to_string()));
+    let detail = hub_failure.as_ref().map(HubError::detail);
+    let problems = status::judge(HubView { address: "10.77.0.1", error: detail.as_deref() }, &views);
     let mut since = BTreeMap::new();
     for p in &problems {
         let (k, s, sub) = p.identity();
         since.insert((k, s.to_string(), sub.to_string()), "2026-12-19T13:45:43Z".to_string());
     }
-    let fetched = Fetched { servers, hub_error: hub_error.map(str::to_string) };
+    let fetched = Fetched {
+        servers,
+        hub_error: hub_failure,
+        clock_offset: Some(0),
+        hub_now: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        warnings: Vec::new(),
+    };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()) }
 }
 

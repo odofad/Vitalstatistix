@@ -110,3 +110,33 @@ fn status() -> Result<ExitCode> {
         Ok(ExitCode::from(1))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn incomplete_commands_name_what_is_missing() {
+        for (a, want) in [
+            (&["setup"][..], "setup needs a role"),
+            (&["setup", "nodes"][..], "setup needs a role"),
+            (&["hub"][..], "hub needs a command"),
+            (&["nonsense"][..], "unknown command: nonsense"),
+        ] {
+            let e = run(&args(a)).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::Usage, "{a:?}");
+            assert!(e.to_string().contains(want), "{a:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn help_anywhere_shows_the_usage() {
+        for a in [&["--help"][..], &["setup", "--help"][..], &["hub", "forget", "-h"][..]] {
+            assert!(run(&args(a)).is_ok(), "{a:?}");
+        }
+    }
+}

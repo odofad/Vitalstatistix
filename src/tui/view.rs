@@ -11,6 +11,7 @@ use super::pages;
 use super::widgets::{bad, cut, dim, fit, good, pane, sel, top_for, warn};
 use super::{MIN_H, MIN_W, REFRESH};
 use crate::clock;
+use crate::fetch::HubError;
 use crate::status::{ProblemKind, State};
 
 /// Rows one server takes in the Servers pane: a separator and four lines.
@@ -71,8 +72,12 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
     if app.checked.is_none() {
         lines.push(Line::styled(format!(" ○ checking {} …", app.hub), dim()));
     } else if let Some(err) = &app.hub_error {
-        lines.push(Line::from(vec![Span::styled(" ● unreachable", bad()), Span::raw(format!("   {}", app.hub))]));
-        lines.push(Line::styled(format!(" {}", cut(err, w)), bad()));
+        let head = match err {
+            HubError::Unreachable(_) => " ● unreachable",
+            HubError::FolderUnreadable(_) => " ● folder can't be read",
+        };
+        lines.push(Line::from(vec![Span::styled(head, bad()), Span::raw(format!("   {}", app.hub))]));
+        lines.push(Line::styled(format!(" {}", cut(err.reason(), w)), bad()));
     } else {
         let own = match app.hub_server() {
             Some(s) => {

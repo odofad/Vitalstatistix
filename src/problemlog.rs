@@ -14,11 +14,13 @@ use std::time::SystemTime;
 
 use crate::clock::utc_iso;
 
-use crate::error::{Ctx, Result};
+use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::status::{Problem, ProblemKind};
 
 /// First line of every problem log.
 pub const HEADER: &str = "# stix-problems/1";
+/// The log is shortened when it grows past this, keeping every open problem (audit A-S3).
+pub const MAX_LOG: usize = 1024 * 1024;
 const NO_SUBJECT: &str = "-";
 
 /// What happened to a problem.
@@ -90,7 +92,7 @@ impl Entry {
 }
 
 fn field(s: &str) -> String {
-    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+    s.chars().map(|c| if crate::vitals::hidden(c) { ' ' } else { c }).collect()
 }
 
 /// The problems a log says are open, by identity.
@@ -111,8 +113,11 @@ pub fn open_problems(log: &str) -> BTreeMap<Key, Entry> {
 
 /// The problems the log says are open, in the order they appeared: the list
 /// shown last time, used while the hub cannot be reached.
-pub fn last_shown(path: &Path) -> Vec<Problem> {
-    let log = fs::read_to_string(path).unwrap_or_default();
+///
+/// # Errors
+/// The log can't be read, or isn't a stix log.
+pub fn last_shown(path: &Path) -> Result<Vec<Problem>> {
+    let log = read_log(path)?;
     let open = open_problems(&log);
     let mut seen = std::collections::BTreeSet::new();
     let mut out = Vec::new();
@@ -123,12 +128,15 @@ pub fn last_shown(path: &Path) -> Vec<Problem> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Every entry in the log at `path`, oldest first (none if it can't be read).
-pub fn entries(path: &Path) -> Vec<Entry> {
-    fs::read_to_string(path).unwrap_or_default().lines().filter_map(Entry::from_line).collect()
+///
+/// # Errors
+/// The log can't be read, or isn't a stix log.
+pub fn entries(path: &Path) -> Result<Vec<Entry>> {
+    Ok(read_log(path)?.lines().filter_map(Entry::from_line).collect())
 }
 
 /// Clears the log but keeps the `appeared` line of every problem still open, so the
@@ -137,7 +145,7 @@ pub fn entries(path: &Path) -> Vec<Entry> {
 /// # Errors
 /// File-system failures.
 pub fn clear_keep_open(path: &Path) -> Result<usize> {
-    let log = fs::read_to_string(path).ctx(|| format!("reading {}", path.display()))?;
+    let log = read_log(path)?;
     let open = open_problems(&log);
     let mut keep: Vec<&Entry> = open.values().collect();
     keep.sort_by(|a, b| a.at.cmp(&b.at));
@@ -146,17 +154,82 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
         text.push_str(&e.to_line());
         text.push('\n');
     }
-    let tmp = path.with_extension("log.stix-tmp");
-    let _ = fs::remove_file(&tmp);
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))?;
+    replace(path, &text)?;
     Ok(keep.len())
 }
 
+/// Replaces the log through a temp file and a rename.
+fn replace(path: &Path, text: &str) -> Result<()> {
+    let tmp = path.with_extension("log.stix-tmp");
+    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+}
+
 /// When each open problem appeared (UTC ISO), by identity; for the dashboard's "since".
-pub fn open_since(path: &Path) -> BTreeMap<Key, String> {
-    let log = fs::read_to_string(path).unwrap_or_default();
-    open_problems(&log).into_iter().map(|(k, e)| (k, e.at)).collect()
+///
+/// # Errors
+/// The log can't be read, or isn't a stix log.
+pub fn open_since(path: &Path) -> Result<BTreeMap<Key, String>> {
+    Ok(open_problems(&read_log(path)?).into_iter().map(|(k, e)| (k, e.at)).collect())
+}
+
+/// The log's text. A missing log is empty; any other failure is an error, and so is a
+/// file that is not a `stix-problems/1` log, so a damaged log is never mistaken for an
+/// empty one and everything logged again on every check (audit A-M5).
+fn read_log(path: &Path) -> Result<String> {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", path.display())),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    match text.lines().next() {
+        None => Ok(text),
+        Some(HEADER) => Ok(text),
+        Some(other) if other.starts_with("# stix-problems/") => Err(Error::new(
+            ErrorKind::BadInput,
+            format!("{} was written by a newer stix ({other}); upgrade stix", path.display()),
+        )),
+        Some(_) => Err(Error::new(
+            ErrorKind::BadInput,
+            format!("{} is not a stix problem log; move it away and stix starts a new one", path.display()),
+        )),
+    }
+}
+
+/// The log, shortened when it has grown past [`MAX_LOG`]: the header, the `appeared`
+/// line of every problem still open, then the newest lines (about half of the limit).
+fn compact(log: &str) -> String {
+    let open = open_problems(log);
+    let mut tail: Vec<&str> = Vec::new();
+    let mut size = 0;
+    for line in log.lines().rev() {
+        if line.starts_with('#') {
+            continue;
+        }
+        size += line.len() + 1;
+        if size > MAX_LOG / 2 {
+            break;
+        }
+        tail.push(line);
+    }
+    tail.reverse();
+    let kept: std::collections::BTreeSet<&str> = tail.iter().copied().collect();
+    let mut opened: Vec<&Entry> = open.values().collect();
+    opened.sort_by(|a, b| a.at.cmp(&b.at));
+    let mut out = format!("{HEADER}\n");
+    for e in opened {
+        let line = e.to_line();
+        if !kept.contains(line.as_str()) {
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    for line in tail {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
 }
 
 /// The entries that bring a log with `open` problems up to `current`.
@@ -203,13 +276,17 @@ fn entry(at: &str, event: Event, kind: ProblemKind, server: &str, subject: &str,
 /// # Errors
 /// File-system failures.
 pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
-    let existing = fs::read_to_string(path).unwrap_or_default();
+    let mut existing = read_log(path)?;
     let new = changes(&open_problems(&existing), current, &utc_iso(now));
     if new.is_empty() && !existing.is_empty() {
         return Ok(new);
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))?;
+    }
+    if existing.len() > MAX_LOG {
+        existing = compact(&existing);
+        replace(path, &existing)?;
     }
     let mut f =
         OpenOptions::new().create(true).append(true).open(path).ctx(|| format!("opening {}", path.display()))?;
@@ -305,7 +382,7 @@ mod tests {
             "",
             "unreachable: ssh: connect to host 10.77.0.250 port 22: No route to host",
         );
-        let shown = crate::status::with_last_shown(vec![hub.clone()], last_shown(&path));
+        let shown = crate::status::with_last_shown(vec![hub.clone()], last_shown(&path).unwrap());
         assert_eq!(shown, vec![hub.clone(), offline, app1, app2], "HUB first, then last shown, app order kept");
         let logged = record(&path, &shown, t).unwrap();
         assert_eq!(logged.len(), 1);
@@ -323,13 +400,81 @@ mod tests {
         let cpu = p(ProblemKind::Cpu, "a", "", "load 3 on 1 cores for 30 min");
         record(&path, &[unit.clone(), cpu], t).unwrap();
         record(&path, std::slice::from_ref(&unit), t).unwrap();
-        assert_eq!(entries(&path).len(), 3);
+        assert_eq!(entries(&path).unwrap().len(), 3);
         assert_eq!(clear_keep_open(&path).unwrap(), 1);
-        let left = entries(&path);
+        let left = entries(&path).unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!((left[0].event, left[0].kind), (Event::Appeared, ProblemKind::Unit));
         assert!(record(&path, &[unit], t).unwrap().is_empty(), "the open problem is not logged again");
         assert_eq!(fs::read_to_string(&path).unwrap().lines().next(), Some(HEADER));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn temp_log(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("stix-log-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("problems.log")
+    }
+
+    /// Regression for audit A-M5: a cut multi-byte character at the end must not make
+    /// the log look empty and everything be logged again on every check.
+    #[test]
+    fn a_damaged_ending_is_not_an_empty_log() {
+        let path = temp_log("cut");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
+        record(&path, std::slice::from_ref(&unit), t).unwrap();
+        let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+        f.write_all(b"x\xC3").unwrap();
+        for _ in 0..3 {
+            assert!(record(&path, std::slice::from_ref(&unit), t).unwrap().is_empty());
+        }
+        let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        assert_eq!(text.matches(HEADER).count(), 1, "one header");
+        assert_eq!(text.matches("appeared").count(), 1, "logged once");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_foreign_or_newer_file_is_refused() {
+        let path = temp_log("foreign");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        fs::write(&path, "hello\n").unwrap();
+        let e = record(&path, &[], t).unwrap_err().to_string();
+        assert!(e.contains("is not a stix problem log"), "{e}");
+        fs::write(&path, "# stix-problems/2\n").unwrap();
+        let e = entries(&path).unwrap_err().to_string();
+        assert!(e.contains("newer stix"), "{e}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# stix-problems/2\n", "left as it was");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Audit A-S3: the log is shortened past MAX_LOG and keeps every open problem.
+    #[test]
+    fn a_large_log_is_shortened_keeping_open_problems() {
+        let path = temp_log("big");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        let keep = p(ProblemKind::Zfs, "old", "", "a ZFS pool is not healthy");
+        record(&path, std::slice::from_ref(&keep), t).unwrap();
+        // Many short-lived problems after it, written straight in, past the limit.
+        let mut text = String::new();
+        let mut i = 0;
+        while text.len() <= MAX_LOG {
+            for ev in ["appeared", "resolved"] {
+                text.push_str(&format!("2026-12-19T10:00:00Z\t{ev}\tUNIT\tb\tu{i}\tflapping service failed\n"));
+            }
+            i += 1;
+        }
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(text.as_bytes()).unwrap();
+        let last = p(ProblemKind::Disk, "c", "", "root disk 95% full");
+        record(&path, &[keep.clone(), last.clone()], t).unwrap();
+        let size = fs::metadata(&path).unwrap().len();
+        assert!(size < MAX_LOG as u64, "shortened to {size}");
+        let open: Vec<Problem> = last_shown(&path).unwrap();
+        assert!(open.contains(&keep), "the old open problem is still open");
+        assert!(open.contains(&last));
+        assert!(record(&path, &[keep, last], t).unwrap().is_empty(), "nothing logged again");
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

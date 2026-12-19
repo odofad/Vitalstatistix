@@ -136,6 +136,13 @@ pub struct AppHealth {
     pub records: Vec<String>,
 }
 
+/// The most apps one file reports, as the collector (docs/app-health.md).
+pub const MAX_APPS: usize = 16;
+/// The most problem records per app.
+pub const MAX_RECORDS: usize = 5;
+/// The longest problem record, in characters.
+pub const MAX_RECORD_CHARS: usize = 120;
+
 /// A parsed vitals file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vitals {
@@ -194,6 +201,10 @@ impl Vitals {
     }
 
     /// Every registered app in the file, by name.
+    ///
+    /// The collector's limits apply here too (docs/app-health.md): at most [`MAX_APPS`]
+    /// apps and [`MAX_RECORDS`] records each, records cut to [`MAX_RECORD_CHARS`], so a
+    /// hand-made file can't flood every client (audit A-S3).
     pub fn apps(&self) -> Vec<AppHealth> {
         self.values
             .iter()
@@ -209,10 +220,16 @@ impl Vitals {
                 };
                 let records = match self.get(&format!("{k}{}", key::PROBLEMS_SUFFIX)) {
                     None | Some(value::NONE) => Vec::new(),
-                    Some(r) => r.split('|').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                    Some(r) => r
+                        .split('|')
+                        .filter(|s| !s.is_empty())
+                        .take(MAX_RECORDS)
+                        .map(|s| s.chars().take(MAX_RECORD_CHARS).collect())
+                        .collect(),
                 };
                 Some(AppHealth { name: short.replace('_', "-"), state, records })
             })
+            .take(MAX_APPS)
             .collect()
     }
 }
@@ -227,9 +244,20 @@ fn split_line(line: &str) -> Option<(&str, &str)> {
     key_ok.then_some((k, v))
 }
 
-/// Values lose any control characters (rulebook §16).
+/// Values lose control characters and hidden format characters (rulebook §16, [`hidden`]).
 fn clean_value(v: &str) -> String {
-    v.chars().filter(|c| !c.is_control()).collect()
+    v.chars().filter(|c| !hidden(*c)).collect()
+}
+
+/// Characters that would hide or rearrange text on screen: control characters, and
+/// the invisible and direction-changing format characters (zero-width spaces and joiners,
+/// bidi marks, embeddings, overrides and isolates, the byte-order mark). Untrusted text
+/// from a server never carries them to the screen or the log (audit A-S7).
+pub fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c,
+            '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
 }
 
 #[cfg(test)]
@@ -324,5 +352,15 @@ mod tests {
         assert_eq!(apps[1].name, "magvault");
         assert_eq!(apps[1].records, vec!["serve down".to_string(), "drive x failing".to_string()]);
         assert_eq!(apps[2], AppHealth { name: "resolve-sync".into(), state: AppState::Ok, records: vec![] });
+    }
+
+    #[test]
+    fn hidden_characters_are_dropped() {
+        for c in ['\u{202E}', '\u{200B}', '\u{2066}', '\u{FEFF}', '\u{1B}', '\u{9B}'] {
+            assert!(hidden(c), "{:04X}", c as u32);
+        }
+        for c in ['a', 'é', '…', '·', '▶', ' '] {
+            assert!(!hidden(c), "{c}");
+        }
     }
 }

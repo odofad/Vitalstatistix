@@ -37,6 +37,10 @@ check "history_count after two runs" "history_count=1" "$(grep '^history_count='
 check "app health keys" $'app_demo=problem\napp_demo_problems=demo is broken' "$(grep '^app_demo' "$file")"
 check "no temp files left" "" "$(find "$T/state" -name 'out.*' -o -name 'history.tmp')"
 check "no hidden temp in hub dir" "" "$(find "$T/out" -name '.*.tmp')"
+check "no temp left beside the hub dir" "" "$(find "$T" -maxdepth 1 -name '.*.tmp')"
+# A-S1: the temp file is written in the folder above the hub dir, never inside it.
+# shellcheck disable=SC2016  # the pattern is the script's own text, not to be expanded
+check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$here/../scripts/collect_vitals.sh" && echo yes || echo no)"
 
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.

@@ -3,7 +3,9 @@
 //! The collector writes UTC (`2026-12-17T14:22:00Z`, docs/PLAN.md "Vitals file
 //! contract"); the screen shows local time. The local offset comes from
 //! `date +%z` and is read again at every fetch, so a DST change shows within
-//! one refresh.
+//! one refresh. That one offset is used for every time shown, so after a DST change
+//! older log lines and "since" times read one hour off (audit A-M9): the log file
+//! itself keeps UTC, which is exact.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
