@@ -294,7 +294,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
 - [x] `stix status`: the same answer as text; exit 0 none, 1 problems, 3 could not check
 - [x] Fixes from the first run (`docs/tests/phase4-c77c696-20261219.md`): an unreachable hub shows the last shown problems and logs only HUB; app lines keep the app's order; `scp` runs without `-q`, so errors carry ssh's reason
-- [ ] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed. First run 10/10 at `c77c696`; P4-06 and P4-10 to be rerun after the fixes
+- [x] **Gate:** unit tests pass for every fixture and every problem type, and `stix status` passes P4-01 to P4-10 on the testbed. Passed 2026-12-19: 10/10 at `c77c696` (`docs/tests/phase4-c77c696-20261219.md`), fixes retested 4/4 at `6a085d3` (P4-01, P2-08, P4-06, P4-10; `docs/tests/phase4-retest-6a085d3-20261219.md`)
 
 ### Security audit (between phases 4 and 5)
 

@@ -1,6 +1,6 @@
 # Stix app health specification
 
-Status: **locked**, 18 December 2026, agreed with the Magvault side. The collector side is built and tested: AH-01 to AH-10 passed on 19 December 2026 at `c77c696` (`docs/tests/app-health-c77c696-20261219.md`). The client's APP and APPS rules are part of phase 4 (`src/status.rs`) and passed P4-10; APP lines now keep the app's own order (retest pending).
+Status: **locked**, 18 December 2026, agreed with the Magvault side. The collector side is built and tested: AH-01 to AH-10 passed on 19 December 2026 at `c77c696` (`docs/tests/app-health-c77c696-20261219.md`). The client's APP and APPS rules are part of phase 4 (`src/status.rs`) and passed P4-10; APP lines keep the app's own order (retested at `6a085d3`).
 
 ## Summary
 
