@@ -126,6 +126,33 @@ pub fn last_shown(path: &Path) -> Vec<Problem> {
     out
 }
 
+/// Every entry in the log at `path`, oldest first (none if it can't be read).
+pub fn entries(path: &Path) -> Vec<Entry> {
+    fs::read_to_string(path).unwrap_or_default().lines().filter_map(Entry::from_line).collect()
+}
+
+/// Clears the log but keeps the `appeared` line of every problem still open, so the
+/// next check does not log them again as new. Written through a temp file and a rename.
+///
+/// # Errors
+/// File-system failures.
+pub fn clear_keep_open(path: &Path) -> Result<usize> {
+    let log = fs::read_to_string(path).ctx(|| format!("reading {}", path.display()))?;
+    let open = open_problems(&log);
+    let mut keep: Vec<&Entry> = open.values().collect();
+    keep.sort_by(|a, b| a.at.cmp(&b.at));
+    let mut text = format!("{HEADER}\n");
+    for e in &keep {
+        text.push_str(&e.to_line());
+        text.push('\n');
+    }
+    let tmp = path.with_extension("log.stix-tmp");
+    let _ = fs::remove_file(&tmp);
+    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))?;
+    Ok(keep.len())
+}
+
 /// When each open problem appeared (UTC ISO), by identity; for the dashboard's "since".
 pub fn open_since(path: &Path) -> BTreeMap<Key, String> {
     let log = fs::read_to_string(path).unwrap_or_default();
@@ -283,6 +310,26 @@ mod tests {
         let logged = record(&path, &shown, t).unwrap();
         assert_eq!(logged.len(), 1);
         assert_eq!((logged[0].event, logged[0].kind), (Event::Appeared, ProblemKind::Hub));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clear_keeps_only_open_problems() {
+        let dir = std::env::temp_dir().join(format!("stix-log-clear-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("problems.log");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
+        let cpu = p(ProblemKind::Cpu, "a", "", "load 3 on 1 cores for 30 min");
+        record(&path, &[unit.clone(), cpu], t).unwrap();
+        record(&path, std::slice::from_ref(&unit), t).unwrap();
+        assert_eq!(entries(&path).len(), 3);
+        assert_eq!(clear_keep_open(&path).unwrap(), 1);
+        let left = entries(&path);
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].event, left[0].kind), (Event::Appeared, ProblemKind::Unit));
+        assert!(record(&path, &[unit], t).unwrap().is_empty(), "the open problem is not logged again");
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().next(), Some(HEADER));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

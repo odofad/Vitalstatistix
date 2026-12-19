@@ -1,0 +1,143 @@
+//! Keys, one handler per screen (README "Keys", the same as Magvault's: Esc back,
+//! q quit on the main screen only, F1 or ? help).
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+use super::app::{Action, App, Pane, Screen};
+
+/// Rows a PgUp / PgDn moves.
+const PAGE: usize = 20;
+
+impl App {
+    /// Handles one key press.
+    pub fn on_key(&mut self, k: KeyEvent) -> Option<Action> {
+        // The ping overlay sits on top of everything: any key closes it.
+        if self.ping.is_some() {
+            self.ping = None;
+            return None;
+        }
+        if self.confirm_clear {
+            self.confirm_clear = false;
+            return matches!(k.code, KeyCode::Char('y' | 'Y')).then_some(Action::ClearLog);
+        }
+        if matches!(k.code, KeyCode::F(1) | KeyCode::Char('?')) && self.screen != Screen::Help {
+            if self.screen != Screen::About {
+                self.help_back = self.screen;
+            }
+            self.open(Screen::Help);
+            return None;
+        }
+        match self.screen {
+            Screen::Dashboard => self.dashboard_key(k),
+            Screen::Detail => self.page_key(k, Screen::Dashboard),
+            Screen::Help => {
+                if k.code == KeyCode::Char('a') {
+                    self.open(Screen::About);
+                    return None;
+                }
+                self.page_key(k, self.help_back)
+            }
+            Screen::About => self.page_key(k, Screen::Help),
+            Screen::Log => match k.code {
+                KeyCode::Char('c') => {
+                    self.confirm_clear = true;
+                    None
+                }
+                KeyCode::Char('e') => Some(Action::ExportLog),
+                _ => self.page_key(k, Screen::Dashboard),
+            },
+        }
+    }
+
+    /// Opens a screen at its top.
+    pub fn open(&mut self, s: Screen) {
+        self.screen = s;
+        self.scroll = 0;
+        self.message = None;
+    }
+
+    fn dashboard_key(&mut self, k: KeyEvent) -> Option<Action> {
+        match k.code {
+            KeyCode::Char('q') => Some(Action::Quit),
+            KeyCode::Char('r') => Some(Action::Refresh),
+            KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::BackTab => {
+                self.focus = if self.focus == Pane::Problems { Pane::Servers } else { Pane::Problems };
+                None
+            }
+            KeyCode::Up => {
+                let s = self.sel_mut();
+                *s = s.saturating_sub(1);
+                None
+            }
+            KeyCode::Down => {
+                let len = if self.focus == Pane::Problems { self.problems.len() } else { self.servers.len() };
+                let s = self.sel_mut();
+                *s = (*s + 1).min(len.saturating_sub(1));
+                None
+            }
+            KeyCode::Home => {
+                *self.sel_mut() = 0;
+                None
+            }
+            KeyCode::Enter | KeyCode::Char('d') => {
+                if let Some(name) = self.selected_server() {
+                    self.detail = Some(name);
+                    self.open(Screen::Detail);
+                }
+                None
+            }
+            KeyCode::Char('p') if self.focus == Pane::Servers => self.ping_selected(),
+            KeyCode::Char('L') => {
+                self.open(Screen::Log);
+                Some(Action::LoadLog)
+            }
+            _ => None,
+        }
+    }
+
+    /// Scrolling and Esc on a page; `back` is where Esc goes.
+    fn page_key(&mut self, k: KeyEvent, back: Screen) -> Option<Action> {
+        match k.code {
+            KeyCode::Esc => self.open(back),
+            KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
+            KeyCode::Down => self.scroll += 1,
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(PAGE),
+            KeyCode::PageDown => self.scroll += PAGE,
+            KeyCode::Home => self.scroll = 0,
+            KeyCode::End => self.scroll = usize::MAX / 2,
+            KeyCode::Char('r') => return Some(Action::Refresh),
+            KeyCode::Char('p') if self.screen == Screen::Detail => return self.ping_selected(),
+            _ => {}
+        }
+        None
+    }
+
+    /// The server under the cursor: the selected server, or the selected problem's server.
+    fn selected_server(&self) -> Option<String> {
+        let name = match self.focus {
+            Pane::Servers => self.servers.get(self.srv_sel)?.name.clone(),
+            Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
+        };
+        self.servers.iter().any(|s| s.name == name).then_some(name)
+    }
+
+    /// Ping the selected server's first address. The address comes from a vitals file
+    /// (untrusted, rulebook §16), so only a real IP address is passed to ping.
+    fn ping_selected(&mut self) -> Option<Action> {
+        let name = if self.screen == Screen::Detail { self.detail.clone()? } else { self.selected_server()? };
+        let row = self.servers.iter().find(|s| s.name == name)?;
+        let Some(ip) = row.ips.iter().find_map(|i| i.parse::<std::net::IpAddr>().ok()) else {
+            self.message = Some(format!("{name} reports no address to ping"));
+            return None;
+        };
+        self.ping = Some(super::app::Ping { target: format!("{name} {ip}"), lines: Vec::new(), done: false });
+        Some(Action::Ping(ip))
+    }
+
+    fn sel_mut(&mut self) -> &mut usize {
+        match self.focus {
+            Pane::Problems => &mut self.prob_sel,
+            Pane::Servers => &mut self.srv_sel,
+        }
+    }
+}

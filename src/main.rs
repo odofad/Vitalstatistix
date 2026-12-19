@@ -3,6 +3,7 @@
 //! This file only reads the command line and dispatches: `stix` alone opens the
 //! dashboard, and `stix status` gives the same answer as text.
 
+mod about;
 mod check;
 mod clock;
 mod cmd;
@@ -21,13 +22,14 @@ use error::{Error, ErrorKind, Result};
 
 const USAGE: &str = "\
 usage:
-  stix                                   the dashboard (at least 120x36)
+  stix                                   the dashboard (at least 120x36; F1 for help)
   stix status                            fetch from the hub and print current problems
                                          (exit 0 none, 1 problems, 3 could not check)
   sudo stix setup hub                    set up this machine as the hub
   sudo stix setup node   [options]       set up this server to report to the hub
   stix setup client      [options]       set up this user to read the hub
   sudo stix hub add-key '<key>' <label>  on the hub: allow one node or client key
+  stix about                             version, licence and third-party software
   stix --version | --help
 
 options for setup node / setup client:
@@ -70,7 +72,13 @@ fn run(args: &[String]) -> Result<()> {
             Ok(())
         }
         ["--version" | "-V"] => {
-            println!("stix {}", env!("CARGO_PKG_VERSION"));
+            println!("stix {}", about::version());
+            Ok(())
+        }
+        ["about"] => {
+            for line in about::full() {
+                println!("{line}");
+            }
             Ok(())
         }
         ["setup", "hub"] => setup::setup_hub(),

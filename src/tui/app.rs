@@ -1,13 +1,15 @@
 //! The dashboard's state: the last check, turned into the rows the panes show,
-//! and where the focus and selection are. No drawing and no I/O here.
+//! which screen is open, and where the focus and selection are. No drawing and no
+//! I/O here; keys are in `keys`.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use std::collections::BTreeMap;
 
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::Cached;
+use crate::problemlog::Entry;
 use crate::status::{self, Problem, ProblemKind, State};
-use crate::vitals::{key, value};
+use crate::vitals::{key, value, Vitals};
 
 /// Which pane has the focus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,11 +18,40 @@ pub enum Pane {
     Servers,
 }
 
-/// What the run loop should do after a key.
+/// Which screen is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Dashboard,
+    /// One server's full vitals.
+    Detail,
+    /// The problem log.
+    Log,
+    Help,
+    About,
+}
+
+/// What the run loop should do after a key: everything that reads or writes files
+/// or runs a tool happens there, not in the key handlers.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Quit,
     Refresh,
+    /// Read the problem log for the log screen.
+    LoadLog,
+    ClearLog,
+    ExportLog,
+    /// Ping this address (already checked to be an IP address).
+    Ping(std::net::IpAddr),
+}
+
+/// The ping overlay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ping {
+    /// `sillyserver1 10.77.0.2`
+    pub target: String,
+    /// The output, once ping has finished.
+    pub lines: Vec<String>,
+    pub done: bool,
 }
 
 /// One server in the Servers pane.
@@ -77,6 +108,22 @@ pub struct App {
     pub focus: Pane,
     pub prob_sel: usize,
     pub srv_sel: usize,
+    pub screen: Screen,
+    /// Where Esc in Help goes back to.
+    pub help_back: Screen,
+    /// The server the Detail screen shows.
+    pub detail: Option<String>,
+    /// Every server's last good file, for Detail.
+    pub vitals: BTreeMap<String, Vitals>,
+    /// The problem log, oldest first, as last read.
+    pub log: Vec<Entry>,
+    /// Scroll offset of the open page (Detail, Log, Help, About).
+    pub scroll: usize,
+    /// The log screen is asking whether to clear.
+    pub confirm_clear: bool,
+    /// A one-line message at the bottom (export done, clear failed, …).
+    pub message: Option<String>,
+    pub ping: Option<Ping>,
 }
 
 impl App {
@@ -94,6 +141,15 @@ impl App {
             focus: Pane::Problems,
             prob_sel: 0,
             srv_sel: 0,
+            screen: Screen::Dashboard,
+            help_back: Screen::Dashboard,
+            detail: None,
+            vitals: BTreeMap::new(),
+            log: Vec::new(),
+            scroll: 0,
+            confirm_clear: false,
+            message: None,
+            ping: None,
         }
     }
 
@@ -112,6 +168,7 @@ impl App {
             })
             .collect();
         self.servers = c.fetched.servers.iter().map(|s| server_row(s, at)).collect();
+        self.vitals = c.fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect();
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
@@ -137,41 +194,6 @@ impl App {
     pub fn state(&self, s: &ServerRow) -> State {
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
-    }
-
-    /// Handles one key press on the dashboard.
-    pub fn on_key(&mut self, k: KeyEvent) -> Option<Action> {
-        match k.code {
-            KeyCode::Char('q') => Some(Action::Quit),
-            KeyCode::Char('r') => Some(Action::Refresh),
-            KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::BackTab => {
-                self.focus = if self.focus == Pane::Problems { Pane::Servers } else { Pane::Problems };
-                None
-            }
-            KeyCode::Up => {
-                let s = self.sel_mut();
-                *s = s.saturating_sub(1);
-                None
-            }
-            KeyCode::Down => {
-                let len = if self.focus == Pane::Problems { self.problems.len() } else { self.servers.len() };
-                let s = self.sel_mut();
-                *s = (*s + 1).min(len.saturating_sub(1));
-                None
-            }
-            KeyCode::Home => {
-                *self.sel_mut() = 0;
-                None
-            }
-            _ => None,
-        }
-    }
-
-    fn sel_mut(&mut self) -> &mut usize {
-        match self.focus {
-            Pane::Problems => &mut self.prob_sel,
-            Pane::Servers => &mut self.srv_sel,
-        }
     }
 }
 

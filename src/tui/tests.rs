@@ -10,7 +10,7 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 
-use super::app::{Action, App, Pane};
+use super::app::{Action, App, Pane, Screen};
 use super::view::draw;
 use crate::check::Check;
 use crate::clock::{self, Local};
@@ -206,4 +206,108 @@ fn ages_tick_between_checks() {
     let s = screen(&a, 150, 42);
     assert!(s.contains("sillyserver1  stale    15:45 · 18m ago"), "{s}");
     assert_eq!(clock::ago(18 * 60), "18m");
+}
+
+fn press(a: &mut App, keys: &[KeyCode]) -> Vec<Action> {
+    keys.iter().filter_map(|k| a.on_key(key(*k))).collect()
+}
+
+#[test]
+fn f1_opens_help_a_opens_about_esc_goes_back() {
+    let mut a = app(&testbed(None));
+    press(&mut a, &[KeyCode::F(1)]);
+    assert_eq!(a.screen, Screen::Help);
+    let s = screen(&a, 150, 42);
+    for want in ["Help · stix", "What stix does", "a About stix", "Esc back"] {
+        assert!(s.contains(want), "help lacks {want:?}:\n{s}");
+    }
+    press(&mut a, &[KeyCode::Char('a')]);
+    assert_eq!(a.screen, Screen::About);
+    let s = screen(&a, 150, 42);
+    for want in ["About stix", "V I T A L S T A T I S T I X", "Apache License 2.0", "Rust crates", "OpenSSH"] {
+        assert!(s.contains(want), "about lacks {want:?}:\n{s}");
+    }
+    press(&mut a, &[KeyCode::Esc]);
+    assert_eq!(a.screen, Screen::Help);
+    press(&mut a, &[KeyCode::Esc]);
+    assert_eq!(a.screen, Screen::Dashboard);
+    press(&mut a, &[KeyCode::Char('?')]);
+    assert_eq!(a.screen, Screen::Help);
+    assert!(press(&mut a, &[KeyCode::Char('q')]).is_empty(), "q quits only on the dashboard");
+}
+
+#[test]
+fn every_help_line_fits_the_narrow_page() {
+    let help = include_str!("../../share/help.txt");
+    for l in help.lines() {
+        assert!(l.chars().count() <= 112, "too long for 120 columns: {l}");
+    }
+}
+
+#[test]
+fn detail_shows_the_selected_server() {
+    let mut a = app(&testbed(None));
+    a.focus = Pane::Servers;
+    press(&mut a, &[KeyCode::Enter]);
+    assert_eq!((a.screen, a.detail.as_deref()), (Screen::Detail, Some("sillyserver1")));
+    for (w, h) in [(150, 42), (120, 36)] {
+        let s = screen(&a, w, h);
+        for want in [
+            "Detail · sillyserver1",
+            "hostname       test-a",
+            "state          fresh",
+            "load           0.74  (1 core)",
+            "failed units   stix-fail.service",
+            "last login     ubuntu  2026-12-19 15:40",
+            "Recent sudo (who and when)",
+            "Current problems (1)",
+            "stix-fail.service failed",
+        ] {
+            assert!(s.contains(want), "{w}x{h} detail lacks {want:?}:\n{s}");
+        }
+    }
+    press(&mut a, &[KeyCode::Esc]);
+    assert_eq!(a.screen, Screen::Dashboard);
+    // From the Problems pane, Enter opens the problem's server.
+    a.focus = Pane::Problems;
+    a.prob_sel = 0;
+    press(&mut a, &[KeyCode::Char('d')]);
+    assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
+}
+
+#[test]
+fn log_screen_clear_asks_first() {
+    let mut a = app(&testbed(None));
+    assert_eq!(press(&mut a, &[KeyCode::Char('L')]), [Action::LoadLog]);
+    assert_eq!(a.screen, Screen::Log);
+    a.log = vec![crate::problemlog::Entry {
+        at: "2026-12-19T13:45:43Z".into(),
+        event: crate::problemlog::Event::Appeared,
+        kind: crate::status::ProblemKind::Unit,
+        server: "sillyserver1".into(),
+        subject: "stix-fail.service".into(),
+        detail: "stix-fail.service failed".into(),
+    }];
+    let s = screen(&a, 150, 42);
+    assert!(s.contains("2026-12-19 15:45  APPEARED  UNIT       sillyserver1    stix-fail.service failed"), "{s}");
+    assert!(press(&mut a, &[KeyCode::Char('c')]).is_empty());
+    assert!(screen(&a, 150, 42).contains("Clear the problem log?"));
+    assert!(press(&mut a, &[KeyCode::Char('n')]).is_empty(), "anything but y keeps it");
+    assert_eq!(press(&mut a, &[KeyCode::Char('c'), KeyCode::Char('y')]), [Action::ClearLog]);
+    assert_eq!(press(&mut a, &[KeyCode::Char('e')]), [Action::ExportLog]);
+    assert!(super::pages::log_text(&a).contains("APPEARED  UNIT"));
+}
+
+#[test]
+fn ping_only_a_real_address() {
+    let mut a = app(&testbed(None));
+    assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty(), "p works in the Servers pane");
+    a.focus = Pane::Servers;
+    assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.77.0.2".parse().unwrap())]);
+    assert!(screen(&a, 150, 42).contains("Ping · sillyserver1 10.77.0.2"));
+    press(&mut a, &[KeyCode::Char('x')]);
+    assert!(a.ping.is_none(), "any key closes");
+    a.servers[0].ips = vec!["-oProxyCommand=x".into()];
+    assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
+    assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
 }

@@ -6,7 +6,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 
-use super::app::{state_word, App, Login, Pane, ServerRow};
+use super::app::{state_word, App, Login, Pane, Screen, ServerRow};
+use super::pages;
 use super::widgets::{bad, cut, dim, fit, good, pane, sel, top_for, warn};
 use super::{MIN_H, MIN_W, REFRESH};
 use crate::clock;
@@ -28,6 +29,15 @@ pub fn draw(f: &mut Frame, app: &App) {
         f.render_widget(Paragraph::new(msg).wrap(ratatui::widgets::Wrap { trim: true }), area);
         return;
     }
+    if app.screen == Screen::Dashboard {
+        draw_dashboard(f, app, area);
+    } else {
+        pages::draw_page(f, app, area);
+    }
+    pages::draw_overlays(f, app, area);
+}
+
+fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(body);
     let [top, hub, problems] =
@@ -215,7 +225,9 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_hint(f: &mut Frame, app: &App, area: Rect) {
-    let status = if app.refreshing {
+    let status = if let Some(m) = &app.message {
+        format!("{m} ")
+    } else if app.refreshing {
         "refreshing … ".to_string()
     } else if let Some(t) = app.checked {
         let next = t + i64::try_from(REFRESH.as_secs()).unwrap_or(600);

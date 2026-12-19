@@ -1,10 +1,14 @@
 //! The dashboard (docs/PLAN.md "Client", docs/mockups/stix.md): `stix` with no
 //! arguments.
 //!
-//! Files: `app` (state and keys), `view` (drawing), `run` (the terminal loop and
-//! the background check), `widgets` (helpers shared with Magvault's look), `tests`.
+//! Files: `app` (state), `keys` (one handler per screen), `view` (the dashboard),
+//! `pages` (Detail, Log, Help, About and the overlays), `run` (the terminal loop,
+//! checks and ping in background threads, the log's Clear and Export), `widgets`
+//! (helpers in Magvault's look), `tests`.
 
 mod app;
+mod keys;
+mod pages;
 mod run;
 mod view;
 mod widgets;

@@ -1,5 +1,6 @@
 //! Drawing helpers, the same as Magvault's (rulebook §20: the two programs look alike).
 
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType, Borders};
 
@@ -34,6 +35,13 @@ pub fn bad() -> Style {
 
 pub fn good() -> Style {
     Style::default().fg(Color::Green)
+}
+
+/// A `w`×`h` rectangle in the middle of `area` (clipped to it).
+pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let w = w.min(area.width);
+    let h = h.min(area.height);
+    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
 }
 
 /// `s` cut to `w` characters, ending in `…` when cut.
@@ -77,5 +85,7 @@ mod tests {
         assert_eq!(top_for(4, 5), 0);
         assert_eq!(top_for(7, 5), 3);
         assert_eq!(top_for(3, 0), 0);
+        let r = centered(Rect::new(0, 0, 40, 10), 100, 4);
+        assert_eq!((r.x, r.width, r.y, r.height), (0, 40, 3, 4));
     }
 }

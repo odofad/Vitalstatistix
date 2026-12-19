@@ -8,12 +8,14 @@ use std::time::{Duration, Instant, SystemTime};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
 use super::app::{Action, App};
+use super::pages;
 use super::view::draw;
 use super::REFRESH;
 use crate::check::{self, Check};
 use crate::clock::{self, Local};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
+use crate::{cmd, problemlog};
 
 /// `stix`: the dashboard, until `q`.
 ///
@@ -42,7 +44,70 @@ fn start(cfg: &Config, paths: &Paths) -> Receiver<Result<Check>> {
     rx
 }
 
+/// `ping` in the background: 4 packets, 2 s each at most; its output, or why it failed.
+fn start_ping(ip: std::net::IpAddr) -> Receiver<Vec<String>> {
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let ip = ip.to_string();
+        let lines = match cmd::capture("ping", &["-n", "-c", "4", "-W", "2", &ip], None, cmd::SHORT) {
+            Ok(r) => {
+                let text = if r.stdout.trim().is_empty() { r.stderr } else { r.stdout };
+                text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
+            }
+            Err(e) => vec![format!("ping could not run: {e}")],
+        };
+        let _ = tx.send(lines);
+    });
+    rx
+}
+
+/// Export: the log as shown, to `~/stix-log-<date>-<time>.txt` (local time), never
+/// over an existing file.
+fn export_log(app: &App) -> Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let home = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| Error::new(ErrorKind::Io, "HOME is not set"))?;
+    let stamp: String = app.local.date_time(app.now).chars().filter(char::is_ascii_digit).collect();
+    let name = format!("stix-log-{}-{}.txt", &stamp[..8.min(stamp.len())], &stamp[8.min(stamp.len())..]);
+    let path = std::path::Path::new(&home).join(&name);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
+    f.write_all(pages::log_text(app).as_bytes())
+        .map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
+    Ok(format!("~/{name}"))
+}
+
+/// Does what a key asked for that needs files or tools.
+fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<Vec<String>>>) {
+    match a {
+        Action::LoadLog => app.log = problemlog::entries(&paths.log),
+        Action::ClearLog => {
+            app.message = Some(match problemlog::clear_keep_open(&paths.log) {
+                Ok(n) => format!("log cleared; {n} open problem(s) kept"),
+                Err(e) => format!("could not clear the log: {e}"),
+            });
+            app.log = problemlog::entries(&paths.log);
+            app.scroll = 0;
+        }
+        Action::ExportLog => {
+            app.message = Some(match export_log(app) {
+                Ok(p) => format!("exported to {p}"),
+                Err(e) => format!("could not export: {e}"),
+            });
+        }
+        Action::Ping(ip) => *ping = Some(start_ping(ip)),
+        Action::Quit | Action::Refresh => {}
+    }
+}
+
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Config, paths: &Paths) -> Result<()> {
+    let mut ping: Option<Receiver<Vec<String>>> = None;
     let mut pending = Some(start(cfg, paths));
     app.refreshing = true;
     let mut last_start = Instant::now();
@@ -50,7 +115,12 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
         if let Some(rx) = &pending {
             if let Ok(done) = rx.try_recv() {
                 match done {
-                    Ok(c) => app.set_check(&c),
+                    Ok(c) => {
+                        app.set_check(&c);
+                        if app.screen == super::app::Screen::Log {
+                            app.log = problemlog::entries(&paths.log);
+                        }
+                    }
                     Err(e) => app.error = Some(format!("could not check: {e}")),
                 }
                 app.local = Local { offset: clock::local_offset() };
@@ -63,7 +133,18 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
             app.refreshing = true;
             last_start = Instant::now();
         }
+        if let Some(rx) = &ping {
+            if let Ok(lines) = rx.try_recv() {
+                if let Some(p) = &mut app.ping {
+                    p.lines = lines;
+                    p.done = true;
+                }
+                ping = None;
+            }
+        }
         app.now = clock::epoch(SystemTime::now());
+        let size = terminal.size().map_err(|e| term_err(&e))?;
+        app.scroll = app.scroll.min(pages::max_scroll(app, ratatui::layout::Rect::new(0, 0, size.width, size.height)));
         terminal.draw(|f| draw(f, app)).map_err(|e| term_err(&e))?;
         if !event::poll(Duration::from_millis(250)).map_err(|e| term_err(&e))? {
             continue;
@@ -74,12 +155,15 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
         }
         match app.on_key(k) {
             Some(Action::Quit) => return Ok(()),
-            Some(Action::Refresh) if pending.is_none() => {
-                pending = Some(start(cfg, paths));
-                app.refreshing = true;
-                last_start = Instant::now();
+            Some(Action::Refresh) => {
+                if pending.is_none() {
+                    pending = Some(start(cfg, paths));
+                    app.refreshing = true;
+                    last_start = Instant::now();
+                }
             }
-            _ => {}
+            Some(a) => perform(app, paths, a, &mut ping),
+            None => {}
         }
     }
 }

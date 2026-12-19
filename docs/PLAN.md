@@ -305,7 +305,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 ### Phase 5 · TUI
 
 - [x] Dashboard: header, hub block, Problems, Servers (`src/tui/`; checks run in a background thread; below 120×36 it says so)
-- [ ] Detail, full log with Clear and Export, ping overlay, help
+- [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`)
 - [ ] Auto-refresh every 10 minutes
 - [ ] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub
 

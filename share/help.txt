@@ -1,0 +1,184 @@
+## What stix does
+
+stix watches your servers and shows only what needs attention. Every server writes a small
+"vitals" file every 10 minutes and copies it to the hub. stix fetches the hub's files, judges
+them, and lists the problems. A healthy server never appears in the Problems list; it stays
+quiet in the Servers pane, where every server with a file is always listed.
+
+A server exists for stix because its file exists on the hub. There is no list of servers to
+keep: set a machine up as a node and it appears; delete its file on the hub and it goes.
+
+## The dashboard
+
+  Time        the local date and time.
+  Hub         whether the hub can be reached, how old the hub's own file is, and any
+              problems on the hub machine itself. When the hub can't be reached, the
+              reason ssh gave is shown in red (for example "No route to host").
+  Problems    the current problems, one per line: kind, server, what is wrong and, in a
+              wide terminal, when it appeared. A problem that is fixed disappears from the
+              list and is written to the log as resolved.
+  Servers     every server, freshest first: name, state, when it last reported, its
+              addresses (WireGuard first), uptime, last login, and when it was last
+              upgraded. The updates line is red when updates are waiting.
+
+The line at the bottom shows the keys, when the last check ran and when the next one is due.
+The dashboard needs a terminal of at least 120 x 36; a smaller one says so.
+
+## Keys
+
+  Dashboard
+    Tab, Left, Right    switch between the Problems and the Servers pane
+    Up, Down, Home      move in the focused pane
+    Enter, d            details of the selected server (from either pane)
+    p                   ping the selected server's first address, WireGuard first
+                        (in the Servers pane and in Details)
+    L                   the full problem log
+    r                   check the hub now
+    F1, ?               this help
+    q                   quit
+
+  Help
+    Up, Down, PgUp, PgDn, Home, End   scroll
+    a                   About stix: version, licence, third-party software
+    Esc                 back
+
+  Details, log and ping
+    Up, Down, PgUp, PgDn  scroll
+    p (details)         ping this server
+    c, e (log)          clear the log (asks first) / export it to a .txt file
+    Esc                 back
+
+## Checks and refreshing
+
+stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
+The check runs in the background: the screen keeps working while it waits, and the bottom
+line says "refreshing". Ages count up every second between checks.
+
+Each check copies the hub's files with scp, keeps the last good copy of each server's file,
+judges every server, and writes what changed to the problem log. `stix status` runs the very
+same check and prints the answer as text, so the two always agree.
+
+## Server states
+
+  fresh     the file is less than 15 minutes old: the server reported on time.
+  stale     15 to 35 minutes old: one or two reports are missing. Its last known problems
+            are still shown.
+  offline   more than 35 minutes old: nothing from it for over half an hour. Only OFFLINE
+            is shown for it, because its old values can't be trusted.
+
+The age is the age of the file on the hub, so a server's own clock does not matter.
+
+## Problems, and what to do
+
+  HUB         The hub can't be reached. The reason comes from ssh:
+                No route to host / Connection timed out   the hub or the VPN is down
+                Permission denied (publickey)             this client's key is not on the hub
+                                                          (run the hub add-key line again)
+                Host key verification failed              the hub was reinstalled or is not
+                                                          the hub; check before trusting it
+              While the hub is away, stix keeps showing the problems it showed last time,
+              unchanged, and judges nothing else: it can't tell a dead server from a dead hub.
+
+  OFFLINE     No vitals for more than 35 minutes. Is the machine up? On it, run
+              `sudo /usr/lib/stix/collect_vitals.sh` and read the one error line it prints.
+
+  STALE       No vitals for 15 to 35 minutes. Often a reboot or a network hiccup; it clears
+              by itself with the next report.
+
+  UNREADABLE  The server's newest file was broken twice in a row (cut off, or missing a
+              required key). stix keeps showing its last good copy. Usually a disk-full or
+              an interrupted copy on the server; run the collector by hand to see.
+
+  ZFS         A ZFS pool is not healthy. Run `zpool status -x` on the server.
+
+  SMART       A drive reports a SMART failure. Run `sudo smartctl -H` on each drive and
+              plan to replace the failing one.
+
+  UNIT        A systemd unit failed; one line per unit. Run `systemctl status <unit>`.
+              It clears when the unit runs again or after `systemctl reset-failed <unit>`.
+
+  LOGINS      5 or more failed SSH logins in the last hour. Check who is trying:
+              `journalctl -u ssh --since -1h`.
+
+  FAIL2BAN    fail2ban has banned addresses. Usually fine (it is doing its job); look when
+              the count is high or a known address is banned.
+
+  CPU         Load above 2 x the number of cores in the last three reports (30 minutes).
+  MEM         Memory more than 90 % used in the last three reports.
+  GPU         GPU more than 80 % busy in the last three reports.
+              A short spike never shows: all three reports must be over the line.
+
+  APP         A program on the server reports a problem through its health file; the line
+              starts with the program's name (MAGVAULT, for example) and says what is wrong.
+              "not updating" means the program stopped writing its health file.
+
+  APPS        /etc/stix/apps.d on that server is not safe (not owned by root, or writable by
+              others), so no app health is read there. Fix its owner and mode (root, 755).
+
+## The problem log
+
+Every problem that appears or resolves is written to ~/.local/state/stix/problems.log with
+the time in UTC: one line per event, tab-separated. The log screen (L) shows it newest first,
+in local time.
+
+  c  Clear     empties the log, but keeps the lines for problems that are still open, so
+               they are not logged again as new. Asks first.
+  e  Export    writes the whole log to ~/stix-log-<date>-<time>.txt.
+
+## Files and places
+
+  This client
+    ~/.config/stix/config         hub= and user= (set by `stix setup client`)
+    ~/.config/stix/id_ed25519     this client's key for the hub
+    ~/.config/stix/known_hosts    the hub's host key, confirmed at setup
+    ~/.cache/stix/                the last good copy of every server's file
+    ~/.local/state/stix/          the problem log
+
+  Each server (node)
+    /etc/default/stix             STIX_ROLE and the hub's address
+    /etc/stix/node_key            the key it delivers with (root only)
+    /etc/cron.d/stix              runs the collector every 10 minutes
+    /usr/lib/stix/collect_vitals.sh   the collector
+    /var/lib/stix/                its history of the last 12 reports
+    /etc/stix/apps.d/             registered app health files (see App health below)
+
+  The hub
+    /var/server-status/files/     one <hostname>.vitals per server
+    /etc/stix/authorized_keys/vitals   the keys allowed in, one per node or client;
+                                  only `sudo stix hub add-key` writes it
+
+## Setting machines up
+
+  sudo stix setup hub                  once, on the hub
+  sudo stix setup node --hub ADDR      on each server
+  stix setup client --hub ADDR         as your normal user, on each machine you watch from
+  sudo stix hub add-key '<key>' NAME   on the hub; setup node and client print this line
+
+Each setup step is safe to run again. Setup shows the hub's host key fingerprint and asks you
+to confirm it; compare it with the one `setup hub` printed.
+
+## stix status
+
+`stix status` prints the current problems as text, for scripts and cron:
+  exit 0   no problems
+  exit 1   problems (an unreachable hub is one)
+  exit 3   could not check (no config, or the cache or log can't be used)
+
+## App health (for program authors)
+
+A program reports its health by keeping a small file that says what is wrong right now:
+
+  format: app-health/1
+  state: problem
+  problem: serve not accepting commits
+
+and registering it once in /etc/stix/apps.d/<name> (root-owned) with health=<path> and
+max_age_minutes. stix reads the file as `nobody` and never runs the program's code. The full
+rules are in docs/app-health.md in the source.
+
+## Security in short
+
+The hub's `vitals` account can only copy files in one folder over SFTP: no shell, no
+forwarding, nothing else on the hub, and it can't change its own key list. Anyone holding a
+node or client key can still read, change or delete servers' files, so the files hold nothing
+secret: recent sudo use is "who and when", never the command.

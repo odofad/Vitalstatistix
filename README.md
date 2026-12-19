@@ -26,7 +26,7 @@ nodes (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
 - **Hub block**: hub reachable or not, and when the folder was last fetched.
 - Detail view (`d` / Enter) and the full log (`L`, with clear and export).
 
-Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / ←→ switch panes, Enter / d detail, p ping, r refresh, L log, ? help.
+Keys follow Magvault's: Esc back, q quit (main screen only), ↑↓ move, Tab / ←→ switch panes, Enter / d detail, p ping, r refresh, L log, F1 or ? help (and `a` there for About). The help text is `share/help.txt`; `stix about` prints the version, licence and third-party software.
 
 `stix status` prints the current problems and exits non-zero if there are any.
 
