@@ -1,0 +1,90 @@
+# Packaging stix (for the maintainer)
+
+What the `stix` package must do, for whoever builds the `.deb` and publishes it to
+Launchpad. The release steps are in `docs/PLAN.md`, "Packaging and releasing"; this page
+is the detail. Until the package exists, `scripts/install-from-git.sh` is the reference:
+an installed package must leave a machine exactly as that script does.
+
+## The package
+
+- One binary package, `stix`, for every role (hub, node, client). Ubuntu 26.04 (resolute)
+  only. Source format `3.0 (native)`, `dh $@`, as `resolve-sync`.
+- Architecture `any`. Build with resolute's default `rustc` and `cargo` (`rust-version` is
+  1.89).
+- The only crate dependency is ratatui 0.30, which brings 163 crates in all
+  (`share/third-party.txt`). Launchpad builds offline: vendor them into the source
+  (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`) and build with
+  `cargo build --release --offline --locked`.
+
+## Installed files
+
+| Path | Mode | From |
+| --- | --- | --- |
+| `/usr/bin/stix` | 755 | `target/release/stix` |
+| `/usr/lib/stix/collect_vitals.sh` | 755 | `scripts/collect_vitals.sh` |
+| `/etc/cron.d/stix` | 644, conffile | `packaging/stix.cron` |
+
+Do **not** ship `/etc/default/stix`. `stix setup` writes it, and a missing file means "no role
+yet": the collector exits quietly. Shipping it as a conffile would make dpkg ask about it on
+every upgrade, because setup changes it.
+
+The help text and the About page are compiled into the binary (`share/help.txt`,
+`share/third-party.txt`); nothing under `share/` is installed.
+
+## Build details
+
+- **Commit stamp.** `build.rs` takes the commit from git, which a source package doesn't
+  have. Set it in `debian/rules`, or `stix --version` and About say `unknown`:
+  `export STIX_COMMIT = <short commit of the release>` and
+  `export STIX_COMMIT_DATE = <its date, YYYY-MM-DD>` (write them when cutting the
+  release, for example from `git log -1 --format='%h %cs'`).
+- **Tests during the build.** `cargo test --release --offline --locked` (81 tests) must
+  pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
+  keep them (a native package does). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
+  (`tests/collector_test.sh`, `tests/check_vitals_test.sh`) need only bash, awk and coreutils,
+  and may run too.
+- **Third-party list.** `bash tests/third-party.sh` must pass before a release (it checks
+  `share/third-party.txt` against `Cargo.lock`). Use that list for `debian/copyright`.
+  stix itself: Apache-2.0, Copyright 2026 Painted Dog TV (Pty) Ltd.
+
+## Dependencies
+
+| Field | Value | Why |
+| --- | --- | --- |
+| Depends | `openssh-client`, `cron`, `util-linux` | `scp`/`ssh`; the cron job; `flock`, `runuser`, `last` |
+| Recommends | `iputils-ping` | the dashboard's ping (`p`) |
+| Suggests | `smartmontools`, `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
+
+## Maintainer scripts
+
+- **postinst:** nothing is required. Don't create users, keys or folders: `stix setup hub`,
+  `stix setup node` and `stix setup client` do that, and only when the admin runs them.
+  Print the same hint as the installer if you like:
+  `next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)`.
+- **remove:** the shipped files go; the cron job stops with them.
+- **purge:** also remove what the collector keeps for itself: `/etc/default/stix`,
+  `/var/lib/stix`, `/run/stix.lock`. Leave alone, because they belong to the hub or to the
+  admin's setup, not to the package:
+  - `/etc/stix/` (a node's key and the hub's host key, the hub's key list, `apps.d`
+    registrations made by other packages)
+  - `/var/server-status/` (every server's file on the hub)
+  - the `vitals` user and `/etc/ssh/sshd_config.d/stix.conf` (the hub's lock-down; removing
+    it without the user would be the wrong half to remove)
+  - each user's `~/.config/stix`, `~/.cache/stix`, `~/.local/state/stix`
+
+  Say in `debian/README.Debian` how to remove those by hand on a retired hub.
+
+## Checks on a machine after `apt install stix`
+
+The testbed bot can run these against the package as it ran them against the git build:
+
+1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
+   lists 163 crates.
+2. The three files are in place with the modes above; `/etc/default/stix` does not exist on
+   a fresh machine; the cron job runs and does nothing until setup.
+3. The phase 3 setup tests (P3-01 is replaced by the build's own tests) and the security
+   retest's Part B pass on machines installed from the PPA.
+4. Upgrading from one package version to the next keeps `/etc/default/stix`, `/etc/stix/`
+   and `/var/lib/stix/` as they were, and asks nothing.
+5. `apt purge stix` on a node removes exactly the purge list above.

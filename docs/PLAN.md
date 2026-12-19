@@ -233,9 +233,11 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 | --- | --- |
 | Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `util-linux` |
+| Depends | `openssh-client`, `cron`, `util-linux` (Recommends `iputils-ping`) |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
-| Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix`, `/etc/default/stix` |
+| Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
+
+The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
 
 Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses resolute's default `rustc` and `cargo` (rulebook §1).
 
@@ -324,7 +326,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 6 · Package and release
 
-- [ ] `debian/` folder: control, rules, changelog, cron file, `/etc/default/stix`
+- [ ] `debian/` folder: control, rules, changelog, cron file, as `docs/packaging.md` (built by the maintainer)
 - [ ] `cargo vendor`; offline build passes with resolute's `rustc`
 - [ ] Upload to `ppa:odofad/experimental`; install on two machines, run for a day
 - [ ] Copy the same builds to `ppa:odofad/stable`; tag the commit; install on every machine
