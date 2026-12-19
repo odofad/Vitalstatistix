@@ -1,7 +1,7 @@
 Source: stix
 Section: admin
 Priority: optional
-Maintainer: Wium Dornbrack <odofad@gmail.com>
+Maintainer: Wium Dörnbrack <odofad@gmail.com>
 Build-Depends: debhelper-compat (= 13), rustc (>= 1.89), cargo
 Standards-Version: 4.6.2
 Homepage: https://github.com/odofad/Vitalstatistix
