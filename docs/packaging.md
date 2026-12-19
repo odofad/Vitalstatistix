@@ -23,6 +23,9 @@ an installed package must leave a machine exactly as that script does.
 | `/usr/bin/stix` | 755 | `target/release/stix` |
 | `/usr/lib/stix/collect_vitals.sh` | 755 | `scripts/collect_vitals.sh` |
 | `/etc/cron.d/stix` | 644, conffile | `packaging/stix.cron` |
+| `/usr/share/doc/stix/examples/apps.d-example` | 644 | `packaging/examples/apps.d-example` (`dh_installexamples`) |
+| `/usr/share/doc/stix/examples/health-example` | 644 | `packaging/examples/health-example` |
+| `/usr/share/doc/stix/README.md`, `help.txt` | 644 | `README.md`, `share/help.txt` (`dh_installdocs`) |
 
 Do **not** ship `/etc/default/stix`. `stix setup` writes it, and a missing file means "no role
 yet": the collector exits quietly. Shipping it as a conffile would make dpkg ask about it on

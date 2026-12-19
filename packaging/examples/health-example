@@ -1,0 +1,11 @@
+format: app-health/1
+at: 2026-12-18T11:40:00Z
+state: problem
+problem: serve not accepting commits
+problem: zmag-02 drive 314AKTRKFWCC failing
+# Example stix health file (docs/app-health.md). The first line must be exactly
+# "format: app-health/1". Then one "state: ok" or "state: problem" line, and for a
+# problem one "problem:" line per current problem, most serious first (5 at most,
+# plain ASCII, the same text every time). Other lines, like these, are ignored.
+# Write it atomically (temp file, then rename), mode 644, at least as often as
+# max_age_minutes in the registration.

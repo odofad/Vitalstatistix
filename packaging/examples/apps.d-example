@@ -1,0 +1,13 @@
+# Example stix app registration (docs/app-health.md).
+#
+# Copy to /etc/stix/apps.d/<your-app-name>, owned by root, mode 644:
+#   sudo install -o root -g root -m 644 apps.d-example /etc/stix/apps.d/myapp
+# The file name is the app's name: 1-32 of a-z 0-9 -, no dots.
+# stix then shows MYAPP problems from the health file below.
+
+# Where the app keeps its health file (absolute path; /run/<app>/health is suggested).
+health=/run/myapp/health
+
+# How old the file may get before stix says "not updating" (2 to 2880 minutes; default 15).
+# A long-running app rewrites it every minute; a nightly tool uses about 1560.
+max_age_minutes=15

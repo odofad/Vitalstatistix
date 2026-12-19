@@ -6,7 +6,7 @@ Status: **locked**, 18 December 2026, agreed with the Magvault side. The collect
 
 Any program reports its health to stix by keeping one small **health file** and registering it once with stix. The collector reads each registered file every 10 minutes and writes the result as two optional keys in the vitals file; the client shows an APP problem next to ZFS and SMART. Stix runs no app code and knows nothing about any particular program.
 
-**Status: approved 18 December 2026.** This replaces the executable “app checks” draft and the earlier Magvault-only proposal. It folds in the Magvault side’s reply (stable lines, ASCII records, no logging on every write) and the eight decisions listed under Decisions made. Nothing is built yet: the stix side is built after the phase 3 soak, as its own step before phase 4.
+**Status: approved 18 December 2026.** This replaced the executable “app checks” draft and the earlier Magvault-only proposal. It folds in the Magvault side’s reply (stable lines, ASCII records, no logging on every write) and the eight decisions listed under Decisions made. Built and tested; see the status line at the top.
 
 ## How it works
 
@@ -102,7 +102,7 @@ Each registered app adds two keys after `smart` and before `history_count`; a ma
 
 **Contract changes** in `docs/PLAN.md`:
 
-1. **Clients ignore keys they don’t know.** The parser is not written yet (phase 4), so this costs nothing now.
+1. **Clients ignore keys they don’t know.** The parser was written that way from the start (phase 4).
 2. **Adding an optional key stays `schema=1`.** Removing a key or changing what an existing key’s values mean bumps `schema` (rulebook §8).
 
 `tests/check_vitals.sh` learns the new keys; files without them check exactly as today.
@@ -148,7 +148,7 @@ max_age_minutes=5
 
 ## Tests and rollout
 
-The stix side is a small step of its own between phases 3 and 4: the collector and its tests first, the client rules with the other problem rules in phase 4.
+The stix side was a small step of its own between phases 3 and 4: the collector and its tests first, the client rules with the other problem rules in phase 4. Both are done and tested.
 
 ### Tests
 
@@ -159,13 +159,13 @@ The stix side is a small step of its own between phases 3 and 4: the collector a
 
 ### Rollout
 
-1. **This specification:** approved.
-2. **Magvault side:** agreed to `format: app-health/1` and the registration (18 December 2026).
-3. **After the phase 3 soak:** update `docs/PLAN.md` (contract rules, keys, problem rules), the rulebook (§12 and §16: registrations are root’s, health files are read as `nobody`), `check_vitals.sh`, then the collector and its tests; one testbed run.
-4. **Magvault** builds its health file; first trial on serval.
-5. **Phase 4:** the APP and APPS rules in the client.
+1. **This specification:** approved. *(done)*
+2. **Magvault side:** agreed to `format: app-health/1` and the registration (18 December 2026). *(done)*
+3. **Collector:** `docs/PLAN.md`, the rulebook (§12 and §16), `check_vitals.sh`, the collector and its tests; testbed run AH-01 to AH-10 at `c77c696`. *(done)*
+4. **Magvault** builds its health file; first trial on serval. *(Magvault's side)*
+5. **Client:** the APP and APPS rules, P4-10. *(done)*
 
-Stix ships a commented example registration and health file in `/usr/share/doc/stix/` for other apps to copy.
+Stix ships a commented example registration and health file (`packaging/examples/`, installed as `/usr/share/doc/stix/examples/`) for other apps to copy.
 
 ## Decisions made
 
