@@ -273,11 +273,11 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 3 · Setup commands, built from git
 
-- [ ] Cargo project as rulebook §1–§2 (no dependencies yet; ratatui arrives in phase 5)
-- [ ] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (no TUI yet)
-- [ ] `scripts/install-from-git.sh`: build and install the binary, collector, cron file and `/etc/default/stix` where the package will put them
-- [ ] Set up `silly_hub`, both servers and the client from clean VMs with the git build
-- [ ] **Gate:** setup tests pass; hub and both servers report every 10 minutes for 24 hours with no gap over 15 minutes
+- [x] Cargo project as rulebook §1–§2 (no dependencies yet; ratatui arrives in phase 5)
+- [x] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (no TUI yet)
+- [x] `scripts/install-from-git.sh`: build and install the binary, collector, cron file and `/etc/default/stix` where the package will put them
+- [x] Set up `silly_hub`, both servers and the client from clean VMs with the git build
+- [x] **Gate:** setup tests pass; hub and both servers report every 10 minutes for 24 hours with no gap over 15 minutes. Passed 2026-12-19, 14/14 at `1548461` (`docs/tests/phase3-1548461-20261218.md`; longest soak gap 783 s); stdin fix retested at `db12c8f`
 
 ### Phase 4 · Client core
 
