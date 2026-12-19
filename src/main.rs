@@ -66,6 +66,11 @@ fn main() -> ExitCode {
 
 fn run(args: &[String]) -> Result<()> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // `--help` anywhere (`stix setup --help`, `stix hub forget -h`) shows the usage.
+    if words.iter().any(|w| matches!(*w, "--help" | "-h")) {
+        print!("{USAGE}");
+        return Ok(());
+    }
     match words.as_slice() {
         [] => tui::run(),
         ["--help" | "-h" | "help"] => {

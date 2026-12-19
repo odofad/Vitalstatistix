@@ -37,9 +37,20 @@ pub fn draw(f: &mut Frame, app: &App) {
     pages::draw_overlays(f, app, area);
 }
 
-fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
+/// The dashboard's two columns (and the hint line under them).
+fn columns(area: Rect) -> (Rect, Rect, Rect) {
     let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
     let [left, right] = Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(body);
+    (left, right, hint)
+}
+
+/// Where the Servers pane is: the ping window covers exactly it.
+pub fn servers_area(area: Rect) -> Rect {
+    columns(area).1
+}
+
+fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
+    let (left, right, hint) = columns(area);
     let [top, hub, problems] =
         Layout::vertical([Constraint::Length(3), Constraint::Length(5), Constraint::Min(0)]).areas(left);
     let [time, name] = Layout::horizontal([Constraint::Length(24), Constraint::Min(0)]).areas(top);
@@ -175,10 +186,11 @@ fn server_lines(app: &App, s: &ServerRow, on: bool, focused: bool) -> Vec<Line<'
         Login::Unknown => "unknown".to_string(),
     };
     let upgraded = s.last_upgrade.map_or_else(|| "unknown".to_string(), |t| app.local.date(t));
+    // Two facts, kept apart so an unknown date never reads as "unknown (updates available)".
     let updates = if s.updates_available {
-        Line::styled(format!("   updates: {upgraded}  (updates available)"), bad())
+        Line::from(vec![Span::raw(format!("   last upgrade: {upgraded}  ·  ")), Span::styled("updates waiting", bad())])
     } else {
-        Line::raw(format!("   updates: {upgraded}"))
+        Line::raw(format!("   last upgrade: {upgraded}"))
     };
     if s.no_vitals {
         return vec![Line::from(first), Line::styled("   no readable file yet", dim()), Line::raw(""), Line::raw("")];

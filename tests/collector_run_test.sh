@@ -38,5 +38,15 @@ check "app health keys" $'app_demo=problem\napp_demo_problems=demo is broken' "$
 check "no temp files left" "" "$(find "$T/state" -name 'out.*' -o -name 'history.tmp')"
 check "no hidden temp in hub dir" "" "$(find "$T/out" -name '.*.tmp')"
 
+# No role: quiet, unless a node key is still there (settings purged, package installed
+# again), which says how to fix it.
+printf '' > "$T/stix"
+output=$(STIX_NODE_KEY="$T/nokey" bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+check "no role, no key: quiet" "0 " "$rc $output"
+touch "$T/node_key"
+output=$(STIX_NODE_KEY="$T/node_key" bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+check "no role but a node key: exit 1" 1 "$rc"
+check "no role but a node key: says to run setup" yes "$(grep -q "run 'sudo stix setup node --hub ADDR' again" <<<"$output" && echo yes || echo no)"
+
 [ "$fail" -eq 0 ] && echo "collector_run_test: passed"
 exit "$fail"

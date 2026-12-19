@@ -404,12 +404,21 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     write_role_config(role, &hub)?;
     let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
     if opts.no_ssh {
-        say("Skipping registration (--no-ssh). On the hub, run:");
-        say(&format!("  {hub_cmd}"));
-        say(&next_step_after_manual(role));
+        say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
+        say(&manual_step(&hub_cmd, role));
         return Ok(());
     }
-    register(&hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd)?;
+    if let Err(e) = register(&hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd) {
+        // Everything else is in place; only the key is missing on the hub. Running setup
+        // again would fail the same way (a hub that takes only keys, for example), so say
+        // how to finish instead (testbed PPA run, 19 Dec 2026).
+        say("");
+        say("Registering the key on the hub failed (a hub that accepts only SSH keys does this).");
+        say("Everything else is set up. To finish, run this one line on the hub as an admin:");
+        say(&manual_step(&hub_cmd, role));
+        say("Next time, `--no-ssh` skips the login and prints this line straight away.");
+        return Err(e);
+    }
     match role {
         Role::Node => prove_delivery()?,
         Role::Client => test_pull(&hub, &paths)?,
@@ -488,8 +497,6 @@ fn register(hub: &str, admin: Option<&str>, known_hosts: &Path, hub_cmd: &str) -
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let status = cmd::interactive("ssh", &args, cmd::INTERACTIVE)?;
     if !status.success() {
-        say("Registering failed. Run this on the hub yourself, then run this setup again:");
-        say(&format!("  {hub_cmd}"));
         return Err(Error::new(ErrorKind::Command, format!("ssh {target} exited with {status}")));
     }
     Ok(())
@@ -546,11 +553,14 @@ fn test_pull(hub: &str, paths: &Paths) -> Result<()> {
     }
 }
 
-fn next_step_after_manual(role: Role) -> String {
-    match role {
-        Role::Node => format!("Then test delivery here with:  sudo {COLLECTOR}"),
-        Role::Client => "Then run `stix` here.".to_string(),
-    }
+/// The hub command on a line of its own (no indent, blank lines around, so it copies
+/// cleanly even when the terminal wraps it), then how to check from here.
+fn manual_step(hub_cmd: &str, role: Role) -> String {
+    let check = match role {
+        Role::Node => format!("Then check delivery here with: sudo {COLLECTOR}"),
+        Role::Client => "Then run `stix status` here.".to_string(),
+    };
+    format!("\n{hub_cmd}\n\n{check}")
 }
 
 // --- pure helpers (unit-tested) ----------------------------------------------
@@ -894,5 +904,15 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
         assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn manual_step_puts_the_command_alone() {
+        let s = manual_step("sudo stix hub add-key 'ssh-ed25519 AAAA' node-x", Role::Node);
+        let lines: Vec<&str> = s.lines().collect();
+        assert_eq!(lines[1], "sudo stix hub add-key 'ssh-ed25519 AAAA' node-x", "no indent");
+        assert_eq!((lines[0], lines[2]), ("", ""));
+        assert!(lines[3].ends_with("collect_vitals.sh"));
+        assert!(manual_step("x", Role::Client).ends_with("Then run `stix status` here."));
     }
 }

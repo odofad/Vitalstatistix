@@ -72,6 +72,10 @@ Options for `setup node` and `setup client`:
                              to run on the hub yourself:
                                sudo stix hub add-key 'ssh-ed25519 AAAA...' node-NAME
 
+If the hub accepts only SSH keys (no passwords), the login in step 3 or 4 fails. Use
+--no-ssh instead: setup prints the line, you run it on the hub, and that's all. If you forgot,
+setup prints the same line after the failed login; running it on the hub finishes the job.
+
 Every setup command is safe to run again. Running it again is also how you point a machine
 at a new hub, or fix a key.
 
@@ -93,7 +97,7 @@ The screen has four parts.
                line 1  name, state (fresh, stale or offline), when it last reported
                line 2  its addresses, WireGuard first
                line 3  how long it has been up, and the last person who logged in
-               line 4  when it was last upgraded; shown in red when updates are waiting
+               line 4  when it was last upgraded, and "updates waiting" in red when there are
 
 The bottom line lists the keys, when stix last checked, and when it checks next.
 
@@ -268,6 +272,10 @@ A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its
   key is not on the hub (run setup node again). "No route to host" or "timed out" means it
   can't reach the hub.
+
+A server stopped reporting after stix was removed and installed again
+  `apt purge` removes the server's settings (/etc/default/stix) but keeps its key. Run
+  `sudo stix setup node --hub ADDR` again. The collector says so too, when run by hand.
 
 The whole list is stale or offline at once
   Probably the hub, not the servers: is the hub up, and is its own file fresh? On the hub,

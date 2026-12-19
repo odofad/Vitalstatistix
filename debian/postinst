@@ -2,7 +2,12 @@
 set -e
 
 if [ "$1" = "configure" ]; then
-    echo "next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)"
+    if [ -e /etc/stix/node_key ] && [ ! -e /etc/default/stix ]; then
+        # Purged, then installed again: the key is still here, the settings are not.
+        echo "stix: this machine has a node key but no settings; run 'sudo stix setup node --hub ADDR' again"
+    else
+        echo "next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)"
+    fi
 fi
 
 #DEBHELPER#

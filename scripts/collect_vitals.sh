@@ -534,7 +534,11 @@ main() {
 
   load_config
   case "$STIX_ROLE" in
-    '') exit 0 ;;
+    '')
+      # Not set up: nothing to do. But a node key without a role means the settings were
+      # removed (apt purge, then install again): say so instead of stopping quietly.
+      [ -e "$NODE_KEY" ] && die "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again"
+      exit 0 ;;
     hub|node) ;;
     *) die "unknown STIX_ROLE '$STIX_ROLE' in $CONFIG_FILE" ;;
   esac

@@ -131,7 +131,7 @@ fn dashboard_at_both_mockup_sizes() {
             "▶ sillyserver1  fresh    15:45 · 1m ago",
             "10.77.0.2  192.168.122.11",
             "up 0d 0h   last login: ubuntu  2026-12-19 15:40",
-            "updates: 2026-12-18  (updates available)",
+            "last upgrade: 2026-12-18  ·  updates waiting",
             "sillyserver2  stale    15:26 · 20m ago",
             " =====",
             "fresh → stale → offline",
@@ -145,6 +145,15 @@ fn dashboard_at_both_mockup_sizes() {
         assert_eq!(lines.len(), usize::from(h));
         assert!(lines.iter().all(|l| l.chars().count() <= usize::from(w)));
     }
+}
+
+#[test]
+fn unknown_upgrade_date_and_waiting_updates_read_as_two_facts() {
+    let a = app(&testbed(None));
+    let s = screen(&a, 150, 42);
+    // sillyserver2's fixture has no last upgrade but updates waiting.
+    assert!(s.contains("last upgrade: unknown  ·  updates waiting"), "{s}");
+    assert!(!s.contains("unknown  (updates"), "{s}");
 }
 
 #[test]

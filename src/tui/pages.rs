@@ -72,8 +72,13 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
         }
         lines.push(Line::raw(""));
         lines.push(Line::styled("  any key closes", dim()));
-        let h = u16::try_from(lines.len() + 2).unwrap_or(u16::MAX);
-        let r = centered(area, 90, h);
+        // On the dashboard it covers the Servers pane exactly, so no cut-off pieces of the
+        // pane show beside it (testbed PPA run, 19 Dec 2026); on a page it sits in the middle.
+        let r = if app.screen == Screen::Dashboard {
+            super::view::servers_area(area)
+        } else {
+            centered(area, 90, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX))
+        };
         f.render_widget(Clear, r);
         f.render_widget(Paragraph::new(lines).block(pane(&format!("Ping · {}", p.target), true)), r);
     }
