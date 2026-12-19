@@ -599,7 +599,7 @@ At `6a085d3` the hub still uses the old layout: vitals files sit directly in `/v
 
 ## Security fix retest
 
-Run only when asked, after the phase 4 fix retest. It checks the fixes from the security audit (`docs/security-audit-6a085d3.md`). Hub layout now: the `vitals` account is chrooted to `/var/server-status` (root:vitals 750), the files are in `/var/server-status/files` (seen by the account as `/files`), and its key list is root's, in `/etc/stix/authorized_keys/vitals`.
+Run only when asked, after the phase 4 fix retest. It checks the fixes from the security audit (`docs/audits/security-audit-6a085d3.md`). Hub layout now: the `vitals` account is chrooted to `/var/server-status` (root:vitals 750), the files are in `/var/server-status/files` (seen by the account as `/files`), and its key list is root's, in `/etc/stix/authorized_keys/vitals`.
 
 **Part A · Upgrade in place** (no reset; start from the state the phase 4 retest left). Rebuild all four VMs from the target commit, then:
 
