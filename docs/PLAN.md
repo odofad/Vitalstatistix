@@ -329,9 +329,12 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 6 · Package and release
 
-- [ ] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
+- [x] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
 - [x] `cargo vendor`; offline build passes with resolute's `rustc` (0.1.0 to 0.1.2 built on Launchpad)
-- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 next); each build tested on the testbed from stable before real machines take it
+- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 packaged at `8cb75cf`); each build tested on the testbed from stable before real machines take it
+- [x] 0.1.3 from git: the regression and MU-01 to MU-25 at `a6e7af1` found corrupted uploads (`docs/tests/release-0.1.3-a6e7af1-20261220.md`); fixed and retested at `55332fc` (`docs/tests/fsetstat-retest-55332fc-20261220.md`)
+- [ ] 0.1.3 from stable: the upgrade from 0.1.2, a two-hour cron soak and a quick pass
+- [ ] 0.1.4: the open findings from the `a6e7af1` run (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule counting reports, not time)
 - [ ] Tag the commit; install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
