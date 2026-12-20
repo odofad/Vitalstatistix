@@ -14,7 +14,7 @@ are MU-19 to MU-25 in `docs/test-plan.md`.
 | Finding | Outcome |
 |---|---|
 | A-S1 | Fixed: the hub's temp file is written in `/var/server-status/` (root's) and moved into `files/`. |
-| A-S2 | Fixed: one `sftp` session lists the folder first; a listed file that can't be copied is UNREADABLE for that server only. `internal-sftp -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename` added; node uploads still work. |
+| A-S2 | Fixed: one `sftp` session lists the folder first; a listed file that can't be copied is UNREADABLE for that server only. `internal-sftp -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename` added. The first version also denied `fsetstat`, which scp needs to cut a file to its new length: a shorter report left the end of the old one behind. The testbed run caught it; fsetstat is allowed again, and MU-25 checks a shorter file replacing a longer one. |
 | A-S3 | Fixed: 16 apps, 5 records, 120 characters, 20 units (+ one "and N more"), 500 servers per fetch; the log is shortened past 1 MB keeping open problems. |
 | A-S4 | Fixed: counters are `.bad/<name>.count`. |
 | A-S5 | Fixed: `GlobalKnownHostsFile=/dev/null`, `IdentitiesOnly=yes`, quoted known-hosts paths (client, collector, registration). |

@@ -139,7 +139,7 @@ The sshd block, in `/etc/ssh/sshd_config.d/stix.conf`:
 Match User vitals
     AuthorizedKeysFile /etc/stix/authorized_keys/%u
     ChrootDirectory /var/server-status
-    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
+    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
     PasswordAuthentication no
     PermitTTY no
     DisableForwarding yes
@@ -349,5 +349,5 @@ These wait until v1 has run on real machines; none blocks the build.
 
 **Accepted risks**
 
-- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders or change permissions or times (`internal-sftp -P`), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.

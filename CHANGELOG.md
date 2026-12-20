@@ -9,8 +9,9 @@ What changed in each release, for people running stix. The package's own history
 Security
 - The hub writes its own file through the root-owned folder above `files/`, so a stolen key
   can no longer race root into changing permissions on a system file.
-- The hub's `vitals` account can no longer delete, rename or link files, make folders, or
-  change permissions or times. Run `sudo stix setup hub` on the hub to apply this.
+- The hub's `vitals` account can no longer delete, rename or link files, or make folders.
+  Run `sudo stix setup hub` on the hub to apply this. (A testbed build that also blocked
+  `fsetstat` corrupted shorter reports; scp needs it to cut a file to length. Not released.)
 - One odd entry on the hub (a folder named `x.vitals`, an unreadable file) no longer blinds
   every client: that server shows UNREADABLE and everything else stays current.
 - A hand-made file can no longer flood clients: the collector's limits (apps, records, failed

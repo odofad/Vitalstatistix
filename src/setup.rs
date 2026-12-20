@@ -36,11 +36,12 @@ const NODE_DIR: &str = "/etc/stix";
 pub const SSHD_CONF_TEXT: &str = "\
 # Written by `stix setup hub`. The vitals account may only move files over SFTP,
 # inside /var/server-status, with a key list it cannot change. It can't make folders
-# or links, rename, delete or change permissions or times either (-P).
+# or links, rename, delete, or change permissions or times by name either (-P).
+# fsetstat stays allowed: scp uses it to cut a file to its new length.
 Match User vitals
     AuthorizedKeysFile /etc/stix/authorized_keys/%u
     ChrootDirectory /var/server-status
-    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
+    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
     PasswordAuthentication no
     PermitTTY no
     DisableForwarding yes
@@ -905,7 +906,7 @@ mod tests {
         // The lock-down tested on the testbed (phase 2, the security retest), plus -P.
         for line in [
             "Match User vitals",
-            "    ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
+            "    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
             "    PasswordAuthentication no",
             "    PermitTTY no",
             "    AllowTcpForwarding no",
@@ -986,12 +987,17 @@ mod tests {
         for line in [
             "AuthorizedKeysFile /etc/stix/authorized_keys/%u",
             "ChrootDirectory /var/server-status",
-            "ForceCommand internal-sftp -u 0027 -P setstat,fsetstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
+            "ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
             "DisableForwarding yes",
         ] {
             assert!(SSHD_CONF_TEXT.contains(line), "{line}");
         }
         assert_eq!(format!("{KEYS_DIR}/{VITALS_USER}"), "/etc/stix/authorized_keys/vitals");
+        // scp overwrites the old file, then cuts it to length with fsetstat. Blocking that
+        // leaves the end of a longer old report behind (the 0.1.3 testbed blocker).
+        let force = SSHD_CONF_TEXT.lines().find(|l| l.contains("ForceCommand")).unwrap();
+        let denied = force.split("-P ").nth(1).unwrap();
+        assert!(!denied.split(',').any(|op| op == "fsetstat"), "fsetstat must stay allowed");
         assert_eq!(format!("{CHROOT}{REMOTE_DIR}"), HUB_DIR);
     }
 

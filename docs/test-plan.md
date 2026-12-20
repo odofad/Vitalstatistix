@@ -209,7 +209,7 @@ command again; nothing from a file or an argument is executed.
 | MU-22 | The hub's own file (audit A-S1) | on the hub, `sudo strace -f -e trace=file /usr/lib/stix/collect_vitals.sh 2>&1 \| grep '\.tmp'`: the temp file is in `/var/server-status/`, never in `files/` |
 | MU-23 | A flooding file (audit A-S3) | a generated server file near 64 KB with 300 failed units and 30 apps of 10 long records: at most 20 UNIT lines plus one "and N more", at most 80 APP lines; the log grows by a bounded amount per check |
 | MU-24 | A damaged log (audit A-M5) | `printf 'x\xc3' >> ~/.local/state/stix/problems.log`, two checks: no second header, nothing logged twice; a log whose first line is replaced: `stix status` rc 3 naming the file, the file untouched |
-| MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused; the node's own delivery still works (one harmless "fsetstat" line at most) |
+| MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
