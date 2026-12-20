@@ -4,6 +4,20 @@ What changed in each release, for people running stix. The package's own history
 `debian/changelog`; how each part was built and tested is in `docs/PLAN.md` and
 `docs/tests/`.
 
+## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
+
+- CPU, MEM and GPU "for 30 min" are judged by the reports' own times, not their count:
+  running the collector by hand three times in a minute no longer looks like half an hour.
+- A full disk gives one plain line from the collector (`can't write …: disk full`) instead of
+  a raw `printf: write error`.
+- `setup hub` on a hub whose key list was lost says so, and that every server and client
+  must register again.
+- When registering a key fails, setup says who refused: the login (a key-only hub) or the
+  hub's own command (for example a hub that isn't set up yet), with the right next step.
+- A config path that is an empty folder is replaced by setup; a folder with files in it is
+  refused by name. No `.stix-tmp` file is left behind, and the client's error names the file.
+- After a damaged last line in the problem log, the next entry starts on a new line.
+
 ## 0.1.3 — fixes from the second security and maintenance audit (December 2026)
 
 Security

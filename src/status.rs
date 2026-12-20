@@ -275,7 +275,12 @@ fn banned(v: &Vitals) -> Option<u64> {
     v.get(key::FAIL2BAN)?.strip_prefix(value::BANNED_PREFIX)?.parse().ok()
 }
 
-/// CPU, MEM and GPU: over their limit now and in the two previous samples.
+/// How far back a value must have stayed over its limit: two 10-minute cron gaps, less a
+/// minute of slack each.
+const PROLONGED_SECS: i64 = 18 * 60;
+
+/// CPU, MEM and GPU: over their limit now and in every earlier sample back to the first one
+/// at least [`PROLONGED_SECS`] old. Under cron that is the two previous samples.
 fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
     let mut out = Vec::new();
     let nproc: f64 = v.get(key::NPROC).and_then(|n| n.parse().ok()).unwrap_or(0.0);
@@ -298,11 +303,29 @@ fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
     out
 }
 
-/// The current value of `k` if it and `history_1`/`history_2` are all over `limit`.
+/// The current value of `k` if it has been over `limit` for long enough.
+///
+/// Judged by the samples' own times, never by how many there are: the collector run by hand
+/// three times in a minute is one moment, not half an hour. Every sample from now back to
+/// the first one at least [`PROLONGED_SECS`] older must be over the limit; a file whose
+/// history doesn't reach that far, or has a time that can't be read, raises nothing.
 fn three_over<'a>(v: &'a Vitals, k: &str, limit: f64) -> Option<&'a str> {
     let now = v.get(k)?;
     let over = |s: Option<&str>| s.and_then(|x| x.parse::<f64>().ok()).is_some_and(|x| x > limit);
-    (over(Some(now)) && over(v.history(1, k)) && over(v.history(2, k))).then_some(now)
+    if !over(Some(now)) {
+        return None;
+    }
+    let taken = crate::clock::parse_utc_iso(v.get(key::TIMESTAMP)?)?;
+    for n in 1..=v.history_count() {
+        if !over(v.history(n, k)) {
+            return None;
+        }
+        let then = crate::clock::parse_utc_iso(v.history(n, key::TIMESTAMP)?)?;
+        if taken - then >= PROLONGED_SECS {
+            return Some(now);
+        }
+    }
+    None
 }
 
 /// The Problems list as text: one line per problem, columns aligned.
@@ -463,16 +486,43 @@ mod tests {
 
     #[test]
     fn prolonged_needs_three_samples_over() {
+        // The fixture's samples are seconds apart; give them cron's 10-minute spacing.
+        let cron = [
+            ("timestamp", "2026-12-19T10:20:00Z"),
+            ("history_1_timestamp", "2026-12-19T10:10:00Z"),
+            ("history_2_timestamp", "2026-12-19T10:00:00Z"),
+        ];
+        let spaced = |edits: &[(&'static str, &'static str)]| {
+            let all: Vec<_> = cron.iter().chain(edits.iter()).copied().collect();
+            edited("healthy-resolute.vitals", &all)
+        };
         // nproc=1 in the fixture, so CPU needs load > 2 now and in history 1 and 2.
         let all = [("load", "2.5"), ("history_1_load", "2.1"), ("history_2_load", "3.0")];
-        assert_eq!(kinds(&content_problems("s", &edited("healthy-resolute.vitals", &all))), vec![ProblemKind::Cpu]);
+        assert_eq!(kinds(&content_problems("s", &spaced(&all))), vec![ProblemKind::Cpu]);
         let dip = [("load", "2.5"), ("history_1_load", "1.9"), ("history_2_load", "3.0")];
-        assert!(content_problems("s", &edited("healthy-resolute.vitals", &dip)).is_empty());
+        assert!(content_problems("s", &spaced(&dip)).is_empty());
         let mem = [("mem_used_pct", "95"), ("history_1_mem_used_pct", "91"), ("history_2_mem_used_pct", "99")];
-        let p = content_problems("s", &edited("healthy-resolute.vitals", &mem));
+        let p = content_problems("s", &spaced(&mem));
         assert_eq!(p[0].to_string(), "MEM  s  memory 95% used for 30 min");
         let gpu = [("gpu_util", "85"), ("history_1_gpu_util", "81"), ("history_2_gpu_util", "90")];
-        assert_eq!(kinds(&content_problems("s", &edited("healthy-resolute.vitals", &gpu))), vec![ProblemKind::Gpu]);
+        assert_eq!(kinds(&content_problems("s", &spaced(&gpu))), vec![ProblemKind::Gpu]);
+        // Three runs within a minute are one moment, not 30 minutes (0.1.3 testbed finding).
+        let quick = [
+            ("load", "2.5"),
+            ("timestamp", "2026-12-19T10:20:40Z"),
+            ("history_1_load", "2.1"),
+            ("history_1_timestamp", "2026-12-19T10:20:20Z"),
+            ("history_2_load", "3.0"),
+            ("history_2_timestamp", "2026-12-19T10:20:00Z"),
+            ("history_3_load", "0.1"),
+            ("history_3_timestamp", "2026-12-19T10:10:00Z"),
+        ];
+        assert!(content_problems("s", &edited("healthy-resolute.vitals", &quick)).is_empty());
+        // The same quick runs on top of a real spike still count: 10:00 to 10:20:40 is over.
+        let real =
+            [("history_3_load", "2.2"), ("history_4_load", "2.2"), ("history_4_timestamp", "2026-12-19T10:00:00Z")];
+        let both: Vec<_> = quick.iter().chain(real.iter()).copied().collect();
+        assert_eq!(kinds(&content_problems("s", &edited("healthy-resolute.vitals", &both))), vec![ProblemKind::Cpu]);
         // A first run has no history, so nothing can be prolonged.
         let first = edited("first-run.vitals", &[("load", "9"), ("mem_used_pct", "99")]);
         assert!(content_problems("s", &first).is_empty());

@@ -21,6 +21,14 @@ check() {
 check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/apt b" \
   "$(kv sudo_recent $'a COMMAND=/usr/bin/apt\nb\x07')"
 
+# --- disk_reason (testbed MU-17: a full disk gave a raw "printf: write error") ---
+check "disk full: no blocks" "disk full" "$(printf ' Avail Inodes IFree\n     0 655360 600000\n' | disk_reason)"
+check "disk full: a few KB left" "disk full" "$(printf ' Avail Inodes IFree\n     4 655360 600000\n' | disk_reason)"
+check "disk full: no inodes" "disk full" "$(printf ' Avail Inodes IFree\n 90000 655360      0\n' | disk_reason)"
+check "space left" "write error" "$(printf ' Avail Inodes IFree\n 90000 655360 600000\n' | disk_reason)"
+check "no inode counts (btrfs) with space" "write error" "$(printf ' Avail Inodes IFree\n 90000      0      0\n' | disk_reason)"
+check "no df output" "write error" "$(printf '' | disk_reason)"
+
 # --- one_line (phase 2 report, P2-08: scp's own error made a second stderr line) ---
 check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
   "$(one_line $'scp: Connection closed\n\nHost key verification failed.\r')"

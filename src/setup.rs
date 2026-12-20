@@ -214,10 +214,13 @@ pub fn setup_hub() -> Result<()> {
             ),
         ));
     }
+    // Set up before? Then a missing key list is a lost one, not a first run (MU-10).
+    let was_hub = Path::new(SSHD_CONF).exists();
     ensure_vitals_user()?;
     prepare_chroot()?;
     run_ok("install", &["-d", "-o", "root", "-g", "root", "-m", "755", NODE_DIR, KEYS_DIR])?;
     let keys = Path::new(KEYS_DIR).join(VITALS_USER);
+    let lost_keys = !keys.exists() && was_hub;
     if !keys.exists() {
         write_atomic(&keys, "", 0o644)?;
     }
@@ -241,8 +244,14 @@ pub fn setup_hub() -> Result<()> {
     say("");
     say(&format!("Hub ready. Host key fingerprint: {fp}"));
     say("Nodes and clients will show this fingerprint and ask you to confirm it.");
-    say("Next, on each server:  sudo stix setup node --hub <this hub's address>");
-    say("and on each client:    stix setup client --hub <this hub's address>");
+    if lost_keys {
+        say(&format!("The key list {} was missing, so a new, empty one was made.", keys.display()));
+        say("No machine can reach the hub until it registers again. Run on EVERY server and client:");
+    } else {
+        say("Next:");
+    }
+    say("on each server:  sudo stix setup node --hub <this hub's address>");
+    say("on each client:  stix setup client --hub <this hub's address>");
     Ok(())
 }
 
@@ -491,16 +500,18 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         Some(a) => a.clone(),
         None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
     };
-    if let Err(e) = register(&hub, &admin, &paths.known_hosts, &hub_cmd) {
-        // Everything else is in place; only the key is missing on the hub. Running setup
-        // again would fail the same way (a hub that takes only keys, for example), so say
-        // how to finish instead (testbed PPA run, 19 Dec 2026).
+    let status = register(&hub, &admin, &paths.known_hosts, &hub_cmd)?;
+    if !status.success() {
+        // Everything else is in place; only the key is missing on the hub, so say how to
+        // finish (testbed PPA run, 19 Dec 2026). Which advice depends on who refused:
+        // ssh itself (255) or the command on the hub (0.1.3 testbed run, MU-03).
         say("");
-        say("Registering the key on the hub failed (a hub that accepts only SSH keys does this).");
-        say("Everything else is set up. To finish, run this one line on the hub as an admin:");
+        for line in registration_failure(status.code() == Some(255), &admin) {
+            say(line.as_str());
+        }
         say(&manual_step(&hub_cmd, role));
         say("Next time, `--no-ssh` skips the login and prints this line straight away.");
-        return Err(e);
+        return Err(Error::new(ErrorKind::Command, format!("ssh {admin}@{hub} exited with {status}")));
     }
     match role {
         Role::Node => prove_delivery()?,
@@ -609,16 +620,30 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
 }
 
 /// Runs the hub's `add-key` over an interactive SSH session as the admin user.
-fn register(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<()> {
+fn register(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<std::process::ExitStatus> {
     say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
     let target = format!("{admin}@{hub}");
     let args = registration_args(known_hosts, &target, hub_cmd, cmd::stdin_is_terminal());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let status = cmd::interactive("ssh", &args, cmd::INTERACTIVE)?;
-    if !status.success() {
-        return Err(Error::new(ErrorKind::Command, format!("ssh {target} exited with {status}")));
+    cmd::interactive("ssh", &args, cmd::INTERACTIVE)
+}
+
+/// What to say when registering failed. ssh exits 255 when it could not log in at all;
+/// any other failure is the command on the hub (sudo, or `hub add-key`), which has
+/// already printed its own reason.
+fn registration_failure(login_failed: bool, admin: &str) -> Vec<String> {
+    if login_failed {
+        vec![
+            format!("Could not log in to the hub as {admin} (a hub that accepts only SSH keys does this)."),
+            "Everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
+        ]
+    } else {
+        vec![
+            "The hub was reached, but adding the key there failed; its reason is on the lines above.".to_string(),
+            "If it says to run `sudo stix setup hub`, do that on the hub first, then run this setup again.".to_string(),
+            "Otherwise everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
+        ]
     }
-    Ok(())
 }
 
 fn prove_delivery() -> Result<()> {
@@ -758,6 +783,17 @@ fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
 /// written through (audit S1).
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if path.is_dir() {
+        // A folder where the file belongs (MU-08, MU-09). An empty one is removed, which is
+        // all `remove_dir` can do; anything in it is someone's data and stays.
+        fs::remove_dir(path).map_err(|e| {
+            Error::new(
+                ErrorKind::BadInput,
+                format!("{} is a folder, not a file, and can't be replaced ({e}); move it away first", path.display()),
+            )
+        })?;
+        say(&format!("note: {} was an empty folder; replaced it with the file", path.display()));
+    }
     let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
     match fs::remove_file(&tmp) {
         Ok(()) => {}
@@ -775,7 +811,11 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     f.sync_all().ctx(|| format!("syncing {}", tmp.display()))?;
     drop(f);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        // Leave nothing behind; the rename's own error is the one worth reporting.
+        let _ = fs::remove_file(&tmp);
+        return Err(Error::from(e)).ctx(|| format!("replacing {}", path.display()));
+    }
     if let Some(dir) = path.parent() {
         fs::File::open(dir).and_then(|d| d.sync_all()).ctx(|| format!("syncing {}", dir.display()))?;
     }
@@ -956,6 +996,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "hub=x\n");
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!dir.join(".config.stix-tmp").exists());
+        // A folder where the file belongs: an empty one is replaced, a full one is refused
+        // by name, and no temp file is left either way (MU-08, MU-09).
+        let as_dir = dir.join("default");
+        fs::create_dir(&as_dir).unwrap();
+        write_atomic(&as_dir, "STIX_ROLE=hub\n", 0o644).unwrap();
+        assert_eq!(fs::read_to_string(&as_dir).unwrap(), "STIX_ROLE=hub\n");
+        let full = dir.join("full");
+        fs::create_dir(&full).unwrap();
+        fs::write(full.join("kept"), "x").unwrap();
+        let err = write_atomic(&full, "x", 0o644).unwrap_err().to_string();
+        assert!(err.contains("full is a folder, not a file"), "{err}");
+        assert!(full.join("kept").exists() && !dir.join(".full.stix-tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1025,6 +1077,17 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
         assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn registration_failure_says_who_refused() {
+        // ssh could not log in: the key-only hint, then the line to run.
+        let login = registration_failure(true, "wd").join("\n");
+        assert!(login.contains("Could not log in to the hub as wd") && !login.contains("setup hub"));
+        // The hub's own command failed: point at its message, and at setup hub first.
+        let hub = registration_failure(false, "wd").join("\n");
+        assert!(!hub.contains("only SSH keys"), "{hub}");
+        assert!(hub.find("sudo stix setup hub").unwrap() < hub.find("run this one line").unwrap());
     }
 
     #[test]

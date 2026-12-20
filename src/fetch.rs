@@ -153,7 +153,11 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
         if e.kind() == io::ErrorKind::NotFound {
             Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
         } else {
-            Error::from(e)
+            // Name the file: "Is a directory" alone says nothing (MU-08).
+            Error::new(
+                ErrorKind::Io,
+                format!("{} can't be read ({e}); `stix setup client` puts it right", paths.config.display()),
+            )
         }
     })?;
     parse_config(&text).ctx(|| paths.config.display().to_string())

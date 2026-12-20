@@ -294,6 +294,10 @@ pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<E
     if existing.is_empty() {
         text.push_str(HEADER);
         text.push('\n');
+    } else if !existing.ends_with('\n') {
+        // A cut-off last line (a crash, a full disk): start on a new line, so only that
+        // line is lost and this entry is not joined onto it (MU-24).
+        text.push('\n');
     }
     for e in &new {
         text.push_str(&e.to_line());
@@ -433,6 +437,12 @@ mod tests {
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
         assert_eq!(text.matches(HEADER).count(), 1, "one header");
         assert_eq!(text.matches("appeared").count(), 1, "logged once");
+        // The next event starts on its own line, so it reads back whole (MU-24).
+        let new = record(&path, &[], t).unwrap();
+        assert_eq!(new.len(), 1, "the unit resolves");
+        let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+        assert_eq!(text.lines().last().unwrap(), new[0].to_line());
+        assert!(open_problems(&text).is_empty());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

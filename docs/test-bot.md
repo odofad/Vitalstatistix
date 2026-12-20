@@ -682,7 +682,7 @@ specific earlier commit use the target commit instead. Report one results table 
 section; a section that passes entirely needs only its table and the evidence for any
 step whose output differs from its last report.
 
-**Part 2 · Misuse and robustness.** MU-01 to MU-25 in `docs/test-plan.md`. They describe
+**Part 2 · Misuse and robustness.** MU-01 to MU-26 in `docs/test-plan.md`. They describe
 goals, not commands: choose the commands, and quote every one with its full output and
 exit code. Rules for this part:
 

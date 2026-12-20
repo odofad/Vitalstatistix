@@ -225,7 +225,8 @@ CLOCK - the server's clock is more than 5 minutes off
 
 CPU, MEM, GPU - busy for half an hour
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
-  80 % busy. Short spikes never show: all of the last three reports must be over the line.
+  80 % busy. Short spikes never show: every report of the last 20 minutes must be over the
+  line. Running the collector by hand a few times in a row does not count as longer.
   Use `top` or `htop` (or `nvidia-smi`) on the server to see what is using it.
 
 ## Everyday tasks

@@ -49,6 +49,30 @@ OUT_FILE=""
 
 die() { echo "collect_vitals: $*" >&2; exit 1; }
 
+# `df --output=avail,itotal,iavail` on stdin -> why a write there failed: "disk full" with
+# under 64 KB left (a vitals file may not fit), or no inodes left on a filesystem that
+# counts them; else "write error".
+disk_reason() {
+  awk 'NR == 2 { full = ($1 < 64 || ($2 > 0 && $3 == 0)) }
+       END { print (full ? "disk full" : "write error") }'
+}
+
+# The same for a folder, asking df.
+write_reason() { df --output=avail,itotal,iavail "$1" 2>/dev/null | disk_reason; }
+
+# The file being written, for on_exit: a write that fails under `set -e` ends the script
+# there, and on_exit turns that into the single error line (testbed MU-17).
+WRITING=""
+on_exit() {
+  local rc=$?
+  rm -f "${OUT_FILE:-}" "$STATE_DIR/history.tmp"
+  if [ "$rc" -ne 0 ] && [ -n "$WRITING" ]; then
+    # fd 3 is the real stderr: the exit can come from inside a block whose own stderr
+    # is /dev/null.
+    echo "collect_vitals: can't write $WRITING: $(write_reason "${WRITING%/*}")" >&3
+  fi
+}
+
 # Run a command, never fail, stdout only.
 run() { "$@" 2>/dev/null || true; }
 
@@ -525,10 +549,11 @@ deliver_hub() {
   # (audit A-S1). The rename into $HUB_DIR replaces a link, never follows one.
   tmp="${HUB_DIR%/*}/.${host}.tmp"
   if is_root; then
-    install -o vitals -g vitals -m 640 "$file" "$tmp" || die "cannot write $tmp"
+    install -o vitals -g vitals -m 640 "$file" "$tmp" 2>/dev/null \
+      || die "can't write $tmp: $(write_reason "${tmp%/*}")"
   else
     # Test runs as a normal user (see docs/test-bot.md): no owner change.
-    install -m 640 "$file" "$tmp" || die "cannot write $tmp"
+    install -m 640 "$file" "$tmp" 2>/dev/null || die "can't write $tmp: $(write_reason "${tmp%/*}")"
   fi
   mv -f "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
 }
@@ -587,8 +612,12 @@ main() {
   [ -f "$STATE_DIR/history" ] && history_old=$(grep -E '^history_[0-9]+_' "$STATE_DIR/history" || true)
   history_count=$(printf '%s\n' "$history_old" | count_history)
 
-  OUT_FILE=$(mktemp "$STATE_DIR/out.XXXXXX")
-  trap 'rm -f "$OUT_FILE" "$STATE_DIR/history.tmp"' EXIT
+  OUT_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) \
+    || die "can't write in $STATE_DIR: $(write_reason "$STATE_DIR")"
+  exec 3>&2
+  trap on_exit EXIT
+  # The shell's own "write error" lines are dropped; on_exit prints one plain line instead.
+  WRITING="$OUT_FILE"
   {
     kv schema "$SCHEMA"
     kv hostname "$host"
@@ -606,12 +635,14 @@ main() {
     kv history_count "$history_count"
     [ -z "$history_old" ] || printf '%s\n' "$history_old"
     kv end 1
-  } > "$OUT_FILE"
+  } > "$OUT_FILE" 2>/dev/null
 
   # This sample becomes history_1 for the next run, whatever happens to delivery.
   ring=$(printf '%s\n' "$current" | sed 's/^/history_1_/'; printf '%s\n' "$history_old" | shift_history)
-  printf '%s\n' "$ring" > "$STATE_DIR/history.tmp"
+  WRITING="$STATE_DIR/history"
+  printf '%s\n' "$ring" 2>/dev/null > "$STATE_DIR/history.tmp"
   mv -f "$STATE_DIR/history.tmp" "$STATE_DIR/history"
+  WRITING=""
 
   if [ "$STIX_ROLE" = hub ]; then deliver_hub "$OUT_FILE" "$host"
   else deliver_node "$OUT_FILE" "$host"

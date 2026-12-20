@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.3). Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -101,9 +101,11 @@ State comes from the hub file’s modification time, which is the arrival time b
 | UNIT | `failed_units` is not `none` | `none` |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
-| CPU | `load` > 2 × `nproc` now and in `history_1` and `history_2` | any of the three is under |
-| MEM | `mem_used_pct` > 90 in the same three samples | any is under |
-| GPU | `gpu_util` > 80 in the same three samples | any is under |
+| CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
+| MEM | `mem_used_pct` > 90 in the same samples | any is under |
+| GPU | `gpu_util` > 80 in the same samples | any is under |
+
+The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
 | CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off | within 5 minutes |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
@@ -334,7 +336,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 - [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 packaged at `8cb75cf`); each build tested on the testbed from stable before real machines take it
 - [x] 0.1.3 from git: the regression and MU-01 to MU-25 at `a6e7af1` found corrupted uploads (`docs/tests/release-0.1.3-a6e7af1-20261220.md`); fixed and retested at `55332fc` (`docs/tests/fsetstat-retest-55332fc-20261220.md`)
 - [ ] 0.1.3 from stable: the upgrade from 0.1.2, a two-hour cron soak and a quick pass
-- [ ] 0.1.4: the open findings from the `a6e7af1` run (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule counting reports, not time)
+- [x] 0.1.4: the open findings from the `a6e7af1` run fixed (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule, now judged by time); its testbed run is MU-03, 08, 09, 10, 17, 24 and 26
 - [ ] Tag the commit; install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
@@ -353,4 +355,5 @@ These wait until v1 has run on real machines; none blocks the build.
 **Accepted risks**
 
 - Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- A hub whose disk is completely full can’t report on itself: its collector fails with one line (`can't write …: disk full`) and its own file stops updating, so clients show it STALE, then OFFLINE, and every node’s uploads fail too. DISK warns at 90 %, long before that.
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.
