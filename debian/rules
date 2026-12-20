@@ -1,8 +1,8 @@
 #!/usr/bin/make -f
 export DH_VERBOSE = 1
 export CARGO_HOME = $(CURDIR)/debian/.cargo-home
-export STIX_COMMIT = e50af8e
-export STIX_COMMIT_DATE = 2026-12-19
+export STIX_COMMIT = 55332fc
+export STIX_COMMIT_DATE = 2026-12-20
 
 %:
 	dh $@
