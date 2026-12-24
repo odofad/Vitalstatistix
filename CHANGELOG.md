@@ -1,8 +1,7 @@
 # Changelog
 
 What changed in each release, for people running stix. The package's own history is in
-`debian/changelog`; how each part was built and tested is in `docs/PLAN.md` and
-`docs/tests/`.
+`debian/changelog`.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 
@@ -107,5 +106,5 @@ The first release, for Ubuntu 26.04 (resolute).
 
 **Security**
 - The hub's `vitals` account can only copy files in one folder: SFTP only, chrooted, no
-  forwarding, and a key list it can't change. Reviewed in an independent audit
-  (`docs/audits/security-audit-6a085d3.md`); every finding is fixed or recorded.
+  forwarding, and a key list it can't change. Reviewed in an independent audit; every
+  finding is fixed or recorded.

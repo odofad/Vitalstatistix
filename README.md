@@ -70,8 +70,8 @@ Installed with the package, in `/usr/share/doc/stix/`:
 - `README.Debian` — removing stix completely
 
 In the source (https://github.com/odofad/Vitalstatistix), `docs/README.md` indexes the rest:
-design, architecture, file formats, glossary, rulebooks, testing, packaging, audits and test
-reports.
+design, architecture, file formats, the app health specification, the glossary and the
+dashboard's screens.
 
 Built with Rust edition 2021; minimum Rust version 1.89, the same as Magvault.
 
