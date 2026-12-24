@@ -1,0 +1,22 @@
+# Paths kept on the dev branch only. tools/publish-main.sh builds main from dev without them.
+# One path per line; a folder ends in /. Everything else on dev is published.
+#
+# Kept on main on purpose: tests/fixtures/ and docs/mockups/stix.md. The package build runs
+# `cargo test`, and the unit tests read both.
+DEVELOPMENT.md
+tools/
+docs/PLAN.md
+docs/coding-rulebook.md
+docs/commit-rulebook.md
+docs/testing-guidelines.md
+docs/test-plan.md
+docs/test-bot.md
+docs/tui-cli-parity.md
+docs/packaging.md
+docs/audits/
+docs/tests/
+tests/check_vitals.sh
+tests/check_vitals_test.sh
+tests/collector_run_test.sh
+tests/collector_test.sh
+tests/third-party.sh
