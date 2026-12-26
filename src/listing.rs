@@ -42,8 +42,17 @@ pub enum Turn {
     Last,
 }
 
-/// The servers this client already has, and each one's turn.
-pub type Known = BTreeMap<String, Turn>;
+/// What the client's cache says about one name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Past {
+    pub turn: Turn,
+    /// It has a good copy. Only then does it come before new names: a junk file that never
+    /// parsed takes no server's place.
+    pub good: bool,
+}
+
+/// Every name in the client's cache.
+pub type Known = BTreeMap<String, Past>;
 
 /// Why a file wasn't copied: the time ran out before its turn.
 pub const NOT_REACHED: &str = "not copied before the time limit";
@@ -77,16 +86,16 @@ pub struct Plan {
 
 impl Plan {
     /// The plan for what `ls -ln <dir>` printed; `cut` when its start was lost. Servers the
-    /// client already has come before new ones, so new files can't push them out.
+    /// client has a good copy of come before the rest, so new files can't push them out.
     pub fn new(stdout: &str, dir: &str, cut: bool, known: &Known) -> Self {
         let mut take = entries(stdout, dir, cut);
         for e in &mut take {
-            e.turn = known.get(&e.name).copied().unwrap_or_default();
+            e.turn = known.get(&e.name).copied().unwrap_or_default().turn;
         }
         let unlisted: Vec<String> =
             known.keys().filter(|n| cut && !take.iter().any(|e| e.name == **n)).cloned().collect();
         // Stable, so each group stays in order of name.
-        take.sort_by_key(|e| !known.contains_key(&e.name));
+        take.sort_by_key(|e| !known.get(&e.name).is_some_and(|p| p.good));
         let mut left_out: Vec<String> =
             take.split_off(take.len().min(MAX_SERVERS)).into_iter().map(|e| e.name).collect();
         left_out.extend(unlisted);
@@ -162,6 +171,10 @@ mod tests {
             false,
             &Known::new(),
         )
+    }
+
+    fn good(turn: Turn) -> Past {
+        Past { turn, good: true }
     }
 
     fn refusal(p: &Plan, name: &str) -> Option<String> {
@@ -246,8 +259,12 @@ mod tests {
             .map(|i| line("-rw-r-----", 10, &format!("aaa{i:03}.vitals")))
             .chain([line("-rw-r-----", 10, "zeus.vitals")])
             .collect();
-        let p = Plan::new(&listing, "/files", false, &Known::from([("zeus".into(), Turn::First)]));
-        assert!(p.take.iter().any(|e| e.name == "zeus"), "new files can't push a known server out");
+        // Junk fetched before, but never good: known by its bad-fetch record only.
+        let junk = |i| (format!("aaa{i:03}"), Past { turn: Turn::Bad, good: false });
+        let mut known: Known = (0..MAX_SERVERS).map(junk).collect();
+        known.insert("zeus".into(), good(Turn::First));
+        let p = Plan::new(&listing, "/files", false, &known);
+        assert!(p.take.iter().any(|e| e.name == "zeus"), "junk can't push a known server out");
         assert_eq!((p.take.len(), p.left_out.as_slice()), (MAX_SERVERS, ["aaa499".to_string()].as_slice()));
     }
 
@@ -257,10 +274,10 @@ mod tests {
             ["a", "b", "c", "d", "e"].map(|n| line("-rw-r-----", 10, &format!("{n}.vitals"))).concat();
         let turn = |why: &str| Turn::after(why);
         let known = Known::from([
-            ("a".into(), turn(CUT_OFF)),
-            ("b".into(), turn("last line is not end=1 (incomplete upload)")),
-            ("c".into(), turn(NOT_REACHED)),
-            ("d".into(), Turn::First),
+            ("a".into(), good(turn(CUT_OFF))),
+            ("b".into(), good(turn("last line is not end=1 (incomplete upload)"))),
+            ("c".into(), good(turn(NOT_REACHED))),
+            ("d".into(), good(Turn::First)),
         ]);
         let p = Plan::new(&listing, "/files", false, &known);
         assert_eq!(p.wanted(), ["d", "e", "c", "b", "a"]);
@@ -273,7 +290,7 @@ mod tests {
             &format!("5 Dec 27 00:58 /files/a.vitals\n{}", line("-rw-r-----", 5, "b.vitals")),
             "/files",
             true,
-            &Known::from([("a".into(), Turn::First), ("other".into(), Turn::First)]),
+            &Known::from([("a".into(), good(Turn::First)), ("other".into(), good(Turn::First))]),
         );
         assert_eq!(p.wanted(), ["b"]);
         assert_eq!(p.left_out, ["a", "other"]);

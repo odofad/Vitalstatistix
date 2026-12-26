@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
-use crate::listing::{Known, Plan, Turn};
+use crate::listing::{Known, Past, Plan, Turn};
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::vitals::{key, ParseError, Vitals};
@@ -397,13 +397,16 @@ fn cached_names(cache: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// The servers in the cache and when to copy each one, from its bad-fetch record.
+/// Every name in the cache: when to copy it, from its bad-fetch record, and whether it has
+/// a good copy.
 fn known_servers(cache: &Path) -> Result<Known> {
     cached_names(cache)?
         .into_iter()
         .map(|name| {
             let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
-            Ok((name, if count == 0 { Turn::First } else { Turn::after(&why) }))
+            let turn = if count == 0 { Turn::First } else { Turn::after(&why) };
+            let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
+            Ok((name, Past { turn, good }))
         })
         .collect()
 }
@@ -749,13 +752,26 @@ mod tests {
         let names = ["big", "late", "left"].map(String::from);
         assert_eq!(unreadable(), names.clone().map(|n| (n, None)), "one bad fetch is not enough");
         assert!(!d.join(BAD).join("big.vitals").exists(), "the oversized copy is gone");
-        let [big, late, left] = names;
+        let [big, late, left] = names.clone();
         assert_eq!(
             unreadable(),
             [(big, Some("file larger than 65536 bytes".into())), (late, Some(NOT_REACHED.into())), (left, None)]
         );
-        let known = known_servers(&d).unwrap();
-        assert_eq!(known.into_values().collect::<Vec<_>>(), [Turn::Last, Turn::NotReached, Turn::First]);
+        // Listed and copied once, but it never parsed.
+        drop_file(&inc, "junk", "garbage", MIN);
+        let plan = Plan { take: vec![listed("junk")], left_out: names.to_vec(), cut: false };
+        integrate(&inc, &d, &plan).unwrap();
+        let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
+        let [big, late, left] = names;
+        assert_eq!(
+            known,
+            [
+                (big, Turn::Last, true),
+                ("junk".into(), Turn::Bad, false),
+                (late, Turn::NotReached, true),
+                (left, Turn::First, true)
+            ]
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 

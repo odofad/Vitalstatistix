@@ -50,7 +50,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
    writes and reads back this client's probe file (its time is the hub's clock). The second
    copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
-   about 1 MB/s: at most 500, servers already in the cache before new ones, and those whose
+   about 1 MB/s: at most 500, servers with a good copy in the cache before the rest, and those whose
    last fetch was bad after all the others. If the limit passes while copying, what arrived whole is used
    and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
    connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB

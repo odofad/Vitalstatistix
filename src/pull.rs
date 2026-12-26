@@ -183,7 +183,7 @@ fn probe_name() -> String {
 mod tests {
     use super::*;
     use crate::error::Error;
-    use crate::listing::Turn;
+    use crate::listing::{Past, Turn};
     use std::cell::RefCell;
     use std::path::PathBuf;
 
@@ -387,8 +387,11 @@ mod tests {
         let Pulled::Listed { plan, unfinished: true, .. } = p else { panic!("ran out of time") };
         assert_eq!(plan.take[1].refused.as_deref(), Some(CUT_OFF));
         // Next time it goes last, so `c` is copied before the time runs out again.
-        let known: Known =
-            plan.take.iter().map(|e| (e.name.clone(), e.refused.as_deref().map_or(Turn::First, Turn::after))).collect();
+        let known: Known = plan
+            .take
+            .iter()
+            .map(|e| (e.name.clone(), Past { turn: e.refused.as_deref().map_or(Turn::First, Turn::after), good: true }))
+            .collect();
         assert_eq!(Plan::new(&listing(&["a", "b", "c"]), "/files", false, &known).wanted(), ["a", "c", "b"]);
         fs::remove_dir_all(&d).unwrap();
     }
