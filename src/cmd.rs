@@ -32,6 +32,8 @@ pub struct Ran {
     pub stdout: String,
     /// Standard error, lossily decoded.
     pub stderr: String,
+    /// Standard output was longer than [`CAPTURE_MAX`], so its start is missing.
+    pub stdout_cut: bool,
 }
 
 impl Ran {
@@ -79,7 +81,8 @@ pub fn capture(prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) 
     if let Some(f) = feeder {
         let _ = f.join();
     }
-    Ok(Ran { status, stdout: join_reader(out), stderr: join_reader(err) })
+    let ((stdout, stdout_cut), (stderr, _)) = (join_reader(out), join_reader(err));
+    Ok(Ran { status, stdout, stderr, stdout_cut })
 }
 
 /// Runs `prog` with `args` attached to the terminal, for password prompts.
@@ -135,9 +138,10 @@ const ONE_LINE_MAX: usize = 300;
 /// read to the end, so the tool never blocks on it.
 const CAPTURE_MAX: usize = 1024 * 1024;
 
-fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
+fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<(Vec<u8>, bool)> {
     thread::spawn(move || {
         let mut buf = Vec::new();
+        let mut cut = false;
         if let Some(mut p) = pipe {
             let mut chunk = [0u8; 8192];
             loop {
@@ -147,20 +151,24 @@ fn reader<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u
                         buf.extend_from_slice(&chunk[..n]);
                         if buf.len() > 2 * CAPTURE_MAX {
                             buf.drain(..buf.len() - CAPTURE_MAX);
+                            cut = true;
                         }
                     }
                 }
             }
             if buf.len() > CAPTURE_MAX {
                 buf.drain(..buf.len() - CAPTURE_MAX);
+                cut = true;
             }
         }
-        buf
+        (buf, cut)
     })
 }
 
-fn join_reader(h: thread::JoinHandle<Vec<u8>>) -> String {
-    String::from_utf8_lossy(&h.join().unwrap_or_default()).into_owned()
+/// The stream's text, and whether its start was dropped.
+fn join_reader(h: thread::JoinHandle<(Vec<u8>, bool)>) -> (String, bool) {
+    let (bytes, cut) = h.join().unwrap_or_default();
+    (String::from_utf8_lossy(&bytes).into_owned(), cut)
 }
 
 /// Waits for `child`; past `limit` kills it (its whole group when `group`).
@@ -256,7 +264,8 @@ mod tests {
     fn capture_keeps_only_the_tail_of_a_flood() {
         let r = capture("sh", &["-c", "head -c 3000000 /dev/zero; echo END"], None, SHORT).unwrap();
         assert_eq!(r.stdout.len(), CAPTURE_MAX);
-        assert!(r.stdout.ends_with("END\n"));
+        assert!(r.stdout.ends_with("END\n") && r.stdout_cut);
+        assert!(!capture("echo", &["short"], None, SHORT).unwrap().stdout_cut);
     }
 
     #[test]
