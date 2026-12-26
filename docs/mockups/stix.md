@@ -443,34 +443,34 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ About stix ══════════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║                                                                                                                      ║
-║                        /\                                                                                            ║
-║                       /  \          /\                                                                               ║
-║     _________________/    \        /  \    ____________________                                                      ║
-║                            \      /    \  /                                                                          ║
-║                             \    /      \/                                                                           ║
-║                              \__/                                                                                    ║
-║                                                                                                                      ║
-║     V I T A L S T A T I S T I X      exception-only server monitor                                                   ║
-║                                                                                                                      ║
-║  Version    0.1.4, built from commit abc1234 of 2026-12-19                                                           ║
-║  Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                          ║
-║  Licence    Apache License 2.0, the LICENSE file in the source                                                       ║
-║  Source     https://github.com/odofad/Vitalstatistix                                                                 ║
-║  Family     Magvault (camera media archive), MagPlay (player), MagStudio (rules, backups)                            ║
-║                                                                                                                      ║
-║  Built from 81 Rust crates (every one by name: stix about):                                                          ║
-║     55  Apache-2.0 OR MIT                                                                                            ║
-║     20  MIT                                                                                                          ║
-║      2  Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT                                                          ║
-║      4  under other open licences                                                                                    ║
-║                                                                                                                      ║
-║  Runs, not included (each only where it is installed):                                                               ║
-║    OpenSSH (scp, ssh, sshd)            BSD               systemd (journalctl, systemctl)     LGPL-2.1+               ║
-║    util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0                 ║
-║    iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0                 ║
-║    OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0                 ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
+║                                                                                                                      ║
+║                              /\                                                                                      ║
+║                             /  \          /\                                                                         ║
+║           _________________/    \        /  \    ____________________                                                ║
+║                                  \      /    \  /                                                                    ║
+║                                   \    /      \/                                                                     ║
+║                                    \__/                                                                              ║
+║                                                                                                                      ║
+║           V I T A L S T A T I S T I X      exception-only server monitor                                             ║
+║                                                                                                                      ║
+║        Version    0.1.4, built from commit abc1234 of 2026-12-19                                                     ║
+║        Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                    ║
+║        Licence    Apache License 2.0, the LICENSE file in the source                                                 ║
+║        Source     https://github.com/odofad/Vitalstatistix                                                           ║
+║                                                                                                                      ║
+║        Built from 81 Rust crates (every one by name: stix about):                                                    ║
+║           55  Apache-2.0 OR MIT                                                                                      ║
+║           20  MIT                                                                                                    ║
+║            2  Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT                                                    ║
+║            4  under other open licences                                                                              ║
+║                                                                                                                      ║
+║        Runs, not included (each only where it is installed):                                                         ║
+║          OpenSSH (scp, ssh, sshd)            BSD               systemd (journalctl, systemctl)     LGPL-2.1+         ║
+║          util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0           ║
+║          iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0           ║
+║          OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0           ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║

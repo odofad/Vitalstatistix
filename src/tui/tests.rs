@@ -282,6 +282,37 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
 }
 
 #[test]
+fn about_is_one_centred_block() {
+    let text = crate::about::short();
+    let block = text.iter().map(|l| ratatui::text::Line::raw(l.as_str()).width()).max().unwrap();
+    for (w, h) in [(120, 36), (150, 42)] {
+        let mut a = app(&testbed(None));
+        press(&mut a, &[KeyCode::F(1), KeyCode::Char('a')]);
+        let s = screen(&a, w, h);
+        // Inside the border, above the hint line.
+        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 3);
+        let (left, top) = ((inner_w - block) / 2, (inner_h - text.len()) / 2);
+        let rows: Vec<String> = s.lines().skip(1).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
+        assert!(rows[..top].iter().all(|r| r.trim().is_empty()), "{w}x{h}:\n{s}");
+        for (row, line) in rows[top..].iter().zip(&text) {
+            assert_eq!(row.trim_end(), format!("{}{line}", " ".repeat(left)).trim_end(), "{w}x{h}");
+        }
+        assert!(s.ends_with("Esc back to help"), "{s}");
+    }
+}
+
+#[test]
+fn about_that_does_not_fit_starts_at_the_edge_and_scrolls() {
+    let lines = |n: usize, w: usize| (0..n).map(|i| ratatui::text::Line::raw(format!("{i:<w$}"))).collect::<Vec<_>>();
+    let text = |l: &ratatui::text::Line| l.to_string();
+    let wide = super::pages::centred_block(lines(2, 90), 80, 10);
+    assert_eq!(text(&wide[4]).len(), 90, "no left pad when the block is wider");
+    let tall = super::pages::centred_block(lines(30, 10), 80, 10);
+    assert_eq!((tall.len(), text(&tall[0]).trim()), (30, "0"), "no top pad and no dead line when it is taller");
+    assert!(text(&tall[0]).starts_with(&" ".repeat(35)));
+}
+
+#[test]
 fn every_help_line_fits_the_narrow_page() {
     let help = include_str!("../../share/help.txt");
     for l in help.lines() {
