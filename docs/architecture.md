@@ -49,8 +49,9 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user.
 1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
    writes and reads back this client's probe file (its time is the hub's clock). The second
-   copies, by name, the regular files of at most 64 KB, at most 500, into
-   `~/.cache/stix/.incoming/`. If the limit passes while copying, what arrived whole is used
+   copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
+   about 1 MB/s: at most 500, servers already in the cache before new ones, and those whose
+   last fetch was bad after all the others. If the limit passes while copying, what arrived whole is used
    and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
    connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB
    "folder can't be read"; either way the cache stays as it was. Never decided by sftp's
@@ -58,8 +59,10 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 2. Each listed file is parsed. A good one replaces the cached copy and its machine id is
    noted; a bad one, one that is too large, or one that couldn't be copied, is counted, and
    two bad fetches in a row make that server UNREADABLE.
+   Nothing over 64 KB or unfinished is taken in, and `.incoming/` is emptied.
 3. Servers the hub no longer lists are dropped from the cache. One that was listed but not
-   copied (too large, over the 500, out of time) keeps its last good copy.
+   copied (too large, over the 500, out of time) keeps its last good copy; one over the 500
+   is not judged either, and keeps the state and problems shown last time.
 4. Every cached server is judged: state from the file's age, problems from its values and
    history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids;
    ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets

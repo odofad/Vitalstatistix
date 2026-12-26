@@ -174,8 +174,8 @@ HUB - the hub can't be reached
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied show their last
                                              good file
-    more than 500 vitals files               only the first 500 by name are copied. Remove
-                                             files that don't belong there
+    more than 500 vitals files               only 500 are copied, servers you already see
+                                             first. Remove files that don't belong there
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:

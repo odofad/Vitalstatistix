@@ -60,6 +60,8 @@ pub struct ServerRow {
     pub name: String,
     /// When the server's file was written (epoch seconds), so its age ticks between fetches.
     pub seen: i64,
+    /// The state shown last time, for a server this check left out: its age says nothing.
+    pub held: Option<State>,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
     /// No good copy at all.
@@ -167,7 +169,7 @@ impl App {
                 ProblemRow { problem: p.clone(), since }
             })
             .collect();
-        self.servers = c.fetched.servers.iter().map(|s| server_row(s, at)).collect();
+        self.servers = c.fetched.servers.iter().map(|s| server_row(s, at, &c.problems)).collect();
         self.vitals = c.fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect();
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
         self.hub_error = c.fetched.hub_error.clone();
@@ -192,6 +194,9 @@ impl App {
 
     /// The state a server is in now, from its age.
     pub fn state(&self, s: &ServerRow) -> State {
+        if let Some(held) = s.held {
+            return held;
+        }
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
@@ -206,7 +211,18 @@ pub fn state_word(s: State) -> &'static str {
     }
 }
 
-fn server_row(c: &Cached, at: i64) -> ServerRow {
+fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
+    // A left-out server's problems are the ones shown last time, and they name its state.
+    let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
+    let last_state = || {
+        if shown(ProblemKind::Offline) {
+            State::Offline
+        } else if shown(ProblemKind::Stale) {
+            State::Stale
+        } else {
+            State::Fresh
+        }
+    };
     let seen = at - i64::try_from(c.age.as_secs()).unwrap_or(0);
     let v = c.vitals.as_ref();
     let get = |k: &str| v.and_then(|v| v.get(k)).unwrap_or(value::UNKNOWN).to_string();
@@ -220,6 +236,7 @@ fn server_row(c: &Cached, at: i64) -> ServerRow {
     ServerRow {
         name: c.name.clone(),
         seen,
+        held: c.left_out.then(last_state),
         unreadable: c.unreadable.clone(),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),

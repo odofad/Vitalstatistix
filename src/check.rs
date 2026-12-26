@@ -87,6 +87,7 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
     let views: Vec<status::ServerView<'_>> = fetched
         .servers
         .iter()
+        .filter(|c| !c.left_out)
         .map(|c| status::ServerView {
             name: &c.name,
             vitals: c.vitals.as_ref(),
@@ -103,6 +104,11 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
         problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log)?);
     } else {
         problems.extend(client_problems(cfg, fetched));
+        // Not copied this time, so nothing new is known about them.
+        let left_out = |p: &Problem| fetched.servers.iter().any(|c| c.left_out && c.name == p.server);
+        problems.extend(
+            problemlog::last_shown(&paths.log)?.into_iter().filter(|p| p.kind != ProblemKind::Hub && left_out(p)),
+        );
         status::sort_stable(&mut problems);
     }
     Ok(problems)
@@ -137,13 +143,40 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "HUB  10.77.0.1  more than 500 vitals files; 1 left out, last by name",
+                "HUB  10.77.0.1  more than 500 vitals files; 1 left out, new servers first",
                 "HUB  10.77.0.1  fetch did not finish; servers not copied keep their last good file",
             ]
         );
         let logged = problemlog::record(&paths.log, &problems, now).unwrap();
         let count = |ev| logged.iter().filter(|e| e.event == ev).count();
         assert_eq!((count(Event::Appeared), count(Event::Resolved)), (2, 1), "the old unit problem resolves");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Its copy is a day old only because it wasn't copied: not OFFLINE, and its open
+    /// problem is neither resolved nor logged again.
+    #[test]
+    fn a_left_out_server_keeps_what_was_shown_last() {
+        let dir = std::env::temp_dir().join(format!("stix-check-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let now = SystemTime::now();
+        let open = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
+        problemlog::record(&paths.log, std::slice::from_ref(&open), now).unwrap();
+        let a = Cached {
+            name: "a".into(),
+            vitals: None,
+            age: std::time::Duration::from_secs(24 * 3600),
+            unreadable: None,
+            duplicate: None,
+            left_out: true,
+        };
+        let fetched =
+            Fetched { servers: vec![a], hub_error: None, clock_offset: Some(0), hub_now: now, warnings: Vec::new() };
+        let problems = problems(&cfg, &paths, &fetched).unwrap();
+        assert_eq!(problems, [open]);
+        assert!(problemlog::record(&paths.log, &problems, now).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

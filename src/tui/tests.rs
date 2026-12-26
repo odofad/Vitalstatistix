@@ -43,6 +43,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         age: Duration::from_secs(age_min * MIN),
         unreadable: None,
         duplicate: None,
+        left_out: false,
     }
 }
 
@@ -238,6 +239,18 @@ fn ages_tick_between_checks() {
     let s = screen(&a, 150, 42);
     assert!(s.contains("sillyserver1  stale    15:45 · 18m ago"), "{s}");
     assert_eq!(clock::ago(18 * 60), "18m");
+}
+
+#[test]
+fn a_left_out_server_keeps_its_last_state() {
+    let mut c = testbed(None);
+    let i = c.fetched.servers.iter().position(|s| s.name == "sillyserver2").unwrap();
+    c.fetched.servers[i].age = Duration::from_secs(24 * 3600);
+    c.fetched.servers[i].left_out = true;
+    // testbed() judged it stale, and that problem is still in the list.
+    let a = app(&c);
+    let row = a.servers.iter().find(|s| s.name == "sillyserver2").unwrap();
+    assert_eq!(a.state(row), crate::status::State::Stale, "a day old, but not offline");
 }
 
 fn press(a: &mut App, keys: &[KeyCode]) -> Vec<Action> {
