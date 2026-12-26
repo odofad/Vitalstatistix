@@ -74,11 +74,36 @@ console='admin    tty1                          2026-12-17T09:00:00+02:00 - down
 check "last_login console (no host column)" "admin 2026-12-17T09:00:00+02:00" "$(parse_last_login <<<"$console")"
 check "last_login only noise" "" "$(parse_last_login <<<$'\nwtmp begins 2026-12-01T00:00:00+02:00')"
 
+sync_row='syncstix pts/2        10.8.0.30        2026-12-17T15:20:00+02:00 - 2026-12-17T15:20:01+02:00  (00:00)'
+check "last_login skips syncstix" "odofad 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$sync_row"$'\n'"$last_out")"
+# A person's login behind more monitor logins than any fixed number of rows: stub tools on
+# the PATH, so nothing is read from this machine.
+stubs=$(mktemp -d)
+trap 'rm -rf "$stubs"' EXIT
+cat > "$stubs/last" <<EOF
+#!/bin/sh
+rows=5000
+[ "\$1" = -n ] && rows=\$2
+{ yes '$sync_row' | head -n 4000; cat <<'ROWS'
+$last_out
+ROWS
+} 2>/dev/null | head -n "\$rows"
+EOF
+printf '#!/bin/sh\n' > "$stubs/journalctl"
+chmod +x "$stubs/last" "$stubs/journalctl"
+check "last_login behind 4000 syncstix rows" "odofad 2026-12-17T12:22:00Z" \
+  "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
+printf '#!/bin/sh\nyes "%s"\n' "${last_out#*$'\n'}" > "$stubs/last"
+check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00Z" \
+  "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
+
 # --- parse_ssh_login (journal fallback; `last` is missing on stock 26.04) ---
 ssh_journal='2026-12-17T22:20:08+02:00 sillyhub sshd-session[2100]: Accepted publickey for vitals from 10.77.0.2 port 50100 ssh2: ED25519 SHA256:abc
 2026-12-17T22:19:58+02:00 sillyhub sshd-session[2090]: Accepted publickey for ubuntu from 192.168.122.1 port 50000 ssh2: ED25519 SHA256:def
 2026-12-17T22:10:00+02:00 sillyhub sshd-session[2000]: Accepted password for admin from 192.168.122.1 port 49000 ssh2'
 check "ssh login skips vitals, newest real user" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$ssh_journal")"
+sync_ssh='2026-12-17T22:21:00+02:00 sillyhub sshd-session[2110]: Accepted publickey for syncstix from 10.77.0.3 port 50200 ssh2: ED25519 SHA256:ghi'
+check "ssh login skips syncstix" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$sync_ssh"$'\n'"$ssh_journal")"
 check "ssh login none accepted" "" "$(parse_ssh_login <<<'2026-12-17T22:00:00+02:00 h sshd-session[1]: Invalid user x from 1.2.3.4 port 1')"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
