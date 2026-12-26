@@ -370,8 +370,9 @@ copy in /usr/share/doc/stix/examples/.
     own key list.
   - stix never asks for, stores or passes on a password. You type passwords only into ssh
     and sudo during setup.
-  - Anyone with a node or client key can read, change or delete servers' files on the hub.
-    So the files hold nothing secret: logins show who and when, never what was typed.
+  - Anyone with a node or client key can read or overwrite any server's file on the hub,
+    but can't delete or rename one. So the files hold nothing secret: logins show who and
+    when, never what was typed.
   - Setup always shows the hub's fingerprint for you to confirm, so a fake hub is refused.
 
 ## Removing stix
