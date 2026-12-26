@@ -292,9 +292,9 @@ fn about_is_one_centred_block() {
 fn about_that_does_not_fit_starts_at_the_edge_and_scrolls() {
     let lines = |n: usize, w: usize| (0..n).map(|i| ratatui::text::Line::raw(format!("{i:<w$}"))).collect::<Vec<_>>();
     let text = |l: &ratatui::text::Line| l.to_string();
-    let wide = super::pages::centred(lines(2, 90), 80, 10);
+    let wide = super::pages::centred_block(lines(2, 90), 80, 10);
     assert_eq!(text(&wide[4]).len(), 90, "no left pad when the block is wider");
-    let tall = super::pages::centred(lines(30, 10), 80, 10);
+    let tall = super::pages::centred_block(lines(30, 10), 80, 10);
     assert_eq!((tall.len(), text(&tall[0]).trim()), (30, "0"), "no top pad and no dead line when it is taller");
     assert!(text(&tall[0]).starts_with(&" ".repeat(35)));
 }

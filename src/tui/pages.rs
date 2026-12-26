@@ -337,13 +337,13 @@ fn about_lines(inner: Rect) -> Vec<Line<'static>> {
     let logo = about::LOGO.len();
     let block = about::short().into_iter().enumerate();
     let block = block.map(|(i, s)| if i < logo { Line::styled(s, dim()) } else { Line::raw(s) }).collect();
-    centred(block, usize::from(inner.width), usize::from(inner.height))
+    centred_block(block, usize::from(inner.width), usize::from(inner.height))
 }
 
 /// `block` in the middle of `width` columns and `rows` rows, moved as one: its lines stay
 /// aligned with each other, so a drawing keeps its shape. Too wide or too tall, it starts at
 /// the edge.
-pub fn centred(block: Vec<Line<'static>>, width: usize, rows: usize) -> Vec<Line<'static>> {
+pub fn centred_block(block: Vec<Line<'static>>, width: usize, rows: usize) -> Vec<Line<'static>> {
     let widest = block.iter().map(Line::width).max().unwrap_or(0);
     let left = " ".repeat(width.saturating_sub(widest) / 2);
     let top = rows.saturating_sub(block.len()) / 2;
