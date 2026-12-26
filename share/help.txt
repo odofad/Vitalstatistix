@@ -169,6 +169,13 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
+  Two HUB lines appear while the hub does work:
+    fetch did not finish                     the copy took over 90 seconds: a slow
+                                             connection, or a file on the hub that keeps
+                                             growing. Servers not copied show their last
+                                             good file
+    more than 500 vitals files               only the first 500 by name are copied. Remove
+                                             files that don't belong there
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -181,7 +188,8 @@ STALE - no report for 15 to 35 minutes
 
 UNREADABLE - the server's file arrived broken twice in a row
   stix keeps showing the last good copy. A full disk or an interrupted copy are the usual
-  causes. Run the collector by hand on the server to see.
+  causes. Run the collector by hand on the server to see. "file larger than 65536 bytes" is
+  not a stix report: something else wrote that file on the hub.
 
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give

@@ -27,7 +27,9 @@ last line end=1              vitals                                       dashbo
 | --- | --- |
 | `main.rs` | reads the command line and dispatches; nothing else |
 | `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
-| `fetch.rs` | client config and paths; one `sftp` session (list, clock probe, get) into `.incoming`; the check lock; keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
+| `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
+| `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming`, within one time limit |
+| `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
@@ -45,15 +47,19 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 ## One check, step by step
 
 0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user.
-1. One `sftp` session (90-second limit): list `/files`, write and read back this client's
-   probe file (its time is the hub's clock), copy every `*.vitals` into
-   `~/.cache/stix/.incoming/`. Exit 255 (no connection or login) is HUB "unreachable";
-   exit 1 (the folder can't be listed) is HUB "folder can't be read"; either way the cache
-   stays as it was. Never decided by sftp's message text.
+1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
+   writes and reads back this client's probe file (its time is the hub's clock). The second
+   copies, by name, the regular files of at most 64 KB, at most 500, into
+   `~/.cache/stix/.incoming/`. If the limit passes while copying, what arrived whole is used
+   and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
+   connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB
+   "folder can't be read"; either way the cache stays as it was. Never decided by sftp's
+   message text.
 2. Each listed file is parsed. A good one replaces the cached copy and its machine id is
-   noted; a bad one, or one that couldn't be copied, is counted, and two bad fetches in a row
-   make that server UNREADABLE.
-3. Servers the hub no longer lists are dropped from the cache.
+   noted; a bad one, one that is too large, or one that couldn't be copied, is counted, and
+   two bad fetches in a row make that server UNREADABLE.
+3. Servers the hub no longer lists are dropped from the cache. One that was listed but not
+   copied (too large, over the 500, out of time) keeps its last good copy.
 4. Every cached server is judged: state from the file's age, problems from its values and
    history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids;
    ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
