@@ -3,9 +3,9 @@
 //! The cache mirrors the hub's folder: a file that parses replaces the cached
 //! copy; one that does not leaves the last good copy in place and counts a
 //! failure, so UNREADABLE needs two bad fetches in a row; a file the hub no
-//! longer has is dropped. One `sftp` session lists the folder, reads the hub's clock
-//! and copies the files with the hub's modification times (`get -p`), so a cached
-//! file's age is its age on the hub.
+//! longer has is dropped. One `sftp` session lists the folder with sizes and reads the
+//! hub's clock; a second one copies only the files that are small enough, by name, with
+//! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
 use std::fs;
 use std::io;
@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::clock;
-use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::listing::{Known, Past, Plan, Turn};
+use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::vitals::{key, ParseError, Vitals};
 
@@ -33,8 +34,8 @@ const IDS: &str = ".ids";
 const DUPLICATE_WINDOW: i64 = 24 * 3600;
 /// Changes kept per server.
 const IDS_KEPT: usize = 10;
-const SUFFIX: &str = ".vitals";
-/// The most servers one fetch takes in; more are named in a warning (audit A-S3).
+pub const SUFFIX: &str = ".vitals";
+/// The most servers one fetch takes in; a warning says how many were left out (audit A-S3).
 pub const MAX_SERVERS: usize = 500;
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
@@ -85,6 +86,9 @@ pub struct Cached {
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
+    /// Left out of this fetch (see [`Plan::left_out`]): its copy is old for that reason
+    /// alone, so it is not judged and keeps the state and problems shown last time.
+    pub left_out: bool,
 }
 
 /// Why a fetch got nothing from the hub.
@@ -113,6 +117,37 @@ impl HubError {
     }
 }
 
+/// Something about a fetch that worked, or worked in part, worth a HUB line of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Warning {
+    /// More files than [`MAX_SERVERS`]; this many were left out.
+    LeftOut(usize),
+    /// The folder's listing was too long to read whole.
+    ListingCut,
+    /// The time limit passed before every file was copied.
+    Unfinished,
+}
+
+impl Warning {
+    /// The HUB problem's subject: each warning is a problem of its own in the log.
+    pub fn subject(self) -> &'static str {
+        match self {
+            Self::LeftOut(_) => "files",
+            Self::ListingCut => "listing",
+            Self::Unfinished => "fetch",
+        }
+    }
+
+    /// The HUB problem's detail.
+    pub fn detail(self) -> String {
+        match self {
+            Self::LeftOut(n) => format!("more than {MAX_SERVERS} vitals files; {n} left out, new servers first"),
+            Self::ListingCut => "too many files in the folder to list them all".to_string(),
+            Self::Unfinished => "fetch did not finish; servers not copied keep their last good file".to_string(),
+        }
+    }
+}
+
 /// The result of one fetch.
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -123,8 +158,8 @@ pub struct Fetched {
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
     pub hub_now: SystemTime,
-    /// Something about the hub's folder worth a line of its own (too many files).
-    pub warnings: Vec<String>,
+    /// What the fetch had to leave out, when it worked.
+    pub warnings: Vec<Warning>,
 }
 
 /// Parses `~/.config/stix/config` (`hub=`, optional `user=`).
@@ -175,30 +210,54 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
     fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
     let incoming = paths.cache.join(INCOMING);
-    match fs::remove_dir_all(&incoming) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("clearing {}", incoming.display())),
-    }
+    // A check that was killed may have left files behind.
+    clear_folder(&incoming)?;
     fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
+    let known = known_servers(&paths.cache)?;
+    let taken = pull(cfg, paths, &incoming, &known).and_then(|p| take_in(p, paths, &incoming, now));
+    // Whatever happened, nothing downloaded stays behind.
+    let cleared = clear_folder(&incoming);
+    let fetched = taken?;
+    cleared?;
+    Ok(fetched)
+}
 
+/// Turns what [`pull`] got into the cache and the [`Fetched`] result.
+fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<Fetched> {
     let mut warnings = Vec::new();
-    let (hub_error, clock_offset) = match pull(cfg, paths, &incoming)? {
-        Pulled::Listed { mut names, hub_now } => {
-            if names.len() > MAX_SERVERS {
-                warnings
-                    .push(format!("the hub has {} vitals files; only the first {MAX_SERVERS} are shown", names.len()));
-                names.truncate(MAX_SERVERS);
+    let mut left_out = Vec::new();
+    let (hub_error, clock_offset) = match pulled {
+        Pulled::Listed { plan, hub_now, unfinished } => {
+            if !plan.left_out.is_empty() {
+                warnings.push(Warning::LeftOut(plan.left_out.len()));
             }
-            integrate(&incoming, &paths.cache, Some(&names))?;
+            if plan.cut {
+                warnings.push(Warning::ListingCut);
+            }
+            if unfinished {
+                warnings.push(Warning::Unfinished);
+            }
+            integrate(incoming, &paths.cache, &plan)?;
+            left_out = plan.left_out;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
         Pulled::Failed(why) => (Some(why), None),
     };
-    // Best effort: the next check clears it anyway.
-    let _ = fs::remove_dir_all(&incoming);
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
-    Ok(Fetched { servers: load_cache(&paths.cache, hub_now)?, hub_error, clock_offset, hub_now, warnings })
+    let mut servers = load_cache(&paths.cache, hub_now)?;
+    for s in &mut servers {
+        s.left_out = left_out.contains(&s.name);
+    }
+    Ok(Fetched { servers, hub_error, clock_offset, hub_now, warnings })
+}
+
+/// Removes a folder and what is in it; one that isn't there is fine.
+fn clear_folder(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::from(e)).ctx(|| format!("clearing {}", dir.display())),
+    }
 }
 
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
@@ -248,58 +307,6 @@ fn shift(t: SystemTime, secs: i64) -> SystemTime {
     }
 }
 
-/// What one session with the hub gave.
-enum Pulled {
-    /// The hub's folder was listed (safe names only, sorted); the files that could be
-    /// copied are in the download folder. `hub_now` is the hub's clock, from the probe.
-    Listed { names: Vec<String>, hub_now: Option<SystemTime> },
-    /// No connection, refused login, or the folder can't be read.
-    Failed(HubError),
-}
-
-/// One `sftp` session: write the clock probe and read its time back (the hub's clock),
-/// list the folder, copy every `*.vitals`. Decided by sftp's exit code and by what
-/// arrived, never by its message text (audit A-M1, A-S2, A-M2):
-/// - 255: no connection or no login: the hub is unreachable;
-/// - 1: connected, but the folder can't be listed (missing, unreadable);
-/// - 0: listed. A listed file that didn't arrive is a bad fetch for that server only.
-fn pull(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> {
-    let probe_src = incoming.join(".probe");
-    fs::write(&probe_src, "").ctx(|| format!("writing {}", probe_src.display()))?;
-    let probe_back = incoming.join(".clock");
-    let probe = format!("{REMOTE_DIR}/.clock-{}", probe_name());
-    let q = |p: &Path| format!("\"{}\"", p.display());
-    let batch = format!(
-        "ls -1 {REMOTE_DIR}\n-put {src} {probe}\n-get -p {probe} {back}\n-get -p {REMOTE_DIR}/*{SUFFIX} {inc}/\n",
-        src = q(&probe_src),
-        back = q(&probe_back),
-        inc = q(incoming),
-    );
-    let batch_file = incoming.join(".batch");
-    fs::write(&batch_file, batch).ctx(|| format!("writing {}", batch_file.display()))?;
-    let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
-    // No -q: it would also hide ssh's own reason for a failed connection.
-    let mut args: Vec<String> = vec!["-b".into(), batch_file.to_string_lossy().into_owned()];
-    args.extend(ssh_options(&paths.key, &paths.known_hosts));
-    args.push(target);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let r = match cmd::capture("sftp", &args, None, cmd::NETWORK) {
-        Ok(r) => r,
-        Err(e) if e.kind() == ErrorKind::Timeout => return Ok(Pulled::Failed(HubError::Unreachable(e.to_string()))),
-        Err(e) => return Err(e),
-    };
-    if !r.ok() {
-        let why = if r.stderr.trim().is_empty() { format!("sftp exited with {}", r.status) } else { r.stderr_line() };
-        return Ok(Pulled::Failed(if r.status.code() == Some(255) {
-            HubError::Unreachable(why)
-        } else {
-            HubError::FolderUnreadable(why)
-        }));
-    }
-    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok();
-    Ok(Pulled::Listed { names: listed_names(&r.stdout), hub_now })
-}
-
 /// The ssh options every connection to the hub uses: our key only, the hub's host key
 /// only from our own file (audit A-S5), no questions.
 pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
@@ -322,44 +329,22 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
     .into()
 }
 
-/// The server names in `ls -1` output: lines naming `/files/<name>.vitals` with a safe
-/// name. sftp echoes its commands as `sftp> …`; those lines don't match.
-fn listed_names(stdout: &str) -> Vec<String> {
-    let prefix = format!("{REMOTE_DIR}/");
-    let mut names: Vec<String> = stdout
-        .lines()
-        .filter_map(|l| l.trim_end().strip_prefix(&prefix)?.strip_suffix(SUFFIX))
-        .filter(|n| safe_name(n))
-        .map(str::to_string)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// This client's probe file name on the hub: host and user, so clients never share one.
-fn probe_name() -> String {
-    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
-    let host = setup::short_hostname().unwrap_or_default();
-    let raw = format!("{host}-{user}");
-    raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
-}
-
-/// Takes in one fetch. `listed` is what the hub's folder holds (`None`: what arrived).
-/// A listed file that parses replaces the cached copy; one that doesn't, or that could
-/// not be copied, counts a bad fetch and leaves the last good copy; a cached server the
-/// hub no longer lists is dropped. Returns the names taken in.
+/// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
+/// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
+/// leaves the last good copy; a cached server the hub no longer lists is dropped.
 ///
 /// # Errors
 /// File-system failures only.
-pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Result<Vec<String>> {
+fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
     let bad_dir = cache.join(BAD);
     fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
     let arrived = vitals_names(incoming)?;
-    let listed: Vec<String> = listed.map_or_else(|| arrived.clone(), <[String]>::to_vec);
-    for name in &listed {
+    for entry in &plan.take {
+        let name = &entry.name;
         let file = incoming.join(format!("{name}{SUFFIX}"));
-        let parsed = if arrived.contains(name) {
+        let parsed = if let Some(why) = &entry.refused {
+            Err(why.clone())
+        } else if arrived.contains(name) {
             read_vitals(&file)
         } else {
             Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
@@ -377,17 +362,17 @@ pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Re
             Err(why) => {
                 let n = read_bad(&counter)?.0 + 1;
                 write_small(&counter, &format!("{n}\n{why}\n"))?;
-                if arrived.contains(name) {
+                if entry.refused.is_some() {
+                    // Nothing newer to keep, and an old bad copy can be of any size.
+                    remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                } else if arrived.contains(name) {
                     // Kept beside the counter for its age, in case no good copy exists.
                     fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
                 }
             }
         }
     }
-    let mut known = vitals_names(cache)?;
-    known.extend(vitals_names(&bad_dir)?);
-    known.extend(names_with_suffix(&bad_dir, COUNT)?);
-    for gone in known.iter().filter(|n| !listed.contains(n)) {
+    for gone in cached_names(cache)?.iter().filter(|n| plan.is_gone(n)) {
         for f in [
             cache.join(IDS).join(gone),
             cache.join(format!("{gone}{SUFFIX}")),
@@ -397,7 +382,33 @@ pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Re
             remove_if_there(&f)?;
         }
     }
-    Ok(listed)
+    Ok(())
+}
+
+/// The names of every server in the cache, sorted.
+fn cached_names(cache: &Path) -> Result<Vec<String>> {
+    let bad_dir = cache.join(BAD);
+    let mut names = vitals_names(cache)?;
+    names.extend(vitals_names(&bad_dir)?);
+    // A file the hub lists but that could not be copied leaves only its counter.
+    names.extend(names_with_suffix(&bad_dir, COUNT)?);
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// Every name in the cache: when to copy it, from its bad-fetch record, and whether it has
+/// a good copy.
+fn known_servers(cache: &Path) -> Result<Known> {
+    cached_names(cache)?
+        .into_iter()
+        .map(|name| {
+            let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
+            let turn = if count == 0 { Turn::First } else { Turn::after(&why) };
+            let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
+            Ok((name, Past { turn, good }))
+        })
+        .collect()
 }
 
 /// Every server in the cache, by name; ages against `now`, the hub's clock when known.
@@ -406,14 +417,8 @@ pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Re
 /// File-system failures only.
 pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
     let bad_dir = cache.join(BAD);
-    let mut names = vitals_names(cache)?;
-    names.extend(vitals_names(&bad_dir)?);
-    // A file the hub lists but that could not be copied leaves only its counter.
-    names.extend(names_with_suffix(&bad_dir, COUNT)?);
-    names.sort();
-    names.dedup();
     let mut out = Vec::new();
-    for name in names {
+    for name in cached_names(cache)? {
         let good = cache.join(format!("{name}{SUFFIX}"));
         let vitals = read_vitals(&good).ok();
         let bad_copy = bad_dir.join(format!("{name}{SUFFIX}"));
@@ -433,7 +438,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         }
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, unreadable, duplicate });
+        out.push(Cached { name, vitals, age, unreadable, duplicate, left_out: false });
     }
     Ok(out)
 }
@@ -532,7 +537,8 @@ pub fn safe_name(n: &str) -> bool {
         && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
+/// One vitals file, or why it can't be used.
+pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > crate::vitals::MAX_FILE as u64 {
         return Err(ParseError::TooLarge.to_string());
@@ -575,7 +581,7 @@ fn write_small(path: &Path, text: &str) -> Result<()> {
 }
 
 /// Removes a file; one that is already gone is fine.
-fn remove_if_there(path: &Path) -> Result<()> {
+pub fn remove_if_there(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -586,6 +592,7 @@ fn remove_if_there(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listing::{Entry, NOT_REACHED};
     use std::fs::File;
 
     fn healthy() -> String {
@@ -607,6 +614,17 @@ mod tests {
     }
 
     const MIN: Duration = Duration::from_secs(60);
+
+    fn listed(name: &str) -> Entry {
+        Entry { name: name.into(), refused: None, turn: Turn::First }
+    }
+
+    /// Takes in everything that arrived, as if the hub listed exactly that.
+    fn take_in(d: &Path) {
+        let inc = d.join(INCOMING);
+        let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
+        integrate(&inc, d, &Plan { take, ..Plan::default() }).unwrap();
+    }
 
     #[test]
     fn config_parsing() {
@@ -634,7 +652,7 @@ mod tests {
     fn good_files_are_cached_with_hub_age() {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
-        assert_eq!(integrate(&d.join(INCOMING), &d, None).unwrap(), vec!["a".to_string()]);
+        take_in(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
@@ -647,20 +665,20 @@ mod tests {
         let d = tmp("bad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some());
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
@@ -670,10 +688,10 @@ mod tests {
         let d = tmp("newbad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some());
@@ -686,11 +704,74 @@ mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
         drop_file(&inc, "b", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_in(&d);
         let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A killed check's leftovers go at the start, and a check that fails leaves nothing.
+    #[test]
+    fn a_failed_check_leaves_no_download_behind() {
+        let d = tmp("leftovers");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        drop_file(&d.join(INCOMING), "a", &"x".repeat(70_000), MIN);
+        // Not an address ssh can use, so sftp fails without touching the network.
+        let cfg = Config { hub: "host.invalid".into(), user: "vitals".into() };
+        // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
+        assert!(refresh(&cfg, &paths, SystemTime::now()).map_or(true, |f| f.hub_error.is_some()));
+        assert!(!d.join(INCOMING).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Copied before, then listed but too large, left out or late: never dropped.
+    #[test]
+    fn servers_not_copied_keep_their_good_copy() {
+        let d = tmp("kept");
+        let inc = d.join(INCOMING);
+        for n in ["big", "late", "left", "gone"] {
+            drop_file(&inc, n, &healthy(), MIN);
+        }
+        take_in(&d);
+        // A bad copy an older stix kept, of any size.
+        drop_file(&d.join(BAD), "big", &"x".repeat(70_000), MIN);
+        let refused = |n: &str, why: &str| Entry { refused: Some(why.into()), ..listed(n) };
+        let plan = Plan {
+            take: vec![refused("big", "file larger than 65536 bytes"), refused("late", NOT_REACHED)],
+            left_out: vec!["left".into()],
+            cut: false,
+        };
+        let unreadable = || {
+            integrate(&inc, &d, &plan).unwrap();
+            let s = load_cache(&d, SystemTime::now()).unwrap();
+            assert!(s.iter().all(|c| c.vitals.is_some()));
+            s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
+        };
+        let names = ["big", "late", "left"].map(String::from);
+        assert_eq!(unreadable(), names.clone().map(|n| (n, None)), "one bad fetch is not enough");
+        assert!(!d.join(BAD).join("big.vitals").exists(), "the oversized copy is gone");
+        let [big, late, left] = names.clone();
+        assert_eq!(
+            unreadable(),
+            [(big, Some("file larger than 65536 bytes".into())), (late, Some(NOT_REACHED.into())), (left, None)]
+        );
+        // Listed and copied once, but it never parsed.
+        drop_file(&inc, "junk", "garbage", MIN);
+        let plan = Plan { take: vec![listed("junk")], left_out: names.to_vec(), cut: false };
+        integrate(&inc, &d, &plan).unwrap();
+        let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
+        let [big, late, left] = names;
+        assert_eq!(
+            known,
+            [
+                (big, Turn::Last, true),
+                ("junk".into(), Turn::Bad, false),
+                (late, Turn::NotReached, true),
+                (left, Turn::First, true)
+            ]
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -702,7 +783,7 @@ mod tests {
         assert!(safe_name("sillyserver1") && safe_name("dl385.lan"));
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
-        assert!(integrate(&d.join(INCOMING), &d, None).unwrap().is_empty());
+        assert!(vitals_names(&d.join(INCOMING)).unwrap().is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
 

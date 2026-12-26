@@ -636,7 +636,7 @@ k() { tmux send-keys -t stix "$@"; sleep 1; }        # press keys, let it redraw
 start() { tmux kill-session -t stix 2>/dev/null; tmux new-session -d -s stix -x "$1" -y "$2" stix; sleep "${3:-5}"; }
 ```
 
-Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and plain letters (`k L`, `k q`). Quote every `show` you rely on in the report.
+Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and plain letters (`k l`, `k q`). Quote every `show` you rely on in the report.
 
 | Step | Test ID | Goal |
 |---|---|---|
@@ -645,7 +645,7 @@ Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and
 | 5.3 | P5-03 | `start 150 42`; `show` |
 | 5.4 | P5-04 | `start 120 36` then `start 119 36` |
 | 5.5 | P5-05 | on `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; sudo /usr/lib/stix/collect_vitals.sh`; then `start 150 42`, `k r`, wait 5 s, `show`; select the UNIT line (`k Down` as needed) and `k Enter`; `show`; `k Escape` |
-| 5.6 | P5-06 | `k L`, `show`; `k e`, then `ls ~/stix-log-*.txt` and `cat` it; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
+| 5.6 | P5-06 | `k l`, `show`; `k e`, then `ls ~/stix-log-*.txt` and `cat` it; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
 | 5.7 | P5-07 | `k Escape`; `k Tab`, move to `sillyserver1`, `k p`, wait 10 s, `show`; `k x` |
 | 5.8 | P5-08 | `k F1`, `show`; `k PageDown`, `show`; `k a`, `show`; `k Escape`, `k Escape`, `show`; `k q`; `tmux has-session -t stix` should fail (the program ended) |
 | 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub=10.77.0.250`; `start 150 42 1`; at once `k F1` and `show` (help opens while checking); `k Escape`, wait 15 s, `show`; `k q`; restore the config |

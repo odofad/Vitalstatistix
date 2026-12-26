@@ -11,7 +11,7 @@ the list.
 | Servers pane | `ls -l ~/.cache/stix/` after `stix status`; each file is plain text | partial |
 | `d` / Enter, a server's details | `cat ~/.cache/stix/<server>.vitals` | partial (raw values) |
 | `p` ping | `ping <address>` | same tool |
-| `L` the log | `cat ~/.local/state/stix/problems.log` (UTC, tab-separated) | partial (no local time) |
+| `l` / `L` the log | `cat ~/.local/state/stix/problems.log` (UTC, tab-separated) | partial (no local time) |
 | `e` export the log | `cp ~/.local/state/stix/problems.log <file>` | partial (raw form) |
 | `c` clear the log | none; deleting the file also forgets open problems, which are then logged again as new | gap |
 | F1 help | `/usr/share/doc/stix/help.txt` (`share/help.txt` in the source) | same text |
