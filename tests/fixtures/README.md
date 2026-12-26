@@ -18,7 +18,7 @@ To capture one by hand (the test bot follows `docs/test-bot.md` instead):
 
 ```bash
 sudo /usr/lib/stix/collect_vitals.sh            # or scripts/collect_vitals.sh from the repo
-sudo cp /var/server-status/<host>.vitals tests/fixtures/<name>.vitals   # on the hub
+sudo cp /var/server-status/files/<host>.vitals tests/fixtures/<name>.vitals   # on the hub
 ```
 
 The repository is public: redact hostnames, IP addresses, the `last_login` user and `sudo_recent` before committing, as `docs/test-bot.md` step 1.16 describes. Check every fixture with `bash tests/check_vitals.sh tests/fixtures/*.vitals`.

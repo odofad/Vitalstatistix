@@ -3,8 +3,9 @@
 //! The cache mirrors the hub's folder: a file that parses replaces the cached
 //! copy; one that does not leaves the last good copy in place and counts a
 //! failure, so UNREADABLE needs two bad fetches in a row; a file the hub no
-//! longer has is dropped. Modification times come from the hub (`scp -p`), so a
-//! cached file's age is its age on the hub.
+//! longer has is dropped. One `sftp` session lists the folder, reads the hub's clock
+//! and copies the files with the hub's modification times (`get -p`), so a cached
+//! file's age is its age on the hub.
 
 use std::fs;
 use std::io;
