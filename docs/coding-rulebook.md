@@ -31,7 +31,9 @@ src/
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # sftp from the hub (list, clock probe, get), check lock, cache, last good copy
+  fetch.rs         # client config and paths, check lock, cache, last good copy
+  pull.rs          # sftp from the hub: list and clock probe, then copy by name
+  listing.rs       # the hub's folder listing: which files may be copied
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
@@ -196,7 +198,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 | Enter / d | Open detail |
 | p | Ping selected server (Servers pane) |
 | r | Refresh (re-fetch now) |
-| L | Full log screen |
+| l / L | Full log screen |
 | c / e | Clear (asks first) / Export, on the log screen |
 | ? / F1 | Help (and `a` there for About) |
 

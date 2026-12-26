@@ -17,7 +17,7 @@ version line can only change by changing that line, together with its readers an
   `machine_id`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`).
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
-- **Limits on reading:** 64 KB per file, 4 KB per line.
+- **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
 - **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
 
 ## Collector state — `/var/lib/stix/`
