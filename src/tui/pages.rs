@@ -116,6 +116,14 @@ fn shown(v: Option<&str>) -> String {
     v.unwrap_or(value::UNKNOWN).replace('_', " ")
 }
 
+/// SMART's `not_present` in words: unlike a missing GPU, it means nobody watches the drives.
+fn smart(v: Option<&str>) -> String {
+    match v {
+        Some(value::NOT_PRESENT) => "not checked (no smartctl or SMART disk)".into(),
+        other => shown(other),
+    }
+}
+
 fn cores(v: Option<&str>) -> String {
     match v {
         Some("1") => "1 core".into(),
@@ -193,7 +201,7 @@ fn health_rows(app: &App, v: &Vitals) -> Vec<Line<'static>> {
         heading("Health"),
         row("ZFS", shown(v.get(key::ZFS))),
         row("failed units", shown(v.get(key::FAILED_UNITS))),
-        row("SMART (daily)", shown(v.get(key::SMART))),
+        row("SMART (daily)", smart(v.get(key::SMART))),
         row("updates", format!("last {} · {updates}", upgraded.unwrap_or_else(|| "unknown".into()))),
     ];
     if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
