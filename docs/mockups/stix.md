@@ -108,7 +108,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║  Health                                                                                                                                            ║
 ║  ZFS            not present                                                                                                                        ║
 ║  failed units   none                                                                                                                               ║
-║  SMART (daily)  not present                                                                                                                        ║
+║  SMART (daily)  not checked (no smartctl or SMART disk)                                                                                            ║
 ║  updates        last 2026-12-14 · none available                                                                                                   ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
@@ -290,7 +290,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║  Health                                                                                                              ║
 ║  ZFS            not present                                                                                          ║
 ║  failed units   none                                                                                                 ║
-║  SMART (daily)  not present                                                                                          ║
+║  SMART (daily)  not checked (no smartctl or SMART disk)                                                              ║
 ║  updates        last 2026-12-14 · none available                                                                     ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║

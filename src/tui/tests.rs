@@ -351,6 +351,28 @@ fn detail_shows_the_selected_server() {
     assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
 }
 
+/// A machine whose drives nobody checks must not read as one without a problem.
+#[test]
+fn detail_says_when_smart_is_not_checked() {
+    let units: Vec<String> = (0..12).map(|i| format!("u{i}.service")).collect();
+    let v = vitals("healthy-resolute.vitals", &[("smart", "not_present")]);
+    let mut c = testbed(None);
+    c.fetched.servers = vec![cached("a", v, 1)];
+    c.problems = units.iter().map(|u| status::Problem::new(status::ProblemKind::Unit, "a", u, "x failed")).collect();
+    let mut a = app(&c);
+    a.focus = Pane::Servers;
+    press(&mut a, &[KeyCode::Enter]);
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&a, w, h);
+        let row = s.lines().find(|l| l.contains("SMART (daily)")).unwrap();
+        assert!(row.contains("SMART (daily)  not checked (no smartctl or SMART disk) "), "{w}x{h}: {row}");
+        // The right column holds a problem on this row and stays in line with the one above.
+        let above = s.lines().find(|l| l.contains("  ZFS  ")).unwrap();
+        let column = |l: &str| l.chars().collect::<String>().rfind("UNIT").map(|i| l[..i].chars().count());
+        assert!(column(row).is_some() && column(row) == column(above), "{w}x{h}:\n{s}");
+    }
+}
+
 #[test]
 fn l_opens_the_log_from_the_dashboard_only() {
     for l in ['l', 'L'] {

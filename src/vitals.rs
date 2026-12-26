@@ -70,6 +70,7 @@ pub mod value {
     pub const NONE: &str = "none";
     pub const UNKNOWN: &str = "unknown";
     pub const NOT_HEALTHY: &str = "not_healthy";
+    pub const NOT_PRESENT: &str = "not_present";
     pub const WARNING: &str = "warning";
     pub const UNSAFE: &str = "unsafe";
     pub const BANNED_PREFIX: &str = "banned ";
