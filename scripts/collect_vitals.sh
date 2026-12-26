@@ -125,20 +125,21 @@ parse_zfs() {
 }
 
 # `last -w --time-format iso`: "user <time as printed>" for the newest real
-# login, or nothing. The time is the first ISO field, wherever host sits.
+# login, or nothing. The time is the first ISO field, wherever host sits. The accounts of
+# stix and syncstix log in every few minutes or less; they are not people.
 parse_last_login() {
   awk 'NF == 0 { next }
-       $1 == "stix" || $1 == "vitals" || $1 == "reboot" || $1 == "shutdown" { next }
+       $1 == "stix" || $1 == "syncstix" || $1 == "vitals" || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
 }
 
 # sshd journal, newest first (`journalctl -r -o short-iso`): "user <time>" for
-# the newest accepted login that is not the monitor's own, or nothing.
+# the newest accepted login that is not the monitor's own or syncstix's, or nothing.
 parse_ssh_login() {
   awk '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
          for (i = 1; i <= NF; i++) if ($i == "for") { u = $(i + 1); break }
-         if (u == "vitals" || u == "stix") next
+         if (u == "vitals" || u == "stix" || u == "syncstix") next
          print u, $1; exit }'
 }
 
@@ -246,7 +247,8 @@ probe_sudo() {
 probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
-    line=$(run last -n 50 -w --time-format iso | parse_last_login)
+    # No row limit: syncstix alone can fill any number. The parser stops at the first person.
+    line=$(run last -w --time-format iso | parse_last_login)
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
     line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login)
