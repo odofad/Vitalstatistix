@@ -37,6 +37,13 @@ To publish a release, on a clean checkout with both branches up to date:
   happened to each finding.
 - `docs/tests/`: every testbed report, named `<step>-<commit>-<date>.md`.
 
+## Repository housekeeping
+
+- `CONTRIBUTING.md` and `.forgejo/ISSUE_TEMPLATE/`: how bugs and failed test steps are
+  reported.
+- `.github/workflows/junk-check.yml`: fails a push or pull request to `main` or `dev` that
+  adds large files, media, archives, database dumps, logs, key files or build output.
+
 ## Checks before a commit
 
     cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test

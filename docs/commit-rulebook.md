@@ -57,14 +57,15 @@ Examples:
 ## 7. Before the commit
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
-- `shellcheck scripts/*.sh tests/*.sh`, `bash tests/collector_test.sh` and
+- `shellcheck scripts/*.sh tests/*.sh tools/*.sh`, `bash tests/collector_test.sh` and
   `bash tests/check_vitals_test.sh` pass when the collector or a format changed.
 - `bash tests/third-party.sh` passes when `Cargo.lock` changed.
 - `docs/PLAN.md` and `share/help.txt` are updated if what the operator sees changed.
 
 ## 8. Push
 
-- Push to `main` when the checks above pass, or for docs-only changes.
-- Never force-push `main`.
+- Push to `dev` when the checks above pass, or for docs-only changes.
+- Never commit to `main` or force-push it: it is built from `dev` by `tools/publish-main.sh`
+  (`DEVELOPMENT.md`).
 - A change to the collector, setup or the hub lock-down gets a testbed run
   (`docs/test-bot.md`) before the next release.

@@ -280,7 +280,7 @@ stat -c '%n %a %U' /usr/bin/stix /usr/lib/stix/collect_vitals.sh /etc/cron.d/sti
 wc -c < /etc/default/stix
 ```
 
-Pass when `rc=0`, `stix 0.1.0`, modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
+Pass when `rc=0`, `stix <version>` (the version in `Cargo.toml`), modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
 
 #### 3.3 · P3-03 · `setup hub` (`silly_hub`)
 

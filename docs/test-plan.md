@@ -81,7 +81,7 @@ Machines are installed from git with `scripts/install-from-git.sh`; there is no 
 | ID | Test | Pass when |
 |---|---|---|
 | P3-01 | Rust checks on `silly_client` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all pass |
-| P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix 0.1.0`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
+| P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix <version>`, the version in `Cargo.toml`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
 | P3-03 | `sudo stix setup hub` on `silly_hub` | exit 0; prints a fingerprint equal to `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; `stix.conf` matches the block in `docs/PLAN.md` (Hub); `sshd -t` clean; the hub's own file passes `check_vitals.sh` |
 | P3-04 | `setup hub` again | exit 0; says `stix.conf` is already in place; `authorized_keys` unchanged |
 | P3-05 | `sshd -t` failure is rolled back | with a broken extra sshd file present and `stix.conf` removed, `setup hub` exits 1 naming `sshd -t`, and `stix.conf` is absent afterwards; after removing the broken file, `setup hub` exits 0 |
@@ -142,7 +142,7 @@ The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder ser
 | ID | Test | Pass when |
 |---|---|---|
 | P5-01 | Rust checks | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (the `mockups` test included) and `tests/third-party.sh` pass |
-| P5-02 | Version and About | `stix --version` prints `stix 0.1.0 (<commit>)` with the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
+| P5-02 | Version and About | `stix --version` prints `stix <version> (<commit>)` with the version in `Cargo.toml` and the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
 | P5-03 | Dashboard at 150×42 | against the live hub: `● reachable`, `sillyhub file: fresh`, `Servers (3)` with the three testbed servers freshest first, `No problems.`, the bottom line `checked HH:MM · next HH:MM`; the layout as the mockup (titles, borders, columns) |
 | P5-04 | 120×36 and too small | 120×36 draws the same panes without the "since" column; 119×36 shows `stix needs at least 120×36` |
 | P5-05 | A problem and its detail | a failed unit on `silly_server1`, then `r`: a `UNIT  sillyserver1  stix-fail.service failed` line with `since HH:MM`; Enter on it opens `Detail · sillyserver1` with `failed units   stix-fail.service` and `Current problems (1)`; Esc returns |
