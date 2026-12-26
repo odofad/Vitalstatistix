@@ -19,7 +19,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
-- **Log** (L): newest first in local time; c clears but keeps open problems (asks first),
+- **Log** (l or L): newest first in local time; c clears but keeps open problems (asks first),
   e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help), as in Magvault.
@@ -36,7 +36,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Enter / d | Detail |
 | p | Ping |
 | r | Check the hub now (also every 10 minutes) |
-| L | Log; there c clear, e export |
+| l / L | Log; there c clear, e export |
 | F1 / ? | Help; there a About |
 
 ## Dashboard, 150x42
@@ -83,7 +83,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                                              ║│                                                                    │
 ║ Current problems only. Resolved ones are logged.                             ║│ ↓ 2 more · fresh → stale → offline                                 │
 ╚══════════════════════════════════════════════════════════════════════════════╝└────────────────────────────────────────────────────────────────────┘
- ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit                                  checked 17:32 · next 17:42
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit                                  checked 17:32 · next 17:42
 ```
 
 ## Server detail (Enter or d), 150x42
@@ -133,7 +133,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  Esc back · ↑↓ scroll · p ping · r refresh · F1 help
 ```
 
-## Full log (L), 150x42
+## Full log (l), 150x42
 
 ```text
 ╔ Log · history ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
@@ -265,7 +265,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                              ║│                                                      │
 ║ Current problems only. Resolved ones are logged.             ║│ ↓ 3 more · fresh → stale → offline                   │
 ╚══════════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────┘
- ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
 ```
 
 ## Server detail (Enter or d), 120x36
@@ -309,7 +309,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  Esc back · ↑↓ scroll · p ping · r refresh · F1 help
 ```
 
-## Full log (L), 120x36
+## Full log (l), 120x36
 
 ```text
 ╔ Log · history ═══════════════════════════════════════════════════════════════════════════════════════════════════════╗
@@ -394,7 +394,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                              │║                                                                    ║
 │ Current problems only. Resolved ones are logged.                             │║                                                                    ║
 └──────────────────────────────────────────────────────────────────────────────┘╚════════════════════════════════════════════════════════════════════╝
- ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit                                  checked 17:32 · next 17:42
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit                                  checked 17:32 · next 17:42
 ```
 
 ## Help (F1 or ?), 120x36, first page
@@ -443,34 +443,34 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ About stix ══════════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║                                                                                                                      ║
-║                        /\                                                                                            ║
-║                       /  \          /\                                                                               ║
-║     _________________/    \        /  \    ____________________                                                      ║
-║                            \      /    \  /                                                                          ║
-║                             \    /      \/                                                                           ║
-║                              \__/                                                                                    ║
-║                                                                                                                      ║
-║     V I T A L S T A T I S T I X      exception-only server monitor                                                   ║
-║                                                                                                                      ║
-║  Version    0.1.4, built from commit abc1234 of 2026-12-19                                                           ║
-║  Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                          ║
-║  Licence    Apache License 2.0, the LICENSE file in the source                                                       ║
-║  Source     https://github.com/odofad/Vitalstatistix                                                                 ║
-║  Family     Magvault (camera media archive), MagPlay (player), MagStudio (rules, backups)                            ║
-║                                                                                                                      ║
-║  Built from 81 Rust crates (every one by name: stix about):                                                          ║
-║     55  Apache-2.0 OR MIT                                                                                            ║
-║     20  MIT                                                                                                          ║
-║      2  Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT                                                          ║
-║      4  under other open licences                                                                                    ║
-║                                                                                                                      ║
-║  Runs, not included (each only where it is installed):                                                               ║
-║    OpenSSH (scp, ssh, sshd)            BSD               systemd (journalctl, systemctl)     LGPL-2.1+               ║
-║    util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0                 ║
-║    iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0                 ║
-║    OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0                 ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
+║                                                                                                                      ║
+║                              /\                                                                                      ║
+║                             /  \          /\                                                                         ║
+║           _________________/    \        /  \    ____________________                                                ║
+║                                  \      /    \  /                                                                    ║
+║                                   \    /      \/                                                                     ║
+║                                    \__/                                                                              ║
+║                                                                                                                      ║
+║           V I T A L S T A T I S T I X      exception-only server monitor                                             ║
+║                                                                                                                      ║
+║        Version    0.1.4, built from commit abc1234 of 2026-12-19                                                     ║
+║        Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                    ║
+║        Licence    Apache License 2.0, the LICENSE file in the source                                                 ║
+║        Source     https://github.com/odofad/Vitalstatistix                                                           ║
+║                                                                                                                      ║
+║        Built from 81 Rust crates (every one by name: stix about):                                                    ║
+║           55  Apache-2.0 OR MIT                                                                                      ║
+║           20  MIT                                                                                                    ║
+║            2  Apache-2.0 OR Apache-2.0 WITH LLVM-exception OR MIT                                                    ║
+║            4  under other open licences                                                                              ║
+║                                                                                                                      ║
+║        Runs, not included (each only where it is installed):                                                         ║
+║          OpenSSH (scp, ssh, sshd)            BSD               systemd (journalctl, systemctl)     LGPL-2.1+         ║
+║          util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0           ║
+║          iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0           ║
+║          OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0           ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
@@ -517,7 +517,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                              ║│                                                      │
 ║ Current problems only. Resolved ones are logged.             ║│ ↓ 3 more · fresh → stale → offline                   │
 ╚══════════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────┘
- ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
 ```
 
 ## Terminal too small

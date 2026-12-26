@@ -18,14 +18,14 @@ use crate::vitals::{key, value, AppState, Vitals};
 /// The help text (`share/help.txt`): `## ` starts a heading.
 const HELP: &str = include_str!("../../share/help.txt");
 
-/// The lines of the open page, and the hint under it.
-fn page(app: &App, width: usize) -> (String, Vec<Line<'static>>, &'static str) {
+/// The lines of the open page in a frame with this much room inside, and the hint under it.
+fn page(app: &App, inner: Rect) -> (String, Vec<Line<'static>>, &'static str) {
     match app.screen {
         Screen::Detail => {
             let name = app.detail.clone().unwrap_or_default();
             (
                 format!("Detail · {name}"),
-                detail_lines(app, &name, width),
+                detail_lines(app, &name, usize::from(inner.width.saturating_sub(2))),
                 " Esc back · ↑↓ scroll · p ping · r refresh · F1 help",
             )
         }
@@ -35,30 +35,31 @@ fn page(app: &App, width: usize) -> (String, Vec<Line<'static>>, &'static str) {
             " ↑↓ scroll · PgUp/PgDn page · c clear · e export · Esc back · F1 help",
         ),
         Screen::Help => ("Help · stix".into(), help_lines(), " ↑↓ PgUp/PgDn scroll · a About stix · Esc back"),
-        Screen::About => ("About stix".into(), about_lines(), " ↑↓ scroll · Esc back to help"),
+        Screen::About => ("About stix".into(), about_lines(inner), " ↑↓ scroll · Esc back to help"),
         Screen::Dashboard => (String::new(), Vec::new(), ""),
     }
 }
 
 /// How far the open page can scroll in `area` (the run loop keeps `scroll` within it).
 pub fn max_scroll(app: &App, area: Rect) -> usize {
-    let (_, lines, _) = page(app, usize::from(area.width.saturating_sub(4)));
-    lines.len().saturating_sub(page_rows(area))
+    let inner = page_inner(area);
+    let (_, lines, _) = page(app, inner);
+    lines.len().saturating_sub(usize::from(inner.height))
 }
 
-/// Rows of text a page shows in `area`: the same rectangle [`draw_page`] uses, so End
+/// Where a page's text goes in `area`: the same rectangle [`draw_page`] uses, so End
 /// leaves no dead line (audit A-M13).
-fn page_rows(area: Rect) -> usize {
+fn page_inner(area: Rect) -> Rect {
     let [body, _] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    usize::from(pane("", true).inner(body).height)
+    pane("", true).inner(body)
 }
 
 /// Draws the open page over the whole screen.
 pub fn draw_page(f: &mut Frame, app: &App, area: Rect) {
     let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let (title, lines, keys) = page(app, usize::from(body.width.saturating_sub(4)));
+    let inner = page_inner(area);
+    let (title, lines, keys) = page(app, inner);
     let block = pane(&title, true);
-    let inner = block.inner(body);
     f.render_widget(block, body);
     let rows = usize::from(inner.height);
     let top = app.scroll.min(lines.len().saturating_sub(rows));
@@ -340,11 +341,24 @@ fn help_lines() -> Vec<Line<'static>> {
     l
 }
 
-fn about_lines() -> Vec<Line<'static>> {
+fn about_lines(inner: Rect) -> Vec<Line<'static>> {
     let logo = about::LOGO.len();
-    let mut l = vec![Line::raw("")];
-    for (i, s) in about::short().into_iter().enumerate() {
-        l.push(if i < logo { Line::styled(format!("  {s}"), dim()) } else { Line::raw(format!("  {s}")) });
-    }
+    let block = about::short().into_iter().enumerate();
+    let block = block.map(|(i, s)| if i < logo { Line::styled(s, dim()) } else { Line::raw(s) }).collect();
+    centred_block(block, usize::from(inner.width), usize::from(inner.height))
+}
+
+/// `block` in the middle of `width` columns and `rows` rows, moved as one: its lines stay
+/// aligned with each other, so a drawing keeps its shape. Too wide or too tall, it starts at
+/// the edge.
+pub fn centred_block(block: Vec<Line<'static>>, width: usize, rows: usize) -> Vec<Line<'static>> {
+    let widest = block.iter().map(Line::width).max().unwrap_or(0);
+    let left = " ".repeat(width.saturating_sub(widest) / 2);
+    let top = rows.saturating_sub(block.len()) / 2;
+    let mut l = vec![Line::raw(""); top];
+    l.extend(block.into_iter().map(|mut line| {
+        line.spans.insert(0, Span::raw(left.clone()));
+        line
+    }));
     l
 }

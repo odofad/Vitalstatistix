@@ -179,9 +179,9 @@ fn screens() -> Vec<(String, String)> {
         a.on_key(key(KeyCode::Enter));
         out.push((format!("Server detail (Enter or d), {w}x{h}"), screen(&a, w, h)));
         a.on_key(key(KeyCode::Esc));
-        a.on_key(key(KeyCode::Char('L')));
+        a.on_key(key(KeyCode::Char('l')));
         a.log = sample_log();
-        out.push((format!("Full log (L), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Full log (l), {w}x{h}"), screen(&a, w, h)));
         a.on_key(key(KeyCode::Char('c')));
         if w == 150 {
             out.push((format!("Clear the log (c on the log screen), {w}x{h}"), screen(&a, w, h)));
@@ -251,7 +251,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
-- **Log** (L): newest first in local time; c clears but keeps open problems (asks first),
+- **Log** (l or L): newest first in local time; c clears but keeps open problems (asks first),
   e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help), as in Magvault.
@@ -268,7 +268,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Enter / d | Detail |
 | p | Ping |
 | r | Check the hub now (also every 10 minutes) |
-| L | Log; there c clear, e export |
+| l / L | Log; there c clear, e export |
 | F1 / ? | Help; there a About |
 ";
 
