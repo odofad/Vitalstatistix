@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -153,7 +153,7 @@ Why each line matters (security audit, `docs/audits/security-audit-6a085d3.md`):
 
 This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
-**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/files/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
+**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `files/{host}.vitals`. The temp file is in the root-owned folder above `files/`, out of the `vitals` account's reach, and on the same filesystem, so the rename is atomic.
 
 ## Collector
 
@@ -196,7 +196,7 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 - **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 500 servers per fetch; the problem log is shortened past 1 MB, keeping every open problem.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
-- **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
+- **Draw:** screens and keys as in the mockups (`docs/mockups/stix.md`). `p` pings the first IP, now the WireGuard address.
 
 
 | Local path | Holds |
@@ -236,7 +236,7 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 | --- | --- |
 | Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `util-linux` (Recommends `iputils-ping`) |
+| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`) |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
@@ -271,6 +271,8 @@ The file format and the collector come first because everything else reads them;
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
+The reports named `docs/tests/…` below are now in the private `odofad/test-evidence` repo, under `Vitalstatistix/docs/tests/`.
+
 **Between phases 3 and 4: app health.** Programs such as Magvault report their own health through a health file that the collector reads (`docs/app-health.md`, locked 18 December 2026). The collector part and its tests are written; the APP and APPS rules are part of phase 4. Its testbed steps run after the phase 3 soak (`docs/test-bot.md`, app health).
 
 ### Phase 1 · Collector and file contract
@@ -300,7 +302,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 4 · Client core
 
-- [x] Fetch with `scp -p`; keep last copy on failure (`fetch.rs`)
+- [x] Fetch, keeping the last copy on failure (`fetch.rs`; built with `scp -p`, since replaced by one `sftp` session, see Client)
 - [x] Parser with `end=1` and required-key checks (`vitals.rs`)
 - [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`)
 - [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
@@ -333,11 +335,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [x] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
 - [x] `cargo vendor`; offline build passes with resolute's `rustc` (0.1.0 to 0.1.2 built on Launchpad)
-- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 packaged at `8cb75cf`); each build tested on the testbed from stable before real machines take it
+- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1, 0.1.4-1; 0.1.3-1 was packaged at `8cb75cf` and has no test report from stable); each build tested on the testbed from stable before real machines take it
 - [x] 0.1.3 from git: the regression and MU-01 to MU-25 at `a6e7af1` found corrupted uploads (`docs/tests/release-0.1.3-a6e7af1-20261220.md`); fixed and retested at `55332fc` (`docs/tests/fsetstat-retest-55332fc-20261220.md`)
-- [ ] 0.1.3 from stable: the upgrade from 0.1.2, a two-hour cron soak and a quick pass
+- [x] 0.1.3 from stable: replaced by the 0.1.4 run below, which made the same three checks
 - [x] 0.1.4: the open findings from the `a6e7af1` run fixed (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule, now judged by time); its testbed run is MU-03, 08, 09, 10, 17, 24 and 26
-- [ ] Tag the commit; install on every machine
+- [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
+- [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
+- [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
 ## Deferred work and accepted risks

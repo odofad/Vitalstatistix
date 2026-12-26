@@ -10,7 +10,7 @@ testbed are `docs/test-bot.md`.
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test                                  # unit tests, draw tests, the mockups test
-shellcheck scripts/*.sh tests/*.sh
+shellcheck scripts/*.sh tests/*.sh tools/*.sh
 bash tests/collector_test.sh                # collector functions; run once as root too
 bash tests/check_vitals_test.sh             # the vitals checker against every fixture
 bash tests/collector_run_test.sh            # a full collector run in a temp folder (not as root)
@@ -42,8 +42,9 @@ rule gets a fixture, or a test that edits one, never a hand-written file from sc
 
 Four Ubuntu 26.04 VMs on `elever`: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
 (.2), `silly_server2` (.3) and `silly_client` (.4), with clean backups to reset from. A test
-bot runs the steps in `docs/test-bot.md` against a named commit and writes a report to
-`docs/tests/<phase>-<commit>-<date>.md`.
+bot runs the steps in `docs/test-bot.md` against a named commit and writes a report, which goes
+to the `odofad/test-evidence` repo. Each failed step becomes a Forgejo issue
+(`CONTRIBUTING.md`).
 
 - Every report names the commit, quotes the output it relies on, lists failures with their
   evidence, and says what was left on the machines.
