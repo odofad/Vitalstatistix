@@ -196,7 +196,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 | Enter / d | Open detail |
 | p | Ping selected server (Servers pane) |
 | r | Refresh (re-fetch now) |
-| L | Full log screen |
+| l / L | Full log screen |
 | c / e | Clear (asks first) / Export, on the log screen |
 | ? / F1 | Help (and `a` there for About) |
 

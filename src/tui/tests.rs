@@ -308,6 +308,21 @@ fn detail_shows_the_selected_server() {
 }
 
 #[test]
+fn l_opens_the_log_from_the_dashboard_only() {
+    for l in ['l', 'L'] {
+        let mut a = app(&testbed(None));
+        assert!(screen(&a, 120, 36).contains(" · l log · "), "the key line names it");
+        assert_eq!(press(&mut a, &[KeyCode::Char(l)]), [Action::LoadLog], "{l}");
+        assert_eq!(a.screen, Screen::Log);
+        for other in [Screen::Log, Screen::Detail, Screen::Help, Screen::About] {
+            a.open(other);
+            assert!(press(&mut a, &[KeyCode::Char(l)]).is_empty(), "{l} on {other:?}");
+            assert_eq!(a.screen, other);
+        }
+    }
+}
+
+#[test]
 fn log_screen_clear_asks_first() {
     let mut a = app(&testbed(None));
     assert_eq!(press(&mut a, &[KeyCode::Char('L')]), [Action::LoadLog]);

@@ -87,7 +87,7 @@ impl App {
                 None
             }
             KeyCode::Char('p') if self.focus == Pane::Servers => self.ping_selected(),
-            KeyCode::Char('L') => {
+            KeyCode::Char('l' | 'L') => {
                 self.open(Screen::Log);
                 Some(Action::LoadLog)
             }

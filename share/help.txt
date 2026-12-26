@@ -115,7 +115,7 @@ instead; make the window bigger.
     Up, Down, Home       move in the pane
     Enter or d           details of the selected server (from either pane)
     p                    ping the selected server (Servers pane)
-    L                    the problem log
+    l or L               the problem log
     r                    check the hub now
     F1 or ?              this help
     q                    quit
@@ -265,7 +265,7 @@ Get told about problems without the dashboard open
   machine needs a working mail setup for cron).
 
 Look back at what happened
-  Press L for the log: every problem that appeared or was resolved, newest first, in local
+  Press l for the log: every problem that appeared or was resolved, newest first, in local
   time. e saves a copy as ~/stix-log-DATE-TIME.txt.
 
 ## Troubleshooting
@@ -315,7 +315,7 @@ Setup says it is not trusting the hub
 
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
-one line per event, times in UTC. The log page (L) shows it newest first, in local time.
+one line per event, times in UTC. The log page (l) shows it newest first, in local time.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.
