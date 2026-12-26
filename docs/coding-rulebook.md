@@ -151,7 +151,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 14. Typed Vocabulary
 
 - No string literals for states, problem kinds or vitals keys.
-- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Offline`, `Stale`, `Zfs`, `Smart`, `Unit`, `Logins`, `Fail2ban`, `Cpu`, `Mem`, `Gpu`, `Unreadable`) are enums with `as_str()` for display and the log.
+- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
 - Vitals key names are constants in `vitals.rs`; the collector's key list matches them.
 
 ## 15. Database

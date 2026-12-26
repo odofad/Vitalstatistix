@@ -5,8 +5,7 @@ Rules for commits to this repository, the same as Magvault's. The coding ruleboo
 
 ## 1. One change per commit
 
-- A commit does one thing: a feature step, a set of related fixes, a docs update, or a test
-  report.
+- A commit does one thing: a feature step, a set of related fixes, or a docs update.
 - Formatting, refactoring and feature changes stay in separate commits (coding rulebook §8).
 - Don't mix a behaviour change with an unrelated clean-up.
 
@@ -19,7 +18,7 @@ Rules for commits to this repository, the same as Magvault's. The coding ruleboo
 Examples:
 - `Fix the About mockup depending on the build's commit (P5-01)`
 - `docs: what the stix package must do, for the maintainer`
-- `Add Phase 5 dashboard test report for 9eb53f3`
+- `Move test evidence to the test-evidence repo`
 
 ## 3. Body
 
@@ -27,7 +26,7 @@ Examples:
 - Blank line after the subject; wrap at about 72 characters.
 - Say why, and what the operator sees, not a line-by-line diff. Bullets are fine.
 - Name the test or audit item a change closes (P4-06, SA-02, audit S1).
-- For a fix from a testbed run, name the commit that was tested.
+- For a fix from a testbed run, name the commit that was tested and the issue (`fixes #N`).
 
 ## 4. What belongs in the same commit
 
@@ -38,12 +37,13 @@ Examples:
 - A screen change and the regenerated `docs/mockups/stix.md`
   (`STIX_WRITE_MOCKUPS=1 cargo test mockups`).
 - A dependency change and the updated `share/third-party.txt` (`tests/third-party.sh --update`).
-- A test report on its own is fine when no code changed.
 
 ## 5. What does not belong
 
 - Secrets, private keys, tokens, real hostnames or addresses beyond the documented testbed.
   Fixtures and reports are redacted first (`tests/fixtures/README.md`).
+- Test reports, screenshots and logs: they go to the `odofad/test-evidence` repo
+  (`CONTRIBUTING.md`).
 - Generated files that are ignored (`target/`).
 - A drive-by reformat of unrelated files.
 - Comments that record history or test dates (coding rulebook §6).
@@ -57,14 +57,15 @@ Examples:
 ## 7. Before the commit
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
-- `shellcheck scripts/*.sh tests/*.sh`, `bash tests/collector_test.sh` and
+- `shellcheck scripts/*.sh tests/*.sh tools/*.sh`, `bash tests/collector_test.sh` and
   `bash tests/check_vitals_test.sh` pass when the collector or a format changed.
 - `bash tests/third-party.sh` passes when `Cargo.lock` changed.
 - `docs/PLAN.md` and `share/help.txt` are updated if what the operator sees changed.
 
 ## 8. Push
 
-- Push to `main` when the checks above pass, or for docs-only changes.
-- Never force-push `main`.
+- Work goes to `dev2`, on Forgejo only, when the checks above pass, or for docs-only changes.
+- Never commit to `dev` or `main` directly, and never force-push them: `dev2` is merged into
+  `dev`, and `main` is built from `dev` by `tools/publish-main.sh` (`DEVELOPMENT.md`).
 - A change to the collector, setup or the hub lock-down gets a testbed run
   (`docs/test-bot.md`) before the next release.

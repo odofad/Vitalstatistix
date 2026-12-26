@@ -4,7 +4,7 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 
 ## Rules
 
-1. **Report only.** Do not change code, docs or scripts, do not commit, do not push. If a test fails, record it and carry on; do not fix anything.
+1. **Report only.** Do not change code, docs or scripts, and do not commit or push to this repo. If a test fails, record it and carry on; do not fix anything. After the run, each failed step becomes one Forgejo issue labelled `test-failure` (`CONTRIBUTING.md`).
 2. **Never retry a failure until it passes.** Run a failed step a second time only to confirm it; report both results.
 3. **Exact text.** Quote command output exactly, in code blocks. Shorten only long, repetitive output, and say where.
 4. **One phase per run** unless told otherwise. Run only the phase you were asked for.
@@ -47,7 +47,7 @@ Every ping must answer. If one does not, run `sudo systemctl restart wg-quick@wg
 lsb_release -ds; uname -r; hostname -s; date -Is
 sudo NEEDRESTART_MODE=l apt-get update -qq && sudo NEEDRESTART_MODE=l apt-get install -y git shellcheck
 [ -d ~/vitalstatistix ] || git clone https://github.com/odofad/Vitalstatistix.git ~/vitalstatistix
-cd ~/vitalstatistix && git fetch -q && git checkout -q main && git pull -q --ff-only
+cd ~/vitalstatistix && git fetch -q && git checkout -q dev && git pull -q --ff-only
 git log -1 --format='%h %s'
 ```
 
@@ -280,7 +280,7 @@ stat -c '%n %a %U' /usr/bin/stix /usr/lib/stix/collect_vitals.sh /etc/cron.d/sti
 wc -c < /etc/default/stix
 ```
 
-Pass when `rc=0`, `stix 0.1.0`, modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
+Pass when `rc=0`, `stix <version>` (the version in `Cargo.toml`), modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
 
 #### 3.3 · P3-03 · `setup hub` (`silly_hub`)
 
@@ -293,7 +293,7 @@ sudo sshd -t && echo sshd-ok
 sudo bash tests/check_vitals.sh /var/server-status/files/sillyhub.vitals
 ```
 
-Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` has the six lines from phase 2, `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
+Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` matches the block in `docs/PLAN.md` (Hub), `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
 
 #### 3.4 · P3-04 · `setup hub` again (`silly_hub`)
 
@@ -436,7 +436,7 @@ Pass when the log spans at least 24 hours and every file's `max gap` is at most 
 
 **Report for phase 3:** write the report after 3.13 with P3-14 marked `PENDING`, then add the 3.14 result to the same report when the soak ends.
 
-**Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `silly_server1` and `silly_client`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `docs/tests/phase3-retest-<commit>-<YYYYMMDD>.md`.
+**Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `silly_server1` and `silly_client`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `<YYYY-MM-DD>_phase3_retest_<commit>/REPORT.md`.
 
 ## App health (between phases 3 and 4)
 
@@ -484,7 +484,7 @@ After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step s
 
 The `\|` in AH.3 is a plain `|` in the file (escaped only for this table).
 
-**Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `docs/tests/app-health-<commit>-<YYYYMMDD>.md` in the report layout below, with one column (`silly_server1`).
+**Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `<YYYY-MM-DD>_app_health_<commit>/REPORT.md` in the report layout below, with one column (`silly_server1`).
 
 ## Phase 4 · Client core (`stix status`)
 
@@ -580,7 +580,7 @@ On `silly_server1`, repeat the app health **Set up** block (registration and `pu
 
 Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and then `DEMO  sillyserver1  drive 314AKTRKFWCC failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
 
-Write `docs/tests/phase4-<commit>-<YYYYMMDD>.md` in the report layout below, with one column.
+Write `<YYYY-MM-DD>_phase4_<commit>/REPORT.md` in the report layout below, with one column.
 
 ## Phase 4 fix retest
 
@@ -593,7 +593,7 @@ Run only when asked. No reset: start from the state phase 4 left. Rebuild from t
 | R.3 | P4-06 | the new 4.6 steps above |
 | R.4 | P4-10 | 4.10 as written: the two `DEMO` lines in the app's order |
 
-Write `docs/tests/phase4-retest-<commit>-<YYYYMMDD>.md`, one column, quoting both new log tails from P4-06 in full.
+Write `<YYYY-MM-DD>_phase4_retest_<commit>/REPORT.md`, one column, quoting both new log tails from P4-06 in full.
 
 At `6a085d3` the hub still uses the old layout: vitals files sit directly in `/var/server-status/` (not `files/`). Read any hub path in these steps that way.
 
@@ -622,7 +622,7 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 
 **Part C · Fresh setup.** Reset all four VMs ("Before every run"), build from the target commit, and run the phase 3 setup tests P3-01 to P3-14 as written (they now use the new paths). Skip the 24-hour soak.
 
-Write `docs/tests/security-<commit>-<YYYYMMDD>.md`, one column per part.
+Write `<YYYY-MM-DD>_security_<commit>/REPORT.md`, one column per part.
 
 ## Phase 5 · Dashboard
 
@@ -652,7 +652,7 @@ Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and
 | 5.10 | P5-10 | `start 150 42`; `show` (note `checked`); wait 11 minutes with no keys; `show`; `k q` |
 | 5.11 | P5-11 | after 5.5 (before the reset in 5.6): `stix status` lists the same problems as the Problems pane |
 
-Write `docs/tests/phase5-<commit>-<YYYYMMDD>.md`. Remove `~/stix-log-*.txt` afterwards and list anything else left on the machines.
+Write `<YYYY-MM-DD>_phase5_<commit>/REPORT.md`. Remove `~/stix-log-*.txt` afterwards and list anything else left on the machines.
 
 ## Small additions
 
@@ -667,7 +667,7 @@ Run only when asked. No reset. Rebuild **all four** VMs from the target commit w
 | S.5 | SA-05 | on the hub: copy `sillyserver2.vitals` to `fake-dup.vitals` with `machine_id=` set to 32 `a`s; `stix status`; again with 32 `b`s; `stix status` (no DUPLICATE); again with 32 `a`s; `stix status` shows `DUPLICATE  fake-dup  two machines report as fake-dup (machine ids aaaaaaaa…, bbbbbbbb…)`; remove the file and run `stix status` once more |
 | S.6 | SA-06 | on the hub: `sudo stix hub forget sillyhub` (refused, rc 1) and `sudo stix hub forget ../x` (refused); `sudo stix hub forget sillyserver2`: rc 0, the file is gone, `grep -c node-sillyserver2 /etc/stix/authorized_keys/vitals` is 0; `stix status` no longer lists it; a delivery on `silly_server2` fails with one line containing `Permission denied (publickey)`; then `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh` on `silly_server2` and the printed `add-key` on the hub: its delivery works and `stix status` lists it again |
 
-Write `docs/tests/small-additions-<commit>-<YYYYMMDD>.md`. List anything left on the machines (no fake files should remain; `silly_server2`'s clock back in sync).
+Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on the machines (no fake files should remain; `silly_server2`'s clock back in sync).
 
 ## Release regression and misuse
 
@@ -698,18 +698,18 @@ exit code. Rules for this part:
   and check NTP is synchronized again.
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.
 
-Write `docs/tests/release-regression-<commit>-<YYYYMMDD>.md`: Part 1 tables, then Part 2
+Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then Part 2
 with one row per MU test and a findings list ordered by how much each would hurt a real
 user.
 
 ## Report
 
-Write one Markdown file per run: `docs/tests/phase<N>-<commit>-<YYYYMMDD>.md`, uncommitted. Use this layout:
+Write one Markdown file per run, `<YYYY-MM-DD>_phase<N>_<commit>/REPORT.md`, with any captures or logs beside it. The folder goes under `Vitalstatistix/` in the `odofad/test-evidence` repo, never into this repo. Use this layout:
 
 ```markdown
 # Phase 1 test of <commit> on silly_hub + silly_server1 (resolute) — <date>
 
-Tested <start>–<end> SAST (UTC+2). Report only; no code changed, nothing pushed, this file uncommitted.
+Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 
 ## Commit
 - silly_hub: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>

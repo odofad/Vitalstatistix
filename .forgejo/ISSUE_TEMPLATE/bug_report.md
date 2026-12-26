@@ -27,5 +27,5 @@ labels:
 
 ## Evidence
 
-<!-- Link to the evidence in odofad/test-evidence, e.g. http://10.66.0.27:3000/odofad/test-evidence/src/branch/main/<repo>/... Do not attach screenshots or logs here. -->
+<!-- Link to the evidence in odofad/test-evidence, e.g. http://<forgejo-host>/odofad/test-evidence/src/branch/main/<repo>/... Do not attach screenshots or logs here. -->
 
