@@ -196,15 +196,15 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.age.as_secs() / 60;
         match state(s.age, s.ahead) {
             State::Stale if in_future(s.ahead) => {
-                let min = s.ahead.as_secs() / 60;
-                out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("file dated {min} min in the future")));
+                let detail = format!("file dated {} in the future", span(s.ahead.as_secs() / 60));
+                out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
             }
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", silence(minutes))));
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", span(minutes))));
                 continue;
             }
             State::Stale => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", silence(minutes))));
+                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", span(minutes))));
             }
             State::Fresh => {}
         }
@@ -242,8 +242,8 @@ pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
-/// How long a server has been silent: minutes up to two hours, then hours, then days.
-fn silence(minutes: u64) -> String {
+/// A length of time, given in minutes: minutes up to two hours, then hours, then days.
+fn span(minutes: u64) -> String {
     match minutes {
         0..=119 => format!("{minutes} min"),
         120..=2879 => format!("{} h", minutes / 60),
@@ -460,6 +460,8 @@ mod tests {
         let shown: Vec<_> = p.iter().map(ToString::to_string).collect();
         assert_eq!(shown, ["UNIT  a  stix-fail.service failed", "CLOCK  a  file dated 12 min in the future"]);
         assert_eq!(state(s.age, s.ahead), State::Stale);
+        let year = ServerView { ahead: 525_599 * MIN, ..fresh("a", &v) };
+        assert!(judge(HUB, &[year])[1].to_string().ends_with("file dated 364 days in the future"));
         // Up to 5 minutes is what clocks do: as without it.
         let near = ServerView { ahead: 5 * MIN, ..fresh("a", &v) };
         assert_eq!(kinds(&judge(HUB, std::slice::from_ref(&near))), [ProblemKind::Unit]);
@@ -644,11 +646,11 @@ mod tests {
     }
 
     #[test]
-    fn silence_reads_in_minutes_hours_or_days() {
-        assert_eq!(silence(47), "47 min");
-        assert_eq!(silence(119), "119 min");
-        assert_eq!(silence(900), "15 h");
-        assert_eq!(silence(3 * 1440 + 5), "3 days");
+    fn span_reads_in_minutes_hours_or_days() {
+        assert_eq!(span(47), "47 min");
+        assert_eq!(span(119), "119 min");
+        assert_eq!(span(900), "15 h");
+        assert_eq!(span(3 * 1440 + 5), "3 days");
     }
 
     #[test]

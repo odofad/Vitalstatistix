@@ -89,7 +89,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | State | File age |
 | --- | --- |
 | fresh | under 15 min |
-| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock: it has no age to judge |
+| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock (this client’s when the hub’s can’t be read): it has no age to judge |
 | offline | over 35 min |
 
 | Problem | Raised when | Cleared when |
