@@ -80,12 +80,15 @@ impl Entry {
             "resolved" => Event::Resolved,
             _ => return None,
         };
+        let kind = ProblemKind::from_name(kind)?;
+        // A UNIT always has a subject, so there it is a unit that is really named `-`.
+        let none = *subject == NO_SUBJECT && kind != ProblemKind::Unit;
         Some(Self {
             at: (*at).to_string(),
             event,
-            kind: ProblemKind::from_name(kind)?,
+            kind,
             server: (*server).to_string(),
-            subject: if *subject == NO_SUBJECT { String::new() } else { (*subject).to_string() },
+            subject: if none { String::new() } else { (*subject).to_string() },
             detail: (*detail).to_string(),
         })
     }
@@ -341,6 +344,20 @@ mod tests {
         assert_eq!(Entry::from_line(&empty.to_line()).unwrap(), empty);
         assert_eq!(Entry::from_line(HEADER), None);
         assert_eq!(Entry::from_line("t\tappeared\tNOPE\ts\t-\td"), None);
+    }
+
+    /// `failed_units=-` in a report: the unit's name is what the log writes for "no subject".
+    #[test]
+    fn a_unit_named_dash_is_logged_once() {
+        let path = temp_log("dash");
+        let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+        let dash = p(ProblemKind::Unit, "a", "-", "- failed");
+        assert_eq!(record(&path, std::slice::from_ref(&dash), t).unwrap().len(), 1);
+        assert!(record(&path, std::slice::from_ref(&dash), t).unwrap().is_empty(), "still open, not new");
+        assert_eq!(last_shown(&path).unwrap(), [dash]);
+        assert_eq!(record(&path, &[], t).unwrap().len(), 1, "resolved once");
+        assert!(record(&path, &[], t).unwrap().is_empty());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
