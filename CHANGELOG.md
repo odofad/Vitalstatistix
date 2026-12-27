@@ -49,7 +49,8 @@ Using it
   changes nothing. Before, it dropped the line.
 - The client's config can be a link to a file of your own: setup writes that file and keeps the
   link. A link to nothing or to another user's file is refused, and the message names the
-  target. Anything else that isn't a regular file is refused at once, by `stix status` too.
+  target. A pipe, a device or a folder with files in it is refused at once, by `stix status`
+  too.
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The About screen is centred, and it and `stix about` no longer have a Family line.
