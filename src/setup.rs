@@ -743,15 +743,19 @@ fn old_config(config: &Path) -> Result<(PathBuf, String)> {
         }
         return Ok((config.to_path_buf(), kept_lines(config)?));
     }
-    let bad = |what: &str| Err(Error::new(ErrorKind::BadInput, format!("{} is a link to {what}", config.display())));
+    let bad = |to: &Path, why: &str| {
+        let what = format!("{} is a link to {to:?}, which {why}", config.display());
+        let msg = format!("{what}; remove the link or fix its target, then run setup again");
+        Err(Error::new(ErrorKind::BadInput, msg))
+    };
     let (Ok(target), Ok(meta)) = (config.canonicalize(), fs::metadata(config)) else {
-        return bad("a file that isn't there; put the file back or remove the link");
+        return bad(&fs::read_link(config).unwrap_or_default(), "isn't there");
     };
     if !meta.is_file() {
         return Err(private::refused(config));
     }
     if meta.uid() != euid()? {
-        return bad("a file that isn't yours; replace the link with a file of your own");
+        return bad(&target, "isn't your file");
     }
     let kept = kept_lines(config)?;
     Ok((target, kept))
@@ -1096,8 +1100,9 @@ mod tests {
         refused("a link to a device", "not a regular file");
         link(&dir.join("dotfiles"));
         refused("a link to a folder", "not a regular file");
-        link(&dir.join("gone"));
-        refused("a link to nothing", "is a link to a file that isn't there");
+        link(Path::new("gone\u{1b}[2J\u{202e}"));
+        let shown = r#"is a link to "gone\u{1b}[2J\u{202e}", which isn't there; "#;
+        refused("a link to nothing", &format!("{shown}remove the link or fix its target, then run setup again"));
         // The user's own file behind a link is the one that is written; the link stays.
         let real = dir.join("dotfiles/stix");
         fs::write(&real, "hub=a\nexpect=web01\n").unwrap();
@@ -1111,7 +1116,8 @@ mod tests {
         // Someone else's: here root's, unless the tests run as root.
         link(Path::new("/etc/hostname"));
         if euid().unwrap() != 0 {
-            refused("a link to another user's file", "is a link to a file that isn't yours");
+            let says = r#"is a link to "/etc/hostname", which isn't your file; remove the link"#;
+            refused("a link to another user's file", says);
         }
         fs::remove_dir_all(&dir).unwrap();
     }
