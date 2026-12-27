@@ -44,7 +44,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written, no `out.*` files left in `/var/lib/stix` |
 | P1-04 | File checks out | `check_vitals.sh` prints `OK` |
 | P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
-| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |
+| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last` (the journal where it isn't installed, as on stock 26.04), `/var/log/apt/history.log` |
 | P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
 | P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
