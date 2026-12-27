@@ -239,7 +239,7 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 
 | Field | Value |
 | --- | --- |
-| Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
+| Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`) |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
