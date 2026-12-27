@@ -1,8 +1,8 @@
 #!/usr/bin/make -f
 export DH_VERBOSE = 1
 export CARGO_HOME = $(CURDIR)/debian/.cargo-home
-export STIX_COMMIT = b6a833c
-export STIX_COMMIT_DATE = 2026-12-20
+export STIX_COMMIT = 4beadfa
+export STIX_COMMIT_DATE = 2026-12-27
 
 %:
 	dh $@
@@ -23,6 +23,10 @@ override_dh_auto_install:
 # The README, help and app-health spec are pointed to by name; keep them readable as is.
 override_dh_compress:
 	dh_compress -XREADME.md -Xhelp.txt -Xapp-health.md
+
+# Each vendored crate lists its Cargo.toml.orig in its checksum file; dh_clean deletes *.orig.
+override_dh_clean:
+	dh_clean -XCargo.toml.orig
 
 override_dh_auto_clean:
 	rm -rf target debian/.cargo-home

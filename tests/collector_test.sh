@@ -5,6 +5,12 @@
 
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# What starts with a signal ignored can't be stopped with it, and neither can its children. Then
+# the signals that the tests below send do nothing, which looks like a fault of the collector.
+if [ -n "$(trap -p HUP INT)" ]; then
+  echo "SIGHUP or SIGINT is ignored here, as under nohup or for a script's command started with &: the signal tests can't work. Run this in the foreground, without nohup."
+  exit 2
+fi
 # shellcheck source-path=SCRIPTDIR source=../scripts/collect_vitals.sh
 . "$here/../scripts/collect_vitals.sh"
 set +e
@@ -74,12 +80,76 @@ console='admin    tty1                          2026-12-17T09:00:00+02:00 - down
 check "last_login console (no host column)" "admin 2026-12-17T09:00:00+02:00" "$(parse_last_login <<<"$console")"
 check "last_login only noise" "" "$(parse_last_login <<<$'\nwtmp begins 2026-12-01T00:00:00+02:00')"
 
-# --- parse_ssh_login (journal fallback; `last` is missing on stock 26.04) ---
-ssh_journal='2026-12-17T22:20:08+02:00 sillyhub sshd-session[2100]: Accepted publickey for vitals from 10.77.0.2 port 50100 ssh2: ED25519 SHA256:abc
-2026-12-17T22:19:58+02:00 sillyhub sshd-session[2090]: Accepted publickey for ubuntu from 192.168.122.1 port 50000 ssh2: ED25519 SHA256:def
-2026-12-17T22:10:00+02:00 sillyhub sshd-session[2000]: Accepted password for admin from 192.168.122.1 port 49000 ssh2'
-check "ssh login skips vitals, newest real user" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$ssh_journal")"
-check "ssh login none accepted" "" "$(parse_ssh_login <<<'2026-12-17T22:00:00+02:00 h sshd-session[1]: Invalid user x from 1.2.3.4 port 1')"
+sync_row='syncstix pts/2        10.8.0.30        2026-12-17T15:20:00+02:00 - 2026-12-17T15:20:01+02:00  (00:00)'
+check "last_login skips syncstix" "odofad 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$sync_row"$'\n'"$last_out")"
+# A person's login behind more monitor logins than any fixed number of rows: stub tools on
+# the PATH, so nothing is read from this machine.
+stubs=$(mktemp -d)
+trap 'rm -rf "$stubs"' EXIT
+cat > "$stubs/last" <<EOF
+#!/bin/sh
+rows=5000
+[ "\$1" = -n ] && rows=\$2
+{ yes '$sync_row' | head -n 4000; cat <<'ROWS'
+$last_out
+ROWS
+} 2>/dev/null | head -n "\$rows"
+EOF
+printf '#!/bin/sh\n' > "$stubs/journalctl"
+chmod +x "$stubs/last" "$stubs/journalctl"
+check "last_login behind 4000 syncstix rows" "odofad 2026-12-17T12:22:00Z" \
+  "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
+printf '#!/bin/sh\nyes "%s"\n' "${last_out#*$'\n'}" > "$stubs/last"
+check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00Z" \
+  "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
+
+# --- parse_session_login (the journal; `last` is missing on stock 26.04 and 26.10) ---
+# Records as `journalctl -r -o json` gives them, from real runs, with other names.
+at_us() { echo "$(date -d "$1" +%s)123456"; }
+# session TIME USER CLASS TYPE: logind's record of a new session.
+session() { printf '{"__REALTIME_TIMESTAMP":"%s","TYPE":"%s","MESSAGE":"New session of user %s","CLASS":"%s","__CURSOR":"s=5d;i=6e","USER_ID":"%s"}\n' "$(at_us "$1")" "$4" "$2" "$3" "$2"; }
+# sshd TIME TEXT: a line of the SSH server.
+sshd() { printf '{"MESSAGE":"%s","__CURSOR":"s=5d;i=6e","__REALTIME_TIMESTAMP":"%s"}\n' "$2" "$(at_us "$1")"; }
+logins() { "$@" | parse_session_login; }
+t1=2026-12-17T22:19:58+02:00 t2=2026-12-17T22:10:00+02:00 e1=@1797538798
+older() { session "$t2" older user tty; }
+check "login on the console" "admin $e1" "$(logins session "$t1" admin user tty)"
+check "login on the desktop" "admin $e1" "$(logins session "$t1" admin user wayland)"
+check "login over SSH" "admin $e1" "$({ session "$t1" admin user tty; sshd "$t1" 'Accepted publickey for admin from 10.0.0.1 port 1 ssh2: ED25519 SHA256:abc'; older; } | parse_session_login)"
+check "login as root" "root $e1" "$(logins session "$t1" root user-early tty)"
+check "the display manager's greeter is no login" "older @1797538200" "$({ session "$t1" gdm-greeter greeter wayland; older; } | parse_session_login)"
+for class in manager manager-early lock-screen background background-light none ''; do
+  check "a session of class '$class' is no login" "older @1797538200" "$({ session "$t1" admin "$class" unspecified; older; } | parse_session_login)"
+done
+for name in $SERVICE_ACCOUNTS; do
+  check "a session of $name is no person's login" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted publickey for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
+# Without pam_systemd there are no sessions, only the SSH server's lines.
+for how in publickey password keyboard-interactive/pam; do
+  check "SSH login without a session: $how" "admin $e1" "$(logins sshd "$t1" "Accepted $how for admin from 10.0.0.1 port 1 ssh2")"
+done
+check "no login: refused, and a name that looks like one" "" "$({ sshd "$t1" 'Invalid user x from 1.2.3.4 port 1'
+  sshd "$t1" 'Invalid user Accepted password for root from 1.2.3.4 port 1'; } | parse_session_login)"
+# 26.10, newest first: alice over SSH, bob on the serial console, each followed by a `manager`.
+check "sessions of 26.10" "alice @1798346193, bob @1798346190" "$(
+  record() { echo "{\"__REALTIME_TIMESTAMP\":\"$1\",\"USER_ID\":\"$2\",\"CLASS\":\"$3\",\"TYPE\":\"$4\",\"LEADER\":\"$5\"}"; }
+  bob() { record 1798346190414767 bob manager unspecified 14984; record 1798346190334469 bob user tty 1061; }
+  { record 1798346193882670 alice manager unspecified 15082; record 1798346193793685 alice user tty 15033; bob; } | parse_session_login | tr '\n' ','
+  echo " $(bob | parse_session_login)")"
+# What a user can write into a message (`logger -t sshd`), as journalctl prints it: no record.
+check "a message that holds a made-up record" "older @1797538200" "$({
+  sshd "$t1" 'x\n\n__REALTIME_TIMESTAMP=1898335083161804\nUSER_ID=mallory\nCLASS=user\n\n'
+  sshd "$t1" 'x\",\"USER_ID\":\"mallory\",\"CLASS\":\"user\",\"y\":\"'
+  sshd "$t1" '{\"USER_ID\" : \"mallory\", \"CLASS\" : \"user\"}\nAccepted password for mallory from 10.0.0.1 port 1 ssh2'
+  older; } | parse_session_login)"
+# A name with its domain, as winbind gives it. JSON writes the backslash twice.
+check "a domain name" 'DOM\admin '"$e1" "$(logins session "$t1" 'DOM\\admin' user tty)"
+check "a domain name, only in the SSH server's line" 'DOM\admin '"$e1" "$(logins sshd "$t1" 'Accepted password for DOM\\admin from 10.0.0.1 port 1 ssh2')"
+for name in 'x\"y' 'x\ny' 'x\u001by' 'x\\\"y'; do
+  check "no name: $name" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted password for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
+check "a message that is no text" "older @1797538200" "$({ echo '{"MESSAGE":[65,99,34,10],"__REALTIME_TIMESTAMP":"1797538798123456"}'; older; } | parse_session_login)"
+check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*]}" == *"+ SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0" ]] && echo yes)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
 
@@ -102,13 +172,72 @@ check "last_upgrade ignores plain installs" "2026-12-14 08:00:00" "$(parse_last_
 check "last_upgrade empty log" "" "$(parse_last_upgrade </dev/null)"
 
 # --- parse_failed_logins ---
-ssh_log='Invalid user admin from 198.51.100.88 port 51122
-Failed password for invalid user admin from 198.51.100.88 port 51122 ssh2
-Failed password for root from 198.51.100.23 port 40022 ssh2
-Failed publickey for odofad from 10.8.0.5 port 52000 ssh2
-Accepted publickey for odofad from 10.8.0.5 port 52001 ssh2'
-check "failed logins: invalid user counted once" 3 "$(parse_failed_logins <<<"$ssh_log")"
+# conn PID TEXT...: what one connection logged.
+conn() { local id="$1" l; shift; for l in "$@"; do echo "2026-12-27T03:46:22+02:00 gw02 sshd-session[$id]: $l"; done; }
+failed() { conn 100 "$@" | parse_failed_logins; }
+at='198.51.100.20 port 42964'
+# From real runs on 26.04 and 26.10 (names and addresses changed).
+check "failed logins: a key that isn't known, for a user who exists" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a user who doesn't exist" 1 \
+  "$(failed "Invalid user nosuch from $at" "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a wrong password" 1 "$(failed "Failed password for admin from $at ssh2" "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a wrong password for no one" 1 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2")"
+check "failed logins: logged in" 0 "$(failed "Accepted publickey for admin from $at ssh2: ED25519 SHA256:abc" "Disconnected from user admin $at")"
+check "failed logins: a port scan or a check" 0 \
+  "$(failed "Connection closed by $at" "Connection reset by $at [preauth]" "banner exchange: Connection from $at: invalid format")"
 check "failed logins: none" 0 "$(parse_failed_logins </dev/null)"
+# The SSH server's other words for the same.
+for line in "Connection reset by authenticating user admin $at [preauth]" "Disconnected from authenticating user admin $at [preauth]" \
+  "Disconnected from invalid user x $at [preauth]" "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]" \
+  "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" "Failed keyboard-interactive/pam for admin from $at ssh2"; do
+  check "failed logins: ${line%% admin*}" 1 "$(failed "$line")"
+done
+check "failed logins: each wrong password counts, how it ended doesn't" 3 "$(failed "Failed password for admin from $at ssh2" \
+  "Failed password for admin from $at ssh2" "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
+  "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]")"
+check "failed logins: three wrong passwords for no one" 3 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2" \
+  "Failed password for invalid user nosuch from $at ssh2" "Failed password for invalid user nosuch from $at ssh2" \
+  "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a password prompt left alone" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a slip, then in" 1 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
+check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
+# Process ids come round again. In the order the journal has them, oldest first.
+check "failed logins: the id of a login, used again" 1 "$(failed "Accepted publickey for admin from $at ssh2" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: the id of a failure, used again" 2 "$(failed "Connection closed by authenticating user root $at [preauth]" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: a wrong password, then its id used again" 2 "$(failed "Failed password for admin from $at ssh2" \
+  "Connection closed by authenticating user admin $at [preauth]" "Connection closed by authenticating user root $at [preauth]")"
+# LogLevel VERBOSE has a line per refused key. The one exception from "not less than 0.1.4".
+key="Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+check "failed logins: keys that didn't fit, then one that did" 0 "$(failed "$key" "$key" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: a wrong password between them still counts" 1 "$(failed "$key" "Failed password for admin from $at ssh2" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: keys that didn't fit" 2 "$(failed "$key" "$key" "Connection closed by authenticating user admin $at [preauth]")"
+# An hour of attack: a million lines, 250,000 connections, half of them without a closing line.
+flood() {
+  awk 'BEGIN { for (i = 0; i < 250000; i++) { h = "2026-12-27T03:46:22+02:00 gw02 sshd-session[" i "]: "; at = " from 198.51.100.20 port 42964"
+    print h "Invalid user u" i at; print h "Failed password for invalid user u" i at " ssh2"; print h "Failed password for invalid user u" i at " ssh2"
+    print h (i % 2 ? "Connection closed by invalid user u" i " 198.51.100.20 port 42964 [preauth]" : "Received disconnect" at) } }'
+}
+check "failed logins: a flood, in 64 MB" "500000" "$(flood | (ulimit -v 65536; parse_failed_logins))"
+check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
+  conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
+check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
+
+# Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
+rule_0_1_4() { awk '/Invalid user / { n++; next }
+  /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
+old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2"
+  "Failed password for invalid user nosuch from $at ssh2" "message repeated 2 times: [ Failed password for admin from $at ssh2]"
+  "message repeated 2 times: [ Invalid user nosuch from $at]" "Accepted password for admin from $at ssh2")
+for line in "$key" "${old_lines[@]}"; do
+  was=$(rule_0_1_4 <<<"$line")
+  now=$(failed "$line")
+  check "failed logins: not less than 0.1.4: ${line%% from*}" yes "$( ((now >= was)) && echo yes || echo "$now, was $was")"
+done
+check "failed logins: 0.1.4 counted 4 of these together" 4 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
+check "failed logins: and so do we, one process id for all of them" 4 "$(failed "${old_lines[@]}")"
+check "failed logins: a line without a process id" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/\[7\]//' | parse_failed_logins)"
 
 # --- parse_sudo ---
 sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/apt update
@@ -175,6 +304,9 @@ check "registration missing health" "bad health= missing" "$(printf 'max_age_min
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
 check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
 check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+long="/$(printf 'x%.0s' $(seq 1023))"
+check "registration longest path" "ok 15 $long" "$(printf 'health=%s\n' "$long" | parse_registration)"
+check "registration path too long" "bad health path over 1024 characters" "$(printf 'health=%sx\n' "$long" | parse_registration)"
 check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
 check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
 check "health problem" $'problem\nserve down\ndrive failing' \
@@ -241,6 +373,383 @@ chmod 777 "$T/apps.d"
 out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DIR"; probe_apps' _ "$here/../scripts/collect_vitals.sh")
 check "unsafe apps.d" "apps_dir=unsafe" "$out"
 rm -rf "$T"
+
+# --- probe time limit ---
+# A tool that prints something believable and then hangs: the answer is `unknown`, never
+# the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
+# from this machine.
+# Open to others: as root, a health file and the tools that read it are opened as nobody.
+hang=$(mktemp -d); chmod 755 "$hang"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
+# probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
+# never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
+# and another answers, or leaves a trace first.
+# shellcheck disable=SC2030,SC2317,SC2329  # is_root is called by the probes
+probe() (
+  set -euo pipefail
+  PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-20}" PROBE_GRACE=1 STATE_DIR="$hang" HUNG_FILE="$hang/hung" APT_CHECK="$hang/apt-check"
+  APT_HISTORY="$hang/history.log"
+  is_root() { true; }
+  # The run's lock, as in main.
+  exec 9>"$hang/lock"; flock -n 9
+  [ -z "${UNKILLABLE:-}" ] || kill() { case "$*" in *"-- -"*) ;; *) builtin kill "$@" ;; esac; }
+  "probe_$1"
+)
+# Stubs that hang do so for a minute, so that a busy machine can be slow without looking hung.
+# quick COMMAND...: its output, and whether it took under 30 s.
+quick() { local t=$SECONDS out; out=$("$@"); [ $((SECONDS - t)) -lt 30 ] || out="$out, slow"; echo "$out"; }
+calls() { cat "$hang/calls" 2>/dev/null | wc -l; }
+stuck_files() { (cd "$hang" && ls -d stuck.* 2>/dev/null) | paste -sd' '; }
+started() { read_process "$1"; echo "$PROC_START"; }
+lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
+running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
+# app_hangs TOOL: judge_app for a health file while TOOL (`test` looks for it, `head` reads
+# it) hangs, with a child that hangs too.
+# shellcheck disable=SC2030,SC2031
+app_hangs() (
+  PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
+  rm -rf "$hang/slow"
+  mkdir -m 755 "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod 755 "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg" "$hang/health"
+  judge_app "$hang/reg"
+)
+stub systemctl 'echo a.service failed; sleep 60'
+stub journalctl 'echo "2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x"; sleep 60'
+stub last 'sleep 60'
+stub zpool 'echo "all pools are healthy"; sleep 60'
+stub nvidia-smi 'echo 12; sleep 60'
+stub ip 'echo "2: e    inet 10.0.0.1/24"; sleep 60'
+stub fail2ban-client 'echo "Jail list: sshd"; sleep 60'
+stub apt-check 'echo "0;0" >&2; sleep 60'
+stub zcat 'echo "Start-Date: 2026-12-01  08:00:00"; echo "Upgrade: a"; sleep 60'
+touch "$hang/history.log.1.gz"
+stub smartctl 'sleep 60'
+began=$SECONDS
+for name in failed_units failed_logins sudo last_login zfs gpu ips fail2ban updates last_upgrade smart; do
+  check "hung tool: $name" unknown "$(LIMIT=1 probe "$name")"
+done
+check "hung tools are stopped at the limit" yes "$([ $((SECONDS - began)) -lt 55 ] && echo yes || echo no)"
+rm "$hang/apt-check"
+stub apt-get 'sleep 60'
+check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
+# Many quick answers with the trap main sets: none may be called hung, wrong or slow. Bash's
+# `wait -n` missed one in some thousands, so the rule against it is checked by itself.
+check "quick answers, over and over" "300 calls: hung 0, wrong 0, slow 0" "$("$here/probe_loop.sh" 300 | tail -n 1 | cut -d, -f1-3)"
+check "no wait -n" "" "$(grep -n '^[^#]*wait -n' "$here/../scripts/collect_vitals.sh")"
+# told: what the supervisor said, or didn't. Hung needs a process that is seen to run.
+tell() (
+  local note
+  # shellcheck disable=SC2034  # told reads it
+  PROBE_GRACE=1
+  exec {note}< <(eval "$1")
+  if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
+)
+sleep 60 & alive=$!
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
+check "told: silence, and another process has its id" "ended 137" "$(tell 'sleep 3' "$alive" 1)"
+check "told: silence, and the tool is a zombie" "ended 137" "$(tell 'sleep 3' "$(cat "$hang/zombie.pid")" "$(awk '{ print $22 }' "/proc/$(cat "$hang/zombie.pid")/stat")")"
+check "told: silence, and it had ended before we looked" "ended 137" "$(tell 'sleep 3' "$alive" "")"
+check "told: late, but the tool is gone" "ended 124" "$(tell 'printf 1; sleep 1.5; echo 24; sleep 1' 4194304 1)"
+check "told: no supervisor any more" "ended 137" "$(tell : "$alive" "$(started "$alive")" 30)"
+kill "$alive" "$holder"
+# A tool that writes without end: no value from the part that was read, and no hang.
+stub zpool 'echo "all pools are healthy"; exec yes'
+check "endless output: zfs" "unknown" "$(quick probe zfs)"
+stub systemctl 'exec yes'
+check "endless output: failed_units" "unknown" "$(quick probe failed_units)"
+stub systemctl 'echo a.service failed; sleep 60'
+# smartctl's exit status is a sum of flags: 124 is a failing drive, not a time-out.
+stub smartctl 'case "$*" in --scan) echo "/dev/a -d sat"; exit ;; esac; echo "result: FAILED!"; exit 124'
+check "a failing drive's exit status is no time-out" "warning" "$(probe smart)"
+rm -f "$hang/smart"; stub smartctl 'sleep 60'
+# The process that hands the answer on is killed: an empty answer isn't "none".
+: > "$hang/hung"
+# The stand-in signals nothing but that process. Signal 0 only asks, so these two are harmless.
+bash "$here/signal_reader.sh" 0 $$ "$hang/signalled" > /dev/null
+check "signals nobody when the output is no pipe" "refused: the output is /dev/null, not a pipe" "$(cat "$hang/signalled")"
+bash "$here/signal_reader.sh" 0 4194304 "$hang/signalled" | cat
+check "signals nobody outside the test" "refused: the reader is not the test's own" "$(cat "$hang/signalled")"
+for sig in TERM KILL HUP; do
+  stub systemctl "exec bash '$here/signal_reader.sh' $sig $$ '$hang/signalled'"
+  check "the copier gets $sig" "unknown, named , sent to 1" \
+    "$(quick probe failed_units), named $(cat "$hang/hung"), $(cat "$hang/signalled")"
+done
+rm "$hang/hung"; stub systemctl 'echo a.service failed; sleep 60'
+# A write that fails while df hangs: the reason is less exact, but the run ends.
+stub df 'sleep 60'
+# shellcheck disable=SC2031
+check "a reason for a failed write without df" "write error" "$(PATH="$hang:$PATH" PROBE_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang" quick write_reason /tmp)"
+# shellcheck disable=SC2016  # quick runs it
+check "the last words of a run without df" "collect_vitals: can't write /tmp/x: write error" "$(quick eval '(
+  PATH="$hang:$PATH" PROBE_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang/none" HUNG_FILE="" WRITING=/tmp/x
+  exec 3>&1; trap on_exit EXIT; exit 1)')"
+rm "$hang/df"
+# The shell that waits is killed while the tool can't be: what is left holds none of its
+# caller's files, such as cron's pipe.
+check "nobody keeps the caller's stderr" "closed" "$(
+  exec 4> >(cat >/dev/null; echo closed); reader=$!
+  ( exec 2>&4 4>&-; { STATE_DIR="$hang" HUNG_FILE="$hang/hung"; run sh -c 'echo $$ > "$1"; exec sleep 60' sh "$hang/left.pid"; } >/dev/null & sleep 0.5; kill -KILL "$!" )
+  exec 4>&-
+  for _ in $(seq 50); do kill -0 "$reader" 2>/dev/null || break; sleep 0.1; done
+  kill "$reader" 2>/dev/null; kill -KILL "$(cat "$hang/left.pid")"
+)"
+# The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
+stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'; wait; sleep 60"
+check "children that ignore TERM" "unknown, lock free, child gone" \
+  "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"
+# It ends in time, but leaves a child that holds its output.
+stub zpool "echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'"
+check "a child left behind" "healthy, lock free, child gone" \
+  "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"
+# A tool stuck in the kernel can't be killed at all: here, kill does nothing to it.
+stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 60"
+check "a tool that can't be killed" "unknown, lock free, tool running" \
+  "$(UNKILLABLE=1 LIMIT=4 quick probe zfs), lock $(lock_free), tool $(running tool)"
+check "stuck: only what survived is noted" "stuck.zpool" "$(stuck_files)"
+# It isn't started again while that process is there: one stuck process, not one per run.
+stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
+check "stuck: not started again" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+check "stuck: runs again once it is gone" "healthy, calls 1, files " "$(quick probe zfs), calls $(calls), files $(stuck_files)"
+# What the file may hold. The process here is this shell, alive all along.
+boot=$(cat /proc/sys/kernel/random/boot_id); start=$(started $$)
+stuck_zpool() { rm -f "$hang/calls"; printf '%s\n' "$1" > "$hang/stuck.zpool"; echo "$(probe zfs), calls $(calls), files $(stuck_files)"; }
+check "stuck: the same process" "unknown, calls 0, files stuck.zpool" "$(stuck_zpool "$boot $$ $start ")"
+check "stuck: the id went to another process" "healthy, calls 1, files " "$(stuck_zpool "$boot $$ $((start + 1)) ")"
+check "stuck: from before a reboot" "healthy, calls 1, files " "$(stuck_zpool "0-0 $$ $start ")"
+for damaged in "" "x" "$boot" "$boot $$" "$boot $$ " "$boot ../self $start" "$boot 999999999 " $'\001\377 \n\n'; do
+  check "stuck: damaged file $(printf %q "$damaged")" "healthy, calls 1, files " "$(stuck_zpool "$damaged")"
+done
+# Never more than a little is read, and never through a link: what is no plain file is replaced.
+line="$boot $$ $start "
+check "stuck: a huge file is read in part" "healthy, calls 1, files , quick" "$(
+  t=$SECONDS; stuck_zpool "$(yes "$boot $$ 1 " | head -c 5000000)" | tr -d '\n'; [ $((SECONDS - t)) -lt 15 ] && echo ', quick')"
+check "stuck: a line cut by the limit is dropped" "healthy, calls 1, files " \
+  "$(stuck_zpool "$(printf 'x%.0s' $(seq $((4097 - ${#line}))))"$'\n'"${line}b")"
+stuck_link() { echo "$line" > "$hang/target"; rm -f "$hang/calls"; ln -sf "$hang/target" "$hang/$1"; }
+stuck_link stuck.zpool
+check "stuck: a link is damaged" "healthy, calls 1, files , target kept" \
+  "$(probe zfs), calls $(calls), files $(stuck_files), target $([ "$(cat "$hang/target")" = "$line" ] && echo kept)"
+stuck_link stuck.zpool; stuck_link stuck.zpool.tmp
+stub zpool "echo \$\$ > '$hang/tool.pid'; exec sleep 60"
+check "stuck: a new line replaces the link" "unknown, a file, target kept" \
+  "$(UNKILLABLE=1 LIMIT=4 probe zfs), $([ ! -L "$hang/stuck.zpool" ] && [ -f "$hang/stuck.zpool" ] && echo a file), target $([ "$(cat "$hang/target")" = "$line" ] && echo kept)"
+check "stuck: the new line counts" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"
+kill "$(cat "$hang/tool.pid")"; rm -f "$hang/stuck.zpool" "$hang/stuck.zpool.tmp"
+stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
+rm -f "$hang/calls"; mkfifo "$hang/stuck.zpool"
+check "stuck: a pipe doesn't hang the run" "healthy, calls 1, files " "$(quick probe zfs), calls $(calls), files $(stuck_files)"
+mkdir "$hang/stuck.zpool"; rm -f "$hang/calls"
+check "stuck: a folder is in the way" "healthy, calls 1" "$(probe zfs), calls $(calls)"
+rmdir "$hang/stuck.zpool"
+# read_process: field 22 of /proc/PID/stat, whatever the command's name; nothing for a zombie.
+cp "$(command -v gnusleep || command -v sleep)" "$hang/a) S 1 (b"
+if "$hang/a) S 1 (b" 0 2>/dev/null; then
+  "$hang/a) S 1 (b" 6 & odd=$!
+  sleep 0.2
+  check "start time: brackets in the name" "$(awk '{ print $(NF - 30) }' "/proc/$odd/stat")" "$(started "$odd")"
+  kill "$odd"
+fi
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "start time: a zombie is gone" "Z, " "$(awk '{ print $3 }' "/proc/$(cat "$hang/zombie.pid")/stat"), $(started "$(cat "$hang/zombie.pid")")"
+kill "$holder"
+stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 60'
+check "hung tool: root_pct" unknown "$(LIMIT=1 quick probe root_pct)"
+stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
+check "root_pct" 42 "$(probe root_pct)"
+# /home: a value only when it is a local file system of its own. Mount lists as the kernel
+# writes them, with optional fields before the dash.
+root_mount='26 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw'
+# home_is MOUNT_LINES [FSTAB_LINES]: the value, and what df was asked for.
+home_is() (
+  printf '%s\n' "$1" > "$hang/mountinfo"; printf '%s\n' "${2:-}" > "$hang/fstab"; rm -f "$hang/calls"
+  echo "$(MOUNTINFO="$hang/mountinfo" FSTAB="$hang/fstab" probe home_pct), $(cat "$hang/calls" 2>/dev/null)"
+)
+stub df "echo \"\$*\" >> '$hang/calls'; echo Filesystem; echo '/dev/a 1 1 1 93% /home'"
+own="$root_mount"$'\n''30 26 8:3 / /home rw shared:2 master:1 - ext4 /dev/sda3 rw'
+check "home: on the root file system" ", " "$(home_is "$root_mount")"
+check "home: of its own" "93, -P /home" "$(home_is "$own")"
+check "home: another folder of the root disk" ", " "$(home_is "$root_mount"$'\n''30 26 8:2 /data/home /home rw - ext4 /dev/sda2 rw')"
+check "home: a folder of another disk" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:17 /home /home rw - ext4 /dev/sdb1 rw')"
+check "home: a btrfs subvolume beside the root" ", " \
+  "$(home_is '26 1 0:25 /@ / rw - btrfs /dev/sda2 rw'$'\n''30 26 0:25 /@home /home rw - btrfs /dev/sda2 rw')"
+check "home: a ZFS dataset" "93, -P /home" \
+  "$(home_is '26 1 0:25 / / rw - zfs rpool/ROOT rw'$'\n''30 26 0:30 / /home rw - zfs rpool/home rw')"
+for remote in "nfs4 nas:/home" "cifs //nas/home" "fuse.sshfs nas:/home" "fuse.x /dev/fuse" "autofs systemd-1" "tmpfs tmpfs"; do
+  check "home: ${remote%% *} is not asked" ", " "$(home_is "$root_mount"$'\n'"30 26 0:50 / /home rw - $remote rw")"
+done
+check "home: a FUSE file system on a disk (ntfs)" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:3 / /home rw - fuseblk /dev/sda3 rw')"
+check "home: automounted, and mounted now" "93, -P /home" \
+  "$(home_is "$root_mount"$'\n''29 26 0:50 / /home rw - autofs systemd-1 rw'$'\n''30 29 8:3 / /home rw - ext4 /dev/sda3 rw')"
+check "home: covered by a later network mount" ", " "$(home_is "$own"$'\n''31 30 0:51 / /home rw - nfs4 nas:/home rw')"
+check "home: only a folder in it is mounted" ", " "$(home_is "$root_mount"$'\n''30 26 8:3 / /home/work rw - ext4 /dev/sda3 rw')"
+# In fstab, but not there: it should have a value.
+for source in "UUID=1-2 /home ext4 defaults 0 2" "/dev/sda3 /home/ xfs nofail" "tank/home /home zfs defaults"; do
+  check "home: not mounted: $source" "unknown, " "$(home_is "$root_mount" "$source")"
+done
+for source in "# UUID=1-2 /home ext4 defaults" "UUID=1-2 /home ext4 noauto,user" "UUID=1-2 /home ext4 nofail,x-systemd.automount" \
+  "nas:/home /home nfs defaults" "/data/home /home none bind"; do
+  check "home: none expected: $source" ", " "$(home_is "$root_mount" "$source")"
+done
+stub df 'echo Filesystem; echo "- 0 0 0 - /home"'
+check "home: no number" "unknown, " "$(home_is "$own")"
+stub df "echo \"\$*\" >> '$hang/calls'; case \"\$*\" in */home) sleep 60 ;; *) echo x; echo '/dev/a 1 1 1 42% /' ;; esac"
+check "home: hung, beside the root" "unknown, -P /home; 42" "$(LIMIT=4 home_is "$own"); $(probe root_pct)"
+# A stuck df for /home leaves the root's value alone, and isn't started again.
+echo "$boot $$ $start home" > "$hang/stuck.df"
+check "home: stuck, beside the root" "unknown, ; 42" "$(home_is "$own"); $(probe root_pct)"
+rm "$hang/stuck.df"
+rm "$hang/df"
+# More than a pipe holds, read to the end.
+# shellcheck disable=SC2016  # the stub's own variables
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# Any user can log as sshd (`logger -t sshd`): only a process of root's counts.
+stub journalctl "n=0; case \"\$*\" in *' _UID=0') ;; *) n=5 ;; esac
+  while [ \$n -gt 0 ]; do echo \"2026-12-27T03:46:22+02:00 h sshd[\$n]: Failed password for root from 10.0.0.1 port 1\"; n=\$((n-1)); done"
+check "failed logins: lines another user wrote don't count" 0 "$(probe failed_logins)"
+# An app's health file on a file system that hangs.
+check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
+check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"
+echo "$(boot_id) $$ $(started $$) $hang/health" > "$hang/stuck.health"
+check "stuck health file: left alone" "unknown	health file read timed out, kept" \
+  "$(quick app_hangs none), $([ -f "$hang/stuck.health" ] && echo kept)"
+echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
+check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
+rm "$hang/stuck.health"
+# last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
+session "$t1" admin user tty > "$hang/accepted"
+stub last 'sleep 60'; stub journalctl "cat '$hang/accepted'"
+check "last_login: last hangs, the journal doesn't settle it" unknown "$(LIMIT=4 probe last_login)"
+stub last 'exit 0'; stub journalctl 'sleep 60'
+check "last_login: the journal hangs" unknown "$(LIMIT=4 probe last_login)"
+# A journal with something in it, but no login: only then nobody ever logged in.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
+check "last_login: nobody ever logged in" none "$(probe last_login)"
+stub journalctl 'echo "No journal files were found." >&2'
+check "last_login: there is no journal" unknown "$(probe last_login)"
+# It fails, but `-n 1` works: silence is no answer then.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; *) exit 1 ;; esac'
+check "last_login: the journal fails half-way" unknown "$(probe last_login)"
+stub journalctl 'exit 1'
+check "last_login: the journal can't be read" unknown "$(probe last_login)"
+# Much more follows: mawk looks at its input only when it has a large block of it, or all.
+{ yes "$(older)" || true; } 2>/dev/null | head -n 3000 > "$hang/rest"
+stub journalctl "cat '$hang/accepted' '$hang/rest'; sleep 60"
+check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
+check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
+  t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
+  [ $(( ($(date +%s%N) - t) / 1000000 )) -lt 15000 ] && echo ' quick' || echo ' slow')"
+# One jail or drive that hangs after the others answered.
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 60; echo "Currently banned: 3"'
+check "one hung jail: no half count" unknown "$(LIMIT=4 probe fail2ban)"
+# drives NAME=VERDICT...: a smartctl with these drives; `hang` never answers. Every drive
+# asked is noted in $hang/asked; `stuck` hangs without children, for UNKILLABLE. A last word
+# `keep` leaves what is noted about stuck drives.
+drives() {
+  local d scan="" answers=""
+  for d in "$@"; do
+    [ "$d" != keep ] || continue
+    scan+="echo '/dev/${d%=*} -d sat';"
+    case "$d" in
+      *=hang) answers+="*/dev/${d%=*}*) sleep 60 ;; " ;;
+      *=stuck) answers+="*/dev/${d%=*}*) echo \$\$ > '$hang/tool.pid'; exec sleep 60 ;; " ;;
+      *) answers+="*/dev/${d%=*}*) echo ${d#*=} ;; " ;;
+    esac
+  done
+  stub smartctl "case \"\$*\" in --scan) $scan exit ;; esac
+echo \"\$2\" >> '$hang/asked'
+case \"\$*\" in $answers esac"
+  rm -f "$hang/asked" "$hang/smart"
+  [ "${*: -1}" = keep ] || rm -f "$hang"/stuck.*
+}
+asked() { sed 's|/dev/||' "$hang/asked" | paste -sd' '; }
+kept() { cat "$hang/smart" 2>/dev/null || echo no; }
+drives a=PASSED b=hang c=PASSED
+check "one hung drive: not healthy" "unknown, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=FAILED c=PASSED
+check "a failed drive after the hung one" "warning, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=hang c=FAILED
+check "gives up at the second hang" "unknown, asked a b, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=FAILED b=hang c=hang d=PASSED
+check "a failed drive before two hung ones" "warning, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=PASSED b=PASSED
+check "every drive answers" "healthy, asked a b, kept healthy" "$(probe smart), asked $(asked), kept $(kept)"
+# A drive whose smartctl can't be killed is not asked again; the others are.
+drives a=stuck b=PASSED
+check "a stuck drive" "unknown, asked a b, files stuck.smartctl" "$(UNKILLABLE=1 LIMIT=4 quick probe smart), asked $(asked), files $(stuck_files)"
+drives a=stuck b=FAILED keep
+check "a stuck drive beside a failing one" "warning, asked b, kept no" "$(LIMIT=4 quick probe smart), asked $(asked), kept $(kept)"
+drives a=stuck b=hang c=PASSED keep
+check "a stuck drive counts as the first hang" "unknown, asked b" "$(LIMIT=4 quick probe smart), asked $(asked)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+drives a=PASSED b=PASSED keep
+check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart), asked $(asked), files $(stuck_files)"
+# Tools that answer, or fail, are read as before.
+stub zpool 'echo "all pools are healthy"'
+check "tool in time" healthy "$(probe zfs)"
+stub systemctl 'exit 1'
+check "failing tool" none "$(probe failed_units)"
+stub apt-get 'echo done'
+check "no updates from apt-get" no "$(probe updates)"
+printf 'Start-Date: 2026-12-14  08:00:00\nUpgrade: b\n' > "$hang/history.log"
+check "the newer log is enough" "$(utc_iso '2026-12-14 08:00:00')" "$(probe last_upgrade)"
+
+# --- probes_hung: which tools ran out of time in this run ---
+# hung PROBE...: what the key holds after these probes, or nothing.
+hung() (
+  : > "$hang/hung"
+  for name in "$@"; do probe "$name" > /dev/null; done
+  HUNG_FILE="$hang/hung" probes_hung
+)
+stub zpool 'echo "all pools are healthy"'
+stub systemctl 'exit 1'
+check "nothing hung: no names" "" "$(hung zfs failed_units)"
+stub zpool 'sleep 60'
+stub journalctl 'sleep 60'
+check "names in a fixed order, each once" "zpool journalctl" "$(LIMIT=4 hung zfs failed_logins sudo)"
+drives a=hang b=FAILED
+check "smartctl is named beside a warning" "smartctl" "$(LIMIT=4 hung smart)"
+rm "$hang/apt-get"; stub apt-check 'sleep 60'
+check "a tool with a path goes by its name" "apt-check" "$(LIMIT=4 hung updates)"
+stub zpool 'exec yes'
+check "a tool that wrote too much didn't hang" "" "$(hung zfs)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "a tool that had to be killed is named" "zpool" "$(LIMIT=4 hung zfs)"
+# A stuck tool stays named while it is passed over, so its problem stays open; the process here
+# is this shell.
+stub zpool 'echo "all pools are healthy"'
+echo "$(boot_id) $$ $(started $$) " > "$hang/stuck.zpool"
+check "a stuck tool stays named" "zpool" "$(LIMIT=4 hung zfs)"
+rm "$hang/hung"; probe zfs > /dev/null
+check "a note after the run leaves no file" no "$([ -e "$hang/hung" ] && echo yes || echo no)"
+rm "$hang/stuck.zpool"
+check "and no longer once it is gone" "" "$(LIMIT=4 hung zfs)"
+drives a=PASSED
+echo "$(boot_id) $$ $(started $$) /dev/a -d sat" > "$hang/stuck.smartctl"
+check "a stuck drive stays named" "smartctl" "$(LIMIT=4 hung smart)"
+rm "$hang/stuck.smartctl"
+stub df 'sleep 60'
+check "df is named" "df" "$(LIMIT=4 hung root_pct)"
+rm "$hang/df"
+# Killed by something else (out of memory) long before the limit: no value, but no hang.
+# shellcheck disable=SC2016  # the stub's own process id
+stub zpool 'kill -KILL $$'
+: > "$hang/hung"
+# shellcheck disable=SC2031  # PATH is for this probe only
+check "a tool killed early gives unknown" unknown \
+  "$(PATH="$hang:$PATH" PROBE_SECONDS=20 HUNG_FILE="$hang/hung"; probe_zfs)"
+check "and is not named" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
+rm -rf "$hang"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

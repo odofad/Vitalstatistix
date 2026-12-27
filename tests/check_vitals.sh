@@ -10,6 +10,7 @@ check_file() {
   awk -v file="$1" '
     function bad(msg) { print file ": " msg; errors++ }
     function int_ok(v) { return v ~ /^[0-9]+$/ }
+    function pct_ok(v) { return int_ok(v) && v + 0 <= 100 }
     function iso_ok(v) { return v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ }
     function oneof(v, set,   n, a, i) { n = split(set, a, " "); for (i = 1; i <= n; i++) if (v == a[i]) return 1; return 0 }
 
@@ -37,26 +38,34 @@ check_file() {
       if ("hostname" in val && val["hostname"] !~ /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/) bad("hostname: " val["hostname"])
       if ("timestamp" in val && !iso_ok(val["timestamp"])) bad("timestamp: " val["timestamp"])
       if ("load" in val && val["load"] !~ /^[0-9]+(\.[0-9]+)?$/) bad("load: " val["load"])
-      split("nproc load_pct mem_used_pct root_pct", ints, " ")
+      split("nproc load_pct", ints, " ")
       for (i in ints) if ((ints[i] in val) && !int_ok(val[ints[i]])) bad(ints[i] ": " val[ints[i]])
+      # Percentages, in history too. home_pct is optional.
+      also["mem_used_pct"]; also["root_pct"] = also["home_pct"] = "unknown"; also["gpu_util"] = "not_present unknown"
+      for (k in val) {
+        pk = k; sub(/^history_[0-9]+_/, "", pk)
+        if (pk == "load_pct" && k != pk && !int_ok(val[k])) bad(k ": " val[k])
+        if ((pk in also) && !pct_ok(val[k]) && !oneof(val[k], also[pk])) bad(k ": " val[k])
+      }
       if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
-      if ("ips" in val && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
+      if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
-      if ("last_login" in val && val["last_login"] != "none") {
+      if ("last_login" in val && val["last_login"] != "none" && val["last_login"] != "unknown") {
         split(val["last_login"], ll, " ")
         if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])
       }
       if ("failed_logins" in val && !int_ok(val["failed_logins"]) && val["failed_logins"] != "unknown") bad("failed_logins: " val["failed_logins"])
       if ("last_upgrade" in val && !iso_ok(val["last_upgrade"]) && val["last_upgrade"] != "unknown") bad("last_upgrade: " val["last_upgrade"])
       if ("updates_available" in val && !oneof(val["updates_available"], "yes no unknown")) bad("updates_available: " val["updates_available"])
-      if ("gpu_util" in val && !int_ok(val["gpu_util"]) && !oneof(val["gpu_util"], "not_present unknown")) bad("gpu_util: " val["gpu_util"])
       if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
+      # probes_hung: optional; tool names.
+      if ("probes_hung" in val && val["probes_hung"] !~ /^[a-z0-9-]+( [a-z0-9-]+)*$/) bad("probes_hung: " val["probes_hung"])
       # App health keys (docs/app-health.md): optional, one pair per app.
       if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
       for (k in val) {

@@ -26,4 +26,6 @@ pub const REFRESH: Duration = Duration::from_secs(600);
 #[cfg(test)]
 mod mockups;
 #[cfg(test)]
+mod terminal_tests;
+#[cfg(test)]
 mod tests;

@@ -2,7 +2,7 @@
 
 How each phase of `docs/PLAN.md` is proven before the next starts. This expands §7 of the coding rulebook. The plan and the rulebook win if anything here conflicts.
 
-Machine tests are run by the test bot, following `docs/test-bot.md`, and each run leaves a report in `docs/tests/`.
+Machine tests are run by the test bot, following `docs/test-bot.md`, and each run leaves a report in the `odofad/test-evidence` repo.
 
 ## Test layers
 
@@ -29,7 +29,15 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-Stix targets Ubuntu 26.04 (resolute) only, the same release as every VM here.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node or a client, never the hub, and only the tests that name it use it.
+
+| VM | `hostname -s` | NAT IP | WireGuard | Role |
+|---|---|---|---|---|
+| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client |
+
+It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
+
+Stix targets Ubuntu 26.04 (resolute), the release of the first four VMs.
 
 ## Phase gates
 
@@ -44,11 +52,11 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written, no `out.*` files left in `/var/lib/stix` |
 | P1-04 | File checks out | `check_vitals.sh` prints `OK` |
 | P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
-| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |
+| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last` (the journal where it isn't installed, as on stock 26.04), `/var/log/apt/history.log` |
 | P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
 | P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
-| P1-10 | No role set | exit 0, no output, nothing written |
+| P1-10 | No role set | without `/etc/stix/node_key`: exit 0, no output, nothing written; with a node key: exit 1, one stderr line that says to run `sudo stix setup node --hub ADDR` again, nothing written |
 | P1-11 | Unknown role | exit 1, one stderr line naming the role |
 | P1-12 | Node with no hub host | exit 1, one stderr line |
 | P1-13 | Run as a normal user | `fail2ban` and `smart` are `unknown` when those tools are installed; file still checks out |
@@ -76,12 +84,12 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 
 ### Phase 3 · Setup commands, built from git
 
-Machines are installed from git with `scripts/install-from-git.sh`; there is no package yet.
+Machines are installed from git with `scripts/install-from-git.sh`, not from the package.
 
 | ID | Test | Pass when |
 |---|---|---|
 | P3-01 | Rust checks on `silly_client` | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` all pass |
-| P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix 0.1.0`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
+| P3-02 | Install from git on all four VMs | exit 0; `stix --version` prints `stix <version>`, the version in `Cargo.toml`; the binary, collector, cron file and an empty `/etc/default/stix` are in place with the modes the script sets |
 | P3-03 | `sudo stix setup hub` on `silly_hub` | exit 0; prints a fingerprint equal to `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; `stix.conf` matches the block in `docs/PLAN.md` (Hub); `sshd -t` clean; the hub's own file passes `check_vitals.sh` |
 | P3-04 | `setup hub` again | exit 0; says `stix.conf` is already in place; `authorized_keys` unchanged |
 | P3-05 | `sshd -t` failure is rolled back | with a broken extra sshd file present and `stix.conf` removed, `setup hub` exits 1 naming `sshd -t`, and `stix.conf` is absent afterwards; after removing the broken file, `setup hub` exits 0 |
@@ -124,8 +132,8 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 |---|---|---|
 | P4-01 | Rust checks on `silly_client` | fmt, clippy `-D warnings` and `cargo test` pass |
 | P4-02 | All healthy | `stix status` prints `no problems (3 servers)`, exit 0; `~/.local/state/stix/problems.log` holds only its header |
-| P4-03 | A failed unit appears and resolves | after a failed unit on `silly_server1` and a delivery: a `UNIT` line, exit 1, one `appeared` line in the log; after clearing it: exit 0 and one `resolved` line; a second `stix status` adds nothing |
-| P4-04 | Stale | with `sillyserver2.vitals` dated 20 minutes back on the hub: `STALE  sillyserver2  no vitals for 20 min`, exit 1 |
+| P4-03 | A failed unit appears and resolves | after a failed unit on `silly_server1` and a delivery: a `UNIT` line, then `1 problem (3 servers)`, exit 1, one `appeared` line in the log; after clearing it: exit 0 and one `resolved` line; a second `stix status` adds nothing |
+| P4-04 | Stale | with `sillyserver2.vitals` dated 20 minutes back on the hub: `STALE  sillyserver2  no vitals for 20 min` and a `CLOCK  sillyserver2` line (the file was dated back by hand), exit 1 |
 | P4-05 | Offline replaces content | with a failed unit on `silly_server1` and its file dated 40 minutes back: only `OFFLINE  sillyserver1  no vitals for 40 min`, no `UNIT` line |
 | P4-06 | Hub unreachable | with the config pointing at an unused address: a `HUB … unreachable:` line carrying ssh's reason, exactly the problems shown last time (even if one was fixed on the server meanwhile), no `STALE` or `OFFLINE`, exit 1, within 30 seconds; the log gains only `appeared HUB`, and on return `resolved HUB` plus the real changes |
 | P4-07 | Unreadable needs two bad fetches | a truncated file on the hub: the first `stix status` does not show it; the second shows `UNREADABLE` |
@@ -142,11 +150,11 @@ The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder ser
 | ID | Test | Pass when |
 |---|---|---|
 | P5-01 | Rust checks | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (the `mockups` test included) and `tests/third-party.sh` pass |
-| P5-02 | Version and About | `stix --version` prints `stix 0.1.0 (<commit>)` with the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
+| P5-02 | Version and About | `stix --version` prints `stix <version> (<commit>)` with the version in `Cargo.toml` and the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
 | P5-03 | Dashboard at 150×42 | against the live hub: `● reachable`, `sillyhub file: fresh`, `Servers (3)` with the three testbed servers freshest first, `No problems.`, the bottom line `checked HH:MM · next HH:MM`; the layout as the mockup (titles, borders, columns) |
 | P5-04 | 120×36 and too small | 120×36 draws the same panes without the "since" column; 119×36 shows `stix needs at least 120×36` |
 | P5-05 | A problem and its detail | a failed unit on `silly_server1`, then `r`: a `UNIT  sillyserver1  stix-fail.service failed` line with `since HH:MM`; Enter on it opens `Detail · sillyserver1` with `failed units   stix-fail.service` and `Current problems (1)`; Esc returns |
-| P5-06 | Log, Export and Clear | `L` shows the UNIT line as APPEARED; `e` writes `~/stix-log-<date>-<time>.txt` holding it; `c` then `n` keeps the log; `c` then `y` keeps only the open UNIT line; after the unit is reset and `r`, the log shows it RESOLVED |
+| P5-06 | Log, Export and Clear | `l` (or `L`) shows the UNIT line as APPEARED; `e` writes `~/stix-log-<date>-<time>.txt` holding it; `c` then `n` keeps the log; `c` then `y` keeps only the open UNIT line; after the unit is reset and `r`, the log shows it RESOLVED |
 | P5-07 | Ping | Servers pane, `sillyserver1`, `p`: the overlay shows 4 packets to `10.77.0.2` with 0% loss; any key closes it |
 | P5-08 | Help, About, quit | F1 opens `Help · stix`; PgDn scrolls; `a` opens `About stix` with the same commit as `--version`; Esc twice returns to the dashboard; `q` exits with status 0 and the tmux pane shows the shell again |
 | P5-09 | Hub unreachable | with the config at an unused address: the Hub block shows `● unreachable` and ssh's reason, the Problems pane `HUB`; F1 pressed during the check still opens help (the screen does not freeze) |
@@ -191,7 +199,7 @@ command again; nothing from a file or an argument is executed.
 | MU-05 | Ctrl-C in the middle of setup | at the fingerprint question and at the admin question: nothing half-written (no `.stix-tmp` files, `/etc/default/stix` as before); the next run works |
 | MU-06 | `add-key` misuse | the same key under a second label: one line, the newer label; an RSA key: refused; a label already used with another key: replaced, and it says "Replaced" |
 | MU-07 | `forget` misuse | the hub's own name: refused; a key label (`client-sillyclient-ubuntu`, `node-sillyserver1`): refused, keys untouched; a client's host name (`sillyclient`): rc 1, "no file and no key"; the same server twice: the second is rc 1 |
-| MU-08 | Broken client config | `~/.config/stix/config` empty, with a garbage line, without `hub=`, made a directory: `stix status` rc 3 with one line naming the file each time; `stix` the same; `stix setup client` puts it right (an empty directory is replaced with a note; one with files in it is refused by name), and no `.stix-tmp` file is left |
+| MU-08 | Broken client config | `~/.config/stix/config` empty, with a garbage line, without `hub=`, made a directory: `stix status` rc 3 with one line naming the file each time; `stix` the same; `stix setup client` puts it right (an empty directory is replaced with a note; one with files in it is refused by name), but stops at the garbage line, names it and changes nothing until it is removed (AD-12), and no `.stix-tmp` file is left |
 | MU-09 | Broken `/etc/default/stix` | `STIX_ROLE=banana`; a line `STIX_HUB_HOST=$(touch /tmp/pwned)`; the file made a directory: the collector prints one error line, `/tmp/pwned` never exists; `setup node` puts it right (an empty directory is replaced with a note), and no `.stix-tmp` file is left in `/etc/default` |
 | MU-10 | Broken key list on the hub | deleted: every machine is refused, and `sudo stix setup hub` makes a new empty list, says it was missing and that EVERY server and client must run its setup again; a garbage line added by hand: `add-key` and `forget` still work and keep the good lines |
 | MU-11 | Broken problem log | garbage lines, a wrong first line, deleted, made a directory, mode 000: `stix status` still answers (0 or 1) or says rc 3 with the reason; never crashes; the dashboard the same |
@@ -213,6 +221,29 @@ command again; nothing from a file or an argument is executed.
 | MU-26 | Quick runs are not half an hour | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU … for 30 min` appears; stop the load: it clears on the next report |
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
+
+### Additions after 0.1.4
+
+MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins and search for the last login (`docs/PLAN.md`). Run on the state phase 3 leaves, with every machine built from the commit under test.
+
+| ID | Test | Pass when |
+|---|---|---|
+| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` is not in the Servers pane; `expect=sillyserver1`, which has a file, adds nothing. (Planned: a row for the expected server in the Servers pane, after the servers that have files and not counted as a server. A step for it will be added when that lands.) |
+| AD-02 | MISSING resolves and comes back (`silly_hub`, `silly_client`) | once `ghost1.vitals` is on the hub the line is gone and the log has one `resolved` MISSING line; after the file is removed MISSING is back |
+| AD-03 | `setup client` again (`silly_client`) | on a client already set up, with a comment and `expect=` lines added to its config: exit 0, `kept its comments and expect= lines`; the comment and every `expect=` line are still there, in the same order |
+| AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (yellow on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
+| AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
+| AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
+| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, red like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
+| AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
+| AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
+| AD-11 | Last login without `last` (`silly_2610`) | `last_login` is the newest session of a person in the login journal, with its time in UTC; a later login of `syncstix` doesn't change it |
+| AD-12 | A config line setup doesn't know (`silly_client`) | on a client already set up, with `Expect=web01` as line 3 of the config: `stix setup client` exits 1 with `stix: nothing was changed: PATH: line 3: unexpected line in config: "Expect=web01"` (PATH is the config's full path), and the config is the same as before; `stix status` names the same line, exit 3 |
+
+A network `/home` is not tested: no machine here has one.
+
+**Gate:** AD-01 to AD-12 pass.
 
 ### Phase 6 · Release (outline)
 

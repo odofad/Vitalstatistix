@@ -30,8 +30,14 @@ src/
   setup.rs         # stix setup hub|node|client, stix hub add-key|forget
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
+  since.rs         # when a problem began, from the samples (§17)
   status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # sftp from the hub (list, clock probe, get), check lock, cache, last good copy
+  fetch.rs         # client config and paths, check lock, cache, last good copy
+  pull.rs          # sftp from the hub: list and clock probe, then copy by name
+  listing.rs       # the hub's folder listing: which files may be copied
+  future.rs        # how long each file date in the future has been seen
+  waits.rs         # how long each server has gone without a copy
+  private.rs       # files and folders only this user may read
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
@@ -151,7 +157,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 14. Typed Vocabulary
 
 - No string literals for states, problem kinds or vitals keys.
-- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Offline`, `Stale`, `Zfs`, `Smart`, `Unit`, `Logins`, `Fail2ban`, `Cpu`, `Mem`, `Gpu`, `Unreadable`) are enums with `as_str()` for display and the log.
+- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Missing`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Check`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
 - Vitals key names are constants in `vitals.rs`; the collector's key list matches them.
 
 ## 15. Database
@@ -164,6 +170,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - `stix hub add-key` runs as root through `sudo`: accept only one well-formed `ssh-ed25519` public key and a label of `[A-Za-z0-9._-]`; refuse everything else.
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
+- What a client keeps about the servers is for its user only: the cache folder and the log's folder are mode 700, the problem log and an exported log 600, from the moment they are created (`private.rs`).
 - The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats
@@ -196,7 +203,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 | Enter / d | Open detail |
 | p | Ping selected server (Servers pane) |
 | r | Refresh (re-fetch now) |
-| L | Full log screen |
+| l / L | Full log screen |
 | c / e | Clear (asks first) / Export, on the log screen |
 | ? / F1 | Help (and `a` there for About) |
 
@@ -222,7 +229,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 ## 22. Collector Scripts (Stix-only)
 
 - `#!/usr/bin/env bash` with `set -euo pipefail` and `export LC_ALL=C`.
-- Every check runs through `run()`, so one failing tool never stops the report.
+- Every probe runs its tools through `run` or `limited`: one that fails never stops the report, and one that runs past `PROBE_SECONDS`, or writes more than `OUTPUT_MAX`, gives `unknown`.
 - A check that cannot run writes `unknown`; an absent optional tool writes `not_present`.
 - Every value goes through `kv()`, which strips `=`, newlines and control characters.
 - Network steps use `ConnectTimeout`, `BatchMode=yes`, the node's own key and `/etc/stix/known_hosts`; the whole delivery runs under `timeout`.

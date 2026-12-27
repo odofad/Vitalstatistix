@@ -1,0 +1,306 @@
+//! The dashboard in a real terminal: `script` gives this test program one, in which it runs
+//! itself again with [`ROLE`] set, as the dashboard. A stand-in for `sftp` counts the checks.
+
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use std::{fs, thread};
+
+use super::app::{App, Screen};
+use super::run;
+use super::tests::screen;
+use crate::clock::Local;
+use crate::cmd;
+use crate::fetch::{self, Config, Paths};
+
+const ROLE: &str = "STIX_TERMINAL_TEST";
+/// In place of the 10 minutes between two checks.
+const EVERY: Duration = Duration::from_secs(3);
+/// For what never comes; a busy builder with one core needs a while for the rest.
+const WAIT: Duration = Duration::from_secs(60);
+const COLS: usize = 120;
+const ROWS: usize = 36;
+
+/// The terminal as one sees it: enough of the escape sequences for what ratatui writes.
+struct Seen {
+    cells: Vec<Vec<char>>,
+    at: (usize, usize),
+    /// Text of which the end is still to come.
+    rest: Vec<u8>,
+}
+
+impl Seen {
+    fn new() -> Self {
+        Self { cells: vec![vec![' '; COLS]; ROWS], at: (0, 0), rest: Vec::new() }
+    }
+
+    fn take(&mut self, bytes: &[u8]) {
+        self.rest.extend_from_slice(bytes);
+        let whole = match std::str::from_utf8(&self.rest) {
+            Ok(t) => t.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        let text: Vec<char> = String::from_utf8(self.rest[..whole].to_vec()).unwrap().chars().collect();
+        let mut i = 0;
+        while i < text.len() {
+            if text[i] != '\u{1b}' {
+                let (row, col) = self.at;
+                if text[i] >= ' ' && row < ROWS && col < COLS {
+                    self.cells[row][col] = text[i];
+                    self.at.1 += 1;
+                }
+                i += 1;
+                continue;
+            }
+            let Some(end) = (i + 2..text.len()).find(|&n| text[n].is_ascii_alphabetic()) else { break };
+            let args: String = text[i + 2..end].iter().collect();
+            match text[end] {
+                'H' => {
+                    let mut n = args.split(';').map(|n| n.parse().unwrap_or(1_usize) - 1);
+                    self.at = (n.next().unwrap_or(0), n.next().unwrap_or(0));
+                }
+                'J' => self.cells = vec![vec![' '; COLS]; ROWS],
+                'h' if args == "?1049" => self.cells = vec![vec![' '; COLS]; ROWS],
+                _ => {}
+            }
+            i = end + 1;
+        }
+        let done: usize = text[..i].iter().map(|c| c.len_utf8()).sum();
+        self.rest.drain(..done);
+    }
+
+    fn text(&self) -> String {
+        self.cells.iter().map(|l| l.iter().collect::<String>() + "\n").collect()
+    }
+}
+
+/// The dashboard in its terminal, and the one who sits there.
+struct Sitting {
+    dir: PathBuf,
+    script: Child,
+    keys: ChildStdin,
+    seen: Arc<Mutex<Seen>>,
+}
+
+impl Sitting {
+    /// Starts the test program as `role`; `before` is what its shell does first.
+    fn down(tag: &str, role: &str, before: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("stix-terminal-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sftp = dir.join("sftp");
+        fs::write(&sftp, "#!/bin/sh\necho x >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
+        fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let line = format!(
+            "{before} stty rows {ROWS} cols {COLS}; stty -g > before; '{}' --exact {} --nocapture; \
+             echo $? > code; stty -g > after",
+            exe.display(),
+            "tui::terminal_tests::the_dashboard_itself",
+        );
+        let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+        let mut script = Command::new("script")
+            .args(["-qfec", &line, "/dev/null"])
+            .current_dir(&dir)
+            .envs([("SHELL", "/bin/sh"), ("TERM", "xterm-256color"), (ROLE, role), ("PATH", path.as_str())])
+            .env("STIX_TEST_DIR", &dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let (keys, mut out) = (script.stdin.take().unwrap(), script.stdout.take().unwrap());
+        let seen = Arc::new(Mutex::new(Seen::new()));
+        let screen = seen.clone();
+        thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                screen.lock().unwrap().take(&buf[..n]);
+            }
+        });
+        Self { dir, script, keys, seen }
+    }
+
+    fn press(&mut self, keys: &[u8]) {
+        self.keys.write_all(keys).unwrap();
+        self.keys.flush().unwrap();
+    }
+
+    fn screen(&self) -> String {
+        self.seen.lock().unwrap().text()
+    }
+
+    fn checks(&self) -> usize {
+        fs::read_to_string(self.dir.join("checks")).map_or(0, |t| t.lines().count())
+    }
+
+    /// Waits until `there`; the screen is shown when that takes too long.
+    fn until(&self, what: &str, there: impl Fn(&Self) -> bool) {
+        let from = Instant::now();
+        while !there(self) {
+            assert!(from.elapsed() < WAIT, "{what}: not within {WAIT:?}\n{}", self.screen());
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// How the dashboard ended, once it did, with the terminal as it was before.
+    fn end(mut self) -> String {
+        self.until("the end", |s| fs::read_to_string(s.dir.join("after")).is_ok_and(|t| t.ends_with('\n')));
+        let file = |name: &str| fs::read_to_string(self.dir.join(name)).unwrap();
+        assert_eq!(file("before"), file("after"), "the terminal's settings");
+        let code = file("code").trim().to_string();
+        self.script.wait().unwrap();
+        code
+    }
+}
+
+/// A test that fails leaves nothing behind either.
+impl Drop for Sitting {
+    fn drop(&mut self) {
+        // The dashboard's own process, should it live on without its terminal.
+        let id = fs::read_to_string(self.dir.join("pid")).unwrap_or_default();
+        if !id.is_empty() && !self.dir.join("code").exists() {
+            let _ = Command::new("kill").args(["-KILL", &id]).stderr(Stdio::null()).status();
+        }
+        let _ = self.script.kill();
+        let _ = self.script.wait();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Not a test of its own: what the others run in their terminal.
+#[test]
+fn the_dashboard_itself() {
+    let Ok(role) = std::env::var(ROLE) else { return };
+    let dir = PathBuf::from(std::env::var_os("STIX_TEST_DIR").unwrap());
+    fs::write(dir.join("pid"), std::process::id().to_string()).unwrap();
+    // Should even the one that runs the test be killed, this doesn't stay for long.
+    thread::spawn(|| {
+        thread::sleep(5 * WAIT);
+        std::process::exit(9);
+    });
+    let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: ["web03".to_string()].into() };
+    let mut app = App::new(&cfg.hub, Local { offset: 0 }, 0);
+    let paths = Paths::under(&dir, None, None);
+    // Stands in for another stix that is checking.
+    let _other = (role == "waits").then(|| fetch::lock(&paths, &fetch::LIMITS, &|_| ()).unwrap());
+    let ended = run::in_terminal(|terminal| {
+        if role == "crash" {
+            let _keys = run::read_keys();
+            fs::write(dir.join("ready"), "").unwrap();
+            wait_for(&dir.join("typed"));
+            thread::sleep(Duration::from_millis(300));
+            panic!("on purpose");
+        }
+        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY)
+    });
+    cmd::stop_all();
+    if let Err(e) = ended {
+        fs::write(dir.join("error"), e.to_string()).unwrap();
+        std::process::exit(3);
+    }
+    std::process::exit(0);
+}
+
+fn wait_for(file: &Path) {
+    let from = Instant::now();
+    while !file.exists() {
+        assert!(from.elapsed() < WAIT, "{}: not within {WAIT:?}", file.display());
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Half a key sequence, or one that nobody knows: the library that reads the keys then waits for
+/// the next byte. Until now the whole dashboard waited with it, for as long as nobody pressed a
+/// key: "refreshing" stayed, and no check started any more.
+#[test]
+fn half_a_key_holds_up_only_the_keys() {
+    let sit = |(tag, half): (&str, &'static [u8])| {
+        let mut s = Sitting::down(tag, "dashboard", "");
+        s.until("the first check's end", |s| s.screen().contains("checked "));
+        s.press(b"r");
+        s.until("a check", |s| s.checks() == 2 && s.screen().contains("refreshing"));
+        s.press(half);
+        s.until("that check's end", |s| s.screen().contains("checked "));
+        s.until("two more checks, by themselves", |s| s.checks() >= 4);
+        // The first ends what was begun, whatever that was; the next is read as always.
+        s.press(b"~");
+        thread::sleep(Duration::from_millis(300));
+        s.press(b"q");
+        assert_eq!(s.end(), "0", "{tag}");
+    };
+    let halves: [(&str, &[u8]); 3] = [("alt-bracket", b"\x1b["), ("alt-o", b"\x1bO"), ("unknown", b"\x1b[99~")];
+    let all: Vec<_> = halves.into_iter().map(|h| thread::spawn(move || sit(h))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+#[test]
+fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
+    let mut s = Sitting::down("crash", "crash", "");
+    wait_for(&s.dir.join("ready"));
+    s.press(b"\x1b[");
+    fs::write(s.dir.join("typed"), "").unwrap();
+    assert_eq!(s.end(), "101");
+}
+
+/// Many keys at once are all taken, in their order.
+#[test]
+fn no_key_is_lost() {
+    let mut s = Sitting::down("many", "dashboard", "");
+    s.until("the dashboard", |s| s.screen().contains("checked "));
+    // What the screen shows, line for line, says how many keys were taken.
+    let mut help = App { screen: Screen::Help, ..App::new("10.77.0.1", Local { offset: 0 }, 0) };
+    let mut down = |s: &Sitting, n: usize| {
+        help.scroll = n;
+        let want = screen(&help, COLS as u16, ROWS as u16);
+        s.until(&format!("{n} lines down"), |s| s.screen().lines().map(str::trim_end).eq(want.lines()));
+    };
+    let (up, dn) = (&b"\x1b[A"[..], &b"\x1b[B"[..]);
+    s.press(b"?");
+    down(&s, 0);
+    // More at once than wait while the screen is drawn (`KEYS`).
+    s.press(&dn.repeat(150));
+    down(&s, 150);
+    s.press(&[up.repeat(90), dn.repeat(50)].concat());
+    down(&s, 110);
+    s.press(&up.repeat(109));
+    down(&s, 1);
+    s.press(b"\x1b");
+    s.until("the dashboard again", |s| s.screen().contains("checked ") || s.screen().contains("refreshing"));
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+}
+
+/// Another stix is checking, and this one waits for it: the keys work, and `q` ends it at once.
+#[test]
+fn a_dashboard_that_waits_for_another_stix_can_be_left() {
+    let mut s = Sitting::down("waits", "waits", "");
+    s.until("the wait", |s| s.screen().contains("waiting for another stix"));
+    s.press(b"?");
+    s.until("the help", |s| !s.screen().contains("waiting for another stix"));
+    s.press(b"\x1b");
+    s.until("the wait again", |s| s.screen().contains("waiting for another stix"));
+    assert_eq!(s.checks(), 0, "nothing is copied meanwhile");
+    let from = Instant::now();
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+    assert!(from.elapsed() < Duration::from_secs(40), "{:?}", from.elapsed());
+}
+
+/// The terminal's window was closed, and nothing told stix (`nohup`).
+#[test]
+fn it_ends_when_the_terminal_is_gone() {
+    let mut s = Sitting::down("gone", "dashboard", "trap '' HUP;");
+    s.until("the dashboard", |s| s.screen().contains("checked "));
+    s.script.kill().unwrap();
+    s.script.wait().unwrap();
+    s.until("the end", |s| s.dir.join("after").exists());
+    assert_eq!(fs::read_to_string(s.dir.join("code")).unwrap(), "3\n", "with an error, and no panic");
+    let why = fs::read_to_string(s.dir.join("error")).unwrap();
+    assert!(why.starts_with("terminal: ") || why.contains("terminal"), "{why}");
+}

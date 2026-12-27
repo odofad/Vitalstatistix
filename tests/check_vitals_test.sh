@@ -33,6 +33,41 @@ sed 's/^history_count=/machine_id=0123456789abcdef0123456789abcdef\nhistory_coun
 sed 's/^history_count=/machine_id=XYZ\nhistory_count=/' "$base" > "$tmp/id-bad.vitals"
 if ! bash "$here/check_vitals.sh" "$tmp/id-good.vitals" >/dev/null; then echo "FAIL machine_id: good id rejected"; fail=1; fi
 grep -q "machine_id: XYZ" <<<"$(bash "$here/check_vitals.sh" "$tmp/id-bad.vitals")" || { echo "FAIL machine_id: bad id accepted"; fail=1; }
+# probes_hung: optional tool names; the values a hung tool leaves are allowed.
+sed 's/^history_count=/probes_hung=zpool smartctl\nhistory_count=/; s/^ips=.*/ips=unknown/; s/^last_login=.*/last_login=unknown/' "$base" > "$tmp/hung-good.vitals"
+sed 's/^history_count=/probes_hung=\nhistory_count=/' "$base" > "$tmp/hung-bad.vitals"
+out=$(bash "$here/check_vitals.sh" "$tmp/hung-good.vitals") || { echo "FAIL probes_hung: good file rejected: $out"; fail=1; }
+grep -q "probes_hung: " <<<"$(bash "$here/check_vitals.sh" "$tmp/hung-bad.vitals")" || { echo "FAIL probes_hung: empty list accepted"; fail=1; }
+# home_pct: optional; a number or unknown, in history too.
+for k in home_pct history_1_home_pct; do for v in 7 unknown x; do sed "s/^root_pct=.*/&\n$k=$v/" "$base" > "$tmp/$k-$v.vitals"; done; done
+for f in "$tmp"/*home_pct-{7,unknown}.vitals; do
+  bash "$here/check_vitals.sh" "$f" >/dev/null || { echo "FAIL ${f##*/}: rejected"; fail=1; }
+done
+for k in home_pct history_1_home_pct; do
+  grep -q "$k: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/$k-x.vitals")" || { echo "FAIL $k: x accepted"; fail=1; }
+done
+# root_pct: a number, or unknown when df gave no answer in time.
+for v in unknown x; do sed "s/^root_pct=.*/root_pct=$v/" "$base" > "$tmp/root-$v.vitals"; done
+if ! bash "$here/check_vitals.sh" "$tmp/root-unknown.vitals" >/dev/null; then echo "FAIL root_pct: unknown rejected"; fail=1; fi
+grep -q "root_pct: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/root-x.vitals")" || { echo "FAIL root_pct: x accepted"; fail=1; }
+# A percentage is a whole number from 0 to 100, in history too; load_pct can be more.
+for k in {,history_1_}{root_pct,mem_used_pct,gpu_util,home_pct}; do for v in 0 100 101 007x -1 5.5 1000; do
+  sed "/^$k=/d; s/^nproc=.*/&\n$k=$v/" "$base" > "$tmp/pct.vitals"
+  out=$(bash "$here/check_vitals.sh" "$tmp/pct.vitals"); rc=$?
+  case "$v" in
+    0|100) [ "$rc" -eq 0 ] || { echo "FAIL $k=$v rejected: $out"; fail=1; } ;;
+    *) grep -q "$k: $v" <<<"$out" || { echo "FAIL $k=$v accepted"; fail=1; } ;;
+  esac
+done; done
+sed 's/^load_pct=.*/load_pct=250/' "$base" > "$tmp/load.vitals"
+bash "$here/check_vitals.sh" "$tmp/load.vitals" >/dev/null || { echo "FAIL load_pct=250 rejected"; fail=1; }
+# In history too, load_pct is a whole number.
+for v in 250 x 5.5 ""; do
+  sed "s/^history_1_load_pct=.*/history_1_load_pct=$v/" "$base" > "$tmp/load.vitals"
+  out=$(bash "$here/check_vitals.sh" "$tmp/load.vitals"); rc=$?
+  if [ "$v" = 250 ]; then [ "$rc" -eq 0 ] || { echo "FAIL history_1_load_pct=$v rejected: $out"; fail=1; }
+  else grep -q "history_1_load_pct: $v" <<<"$out" || { echo "FAIL history_1_load_pct=$v accepted"; fail=1; }; fi
+done
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"

@@ -3,11 +3,14 @@
 //! I/O here; keys are in `keys`.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, HubError};
 use crate::problemlog::Entry;
+use crate::since::Since;
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
 
@@ -60,6 +63,9 @@ pub struct ServerRow {
     pub name: String,
     /// When the server's file was written (epoch seconds), so its age ticks between fetches.
     pub seen: i64,
+    /// The state while its age says nothing: the one shown last time, for a server this check
+    /// left out, or stale, for a file dated in the future.
+    pub held: Option<State>,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
     /// No good copy at all.
@@ -84,8 +90,8 @@ pub enum Login {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemRow {
     pub problem: Problem,
-    /// When it appeared (epoch seconds), from the problem log.
-    pub since: Option<i64>,
+    /// When it appeared, from the problem log.
+    pub since: Option<Since>,
 }
 
 /// The dashboard.
@@ -97,12 +103,17 @@ pub struct App {
     /// The time to draw with (epoch seconds); the run loop sets it every frame.
     pub now: i64,
     pub problems: Vec<ProblemRow>,
+    /// The servers with a file on the hub, freshest first.
     pub servers: Vec<ServerRow>,
+    /// The names that belong on the list but have no file: a row each, after `servers`.
+    pub no_file: Vec<String>,
     /// The hub's reason, while it can't be reached.
     pub hub_error: Option<HubError>,
     /// When the last check ran; `None` before the first one finishes.
     pub checked: Option<i64>,
     pub refreshing: bool,
+    /// Set by the running check: another stix is checking, and this check waits for it.
+    pub waits_for_other: Arc<AtomicBool>,
     /// A local error from the last check (the cache or log could not be used).
     pub error: Option<String>,
     pub focus: Pane,
@@ -134,9 +145,11 @@ impl App {
             now,
             problems: Vec::new(),
             servers: Vec::new(),
+            no_file: Vec::new(),
             hub_error: None,
             checked: None,
             refreshing: false,
+            waits_for_other: Arc::default(),
             error: None,
             focus: Pane::Problems,
             prob_sel: 0,
@@ -153,27 +166,56 @@ impl App {
         }
     }
 
+    /// Whether no check has ever ended with an answer: `Some(true)` while the first one may still.
+    pub fn waiting(&self) -> Option<bool> {
+        self.checked.is_none().then_some(self.error.is_none())
+    }
+
+    /// The name in row `i` of the Servers pane.
+    pub fn row_name(&self, i: usize) -> Option<&str> {
+        let names = self.servers.iter().map(|s| s.name.as_str());
+        names.chain(self.no_file.iter().map(String::as_str)).nth(i)
+    }
+
+    /// How many rows the Servers pane has.
+    pub fn row_count(&self) -> usize {
+        self.servers.len() + self.no_file.len()
+    }
+
+    /// A check starts. It takes the dashboard's message away, and not the check's end: that can come
+    /// before the message was ever drawn.
+    pub fn check_started(&mut self) {
+        self.refreshing = true;
+        self.waits_for_other = Arc::default();
+        if self.screen == Screen::Dashboard {
+            self.message = None;
+        }
+    }
+
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
-        let keep = self.servers.get(self.srv_sel).map(|s| s.name.clone());
+        let keep = self.row_name(self.srv_sel).map(str::to_string);
         self.problems = c
             .problems
             .iter()
             .map(|p| {
                 let (kind, server, subject) = p.identity();
-                let since =
-                    c.since.get(&(kind, server.to_string(), subject.to_string())).and_then(|s| clock::parse_utc_iso(s));
+                let since = c.since.get(&(kind, server.to_string(), subject.to_string())).copied();
                 ProblemRow { problem: p.clone(), since }
             })
             .collect();
-        self.servers = c.fetched.servers.iter().map(|s| server_row(s, at)).collect();
+        self.servers = c.fetched.servers.iter().map(|s| server_row(s, at, &c.problems)).collect();
         self.vitals = c.fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect();
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
+        // As the problem goes, so goes the row, also while the hub can't be reached.
+        let missing = c.problems.iter().filter(|p| p.kind == ProblemKind::Missing).map(|p| p.server.clone());
+        self.no_file = missing.filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
         self.error = None;
-        self.srv_sel = keep.and_then(|n| self.servers.iter().position(|s| s.name == n)).unwrap_or(0);
+        self.srv_sel = (0..self.row_count()).find(|&i| self.row_name(i) == keep.as_deref()).unwrap_or(0);
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
     }
 
@@ -184,14 +226,22 @@ impl App {
         self.servers.iter().find(|s| s.ips.contains(&self.hub) || s.name == self.hub || s.name == short)
     }
 
-    /// The problems on the hub machine itself (not HUB, which is shown on its own).
+    /// The problems with the hub: those of its machine, and what a HUB line says about a fetch
+    /// that worked. Why the hub can't be reached is shown on its own.
     pub fn hub_problems(&self) -> Vec<&Problem> {
-        let Some(h) = self.hub_server() else { return Vec::new() };
-        self.problems.iter().map(|r| &r.problem).filter(|p| p.kind != ProblemKind::Hub && p.server == h.name).collect()
+        let machine = self.hub_server().map(|h| h.name.as_str());
+        let of_hub = |p: &&Problem| match p.kind {
+            ProblemKind::Hub => self.hub_error.is_none(),
+            _ => Some(p.server.as_str()) == machine,
+        };
+        self.problems.iter().map(|r| &r.problem).filter(of_hub).collect()
     }
 
     /// The state a server is in now, from its age.
     pub fn state(&self, s: &ServerRow) -> State {
+        if let Some(held) = s.held {
+            return held;
+        }
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
@@ -206,8 +256,23 @@ pub fn state_word(s: State) -> &'static str {
     }
 }
 
-fn server_row(c: &Cached, at: i64) -> ServerRow {
-    let seen = at - i64::try_from(c.age.as_secs()).unwrap_or(0);
+fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
+    // A left-out server's problems are the ones shown last time, and they name its state.
+    let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
+    // Its copy is dated in the future, and that is an open problem. A CLOCK problem alone may
+    // be about the server's own clock, and that makes no row stale.
+    let in_future = c.future.is_some() && shown(ProblemKind::Clock);
+    let last_state = || {
+        if shown(ProblemKind::Offline) {
+            State::Offline
+        } else if shown(ProblemKind::Stale) || in_future {
+            State::Stale
+        } else {
+            State::Fresh
+        }
+    };
+    let secs = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(0);
+    let seen = at - secs(c.age) + secs(c.ahead);
     let v = c.vitals.as_ref();
     let get = |k: &str| v.and_then(|v| v.get(k)).unwrap_or(value::UNKNOWN).to_string();
     let last_login = match get(key::LAST_LOGIN).as_str() {
@@ -220,6 +285,7 @@ fn server_row(c: &Cached, at: i64) -> ServerRow {
     ServerRow {
         name: c.name.clone(),
         seen,
+        held: (c.left_out || in_future).then(last_state),
         unreadable: c.unreadable.clone(),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),

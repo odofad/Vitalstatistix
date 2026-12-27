@@ -78,7 +78,6 @@ fn head() -> Vec<String> {
     l.push("Copyright  © 2026 Painted Dog TV (Pty) Ltd".into());
     l.push("Licence    Apache License 2.0, the LICENSE file in the source".into());
     l.push("Source     https://github.com/odofad/Vitalstatistix".into());
-    l.push("Family     Magvault (camera media archive), MagPlay (player), MagStudio (rules, backups)".into());
     l
 }
 
@@ -155,13 +154,16 @@ mod tests {
         let full = full().join("\n");
         assert!(full.contains("V I T A L S T A T I S T I X"));
         assert!(full.contains(&format!("Version    {}", env!("CARGO_PKG_VERSION"))));
+        assert!(version().starts_with(&format!("{} (", env!("CARGO_PKG_VERSION"))), "stix --version");
         assert!(full.contains("Apache License 2.0"));
         let crates = crates();
         assert!(crates.iter().any(|c| c.name == "ratatui"), "ratatui is in share/third-party.txt");
         for c in &crates {
             assert!(full.contains(&format!("{} {}", c.name, c.version)), "{}", c.name);
         }
+        assert!(full.contains("\nCopyright  "), "stix about stays at the left edge");
         let short = short().join("\n");
+        assert!(!full.contains("Family") && !short.contains("Family"));
         assert!(short.contains(&format!("Built from {} Rust crates", crates.len())));
         assert!(short.contains("OpenSSH (scp, ssh, sshd)"));
         assert!(LOGO.iter().all(|l| l.is_ascii() && l.len() <= 80));

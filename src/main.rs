@@ -7,14 +7,21 @@ mod about;
 mod check;
 mod clock;
 mod cmd;
+mod config;
 mod error;
 mod fetch;
+mod future;
+mod listing;
+mod private;
 mod problemlog;
+mod pull;
 mod setup;
+mod since;
 mod sshkey;
 mod status;
 mod tui;
 mod vitals;
+mod waits;
 
 use std::process::ExitCode;
 
@@ -72,7 +79,12 @@ fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     match words.as_slice() {
-        [] => tui::run(),
+        [] => {
+            let done = tui::run();
+            // A check or a ping may still be at work.
+            cmd::stop_all();
+            done
+        }
         ["--help" | "-h" | "help"] => {
             cmd::out(USAGE)?;
             Ok(())
@@ -102,13 +114,8 @@ fn status() -> Result<ExitCode> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
-    if problems.is_empty() {
-        cmd::out(&format!("no problems ({} servers)\n", fetched.servers.len()))?;
-        Ok(ExitCode::SUCCESS)
-    } else {
-        cmd::out(&status::format_problems(&problems))?;
-        Ok(ExitCode::from(1))
-    }
+    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
+    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
 #[cfg(test)]

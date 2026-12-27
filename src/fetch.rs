@@ -3,24 +3,36 @@
 //! The cache mirrors the hub's folder: a file that parses replaces the cached
 //! copy; one that does not leaves the last good copy in place and counts a
 //! failure, so UNREADABLE needs two bad fetches in a row; a file the hub no
-//! longer has is dropped. Modification times come from the hub (`scp -p`), so a
-//! cached file's age is its age on the hub.
+//! longer has is dropped. One `sftp` session lists the folder with sizes and reads the
+//! hub's clock; a second one copies only the files that are small enough, by name, with
+//! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::clock;
 use crate::cmd;
+use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::future;
+use crate::listing::{Known, Past, Plan, Turn};
+use crate::private::{self, shown};
+use crate::pull::{pull, Pulled};
 use crate::setup;
+use crate::status;
 use crate::vitals::{key, ParseError, Vitals};
+use crate::waits;
 
 /// Folder of vitals files on the hub.
 /// The vitals folder as the hub's `vitals` account sees it: the account is
 /// chrooted to `/var/server-status`, so this is `/var/server-status/files`.
 pub const REMOTE_DIR: &str = "/files";
+/// How the names of the download folders begin.
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 /// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
@@ -32,8 +44,8 @@ const IDS: &str = ".ids";
 const DUPLICATE_WINDOW: i64 = 24 * 3600;
 /// Changes kept per server.
 const IDS_KEPT: usize = 10;
-const SUFFIX: &str = ".vitals";
-/// The most servers one fetch takes in; more are named in a warning (audit A-S3).
+pub const SUFFIX: &str = ".vitals";
+/// The most servers one fetch takes in; a warning says how many were left out (audit A-S3).
 pub const MAX_SERVERS: usize = 500;
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
@@ -43,7 +55,12 @@ pub const UNREADABLE_AFTER: u32 = 2;
 pub struct Config {
     pub hub: String,
     pub user: String,
+    /// The servers that should have a file on the hub (`expect=` lines); MISSING when not.
+    pub expect: BTreeSet<String>,
 }
+
+/// The config key of a server that should be there.
+pub const EXPECT: &str = "expect";
 
 /// Where a client keeps its files.
 #[derive(Debug, Clone)]
@@ -80,10 +97,19 @@ pub struct Cached {
     pub vitals: Option<Vitals>,
     /// Age of the file the age is read from (the good copy, else the bad one).
     pub age: Duration,
+    /// How far that file is dated ahead of the hub's clock, or of this client's when the hub's
+    /// is unknown; zero when it isn't.
+    pub ahead: Duration,
+    /// Set while that file is one that was dated in the future when this client first saw it.
+    pub future: Option<status::Future>,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
+    /// Not copied by this fetch (see [`Plan::is_passed_over`]), so that its copy is old for that
+    /// reason alone, or [`copy_blocked`]: it is not judged and keeps the state and problems shown last time. Not set
+    /// once that has gone on for long (see [`waits::note`]).
+    pub left_out: bool,
 }
 
 /// Why a fetch got nothing from the hub.
@@ -112,6 +138,61 @@ impl HubError {
     }
 }
 
+/// Something about a fetch that worked, or worked in part, worth a HUB line of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warning {
+    /// More files than [`MAX_SERVERS`]; this many were left out.
+    LeftOut(usize),
+    /// The folder's listing was too long to read whole.
+    ListingCut,
+    /// The time limit passed before every file was copied: `missing` of the `of` this check
+    /// was to copy didn't come, whatever the reason.
+    Unfinished { missing: usize, of: usize },
+    /// This client's probe file could not be written or read back.
+    ClockUnknown,
+    /// The cache's record of this name can't be kept, because a folder is in its place.
+    NoTimes(&'static str),
+    /// The same for `record`, one of `server`'s own, and for `more` others.
+    NoRecord { server: String, record: String, more: usize },
+}
+
+impl Warning {
+    /// The HUB problem's subject: each warning is a problem of its own in the log.
+    pub fn subject(&self) -> &'static str {
+        match self {
+            Self::LeftOut(_) => "files",
+            Self::ListingCut => "listing",
+            Self::Unfinished { .. } => "fetch",
+            Self::ClockUnknown => "clock",
+            Self::NoTimes(_) => "times",
+            Self::NoRecord { .. } => "records",
+        }
+    }
+
+    /// The HUB problem's detail.
+    pub fn detail(&self) -> String {
+        match self {
+            Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
+            Self::ListingCut => "too many files in the folder to list them all".to_string(),
+            Self::Unfinished { missing, of } => {
+                let servers = if *of == 1 { "server" } else { "servers" };
+                format!("fetch did not finish: {missing} of {of} {servers} not copied")
+            }
+            Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
+            Self::NoTimes(name) => {
+                format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+            }
+            Self::NoRecord { server, record, more } => {
+                let others = if *more > 0 { format!(" (and {more} more)") } else { String::new() };
+                format!(
+                    "problems of {server} may not show: {record} in this computer's stix cache is a folder; \
+                     move it away{others}"
+                )
+            }
+        }
+    }
+}
+
 /// The result of one fetch.
 #[derive(Debug, Clone)]
 pub struct Fetched {
@@ -122,8 +203,10 @@ pub struct Fetched {
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
     pub hub_now: SystemTime,
-    /// Something about the hub's folder worth a line of its own (too many files).
-    pub warnings: Vec<String>,
+    /// The servers that have a file on the hub, by its listing; `None` when it wasn't read.
+    pub listed: Option<BTreeSet<String>>,
+    /// What the fetch had to leave out, when it worked.
+    pub warnings: Vec<Warning>,
 }
 
 /// Parses `~/.config/stix/config` (`hub=`, optional `user=`).
@@ -133,15 +216,63 @@ pub struct Fetched {
 pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        match line.split_once('=') {
-            Some(("hub", v)) => hub = Some(setup::validate_host(v)?.to_string()),
-            Some(("user", v)) => user = setup::validate_user(v)?.to_string(),
-            _ => return Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
+    let mut expect = BTreeSet::new();
+    config_lines(text, |_, line| {
+        match line {
+            ConfigLine::Hub(v) => hub = Some(setup::validate_host(v)?.to_string()),
+            ConfigLine::User(v) => user = setup::validate_user(v)?.to_string(),
+            ConfigLine::Expect(name) => _ = expect.insert(name.to_string()),
+            ConfigLine::Comment => {}
         }
-    }
+        Ok(())
+    })?;
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
-    Ok(Config { hub, user })
+    Ok(Config { hub, user, expect })
+}
+
+/// One line of the config; an address or a user not checked yet.
+pub enum ConfigLine<'a> {
+    Hub(&'a str),
+    User(&'a str),
+    Expect(&'a str),
+    Comment,
+}
+
+/// Hands each line of a config that isn't blank to `take`, without the spaces around it, and as
+/// what it is. Setup and the checks read a config through this, so that they agree about it.
+///
+/// # Errors
+/// A line that is none of these, or an error of `take`; both with the line's number.
+pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<'a>) -> Result<()>) -> Result<()> {
+    for (n, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty()) {
+        let known = match line.split_once('=') {
+            _ if line.starts_with('#') => Ok(ConfigLine::Comment),
+            Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
+            Some(("user", v)) => Ok(ConfigLine::User(v)),
+            Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
+            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
+        };
+        known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
+    }
+    Ok(())
+}
+
+/// The name in an `expect=NAME` line, given both sides of the `=`.
+///
+/// # Errors
+/// It can't be a server's name, or there are spaces before the `=`.
+fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+    let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
+    if key != EXPECT {
+        return bad(format!("write {EXPECT}=NAME without spaces"));
+    }
+    match name.strip_suffix(SUFFIX) {
+        Some(short) if safe_name(short) => {
+            bad(format!("{} after {EXPECT}=: leave out the ending {SUFFIX}", quoted(name)))
+        }
+        _ if safe_name(name) => Ok(name),
+        _ => bad(format!("{} after {EXPECT}= is not a server name", quoted(name))),
+    }
 }
 
 /// Reads the config file.
@@ -149,18 +280,13 @@ pub fn parse_config(text: &str) -> Result<Config> {
 /// # Errors
 /// A missing file says to run `stix setup client`; a bad one says what is wrong.
 pub fn load_config(paths: &Paths) -> Result<Config> {
-    let text = fs::read_to_string(&paths.config).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
-        } else {
-            // Name the file: "Is a directory" alone says nothing (MU-08).
-            Error::new(
-                ErrorKind::Io,
-                format!("{} can't be read ({e}); `stix setup client` puts it right", paths.config.display()),
-            )
-        }
-    })?;
-    parse_config(&text).ctx(|| paths.config.display().to_string())
+    let path = shown(&paths.config);
+    let not_yet = |what: &str| Err(Error::new(ErrorKind::Io, format!("{path} {what}")));
+    match config::look(&paths.config, Purpose::Read)? {
+        Found::File(_, text) => parse_config(&text).ctx(|| path),
+        Found::Nothing => not_yet("not found; run `stix setup client` first"),
+        Found::EmptyFolder => not_yet("is an empty folder; `stix setup client` puts it right"),
+    }
 }
 
 /// Copies the hub's vitals files into the cache and reads them back.
@@ -170,44 +296,251 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache.
-pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
-    let incoming = paths.cache.join(INCOMING);
-    match fs::remove_dir_all(&incoming) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("clearing {}", incoming.display())),
-    }
-    fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
+pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
+    private::dir(&paths.cache)?;
+    let incoming = download_folder(&paths.cache)?;
+    let known = known_servers(&paths.cache)?;
+    let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
+    // Whatever happened, nothing downloaded stays behind.
+    let cleared = clear_folder(&incoming);
+    let fetched = taken?;
+    cleared?;
+    Ok(fetched)
+}
 
+/// Turns what [`pull`] got into the cache and the [`Fetched`] result.
+pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<Fetched> {
     let mut warnings = Vec::new();
-    let (hub_error, clock_offset) = match pull(cfg, paths, &incoming)? {
-        Pulled::Listed { mut names, hub_now } => {
-            if names.len() > MAX_SERVERS {
-                warnings
-                    .push(format!("the hub has {} vitals files; only the first {MAX_SERVERS} are shown", names.len()));
-                names.truncate(MAX_SERVERS);
+    let mut listed = None;
+    let mut passed_over = Plan::default();
+    let mut overdue = BTreeSet::new();
+    let mut copied = None;
+    let (hub_error, clock_offset) = match pulled {
+        Pulled::Listed { plan, hub_now, unfinished } => {
+            if !plan.left_out.is_empty() {
+                warnings.push(Warning::LeftOut(plan.left_out.len()));
             }
-            integrate(&incoming, &paths.cache, Some(&names))?;
+            if plan.cut {
+                warnings.push(Warning::ListingCut);
+            }
+            if unfinished {
+                warnings.push(Warning::Unfinished {
+                    missing: plan.missing(),
+                    of: plan.take.len() + plan.not_reached.len(),
+                });
+            }
+            overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
+            listed = Some(plan.listed());
+            copied = Some(plan.take.iter().filter(|e| e.refused.is_none()).map(|e| e.name.clone()).collect());
+            if hub_now.is_none() {
+                warnings.push(Warning::ClockUnknown);
+            }
+            passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
         Pulled::Failed(why) => (Some(why), None),
     };
-    // Best effort: the next check clears it anyway.
-    let _ = fs::remove_dir_all(&incoming);
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
-    Ok(Fetched { servers: load_cache(&paths.cache, hub_now)?, hub_error, clock_offset, hub_now, warnings })
+    let mut servers = load_cache(&paths.cache, hub_now)?;
+    future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
+    if listed.is_some() {
+        // Both are written in silence, and the 30- and 35-minute rules live on them.
+        let blocked = |name: &&str| private::full_folder(&paths.cache.join(name));
+        warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
+    }
+    warnings.extend(listed.as_ref().and_then(|names| no_record(&paths.cache, names)));
+    let known: BTreeSet<String> = servers.iter().map(|s| s.name.clone()).collect();
+    let blocked = |n: &&String| copy_blocked(&paths.cache, n) && !known.contains(*n);
+    let blocked: BTreeSet<&String> = listed.iter().flatten().filter(blocked).collect();
+    servers.extend(blocked.iter().map(|name| without_copy(name)));
+    servers.sort_by(|a, b| a.name.cmp(&b.name));
+    for s in &mut servers {
+        let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
+        s.left_out = not_judged && !overdue.contains(&s.name);
+    }
+    Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
+}
+
+/// Where the cache keeps the good copy of the server `name`, and what it notes about it.
+fn records(name: &str) -> [String; 4] {
+    [
+        format!("{name}{SUFFIX}"),
+        format!("{BAD}/{name}{COUNT}"),
+        format!("{BAD}/{name}{SUFFIX}"),
+        format!("{IDS}/{name}"),
+    ]
+}
+
+/// Whether a folder with something in it is in the place of this server's good copy.
+pub fn copy_blocked(cache: &Path, name: &str) -> bool {
+    private::full_folder(&cache.join(format!("{name}{SUFFIX}")))
+}
+
+/// A server that [`copy_blocked`] keeps stix from knowing.
+fn without_copy(name: &str) -> Cached {
+    Cached {
+        name: name.to_string(),
+        vitals: None,
+        age: Duration::ZERO,
+        ahead: Duration::ZERO,
+        future: None,
+        unreadable: Some(format!("{name}{SUFFIX} in this computer's stix cache is a folder; move it away")),
+        duplicate: None,
+        left_out: false,
+    }
+}
+
+/// The warning for records of these servers that can't be kept (see [`unless_blocked`]).
+fn no_record(cache: &Path, servers: &BTreeSet<String>) -> Option<Warning> {
+    let of = |name: &String| records(name).map(|record| (name.clone(), record));
+    let mut blocked = servers.iter().flat_map(of).filter(|(_, record)| private::full_folder(&cache.join(record)));
+    let (server, record) = blocked.next()?;
+    Some(Warning::NoRecord { server, record, more: blocked.count() })
+}
+
+/// What became of a change to the record `path` of one server. That a folder with something in
+/// it is in its place is no failure: it must not stop the check for all. [`no_record`] tells.
+fn unless_blocked(path: &Path, done: Result<()>) -> Result<()> {
+    match done {
+        Err(_) if private::full_folder(path) => Ok(()),
+        done => done,
+    }
+}
+
+/// A new, empty folder for this check's files. Its name has this process's id: when a stix was
+/// killed, its sftp may still be copying for a moment, into the folder of that one.
+fn download_folder(cache: &Path) -> Result<PathBuf> {
+    // What such a check left behind. One that is still being written to may not go: the next check
+    // tries again.
+    for entry in fs::read_dir(cache).into_iter().flatten().filter_map(io::Result::ok) {
+        if entry.file_name().to_string_lossy().starts_with(INCOMING) {
+            let _ = clear_folder(&entry.path());
+        }
+    }
+    let folder = cache.join(format!("{INCOMING}.{}", std::process::id()));
+    clear_folder(&folder)?;
+    fs::create_dir_all(&folder).ctx(|| format!("creating {}", folder.display()))?;
+    Ok(folder)
+}
+
+/// Removes a folder and what is in it; one that isn't there is fine.
+fn clear_folder(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::from(e)).ctx(|| format!("clearing {}", dir.display())),
+    }
+}
+
+/// The time limits of a check.
+pub struct Limits {
+    /// For the copying, from the moment that the check has the lock.
+    pub copying: Duration,
+    /// What a check may take beside its tools: this computer's own disk can be slow.
+    pub margin: Duration,
+}
+
+/// Those of every check but in tests.
+pub const LIMITS: Limits = Limits { copying: cmd::NETWORK, margin: Duration::from_secs(30) };
+
+impl Limits {
+    /// The longest that the tools of a check that is all right can take. Each of its two sftp runs
+    /// can take, after its limit, a [`cmd::GRACE`] for what it left behind and one for the kill.
+    pub const fn longest_hold(&self) -> Duration {
+        self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
+    }
+
+    /// How long one check may hold the lock before the others say that it hangs. A slow link must
+    /// never lead to that.
+    pub const fn hangs_after(&self) -> Duration {
+        self.longest_hold().saturating_add(self.margin)
+    }
 }
 
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+/// `waiting` is told when another stix has it, and when that is over. As long as others take
+/// turns, this one waits for its own; the lock has no queue.
+///
+/// Every check writes a line of its own into the file, and the wait for it is counted from there.
+/// Nothing else begins it again. So a check that hangs before it wrote its line is waited for as
+/// long as any other, and one that begins late costs one more wait at most.
 ///
 /// # Errors
-/// The lock file can't be created or locked.
-pub fn lock(paths: &Paths) -> Result<fs::File> {
-    let (f, path) = lock_file(paths)?;
-    f.lock().ctx(|| format!("locking {}", path.display()))?;
-    Ok(f)
+/// The lock file can't be created or locked, or one check of another stix holds it for
+/// [`Limits::hangs_after`].
+pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+    let mut held: Option<(Vec<u8>, Instant)> = None;
+    loop {
+        if let Some(lock) = try_lock(paths)? {
+            if held.is_some() {
+                waiting(false);
+            }
+            note_check(&lock);
+            return Ok(lock);
+        }
+        let file = paths.cache.join(LOCK);
+        let line = checks_line(&file);
+        if held.is_none() {
+            waiting(true);
+        }
+        match &held {
+            Some((same, since)) if *same == line => {
+                if since.elapsed() >= limits.hangs_after() {
+                    return Err(hangs(holder_of(&file), limits.hangs_after()));
+                }
+            }
+            _ => held = Some((line, Instant::now())),
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The length of a check's line in the lock file, in bytes.
+const LINE: usize = 32;
+
+/// Writes this check's line into the lock file: its process and its start, which tell it from
+/// every other check. All lines are of one length, and one takes the place of another in a single
+/// write, so that no half of one is ever seen, and so that it works on a full disk too. Only the
+/// first line of a new file can't be written there; checks that take turns then look like one.
+fn note_check(lock: &fs::File) {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let line = format!("{:<10} {since:<20}\n", std::process::id());
+    let _ = lock.write_all_at(line.as_bytes(), 0).and_then(|()| lock.set_len(LINE as u64));
+}
+
+/// The line of the check that has the lock; nothing when it can't be read.
+fn checks_line(file: &Path) -> Vec<u8> {
+    let mut line = Vec::new();
+    let _ = fs::File::open(file).and_then(|f| f.take(LINE as u64).read_to_end(&mut line));
+    line
+}
+
+/// The process that holds the lock, by the kernel's list: an older stix writes no line. The kernel
+/// hands a long list out in pieces, and one that changes meanwhile can lack an entry.
+fn holder_of(file: &Path) -> Option<u32> {
+    let about = fs::metadata(file).ok()?;
+    (0..20).find_map(|n| {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        lock_holder(&fs::read_to_string("/proc/locks").unwrap_or_default(), about.dev(), about.ino())
+    })
+}
+
+fn hangs(process: Option<u32>, after: Duration) -> Error {
+    let who = process.map_or("its check".to_string(), |id| format!("the check of process {id}"));
+    Error::new(ErrorKind::Timeout, format!("another stix hangs: {who} has not ended in {} s", after.as_secs()))
+}
+
+/// The process that holds a lock on the file `inode` of the device `dev`, from the text of
+/// `/proc/locks`: `1: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF`, the device in hex.
+fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
+    let major = (dev >> 8) & 0xfff | (dev >> 32) & !0xfff;
+    let minor = dev & 0xff | (dev >> 12) & 0xffff_ff00;
+    let file = format!("{major:02x}:{minor:02x}:{inode}");
+    locks.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [_, "FLOCK", _, _, id, on, ..] if on == file => id.parse().ok().filter(|id| *id > 0),
+        _ => None,
+    })
 }
 
 /// The check lock if it is free now, `None` if a check holds it: for the dashboard's
@@ -216,25 +549,102 @@ pub fn lock(paths: &Paths) -> Result<fs::File> {
 /// # Errors
 /// The lock file can't be created or locked for another reason.
 pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
-    let (f, path) = lock_file(paths)?;
-    match f.try_lock() {
-        Ok(()) => Ok(Some(f)),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(e)) => Err(Error::from(e)).ctx(|| format!("locking {}", path.display())),
+    private::dir(&paths.cache)?;
+    let path = paths.cache.join(LOCK);
+    // Things come and go between two looks when many stix start at once, but not for a second.
+    for n in 0..100 {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        match look_at_lock(&path).ctx(|| format!("locking {}", path.display()))? {
+            Look::Ours(file) => return Ok(Some(file)),
+            Look::Theirs => return Ok(None),
+            Look::Again => {}
+        }
+    }
+    Err(Error::new(ErrorKind::Io, format!("locking {}: it is replaced all the time", path.display())))
+}
+
+/// The check lock's file in the cache.
+const LOCK: &str = ".lock";
+
+/// What one look at the lock file gives.
+enum Look {
+    Ours(fs::File),
+    Theirs,
+    /// Something changed meanwhile, or was put right.
+    Again,
+}
+
+/// Takes the lock `<cache>/.lock` if it is free, and creates the file if there is none. Never
+/// through a link of either kind: a line is written into it, and what a link leads to is someone's
+/// file. Until the lock is known to be ours, nothing is written.
+///
+/// Two stix must never hold it on two files. So the lock counts only on the file that is there
+/// after it was taken, and a file that can be a check's lock is removed only by who has its lock.
+fn look_at_lock(path: &Path) -> io::Result<Look> {
+    let mut how = fs::OpenOptions::new();
+    how.write(true).custom_flags(private::O_NONBLOCK);
+    let opened = match fs::symlink_metadata(path) {
+        // This never follows a link.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => how.create_new(true).open(path),
+        Err(e) => return Err(e),
+        Ok(there) if can_be_lock(&there) => how.open(path),
+        Ok(_) => return clear_lock_place(path),
+    };
+    let file = match opened {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => return Ok(Look::Again),
+        file => file?,
+    };
+    let ours = locked(file.try_lock())?;
+    // A link that came since the look leads to another file, and another stix can have put a new
+    // file there.
+    if !is_at(path, &file) {
+        return Ok(Look::Again);
+    }
+    if !ours {
+        return Ok(Look::Theirs);
+    }
+    if file.metadata()?.nlink() > 1 {
+        // A hard link: the file has another name, and someone may need what is in it.
+        gone(fs::remove_file(path))?;
+        return Ok(Look::Again);
+    }
+    Ok(Look::Ours(file))
+}
+
+/// Whether this can be the lock file. A folder can't, but it stays, and opening it says so.
+fn can_be_lock(there: &fs::Metadata) -> bool {
+    there.is_file() || there.is_dir()
+}
+
+/// Removes what can't be the lock file, such as a link or a pipe. One stix at a time, under a lock
+/// on the folder, and after another look: what was a link a moment ago can be the file that
+/// another stix made and holds.
+fn clear_lock_place(path: &Path) -> io::Result<Look> {
+    let folder = fs::File::open(path.parent().unwrap_or(path))?;
+    if locked(folder.try_lock())? && fs::symlink_metadata(path).is_ok_and(|there| !can_be_lock(&there)) {
+        gone(fs::remove_file(path))?;
+    }
+    Ok(Look::Again)
+}
+
+/// Whether the lock was free.
+fn locked(tried: std::result::Result<(), fs::TryLockError>) -> io::Result<bool> {
+    match tried {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
     }
 }
 
-/// The lock file `<cache>/.lock`, created if needed, and its path.
-fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
-    let path = paths.cache.join(".lock");
-    let f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ctx(|| format!("opening {}", path.display()))?;
-    Ok((f, path))
+/// A removal, where it is fine that the file had gone already.
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    removed.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+/// Whether `file` itself is what is at `path`, and not what a link there leads to.
+fn is_at(path: &Path, file: &fs::File) -> bool {
+    let same = |a: fs::Metadata, b: fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    fs::symlink_metadata(path).is_ok_and(|there| file.metadata().is_ok_and(|open| same(there, open)))
 }
 
 /// `t` moved by `secs` seconds.
@@ -245,58 +655,6 @@ fn shift(t: SystemTime, secs: i64) -> SystemTime {
     } else {
         t.checked_sub(d).unwrap_or(t)
     }
-}
-
-/// What one session with the hub gave.
-enum Pulled {
-    /// The hub's folder was listed (safe names only, sorted); the files that could be
-    /// copied are in the download folder. `hub_now` is the hub's clock, from the probe.
-    Listed { names: Vec<String>, hub_now: Option<SystemTime> },
-    /// No connection, refused login, or the folder can't be read.
-    Failed(HubError),
-}
-
-/// One `sftp` session: write the clock probe and read its time back (the hub's clock),
-/// list the folder, copy every `*.vitals`. Decided by sftp's exit code and by what
-/// arrived, never by its message text (audit A-M1, A-S2, A-M2):
-/// - 255: no connection or no login: the hub is unreachable;
-/// - 1: connected, but the folder can't be listed (missing, unreadable);
-/// - 0: listed. A listed file that didn't arrive is a bad fetch for that server only.
-fn pull(cfg: &Config, paths: &Paths, incoming: &Path) -> Result<Pulled> {
-    let probe_src = incoming.join(".probe");
-    fs::write(&probe_src, "").ctx(|| format!("writing {}", probe_src.display()))?;
-    let probe_back = incoming.join(".clock");
-    let probe = format!("{REMOTE_DIR}/.clock-{}", probe_name());
-    let q = |p: &Path| format!("\"{}\"", p.display());
-    let batch = format!(
-        "ls -1 {REMOTE_DIR}\n-put {src} {probe}\n-get -p {probe} {back}\n-get -p {REMOTE_DIR}/*{SUFFIX} {inc}/\n",
-        src = q(&probe_src),
-        back = q(&probe_back),
-        inc = q(incoming),
-    );
-    let batch_file = incoming.join(".batch");
-    fs::write(&batch_file, batch).ctx(|| format!("writing {}", batch_file.display()))?;
-    let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
-    // No -q: it would also hide ssh's own reason for a failed connection.
-    let mut args: Vec<String> = vec!["-b".into(), batch_file.to_string_lossy().into_owned()];
-    args.extend(ssh_options(&paths.key, &paths.known_hosts));
-    args.push(target);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let r = match cmd::capture("sftp", &args, None, cmd::NETWORK) {
-        Ok(r) => r,
-        Err(e) if e.kind() == ErrorKind::Timeout => return Ok(Pulled::Failed(HubError::Unreachable(e.to_string()))),
-        Err(e) => return Err(e),
-    };
-    if !r.ok() {
-        let why = if r.stderr.trim().is_empty() { format!("sftp exited with {}", r.status) } else { r.stderr_line() };
-        return Ok(Pulled::Failed(if r.status.code() == Some(255) {
-            HubError::Unreachable(why)
-        } else {
-            HubError::FolderUnreadable(why)
-        }));
-    }
-    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok();
-    Ok(Pulled::Listed { names: listed_names(&r.stdout), hub_now })
 }
 
 /// The ssh options every connection to the hub uses: our key only, the hub's host key
@@ -321,82 +679,95 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
     .into()
 }
 
-/// The server names in `ls -1` output: lines naming `/files/<name>.vitals` with a safe
-/// name. sftp echoes its commands as `sftp> …`; those lines don't match.
-fn listed_names(stdout: &str) -> Vec<String> {
-    let prefix = format!("{REMOTE_DIR}/");
-    let mut names: Vec<String> = stdout
-        .lines()
-        .filter_map(|l| l.trim_end().strip_prefix(&prefix)?.strip_suffix(SUFFIX))
-        .filter(|n| safe_name(n))
-        .map(str::to_string)
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// This client's probe file name on the hub: host and user, so clients never share one.
-fn probe_name() -> String {
-    let user = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")).unwrap_or_default();
-    let host = setup::short_hostname().unwrap_or_default();
-    let raw = format!("{host}-{user}");
-    raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect()
-}
-
-/// Takes in one fetch. `listed` is what the hub's folder holds (`None`: what arrived).
-/// A listed file that parses replaces the cached copy; one that doesn't, or that could
-/// not be copied, counts a bad fetch and leaves the last good copy; a cached server the
-/// hub no longer lists is dropped. Returns the names taken in.
+/// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
+/// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
+/// leaves the last good copy; a cached server the hub no longer lists is dropped. Those the
+/// time ran out for are noted, for the order next time, and are no bad fetch. Gives the
+/// servers that have been missed for so long that they are judged by age again.
 ///
 /// # Errors
 /// File-system failures only.
-pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Result<Vec<String>> {
+fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
-    fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
+    record_folder(&bad_dir)?;
     let arrived = vitals_names(incoming)?;
-    let listed: Vec<String> = listed.map_or_else(|| arrived.clone(), <[String]>::to_vec);
-    for name in &listed {
+    for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
+        let name = &entry.name;
         let file = incoming.join(format!("{name}{SUFFIX}"));
-        let parsed = if arrived.contains(name) {
+        let parsed = if let Some(why) = &entry.refused {
+            Err(why.clone())
+        } else if arrived.contains(name) {
             read_vitals(&file)
         } else {
             Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
         };
-        let counter = bad_dir.join(format!("{name}{COUNT}"));
+        let [good, counter, bad_copy, ids] = records(name).map(|record| cache.join(record));
         match parsed {
             Ok(v) => {
                 if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
-                    note_machine_id(cache, name, id, clock::epoch(SystemTime::now()))?;
+                    unless_blocked(&ids, note_machine_id(cache, name, id, clock::epoch(SystemTime::now())))?;
                 }
-                fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
-                remove_if_there(&counter)?;
-                remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                let _ = fs::remove_dir(&good); // Only an empty one goes.
+                unless_blocked(&good, fs::rename(&file, &good).ctx(|| format!("replacing {}", private::shown(&good))))?;
+                unless_blocked(&counter, remove_if_there(&counter))?;
+                unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
             }
             Err(why) => {
                 let n = read_bad(&counter)?.0 + 1;
-                write_small(&counter, &format!("{n}\n{why}\n"))?;
-                if arrived.contains(name) {
+                unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n")))?;
+                if entry.refused.is_some() {
+                    // Nothing newer to keep, and an old bad copy can be of any size.
+                    unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
+                } else if arrived.contains(name) {
                     // Kept beside the counter for its age, in case no good copy exists.
-                    fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
+                    let _ = fs::remove_dir(&bad_copy); // Only an empty one goes.
+                    unless_blocked(&bad_copy, fs::rename(&file, &bad_copy).ctx(|| format!("keeping {name}")))?;
                 }
             }
         }
     }
-    let mut known = vitals_names(cache)?;
-    known.extend(vitals_names(&bad_dir)?);
-    known.extend(names_with_suffix(&bad_dir, COUNT)?);
-    for gone in known.iter().filter(|n| !listed.contains(n)) {
-        for f in [
-            cache.join(IDS).join(gone),
-            cache.join(format!("{gone}{SUFFIX}")),
-            bad_dir.join(format!("{gone}{COUNT}")),
-            bad_dir.join(format!("{gone}{SUFFIX}")),
-        ] {
-            remove_if_there(&f)?;
+    for gone in cached_names(cache)?.iter().filter(|n| plan.is_gone(n)) {
+        for f in records(gone).map(|record| cache.join(record)) {
+            unless_blocked(&f, remove_if_there(&f))?;
         }
     }
-    Ok(listed)
+    Ok(waits::note(cache, plan, now))
+}
+
+/// The names of every server in the cache, sorted.
+///
+/// # Errors
+/// File-system failures only.
+pub fn cached_names(cache: &Path) -> Result<Vec<String>> {
+    let bad_dir = cache.join(BAD);
+    let mut names = vitals_names(cache)?;
+    names.extend(vitals_names(&bad_dir)?);
+    // A file the hub lists but that could not be copied leaves only its counter.
+    names.extend(names_with_suffix(&bad_dir, COUNT)?);
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+/// Every name in the cache: when to copy it, from the last fetch, and whether it has a good
+/// copy. A server that was never copied is here too if the time ran out for it.
+pub fn known_servers(cache: &Path) -> Result<Known> {
+    let mut known: Known = cached_names(cache)?
+        .into_iter()
+        .map(|name| {
+            let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
+            let turn = if count == 0 { Turn::Usual } else { Turn::after(&why) };
+            let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
+            Ok((name, Past { turn, good, cached: true }))
+        })
+        .collect::<Result<_>>()?;
+    for (name, turn) in waits::read(cache).into_iter().filter_map(|(n, w)| Some((n, w.turn?))) {
+        let past = known.entry(name).or_default();
+        if past.turn != Turn::TooLarge {
+            past.turn = turn;
+        }
+    }
+    Ok(known)
 }
 
 /// Every server in the cache, by name; ages against `now`, the hub's clock when known.
@@ -405,36 +776,41 @@ pub fn integrate(incoming: &Path, cache: &Path, listed: Option<&[String]>) -> Re
 /// File-system failures only.
 pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
     let bad_dir = cache.join(BAD);
-    let mut names = vitals_names(cache)?;
-    names.extend(vitals_names(&bad_dir)?);
-    // A file the hub lists but that could not be copied leaves only its counter.
-    names.extend(names_with_suffix(&bad_dir, COUNT)?);
-    names.sort();
-    names.dedup();
     let mut out = Vec::new();
-    for name in names {
+    for name in cached_names(cache)? {
         let good = cache.join(format!("{name}{SUFFIX}"));
         let vitals = read_vitals(&good).ok();
         let bad_copy = bad_dir.join(format!("{name}{SUFFIX}"));
         // The age comes from the good copy, else the bad copy, else the counter (the
         // hub listed the file at the last check, so it exists now).
-        let age_from = if vitals.is_some() {
-            good
-        } else if bad_copy.exists() {
-            bad_copy
+        let (age_from, from_hub) = if vitals.is_some() {
+            (good, true)
+        } else if bad_copy.is_file() {
+            (bad_copy, true)
         } else {
-            bad_dir.join(format!("{name}{COUNT}"))
+            (bad_dir.join(format!("{name}{COUNT}")), false)
         };
         let (count, why) = read_bad(&bad_dir.join(format!("{name}{COUNT}")))?;
         let unreadable = (count >= UNREADABLE_AFTER).then_some(why);
         if vitals.is_none() && unreadable.is_none() {
             continue; // one bad fetch and nothing good yet: wait for the next
         }
+        // The counter's time is this client's own.
+        let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, unreadable, duplicate });
+        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, duplicate, left_out: false });
     }
     Ok(out)
+}
+
+/// Creates a folder for records in the cache. A link in its place goes: the records are named after
+/// servers, and would take the place of files with those names wherever it leads.
+fn record_folder(dir: &Path) -> Result<()> {
+    if dir.is_symlink() {
+        remove_if_there(dir)?;
+    }
+    fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))
 }
 
 /// A machine id as systemd writes it: 32 lowercase hex digits.
@@ -449,7 +825,7 @@ pub fn valid_machine_id(id: &str) -> bool {
 /// File-system failures.
 pub fn note_machine_id(cache: &Path, name: &str, id: &str, now: i64) -> Result<()> {
     let dir = cache.join(IDS);
-    fs::create_dir_all(&dir).ctx(|| format!("creating {}", dir.display()))?;
+    record_folder(&dir)?;
     let path = dir.join(name);
     let mut changes = read_ids(&path)?;
     if changes.last().is_some_and(|(_, last)| last == id) {
@@ -531,8 +907,12 @@ pub fn safe_name(n: &str) -> bool {
         && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
+/// One vitals file, or why it can't be used.
+pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
     if meta.len() > crate::vitals::MAX_FILE as u64 {
         return Err(ParseError::TooLarge.to_string());
     }
@@ -552,13 +932,28 @@ fn read_bad(counter: &Path) -> Result<(u32, String)> {
 /// How old a cached file is against `now`; a time in the future reads as 0. A file that
 /// can't be read is an error, never "fresh" (audit A-M11).
 fn age_of(path: &Path, now: SystemTime) -> Result<Duration> {
-    let modified = fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))?;
-    Ok(now.duration_since(modified).unwrap_or_default())
+    Ok(now.duration_since(modified(path)?).unwrap_or_default())
 }
+
+/// How far a cached file is dated after `now`; zero when it isn't.
+fn ahead_of(path: &Path, now: SystemTime) -> Result<Duration> {
+    Ok(modified(path)?.duration_since(now).unwrap_or_default())
+}
+
+fn modified(path: &Path) -> Result<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))
+}
+
+/// What [`read_small`] gives for something that is no file: a line that makes no sense to any
+/// reader, as in a damaged one. The next write replaces it.
+const DAMAGED: &str = "?\n";
 
 /// A small bookkeeping file's text; a missing file is empty. Any other failure is an
 /// error, not an answer (Magvault rulebook: a read that fails is never "nothing").
-fn read_small(path: &Path) -> Result<String> {
+pub fn read_small(path: &Path) -> Result<String> {
+    if private::not_a_file(path) {
+        return Ok(DAMAGED.to_string());
+    }
     match fs::read(path) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -566,26 +961,50 @@ fn read_small(path: &Path) -> Result<String> {
     }
 }
 
-/// Writes a small bookkeeping file through a temp file and a rename.
-fn write_small(path: &Path, text: &str) -> Result<()> {
+/// Writes a small bookkeeping file through a temp file and a rename. No temp file is left
+/// when that fails, and a folder with something in it is left alone.
+pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+    // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
+    let _ = fs::remove_dir(path);
+    // A leftover of any kind: writing into a pipe could wait for ever.
+    let _ = fs::remove_file(&tmp);
+    let done = fs::write(&tmp, text)
+        .ctx(|| format!("writing {}", tmp.display()))
+        .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
 }
 
-/// Removes a file; one that is already gone is fine.
-fn remove_if_there(path: &Path) -> Result<()> {
+/// Keeps `text` as the record `path`, or no file when there is nothing to note.
+pub fn keep_record(path: &Path, text: &str) -> Result<()> {
+    if text.is_empty() {
+        remove_if_there(path)
+    } else {
+        write_small(path, text)
+    }
+}
+
+/// Removes a file, or an empty folder in its place; one that is already gone is fine.
+pub fn remove_if_there(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory && fs::remove_dir(path).is_ok() => Ok(()),
         Err(e) => Err(Error::from(e)).ctx(|| format!("removing {}", path.display())),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use crate::listing::Entry;
+    use std::cmp::Reverse;
     use std::fs::File;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     fn healthy() -> String {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/healthy-resolute.vitals");
@@ -607,16 +1026,515 @@ mod tests {
 
     const MIN: Duration = Duration::from_secs(60);
 
+    fn listed(name: &str) -> Entry {
+        Entry { name: name.into(), refused: None, turn: Turn::Usual }
+    }
+
+    /// Takes in everything that arrived, as if the hub listed exactly that.
+    fn take_all(d: &Path) {
+        let inc = d.join(INCOMING);
+        let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
+        integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
+    }
+
+    /// Where the client keeps its files under a new home, with the config's folder made.
+    fn new_home(tag: &str) -> (PathBuf, Paths) {
+        let d = tmp(tag);
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        (d, paths)
+    }
+
     #[test]
     fn config_parsing() {
         assert_eq!(
             parse_config("hub=10.77.0.1\nuser=vitals\n").unwrap(),
-            Config { hub: "10.77.0.1".into(), user: "vitals".into() }
+            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new() }
         );
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
-        assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+        // Every message says which line.
+        let why = |text: &str| parse_config(text).unwrap_err().to_string();
+        assert_eq!(why("hub=a\n\nrm -rf /\n"), "line 3: unexpected line in config: \"rm -rf /\"");
+        assert_eq!(why("hub=a\nExpect=x\n"), "line 2: unexpected line in config: \"Expect=x\"");
+        for (line, text) in [(2, "# c\nhub=-oProxyCommand=x\n"), (1, "hub=\n"), (3, "hub=a\n\nuser=-l root\n")] {
+            assert!(why(text).starts_with(&format!("line {line}: ")), "{}", why(text));
+        }
+        // Setup would stop at such a file too, so it isn't sent there.
+        let (d, paths) = new_home("config");
+        fs::write(&paths.config, b"hub=a\n# caf\xe9\n").unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("not plain UTF-8 text") && why.contains("by hand") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+        let expect =
+            |text: &str| parse_config(&format!("hub=a\n{text}")).map(|c| c.expect.into_iter().collect::<Vec<_>>());
+        assert_eq!(expect("expect=b\nexpect=a.lan\n expect=b \n").unwrap(), ["a.lan", "b"], "twice is once");
+        let why = expect("# c\n\nexpect=web01.vitals\n").unwrap_err().to_string();
+        assert_eq!(why, "line 4: \"web01.vitals\" after expect=: leave out the ending .vitals");
+        assert!(expect("expect =a\n").unwrap_err().to_string().starts_with("line 2: "));
+        for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", ".vitals", &"x".repeat(65)] {
+            let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
+            assert!(why.contains("is not a server name"), "{bad}: {why}");
+        }
+    }
+
+    /// What isn't a file is not opened: a pipe would hold `stix status` up for ever.
+    #[test]
+    fn a_config_that_is_no_file_is_refused() {
+        let (d, paths) = new_home("config-kind");
+        let why = |what: &str| {
+            let p = paths.clone();
+            let why = soon(what, move || load_config(&p)).unwrap_err().to_string();
+            fs::remove_file(&paths.config).unwrap();
+            assert!(why.contains(paths.config.to_str().unwrap()) && why.contains("move it away"), "{what}: {why}");
+        };
+        assert!(std::process::Command::new("mkfifo").arg(&paths.config).status().unwrap().success());
+        why("a pipe");
+        std::os::unix::fs::symlink("/dev/zero", &paths.config).unwrap();
+        why("a link to a device");
+        // A folder: setup replaces an empty one, and refuses one with something in it.
+        fs::create_dir(&paths.config).unwrap();
+        assert!(load_config(&paths).unwrap_err().to_string().contains("`stix setup client` puts it right"));
+        fs::write(paths.config.join("mine"), "").unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("move it away") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The checks say what setup says about a link, and don't send anyone to setup.
+    #[test]
+    fn a_config_that_is_a_bad_link_is_named_with_its_target() {
+        let (d, paths) = new_home("config-link");
+        let path = shown(&paths.config);
+        let link = |to: &str| std::os::unix::fs::symlink(to, &paths.config).unwrap();
+        let why = || {
+            let why = load_config(&paths).unwrap_err().to_string();
+            fs::remove_file(&paths.config).unwrap();
+            why
+        };
+        link("gone\u{1b}[2J");
+        let says = r#"is a link to "gone\u{1b}[2J", which isn't there; remove the link or fix its target"#;
+        assert_eq!(why(), format!("{path} {says}"));
+        link("config");
+        assert!(why().contains(r#"is a link to "config", which can't be reached"#), "a link to itself");
+        if setup::euid().unwrap() != 0 {
+            // Root's file is read, though this one is no config.
+            link("/etc/passwd");
+            assert!(why().starts_with(&format!("{path}: line 1: unexpected line in config: ")));
+        }
+        fs::write(d.join("mine"), "hub=a\n").unwrap();
+        link(d.join("mine").to_str().unwrap());
+        assert_eq!(load_config(&paths).unwrap().hub, "a", "the user's own file");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Whole in the file, but no message repeats kilobytes of it, or a path's escape codes.
+    #[test]
+    fn a_bad_line_is_cut_and_a_path_escaped() {
+        let long = "é".repeat(5000);
+        for text in ["", "hub=", "user=", "expect="].map(|key| format!("{key}{long}\n")) {
+            let why = parse_config(&text).unwrap_err().to_string();
+            assert!(why.chars().count() < 160 && why.contains("é…\""), "{why}");
+        }
+        let why = parse_config(&format!("{}\n", "x".repeat(80))).unwrap_err().to_string();
+        assert!(why.ends_with(&format!("\"{}\"", "x".repeat(80))), "80 fit: {why}");
+        let (d, mut paths) = new_home("config-shown");
+        paths.config = d.join("a\u{1b}[2J\nb");
+        for make in
+            [|_: &Path| (), |p: &Path| fs::create_dir(p).unwrap(), |p: &Path| fs::write(p.join("x"), "").unwrap()]
+        {
+            make(&paths.config);
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b ") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&paths.config).unwrap();
+        for text in [&b"\xff"[..], b"x\n"] {
+            fs::write(&paths.config, text).unwrap();
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A pipe that takes the file's place between the look and the opening.
+    #[test]
+    fn a_config_that_turns_into_a_pipe_never_hangs() {
+        let (d, paths) = new_home("config-swap");
+        let (file, pipe) = (d.join("file"), d.join("pipe"));
+        fs::write(&file, "hub=a\n").unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        fs::hard_link(&file, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                for from in [&pipe, &file] {
+                    fs::hard_link(from, &tmp).unwrap();
+                    fs::rename(&tmp, &config).unwrap();
+                }
+            }
+        });
+        let (files, others) = soon("a config that changes", move || {
+            let read: Vec<_> = (0..20_000).map(|_| load_config(&paths)).collect();
+            let files = read.iter().filter(|r| r.as_ref().is_ok_and(|c| c.hub == "a")).count();
+            let says = |e: &Error| e.to_string().contains("not a regular file");
+            (files, read.iter().filter(|r| r.as_ref().is_err_and(says)).count())
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        assert!(files > 0 && others > 0 && files + others == 20_000, "{files} files, {others} refused");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_config_of_any_size_is_not_read_whole() {
+        let (d, paths) = new_home("config-size");
+        let text = |bytes: usize| format!("hub=a\n#{}", "x".repeat(bytes - 7));
+        fs::write(&paths.config, text(1024 * 1024)).unwrap();
+        assert_eq!(load_config(&paths).unwrap().hub, "a");
+        fs::write(&paths.config, text(1024 * 1024 + 1)).unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("it is larger than 1 MB") && why.contains("move it away"), "{why}");
+        // Of no real length, and whose it is counts first: nothing of it is read.
+        fs::File::create(&paths.config).unwrap().set_len(1 << 40).unwrap();
+        assert!(load_config(&paths).unwrap_err().to_string().contains("larger than 1 MB"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A link to someone else's file that comes and goes while setup and the checks look.
+    #[test]
+    fn a_config_that_turns_into_a_link_never_slips_through() {
+        use crate::config::{look, Found, Purpose};
+        use std::os::unix::fs::MetadataExt;
+        const ROOTS: &str = "/etc/passwd";
+        let (d, paths) = new_home("config-link-swap");
+        let mine = d.join("mine");
+        fs::write(&mine, "hub=a\n").unwrap();
+        if fs::metadata(ROOTS).unwrap().uid() == fs::metadata(&mine).unwrap().uid() {
+            return; // run by root, whose file that is
+        }
+        fs::hard_link(&mine, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::os::unix::fs::symlink(ROOTS, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+                fs::hard_link(&mine, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+            }
+        });
+        let config = paths.config.clone();
+        let own = Found::File(config.clone(), "hub=a\n".to_string());
+        // The fault shows in one of some 300,000 looks, so none fewer, however slow the disk is.
+        let found = within(Duration::from_secs(120), "a config that changes", move || {
+            (0..50_000).filter_map(|_| look(&config, Purpose::Write).ok()).collect::<Vec<_>>()
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        let wrong: Vec<_> = found.iter().filter(|f| **f != own).collect();
+        // Without what was read: this goes into build logs.
+        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong", wrong.len(), found.len());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Runs `work`; it must end, whatever is in its way. The limit is for what never would, and
+    /// leaves room for a busy builder with one core.
+    pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        within(Duration::from_secs(120), what, work)
+    }
+
+    fn within<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(work()));
+        rx.recv_timeout(limit).unwrap_or_else(|_| panic!("{what} hangs"))
+    }
+
+    /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
+    const SHORT: Limits = Limits { copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
+    /// What a busy builder may be late. A wait that begins again takes 7 s more.
+    const SLACK: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn no_healthy_check_is_said_to_hang() {
+        for limits in [LIMITS, SHORT] {
+            // Both runs of sftp share one limit; each has its leftovers and its kill after that.
+            let healthy = limits.copying + 2 * (cmd::GRACE + cmd::GRACE);
+            assert_eq!(limits.longest_hold(), healthy);
+            assert!(limits.hangs_after() > healthy);
+        }
+        assert_eq!(LIMITS.copying, cmd::NETWORK);
+        assert_eq!(LIMITS.hangs_after(), Duration::from_secs(124));
+    }
+
+    fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {
+        let d = tmp(tag);
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let held = lock(&paths, &SHORT, &|_| panic!("free")).unwrap();
+        (d, paths, held)
+    }
+
+    /// Another check needs nearly all that a check may need: this one waits, and is then made whole.
+    #[test]
+    fn a_long_check_is_waited_for() {
+        let (d, paths, held) = with_lock("lock-long");
+        let ends = thread::spawn(move || {
+            thread::sleep(SHORT.longest_hold().saturating_sub(Duration::from_secs(1)));
+            drop(held);
+        });
+        let told = std::cell::RefCell::new(Vec::new());
+        let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let start = Instant::now();
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now));
+        assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
+        assert_eq!(told.take(), [true, false]);
+        match check {
+            Ok(c) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
+            Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
+        }
+        ends.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_hangs_is_named() {
+        let (d, paths, held) = with_lock("lock-hangs");
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        assert!(start.elapsed() >= SHORT.hangs_after() && start.elapsed() < SHORT.hangs_after() + SLACK);
+        assert_eq!(e.kind(), ErrorKind::Timeout);
+        let me = std::process::id();
+        assert_eq!(e.to_string(), format!("another stix hangs: the check of process {me} has not ended in 7 s"));
+        let unknown = hangs(None, LIMITS.hangs_after()).to_string();
+        assert_eq!(unknown, "another stix hangs: its check has not ended in 124 s");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Two others check in turns, each within its time, and together for longer than one may.
+    #[test]
+    fn others_that_take_turns_dont_hang() {
+        let (d, paths, held) = with_lock("lock-turns");
+        let turns = {
+            thread::spawn(move || {
+                for _ in 0..2 {
+                    thread::sleep(Duration::from_secs(4));
+                    // The next check, with no moment at which the lock is free.
+                    note_check(&held);
+                }
+                thread::sleep(Duration::from_secs(1));
+                drop(held);
+            })
+        };
+        let start = Instant::now();
+        lock(&paths, &SHORT, &|_| ()).unwrap();
+        assert!(start.elapsed() > SHORT.hangs_after());
+        turns.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The kernel hands a long list of locks out in pieces: while others lock files, an entry can
+    /// be missing. The wait goes on all the same, and doesn't begin again.
+    #[test]
+    fn other_locks_dont_prolong_the_wait() {
+        let (d, paths, held) = with_lock("lock-busy");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let others: Vec<_> = (0..10)
+            .map(|n| {
+                let (done, d) = (done.clone(), d.clone());
+                thread::spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        let file = |i| fs::File::create(d.join(format!("other{n}_{i}"))).unwrap();
+                        let many: Vec<_> = (0..40).map(file).collect();
+                        many.iter().for_each(|f| f.lock().unwrap());
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                })
+            })
+            .collect();
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        let took = start.elapsed();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        others.into_iter().for_each(|o| o.join().unwrap());
+        assert!(took < SHORT.hangs_after() + SLACK, "{took:?}");
+        assert!(e.to_string().contains(&format!("process {}", std::process::id())), "{e}");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A holder that never wrote its text, or that is late with it: neither is waited for longer
+    /// than one check, or one check after the text.
+    #[test]
+    fn a_holder_that_writes_late_or_nothing_doesnt_prolong_the_wait() {
+        for late in [None, Some(Duration::from_secs(2))] {
+            let (d, paths, held) = with_lock(&format!("lock-late-{}", late.is_some()));
+            fs::write(paths.cache.join(LOCK), "of the check before").unwrap();
+            let start = Instant::now();
+            let writes = late.map(|after| {
+                let file = paths.cache.join(LOCK);
+                thread::spawn(move || {
+                    thread::sleep(after);
+                    fs::write(file, "its own").unwrap();
+                })
+            });
+            assert_eq!(lock(&paths, &SHORT, &|_| ()).unwrap_err().kind(), ErrorKind::Timeout);
+            assert!(start.elapsed() < late.unwrap_or_default() + SHORT.hangs_after() + SLACK);
+            writes.map(thread::JoinHandle::join);
+            drop(held);
+            fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    /// Links in the places that stix writes to. What they lead to is someone's, and stays.
+    #[test]
+    fn nothing_is_written_through_a_link_in_the_cache() {
+        let d = tmp("links");
+        let cache = d.join("cache");
+        let paths = Paths { cache: cache.clone(), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&cache).unwrap();
+        let (mine, folder) = (d.join("mine"), d.join("folder"));
+        fs::write(&mine, "precious").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a"), "precious").unwrap();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, cache.join(name)).unwrap();
+        // The lock, on a file and on nothing.
+        for to in [mine.clone(), d.join("gone")] {
+            link(&to, LOCK);
+            drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+            assert!(!cache.join(LOCK).is_symlink());
+            fs::remove_file(cache.join(LOCK)).unwrap();
+        }
+        assert!(!d.join("gone").exists());
+        // The records, and the files they are written through.
+        for name in [".waits", ".waits.stix-tmp", "b.vitals"] {
+            link(&mine, name);
+        }
+        write_small(&cache.join(".waits"), "x\n").unwrap();
+        // The folders of the records, where the file of a server `a` would take the place of `a`.
+        link(&folder, IDS);
+        link(&folder, BAD);
+        let inc = d.join("in");
+        fs::create_dir(&inc).unwrap();
+        let text = healthy().replace("end=1\n", "machine_id=0123456789abcdef0123456789abcdef\nend=1\n");
+        for name in ["a", "b"] {
+            drop_file(&inc, name, &text, MIN);
+        }
+        let plan = Plan { take: vec![listed("a"), listed("b")], ..Plan::default() };
+        integrate(&inc, &cache, &plan, 0).unwrap();
+        assert!(cache.join(IDS).join("a").is_file() && !cache.join("b.vitals").is_symlink());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "precious");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The other name of a hard link is someone's file too, and it keeps all that it holds.
+    #[test]
+    fn a_hard_link_in_the_locks_place_costs_no_file() {
+        let d = tmp("hard");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        let text = "precious\n".repeat(150);
+        fs::write(&mine, &text).unwrap();
+        fs::hard_link(&mine, &at).unwrap();
+        drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), text);
+        assert_eq!(fs::read(&at).unwrap().len(), LINE);
+        // A lock that is held stays held when its file gets a second name, as in a backup.
+        let held = try_lock(&paths).unwrap().unwrap();
+        fs::hard_link(&at, d.join("backup")).unwrap();
+        assert!(try_lock(&paths).unwrap().is_none());
+        drop(held);
+        assert!(try_lock(&paths).unwrap().is_some());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Many stix start at once where a link is: each gets its turn, and never two of them one.
+    #[test]
+    fn many_starts_on_a_link_take_turns() {
+        const STARTS: usize = 12;
+        let d = tmp("starts");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        fs::write(&mine, "precious").unwrap();
+        for round in 0..300 {
+            let _ = fs::remove_file(&at);
+            if round % 3 == 0 {
+                fs::hard_link(&mine, &at).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&mine, &at).unwrap();
+            }
+            let (inside, together) = (AtomicUsize::new(0), Barrier::new(STARTS));
+            thread::scope(|s| {
+                for _ in 0..STARTS {
+                    s.spawn(|| {
+                        together.wait();
+                        let lock = loop {
+                            if let Some(lock) = try_lock(&paths).unwrap() {
+                                break lock;
+                            }
+                            thread::sleep(Duration::from_millis(1));
+                        };
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two have the lock, round {round}");
+                        thread::sleep(Duration::from_micros(300));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        drop(lock);
+                    });
+                }
+            });
+        }
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_kernels_list_names_the_locks_holder() {
+        let locks = "1: POSIX  ADVISORY  WRITE 7 fd:10:5678 0 EOF\n2: FLOCK  ADVISORY  WRITE 8 fd:01:5678 0 EOF\n\
+                     3: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF\n4: FLOCK  ADVISORY  WRITE -1 00:23:9 0 EOF\n?\n";
+        assert_eq!(lock_holder(locks, 0xfd10, 5678), Some(1234));
+        assert_eq!(lock_holder(locks, 0xfd10, 5679), None);
+        assert_eq!(lock_holder(locks, 0x23, 9), None, "a process that isn't in sight");
+        // A minor number past 255 has its upper part elsewhere in the number.
+        assert_eq!(lock_holder("1: FLOCK  ADVISORY  WRITE 5 103:1a2:3 0 EOF", 0x0011_03a2, 3), Some(5));
+    }
+
+    /// Opening a pipe waits for its other end, for ever.
+    #[test]
+    fn a_pipe_in_place_of_a_cache_file_is_a_damaged_one() {
+        let d = tmp("pipe");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let pipe = |name: &str| {
+            let path = d.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _ = fs::remove_file(&path);
+            assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+            path
+        };
+        for name in [".waits", ".future", ".bad/a", ".ids/a", ".waits.stix-tmp"] {
+            let path = pipe(name);
+            let plain = path.clone();
+            let wrote = soon(name, move || {
+                let _ = read_small(&path);
+                write_small(&path, "x\n")
+            });
+            assert!(wrote.is_ok() && fs::read_to_string(&plain).unwrap() == "x\n", "{name}: a new one takes its place");
+        }
+        let path = pipe(".waits.stix-tmp").with_file_name(".waits");
+        assert!(soon("the temp file", move || write_small(&path, "y\n")).is_ok());
+        let path = pipe(".bad/a");
+        assert_eq!(soon("bad", move || read_bad(&path)).unwrap().0, 1, "damaged, so a bad fetch was noted");
+        let path = pipe(".ids/a");
+        assert!(soon("ids", move || read_ids(&path)).unwrap().is_empty());
+        let path = pipe("a.vitals");
+        assert_eq!(soon("vitals", move || read_vitals(&path)).unwrap_err(), "not a regular file");
+        pipe(".lock");
+        let paths2 = paths.clone();
+        assert!(soon("the lock", move || try_lock(&paths2).map(|l| l.is_some())).unwrap());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -633,11 +1551,36 @@ mod tests {
     fn good_files_are_cached_with_hub_age() {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
-        assert_eq!(integrate(&d.join(INCOMING), &d, None).unwrap(), vec!["a".to_string()]);
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
         assert!(s[0].age >= 3 * MIN && s[0].age < 4 * MIN);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Only against the hub's clock: a client whose clock is behind sees no future files.
+    #[test]
+    fn a_file_ahead_of_the_hubs_clock_is_noted() {
+        let d = tmp("ahead");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let inc = d.join(INCOMING);
+        let now = SystemTime::now();
+        let ahead = |hub_now| {
+            drop_file(&inc, "a", &healthy(), Duration::ZERO);
+            let f = File::options().write(true).open(inc.join("a.vitals")).unwrap();
+            f.set_modified(now + 12 * MIN).unwrap();
+            let plan = Plan { take: vec![listed("a")], ..Plan::default() };
+            let pulled = Pulled::Listed { plan, hub_now, unfinished: false };
+            let s = take_in(pulled, &paths, &inc, now).unwrap().servers.remove(0);
+            (s.age, s.ahead.as_secs().div_ceil(60))
+        };
+        assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
+        assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
+        assert_eq!(ahead(None).1, 12, "the hub's clock is unknown: this client's is left to go by");
+        let away = Pulled::Failed(HubError::Unreachable("x".into()));
+        let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
+        assert!(s.ahead > 11 * MIN, "only this client's clock is left to go by");
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -646,20 +1589,20 @@ mod tests {
         let d = tmp("bad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some());
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
@@ -669,10 +1612,10 @@ mod tests {
         let d = tmp("newbad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some());
@@ -685,11 +1628,103 @@ mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
         drop_file(&inc, "b", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         drop_file(&inc, "a", &healthy(), MIN);
-        integrate(&inc, &d, None).unwrap();
+        take_all(&d);
         let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A killed check's leftovers go at the start, and a check that fails leaves nothing.
+    #[test]
+    fn a_failed_check_leaves_no_download_behind() {
+        let d = tmp("leftovers");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        drop_file(&d.join(INCOMING), "a", &"x".repeat(70_000), MIN);
+        // Not an address ssh can use, so sftp fails without touching the network.
+        let cfg = parse_config("hub=host.invalid\n").unwrap();
+        // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
+        assert!(
+            refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
+        );
+        assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The sftp of a stix that was killed still copies into that one's folder.
+    #[test]
+    fn a_copy_that_still_runs_stops_no_new_check() {
+        let d = tmp("still");
+        let old = d.join(format!("{INCOMING}.1"));
+        fs::create_dir(&old).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, into) = (done.clone(), old.clone());
+        let copies = thread::spawn(move || {
+            for i in 0_u64.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let _ = fs::create_dir(&into); // Like a folder that couldn't be removed.
+                let _ = fs::write(into.join(format!("s{}.vitals", i % 500)), "x");
+            }
+        });
+        for _ in 0..300 {
+            let new = download_folder(&d).unwrap();
+            assert!(new != old && fs::read_dir(&new).unwrap().next().is_none());
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        copies.join().unwrap();
+        download_folder(&d).unwrap();
+        assert!(!old.exists() && !d.join(INCOMING).exists(), "gone at the next check");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Copied before, then listed but too large, left out or late: never dropped.
+    #[test]
+    fn servers_not_copied_keep_their_good_copy() {
+        let d = tmp("kept");
+        let inc = d.join(INCOMING);
+        for n in ["big", "late", "left", "gone"] {
+            drop_file(&inc, n, &healthy(), MIN);
+        }
+        take_all(&d);
+        // A bad copy an older stix kept, of any size.
+        drop_file(&d.join(BAD), "big", &"x".repeat(70_000), MIN);
+        let refused = |n: &str, why: &str| Entry { refused: Some(why.into()), ..listed(n) };
+        let plan = Plan {
+            take: vec![refused("big", "file larger than 65536 bytes")],
+            left_out: vec!["left".into()],
+            not_reached: vec!["late".into()],
+            cut: false,
+        };
+        let unreadable = || {
+            integrate(&inc, &d, &plan, 0).unwrap();
+            let s = load_cache(&d, SystemTime::now()).unwrap();
+            assert!(s.iter().all(|c| c.vitals.is_some()));
+            s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
+        };
+        let names = ["big", "late", "left"].map(String::from);
+        assert_eq!(unreadable(), names.clone().map(|n| (n, None)), "one bad fetch is not enough");
+        assert!(!d.join(BAD).join("big.vitals").exists(), "the oversized copy is gone");
+        let [big, late, left] = names.clone();
+        assert_eq!(unreadable(), [(big, Some("file larger than 65536 bytes".into())), (late, None), (left, None)]);
+        // Listed and copied once, but it never parsed.
+        drop_file(&inc, "junk", "garbage", MIN);
+        let left_out = vec!["big".into(), "left".into()];
+        let plan = Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out, cut: false };
+        integrate(&inc, &d, &plan, 0).unwrap();
+        let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
+        let [big, late, left] = names;
+        assert_eq!(
+            known,
+            [
+                (big, Turn::TooLarge, true),
+                ("junk".into(), Turn::Bad, false),
+                (late, Turn::NotReached(Reverse(3)), true),
+                (left, Turn::Usual, true)
+            ]
+        );
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -701,7 +1736,7 @@ mod tests {
         assert!(safe_name("sillyserver1") && safe_name("dl385.lan"));
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
-        assert!(integrate(&d.join(INCOMING), &d, None).unwrap().is_empty());
+        assert!(vitals_names(&d.join(INCOMING)).unwrap().is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -727,5 +1762,33 @@ mod tests {
         assert!(!valid_machine_id("0123"));
         assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What stands in the way of a record: an empty folder goes, one with something in it stays,
+    /// and either way no temp file is left (the reviewer's case).
+    #[test]
+    fn a_folder_where_a_record_belongs() {
+        for name in [".waits", ".future"] {
+            let d = std::env::temp_dir().join(format!("stix-record{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            let path = d.join(name);
+            fs::create_dir_all(&path).unwrap();
+            keep_record(&path, "x\n").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "x\n", "an empty folder is replaced");
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("kept"), "y").unwrap();
+            assert!(keep_record(&path, "x\n").is_err());
+            assert!(keep_record(&path, "").is_err());
+            assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "y");
+            let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(left, [name], "no temp file");
+            // A link to a folder is a file here: replaced, and the folder untouched.
+            let link = d.join(".link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            keep_record(&link, "x\n").unwrap();
+            assert!(!link.is_symlink() && path.join("kept").exists());
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 }

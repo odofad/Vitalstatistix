@@ -2,11 +2,14 @@
 //! servers, at 150×42 and 120×36. The test fails when the drawing and the file differ;
 //! `STIX_WRITE_MOCKUPS=1 cargo test mockups` writes the file again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+use ratatui::widgets::{Paragraph, Widget};
 
 use super::app::{App, Pane};
 use super::tests::{cached, key, screen, vitals};
@@ -14,6 +17,7 @@ use crate::check::Check;
 use crate::clock::Local;
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
+use crate::since::Since;
 use crate::status::{self, HubView, ProblemKind, ServerView};
 
 /// 2026-12-17 15:32 UTC; the placeholder screens run at UTC+2 (17:32).
@@ -56,7 +60,7 @@ fn sample() -> Check {
             2,
             "10.8.0.20 203.0.113.7",
             "admin 2026-12-17T14:10:00Z",
-            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h")],
+            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h"), ("home_pct", "48")],
         ),
         server(
             "build01",
@@ -109,31 +113,44 @@ fn sample() -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
+            future: c.future,
             unreadable: None,
             // build01's clock runs 7 minutes fast.
             skew: (c.name == "build01").then_some(7 * 60 + 12),
             duplicate: None,
         })
         .collect();
-    let problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
-    let appeared = |server: &str| match server {
-        "backup02" => "2026-12-16T10:31:00Z",
-        "nas01" => "2026-12-17T14:58:00Z",
-        "pve02" => "2026-12-17T15:22:00Z",
-        "dl385" => "2026-12-17T15:10:00Z",
-        "media01" => "2026-12-17T14:40:00Z",
-        "gw02" => "2026-12-17T15:05:00Z",
-        _ => "2026-12-17T15:00:00Z",
-    };
+    let mut problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
+    let listed: BTreeSet<_> = servers.iter().map(|c| c.name.clone()).collect();
+    problems.extend(status::missing(&["web03".to_string()].into(), &listed));
+    status::sort_stable(&mut problems);
     let since: BTreeMap<_, _> = problems
         .iter()
         .map(|p| {
             let (k, s, sub) = p.identity();
-            ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
+            ((k, s.to_string(), sub.to_string()), appeared(k, s))
         })
         .collect();
-    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), warnings: Vec::new() };
+    let listed = Some(listed);
+    let fetched =
+        Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), listed, warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
+}
+
+/// When each server's problems appeared.
+fn appeared(kind: ProblemKind, server: &str) -> Since {
+    let at = match server {
+        // The samples say nothing about an app's records: the check's time.
+        "dl385" if kind == ProblemKind::App => "2026-12-17T15:10:00Z",
+        "backup02" => "2026-12-16T10:31:00Z",
+        "nas01" => "2026-12-17T14:58:00Z",
+        "pve02" => "2026-12-17T15:22:00Z",
+        "dl385" => "2026-12-17T14:50:00Z",
+        "media01" => "<=2026-12-17T14:40:00Z",
+        "gw02" => "2026-12-17T15:05:00Z",
+        _ => "2026-12-17T15:00:00Z",
+    };
+    Since::parse(at).unwrap()
 }
 
 fn now() -> std::time::SystemTime {
@@ -141,7 +158,8 @@ fn now() -> std::time::SystemTime {
 }
 
 fn entry(at: &str, ev: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
-    Entry { at: at.into(), event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+    let at = Since::parse(at).unwrap();
+    Entry { at, event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
 }
 
 fn sample_log() -> Vec<Entry> {
@@ -154,10 +172,10 @@ fn sample_log() -> Vec<Entry> {
         entry("2026-12-17T09:48:00Z", R, Stale, "pve02", "", "no vitals for 16 min"),
         entry("2026-12-17T12:02:00Z", A, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
         entry("2026-12-17T13:20:00Z", R, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
-        entry("2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
+        entry("<=2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
         entry("2026-12-17T14:58:00Z", A, Offline, "nas01", "", "no vitals for 36 min"),
-        entry("2026-12-17T15:10:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
-        entry("2026-12-17T15:10:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
+        entry("2026-12-17T14:50:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
+        entry("2026-12-17T14:50:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
     ]
 }
 
@@ -179,9 +197,9 @@ fn screens() -> Vec<(String, String)> {
         a.on_key(key(KeyCode::Enter));
         out.push((format!("Server detail (Enter or d), {w}x{h}"), screen(&a, w, h)));
         a.on_key(key(KeyCode::Esc));
-        a.on_key(key(KeyCode::Char('L')));
+        a.on_key(key(KeyCode::Char('l')));
         a.log = sample_log();
-        out.push((format!("Full log (L), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Full log (l), {w}x{h}"), screen(&a, w, h)));
         a.on_key(key(KeyCode::Char('c')));
         if w == 150 {
             out.push((format!("Clear the log (c on the log screen), {w}x{h}"), screen(&a, w, h)));
@@ -214,13 +232,18 @@ fn screens() -> Vec<(String, String)> {
     out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
     a.on_key(key(KeyCode::Char('a')));
     out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
+    a.srv_sel = a.row_count() - 1;
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Enter on an expected server without a file, 120x36".into(), screen(&a, 120, 36)));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
         HubError::Unreachable("ssh: connect to host 10.8.0.1 port 22: No route to host; Connection closed".into());
     let hub = status::judge(HubView { address: "10.8.0.1", error: Some(&failure.detail()) }, &[]);
     c.problems = status::with_last_shown(hub, c.problems.clone());
-    c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), "2026-12-17T15:31:00Z".into());
+    c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), Since::parse("2026-12-17T15:31:00Z").unwrap());
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
     a.set_check(&c);
@@ -247,12 +270,15 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. \"since\" (from the problem log) shows in the wide layout only.
+  app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
+  when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+  After them, in yellow and not counted, the expected servers without one, by name.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
-- **Log** (L): newest first in local time; c clears but keeps open problems (asks first),
-  e exports to `~/stix-log-<date>-<time>.txt`.
+- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  earlier time than the line below it, or \"before\" one. c clears but keeps open
+  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help), as in Magvault.
 - Below 120x36 the screen says so instead of drawing.
@@ -268,13 +294,43 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Enter / d | Detail |
 | p | Ping |
 | r | Check the hub now (also every 10 minutes) |
-| L | Log; there c clear, e export |
+| l / L | Log; there c clear, e export |
 | F1 / ? | Help; there a About |
 ";
+
+/// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
+const VERSION: &str = "X.Y.Z";
+
+/// `line` as it is with [`VERSION`]. Only a line that is drawn as it should be with the real one
+/// changes, so that a header off centre still differs from the file.
+fn without_version(line: &str) -> String {
+    let real = env!("CARGO_PKG_VERSION");
+    let header = |part: &str| {
+        let drawn = |version: &str| {
+            let area = Rect::new(0, 0, part.chars().count() as u16, 1);
+            let mut buf = Buffer::empty(area);
+            Paragraph::new(format!("Vitalstatistix  ·  stix {version}")).centered().render(area, &mut buf);
+            buf.content.iter().map(|c| c.symbol().to_string()).collect::<String>()
+        };
+        if part == drawn(real) {
+            drawn(VERSION)
+        } else {
+            part.to_string()
+        }
+    };
+    let line = line.split('│').map(header).collect::<Vec<_>>().join("│");
+    let about = |version: &str| format!("Version    {version}, built from commit ");
+    let Some((start, end)) = line.split_once(&about(real)) else { return line };
+    // The frame stays where it is.
+    let Some(end) = end.strip_suffix('║') else { return line.clone() };
+    let text = format!("{start}{}{}", about(VERSION), end.trim_end());
+    format!("{text:<w$}║", w = line.chars().count() - 1)
+}
 
 fn document() -> String {
     let mut doc = HEAD.to_string();
     for (title, s) in screens() {
+        let s = s.split('\n').map(without_version).collect::<Vec<_>>().join("\n");
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc

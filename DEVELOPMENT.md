@@ -1,17 +1,21 @@
 # Developing stix
 
-This file is on the `dev` branch only.
+This file is on `dev2` and `dev` only; it is not published to `main`.
 
 ## Branches
 
-- **`dev`**: all work happens here: code, the working documents, the test scripts and every
-  test report. The test bot tests `dev` commits, and the maintainer commits `debian/` changes
-  here too.
+The repository lives on a private Forgejo server; GitHub has a public copy.
+
+- **`dev2`**: all work happens here: code, the working documents, the test scripts and the
+  `debian/` changes. It is on Forgejo only.
+- **`dev`**: takes finished work from `dev2` by a merge. Nobody commits to it directly.
+  Forgejo's `dev` and GitHub's `dev` are kept in sync, so everything on it is public.
 - **`main`**: the public branch. It is built from `dev` by `tools/publish-main.sh`, which
   leaves out the paths in `tools/dev-only.txt`. Nobody commits to `main` by hand; a change
   made there is lost at the next publish.
 
-To publish a release, on a clean checkout with both branches up to date:
+To publish a release, once `dev2` is merged into `dev`, on a clean checkout with `dev` and
+`main` up to date:
 
     git checkout dev
     tools/publish-main.sh
@@ -35,7 +39,17 @@ To publish a release, on a clean checkout with both branches up to date:
 - `docs/packaging.md`: what the package must do, for the maintainer.
 - `docs/audits/`: the technical review that started the plan, and the audits with what
   happened to each finding.
-- `docs/tests/`: every testbed report, named `<step>-<commit>-<date>.md`.
+
+Testbed reports are not kept here. They go to the private `odofad/test-evidence` repo; the
+older ones, which some documents still name as `docs/tests/<report>.md`, are there under
+`Vitalstatistix/docs/tests/`.
+
+## Repository housekeeping
+
+- `CONTRIBUTING.md` and `.forgejo/ISSUE_TEMPLATE/`: how bugs and failed test steps are
+  reported, as Forgejo issues.
+- `.github/workflows/junk-check.yml`: fails a push or pull request to `main` or `dev` that
+  adds large files, media, archives, database dumps, logs, key files or build output.
 
 ## Checks before a commit
 

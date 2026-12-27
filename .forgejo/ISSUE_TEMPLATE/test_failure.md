@@ -8,7 +8,7 @@ labels:
 
 ## Test plan or step id
 
-<!-- e.g. docs/tests/plans/<plan>.md, step 7 -->
+<!-- e.g. docs/test-plan.md, P3-07 -->
 
 ## Commit
 

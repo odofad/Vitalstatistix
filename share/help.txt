@@ -87,11 +87,14 @@ The screen has four parts.
   Time       the local date and time.
 
   Hub        whether the hub can be reached, and how old the hub's own file is.
-             Problems on the hub machine itself are listed here too.
+             Problems on the hub machine itself, and what a HUB line says, are listed here too.
+             "+2 more" counts those that don't fit; the Problems list has them all.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,
-             what is wrong, and (in a wide window) since when.
+             what is wrong, and (in a wide window) since when. "before 15:46" means that it
+             was there at 15:46 already, and stix can't tell how long; after a day it says
+             "by 12-26".
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
@@ -99,6 +102,9 @@ The screen has four parts.
                line 2  its addresses, WireGuard first
                line 3  how long it has been up, and the last person who logged in
                line 4  when it was last upgraded, and "updates waiting" in red when there are
+             A server you expect that has no file on the hub (see MISSING below) comes after
+             the others, in yellow, with dashes. The number at the top doesn't count it, and it
+             has nothing to open or ping.
 
 The bottom line lists the keys, when stix last checked, and when it checks next.
 
@@ -115,7 +121,7 @@ instead; make the window bigger.
     Up, Down, Home       move in the pane
     Enter or d           details of the selected server (from either pane)
     p                    ping the selected server (Servers pane)
-    L                    the problem log
+    l or L               the problem log
     r                    check the hub now
     F1 or ?              this help
     q                    quit
@@ -134,7 +140,8 @@ instead; make the window bigger.
 
 stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
 The check runs in the background, so the screen never freezes; the bottom line says
-"refreshing" while it runs. The "ago" times count up every second in between.
+"refreshing" while it runs, or "waiting for another stix" while another one checks. The "ago"
+times count up every second in between.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
@@ -147,9 +154,9 @@ and `stix status` always agree.
   fresh     reported within the last 15 minutes. All is well.
   stale     last report 15 to 35 minutes ago: one or two reports are missing. Often a reboot
             or a network hiccup; it usually clears by itself. Its last known problems are
-            still shown.
+            still shown. Also a report dated in the future, which has no age (see CLOCK).
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
-            readings can no longer be trusted.
+            readings can no longer be trusted (and CLOCK, if its report is dated in the future).
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -169,11 +176,40 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
+  Four HUB lines appear while the hub does work:
+    fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
+                                             connection, or a file on the hub that keeps
+                                             growing. Servers not copied go first next
+                                             time. They stay as stix last showed them; after
+                                             half an hour an old report counts as old again
+    not copied (over 500 files; ...)         only 500 are copied, servers you already see
+                                             first. Remove files that don't belong there.
+                                             The others show OFFLINE after half an hour
+    its clock can't be read; ...             usually the hub's disk is full, or this
+                                             machine's small clock file on the hub can't be
+                                             written. Ages are right only as far as this
+                                             machine's own clock is right
+    old reports may look new: ...            stix can't note how long it has missed a server,
+                                             because a folder has the name of its record in
+                                             ~/.cache/stix. Move that folder away
+    problems of web01 may not show: ...      the same for one server: stix can't keep its file,
+                                             or note that it is broken or that two machines
+                                             share the name. Everything else is checked as usual.
+                                             Its file: its problems stay as shown last for half
+                                             an hour, and then it is UNREADABLE
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
     sudo /usr/lib/stix/collect_vitals.sh
   It prints one line saying what went wrong, or nothing if all went well.
+  Only OFFLINE is shown for such a server, with one exception: if its last report is dated in
+  the future, the CLOCK line stays too, until a report with a right date arrives. The minutes
+  are then counted from when stix first saw that date.
+
+MISSING - a server you expect has no file on the hub
+  You listed it in ~/.config/stix/config, and the hub has nothing from it: it never reported,
+  or its file was removed. See "A server is missing from the list" below. If it was retired,
+  delete its `expect=` line.
 
 STALE - no report for 15 to 35 minutes
   Usually a reboot or a short network drop. Wait for the next report, or treat it like
@@ -181,7 +217,8 @@ STALE - no report for 15 to 35 minutes
 
 UNREADABLE - the server's file arrived broken twice in a row
   stix keeps showing the last good copy. A full disk or an interrupted copy are the usual
-  causes. Run the collector by hand on the server to see.
+  causes. Run the collector by hand on the server to see. "file larger than 65536 bytes" is
+  not a stix report: something else wrote that file on the hub.
 
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give
@@ -193,15 +230,24 @@ ZFS - a ZFS pool is not healthy
 
 SMART - a drive says it is failing
   On the server: `sudo smartctl -H /dev/sdX` for each drive. Plan to replace the failing
-  one soon. SMART is checked once a day.
+  one soon. SMART is checked once a day, and only where `smartctl` is installed. If a
+  server's details say "not checked" and it has real drives, run
+  `sudo apt install smartmontools` there.
 
-DISK - the root disk is 90 % full or more
+DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),
   old kernels (`sudo apt autoremove`) and caches are the usual suspects.
+  "home disk" shows only where /home is a local disk of its own: `sudo du -xhd1 /home | sort -h`.
 
 UNIT - a service failed (one line per service)
   On the server: `systemctl status NAME` shows why. The problem clears when the service runs
-  again, or after `sudo systemctl reset-failed NAME`.
+  again, or after `sudo systemctl reset-failed NAME`. smartmontools fails on a real machine without
+  SMART disks; stix doesn't use that service: `sudo systemctl disable --now smartmontools`.
+
+CHECK - a check on the server hung (one line per tool)
+  The tool named did not answer within 20 seconds, so what it checks is not known; the rest
+  of the report is. On the server, run the tool by hand to see why: `sudo zpool status -x`,
+  `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is a common cause.
 
 APP - a program on the server reports a problem
   The line starts with the program's name (for example MAGVAULT) and says what is wrong; see
@@ -212,8 +258,12 @@ APPS - app reports on that server are switched off for safety
     sudo chown root:root /etc/stix/apps.d && sudo chmod 755 /etc/stix/apps.d
 
 LOGINS - 5 or more failed SSH logins in the last hour
-  Someone is trying passwords. Look at who: `journalctl -u ssh --since -1h`. Normal on a
-  server open to the internet; worth a look on one that isn't.
+  Someone or something tried to log in and didn't get in: a wrong password, a key the server
+  doesn't know, or a user who doesn't exist. Every wrong password counts. Look at who:
+  `journalctl -u ssh --since -1h`. Normal on a server open to the internet; worth a look on one
+  that isn't.
+  On the hub: a server removed with `stix hub forget` that still runs its collector shows up here
+  until its cron job is stopped or it is set up again.
 
 FAIL2BAN - fail2ban has blocked addresses
   Usually fine: fail2ban is doing its job. Look closer if the number is high, or if one of
@@ -222,6 +272,9 @@ FAIL2BAN - fail2ban has blocked addresses
 CLOCK - the server's clock is more than 5 minutes off
   Times in its logs and reports are wrong until fixed. On the server: `timedatectl` should
   say "System clock synchronized: yes". If not: `sudo timedatectl set-ntp true`.
+  "file dated N min in the future" (or hours, days) is about the hub instead: its clock was
+  ahead when the report arrived, or something else set the file's time. Check the hub's clock
+  the same way. It clears with the next report once the hub's clock is right.
 
 CPU, MEM, GPU - busy for half an hour
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
@@ -259,21 +312,31 @@ Move the hub to another machine
 
 Get told about problems without the dashboard open
   `stix status` prints the problems and sets its exit code (see below), so cron can mail you.
-  For example, in your own crontab (`crontab -e`), every half hour:
+  Do this on one machine that is always on: then the mails come from one place, and its log
+  has no long gaps. In your own crontab there (`crontab -e`), every half hour:
     */30 * * * * out=$(stix status) || echo "$out"
   Cron mails anything a job prints, so you get a mail only when something is wrong (the
   machine needs a working mail setup for cron).
+  When it runs less often than every 20 minutes, a server whose report the hub couldn't hand
+  over keeps the state stix last showed for it; the HUB line says that servers are missing.
 
 Look back at what happened
-  Press L for the log: every problem that appeared or was resolved, newest first, in local
-  time. e saves a copy as ~/stix-log-DATE-TIME.txt.
+  Press l for the log: every problem that appeared or was resolved, the last noticed first, in
+  local time. e saves a copy as ~/stix-log-DATE-TIME.txt.
 
 ## Troubleshooting
 
 A server is missing from the list
-  It has never delivered a file. Run `sudo /usr/lib/stix/collect_vitals.sh` on it and read
-  the line it prints. If it prints nothing, check /etc/default/stix: it must say
-  STIX_ROLE=node and give the hub's address. If not, run `sudo stix setup node` again.
+  It has never delivered a file, or the file was removed. Run
+  `sudo /usr/lib/stix/collect_vitals.sh` on it and read the line it prints. If it prints
+  nothing, check /etc/default/stix: it must say STIX_ROLE=node and give the hub's address. If
+  not, run `sudo stix setup node` again.
+  stix only knows servers that have a file on the hub. To be told when one has none, add a
+  line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
+  `stix setup client` run again keeps these lines and your comments (lines starting with #).
+  It puts `hub=` and `user=` at the top and leaves out blank lines and indents. If it can't
+  read the file, or there is a line it doesn't know or that is no good, it says so, with the
+  line's number, and changes nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its
@@ -296,6 +359,14 @@ The whole list is stale or offline at once
 `stix status` says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
+  "another stix hangs": a second dashboard, or a `stix status` run by cron, has been in one
+  check for longer than any check can take, also on a slow connection. Nothing was judged. End
+  the process with the number in that line; the next check then works.
+
+The Hub box says "the check stopped"
+  A fault in stix itself; the line says where, and what went wrong. The next check starts as
+  usual (r starts one now). If it comes back, please report that line. A line that is cut off
+  can be read whole with `stix status`, but only if the check stops there too.
 
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.
@@ -306,16 +377,29 @@ Setup says it is not trusting the hub
 
 ## stix status
 
-`stix status` prints the current problems as plain text, one per line, then exits with:
+`stix status` prints the current problems as plain text, one per line. The last line counts
+them and the servers that have a file on the hub, such as `2 problems (3 servers)`: if the
+number of servers is too low, one has never reported. There is no count while the hub can't
+be reached. Then it exits with:
   0   no problems
   1   one or more problems (an unreachable hub counts as one)
-  3   could not check (the machine is not set up as a client, or its files can't be read)
+  3   could not check (the machine is not set up as a client, its files can't be read, or another
+      stix hangs)
 
 ## The problem log
 
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
-one line per event, times in UTC. The log page (L) shows it newest first, in local time.
+one line per event, times in UTC. The log page (l) shows it in local time, with what was
+noticed last at the top.
+
+stix writes a problem down when a check finds it, but with the time it began, if the server's
+own reports of the last two hours tell it. So after a time away a line can have an earlier time
+than the line below it. "before" a time (`<=` in the file) means it was already there
+then: there is no older report, or it doesn't tell. A resolved line has the time of the check
+that found it gone.
+
+Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.
@@ -343,7 +427,8 @@ copy in /usr/share/doc/stix/examples/.
 ## Files and places
 
   On a client (in your home folder)
-    ~/.config/stix/config          the hub's address (written by setup client)
+    ~/.config/stix/config          the hub's address (written by setup client), and the servers
+                                   to expect, one `expect=NAME` line each (written by you)
     ~/.config/stix/id_ed25519      this client's key
     ~/.config/stix/known_hosts     the hub's host key, as confirmed at setup
     ~/.cache/stix/                 the last good copy of every server's file
@@ -370,8 +455,9 @@ copy in /usr/share/doc/stix/examples/.
     own key list.
   - stix never asks for, stores or passes on a password. You type passwords only into ssh
     and sudo during setup.
-  - Anyone with a node or client key can read, change or delete servers' files on the hub.
-    So the files hold nothing secret: logins show who and when, never what was typed.
+  - Anyone with a node or client key can read or overwrite any server's file on the hub,
+    but can't delete or rename one. So the files hold nothing secret: logins show who and
+    when, never what was typed.
   - Setup always shows the hub's fingerprint for you to confirm, so a fake hub is refused.
 
 ## Removing stix

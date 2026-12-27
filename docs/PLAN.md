@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed; packaging (phase 6) is with the maintainer. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -30,6 +30,12 @@ The file is the only interface between the collector and the client, so it is fr
 - One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
+- Each tool the collector runs has 20 seconds (`PROBE_SECONDS`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. fail2ban is asked per jail and gives up at the first that hangs. SMART is asked per drive: one that hangs is passed over and the second ends the round; a failed drive among those that answered gives `warning`, otherwise a hang gives `unknown`, and neither is kept for the day, so the next run asks again.
+- Each tool runs in a process group of its own, which is killed when the tool ends or its time is up, children included (`timeout` leaves them running on Ubuntu, and they would hold up the run). The same goes for Ctrl-C on a run by hand. A tool is called hung only when its process is seen running after its time is up (same start time, not a zombie); one that can’t be found has ended. A process that supervises the tool reports its end in a line, so that the run waits for that line and not for bash’s `wait -n`, which can miss a child that ends. An answer counts only when it was handed on whole: if the process that does so is killed, the value is `unknown`. The `df` that finds the reason for a failed write has the same time limit; without it the reason is “write error”. A tool may write 1 MB; more gives `unknown` (`last`, `journalctl` and the old apt log may write any amount: only a line or a count of it is kept). A tool stuck in the kernel (a dead disk or pool) can’t be killed: the run goes on without it, and it holds neither the lock nor the output. The server then keeps reporting, with `unknown` for that tool, where it went OFFLINE before. The tool is not started again while its old process is there (for SMART: that drive), so they don’t pile up; it runs again at the first report after the process is gone (`stuck.<tool>` in `/var/lib/stix`). The record is per tool, so checks that share a tool share it: one stuck `journalctl` silences failed logins, sudo use and the journal’s part of the last login, and one stuck fail2ban jail silences all jails, until that process is gone. Only a drive (SMART), `/home`’s `df` and an app’s health file have records of their own. Accepted limit: a child that leaves its tool’s process group is not found, so it is neither killed nor counted as stuck.
+- A tool stuck in the kernel adds 1 to the load for as long as it is stuck, as Linux counts a process that waits for a disk.
+- TERM or KILL sent to the collector’s main process alone, not its group, leaves the tool it was waiting for and the lock for up to the tool’s 20 seconds; then both are gone by themselves.
+- If the shells of a run are killed while its tool can't be, the `awk` and `paste` that read the tool's answer hold the lock and cron's stderr until the tool ends.
+- **Longest run:** with every tool, all 16 apps and the delivery at their limits, about 7½ minutes when they ignore being stopped, and about 9 the first time none of them can be killed. An app whose health file is slow to be found, but in time, and then hangs when read adds up to 5 seconds. Not bounded: many drives or fail2ban jails that each answer slowly, but in time. A run that is still busy when cron starts the next one holds the lock: the next one ends at once, quietly, and that report is skipped, so two runs never work at the same time.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
@@ -45,12 +51,13 @@ The file is the only interface between the collector and the client, so it is fr
 | load, nproc | 1-min load average, core count | `0.42`, `4` |
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
+| home\_pct | integer %, or `unknown`; only when `/home` is a local file system of its own (see below), in the history too; optional | `48` |
 | uptime | `Nd Nh` | `14d 3h` |
-| ips | space-separated, `wg*` address first | `10.8.0.12 192.168.1.50` |
+| ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
-| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04) | `odofad 2026-12-17T12:22:00Z` |
-| failed\_logins | count in the last 60 min | `0` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or where that isn't installed (stock 26.04 and 26.10) from the journal: logind's new sessions, on the console, a desktop or over SSH, and sshd's accepted logins; the accounts stix and syncstix use don't count; `unknown` when neither can be read, or `journalctl` fails and gave no login | `odofad 2026-12-17T12:22:00Z` |
+| failed\_logins | failed SSH logins in the last 60 min: every wrong password (also when the right one follows), and 1 for a connection that named a user and ended without a login or a wrong password, such as one with only a wrong key or a user who doesn’t exist; not a port scan. Only lines from a process of root’s. Never less than 0.1.4 counted, with one exception: at sshd’s `LogLevel VERBOSE`, keys refused before one that fits no longer count | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
 | updates\_available | `yes`, `no`, `unknown` | `no` |
@@ -60,7 +67,22 @@ The file is the only interface between the collector and the client, so it is fr
 | app\_&lt;name&gt; | `ok`, `problem`, `unknown`; one per registered app (`docs/app-health.md`), optional | `app_magvault=ok` |
 | app\_&lt;name&gt;\_problems | 1–5 records separated by `\|`, or `none`; optional | `none` |
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
+| probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
+
+A percentage is a whole number from 0 to 100. The client reads anything else in `mem_used_pct`, `root_pct`, `home_pct` or `gpu_util`, in the history too, as `unknown`: it raises no problem, and the file is still good. `load_pct` can be over 100.
+
+**When there is a `home_pct`.** The collector reads the kernel's list of mounts, so it never touches a network folder that could hang, and never wakes an automounted one.
+
+| `/home` is | `home_pct` |
+| --- | --- |
+| a file system on a local disk of its own (also `fuseblk`, such as ntfs-3g on `/dev/…`), or a ZFS dataset | its `Use%`, from `df -P /home` under the same 20-second limit as the root's |
+| on the root file system: a plain folder, a bind mount from it, a btrfs subvolume beside it | no key: it fills up with the root disk |
+| a bind mount from another local disk | that disk's `Use%` |
+| on the network, a FUSE file system without a disk of its own (`fuse.sshfs`), a memory file system, or an automount that isn't mounted now | no key: not this server's disk, or not to be woken |
+| in `/etc/fstab` as a local file system, but not mounted | `unknown`; no key if it says `noauto`, `bind` or `x-systemd.automount` |
+
+A `df` that hangs on `/home` gives `unknown` and leaves `root_pct` alone. The `unknown` of an unmounted `/home` shows on the Detail page only, on purpose: a mount that fails at boot already shows as the failed unit `home.mount`. A ZFS dataset's `Use%` counts its own data against what the pool has left, so root and home on one full pool both show a DISK line. File systems for single users (`/home/<name>`) are not looked at, nor is a `/home` that is a link to another place.
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
@@ -89,16 +111,18 @@ State comes from the hub file’s modification time, which is the arrival time b
 | State | File age |
 | --- | --- |
 | fresh | under 15 min |
-| stale | 15 to 35 min (1–3 drops missed) |
-| offline | over 35 min |
+| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock (this client’s when the hub’s can’t be read): it has no age to judge |
+| offline | over 35 min, or the same date in the future on its file for over 35 min |
 
 | Problem | Raised when | Cleared when |
 | --- | --- | --- |
 | OFFLINE / STALE | state as above | file is fresh |
+| MISSING | an `expect=<server>` line in the client's config, and no file with that name in the hub's listing (`no file on the hub`) | the file is there, or the line is gone |
 | ZFS | `zfs=not_healthy` | `healthy` |
 | SMART | `smart=warning` | `healthy` |
-| DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
+| DISK | `root_pct` or `home_pct` ≥ 90, one line each (`root disk 93% full`, `home disk 93% full`; no three-sample rule: disks fill, they don't spike) | that one is under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
+| CHECK | `probes_hung` names a tool; one line per tool | the key is gone, or no longer names it |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
 | CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
@@ -107,21 +131,26 @@ State comes from the hub file’s modification time, which is the arrival time b
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
-| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off | within 5 minutes |
+| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes; for a file dated in the future, when one with a sane date arrives |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |
-| HUB | the client cannot fetch from the hub | a fetch works |
+| HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`), or a folder in the cache takes the place of the record of how long a server was missed or dated ahead (`old reports may look new: …`), or of one server’s file or a record about it (`problems of web01 may not show: …`; the check goes on, but that server isn’t judged from its file: it keeps the problems shown last for half an hour, and is UNREADABLE after that; or its broken files or a second machine with its name may go unnoticed). In the Hub box the problems of the hub’s own machine come first, and these sentences have the line below; “+2 more” counts what doesn’t fit, and the Problems pane has all | a fetch works; that no longer holds |
 
-Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
+Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only; when one comes from a tool that hung, CHECK says so.
 
 **How problems combine**
 
-- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. A **stale** server shows STALE plus the problems in its last file.
+- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. One exception: a file dated in the future keeps its CLOCK line beside OFFLINE until a file with a sane date arrives, because that line says why the file's own time is no help. A **stale** server shows STALE plus the problems in its last file.
+- A **file dated in the future** has no age, so the client counts how long it has seen that same date (`~/.cache/stix/.future`, by its own clock). A server that still reports sends a new date each time and stays stale with its CLOCK line. The same date for more than 35 minutes is OFFLINE, however far ahead it is, and also once the clocks have caught up with it. The time in "no vitals for" is then counted from when the date was first seen. Only a file copied in this check starts the count, and a new date starts it afresh. So does a missing or damaged record. The client closed for a night and the same date still there is OFFLINE at once.
+- While the **hub's clock can't be read** (its folder is full, or this client's probe file can't be written), ages and future dates are measured with this client's clock and a HUB line says so; everything is judged as usual. If this client's clock is also more than 5 minutes slow, every server that just reported shows as stale with a CLOCK line, until the hub's clock can be read again.
+- **MISSING** is judged from the hub's own listing, never from what was copied: a server that was too large, over the limit or not reached is there. While the hub is unreachable, or its listing was too long to read whole, no server becomes missing, and one that was stays so. A client without `expect=` lines never shows it. Each client has its own list, so two clients can differ. On the dashboard a missing server has a row after the servers with a file, by name, for as long as its problem is there: “no file on the hub” in the same yellow, a dash for everything else. It isn’t counted in the pane’s title or by `stix status`, and there is nothing to open or ping: Enter and `d`, and `p` in the Servers pane, say “NAME has no file on the hub” in the bottom line, until the next key or the start of the next check; in the Problems pane `p` does nothing, as for any problem.
 - While the **hub is unreachable**, stix shows HUB plus exactly the problems it showed last time (the open problems in its log), and judges nothing else: it cannot tell a dead server from a dead hub, and re-judging old copies would log changes that never happened. Only HUB appearing and resolving is logged; once the hub is back, normal judging resumes.
 - An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
-- The problem log (`~/.local/state/stix/problems.log`) starts with the line `# stix-problems/1` and holds one tab-separated line per event: UTC time, `appeared` or `resolved`, kind, server, subject (or `-`), detail.
+- The problem log (`~/.local/state/stix/problems.log`) starts with the line `# stix-problems/1` and holds one tab-separated line per event: UTC time, `appeared` or `resolved`, kind, server, subject (or `-`), detail. The lines stay in the order in which things were noticed; an open problem's line is never rewritten.
+- **When a problem began.** For ZFS, SMART, DISK (root and home), UNIT (each unit), LOGINS, CPU, MEM and GPU the `appeared` time comes from the samples in the server's file, so a client that was away doesn't say "since I looked": it is the earliest sample of the unbroken run, ending now, in which the rule's limit is passed. Only the newest 12 samples count, the two hours that the collector keeps. A sample without the value, or more than 15 minutes between two samples, ends the run. The start is exact only when the sample just before the run says that the problem wasn’t there, and is at most 15 minutes older. Otherwise (a gap, an `unknown` or empty value, no older sample) the problem may be older: the time is written with `<=` before it. The Problems pane shows that as "before 16:40", and an exact start as "since 16:40", for up to 24 hours, also across midnight; then as "by 12-26" and "since 12-26"; the log page as "before 16:40" for today, else "before 2026-12-26 16:40". An exported log always has the date. When a problem is raised doesn't change: CPU, MEM and GPU still need their 30 minutes, and then began at the first sample over the limit.
+  - The time is never earlier than the last time the same problem was resolved, nor later than the check. If the server's clock is more than 5 minutes off, or can't be told, the check's own time is used, as for every other kind. A resolved line always has the check's time.
 
 ## Hub
 
@@ -153,7 +182,7 @@ Why each line matters (security audit, `docs/audits/security-audit-6a085d3.md`):
 
 This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
-**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/files/.{host}.tmp`, then `mv` to `{host}.vitals`. Same folder, so the rename is atomic. Clients skip files starting with `.`.
+**The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `files/{host}.vitals`. The temp file is in the root-owned folder above `files/`, out of the `vitals` account's reach, and on the same filesystem, so the rename is atomic.
 
 ## Collector
 
@@ -161,7 +190,7 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 **Each run**
 
-1. Read `/etc/default/stix`: `STIX_ROLE=hub|node`, `STIX_HUB_HOST`. No role set (a client-only machine): exit quietly. A node with no hub host: one error line, exit 1.
+1. Read `/etc/default/stix`: `STIX_ROLE=hub|node`, `STIX_HUB_HOST`. No role set: exit quietly, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node` again, exit 1. A node with no hub host: one error line, exit 1.
 2. `flock -n /run/stix.lock`, so a slow run can’t pile up behind another.
 3. Run every check through `run()`, so one failing tool can’t stop the report.
 4. Shift the history ring and write the file, ending with `end=1`.
@@ -190,23 +219,23 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 ## Client
 
-The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client.
+The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client. Its start times come from the samples where they can (see "How problems combine"), so they mostly agree too; what appeared and went while a client was away is not in its log.
 
-- **Fetch:** one `sftp -b` session with the client's key: `ls -1 /files`, write and read back the client's probe file `/files/.clock-<host>-<user>` (its time is the hub's clock), then `-get -p /files/*.vitals` into `~/.cache/stix/.incoming/`. Decided by sftp's exit code and what arrived, never by its message text: exit 255 is HUB "unreachable", exit 1 is HUB "folder can't be read" (missing or unreadable), and in both cases the cache stays as it was. A file the hub lists but that can't be copied is a bad fetch for that server only (UNREADABLE after two). One check runs at a time per user (a lock), so the dashboard and a cron `stix status` never collide.
-- **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 500 servers per fetch; the problem log is shortened past 1 MB, keeping every open problem.
+- **Fetch:** two `sftp -b` sessions with the client's key, sharing one 90-second limit. The first runs `ls -ln /files` and writes and reads back the client's probe file `/files/.clock-<host>-<user>` (its time is the hub's clock). The second runs one `-get -p` per file into `~/.cache/stix/.incoming.<pid>/`, only for regular files with a safe name and a listed size of at most 64 KB, at most 500 of them, never a wildcard: any key holder can make a file of any size. It runs at about 1 MB/s (`sftp -l 8000`), so a file that grows while it is copied fills at most about 90 MB, and 500 files of the largest size take about 33 seconds. Order: first the servers whose turn never came last time, the longest without a copy ahead; then the others; then those that arrived bad; then the one that was being copied when the time ran out; last those that were too large, or grew past the limit while they were copied, until they have been copied whole. So on a link too slow for all of them a different part is copied each time, and every server gets its turn. A larger file is not copied and is a bad fetch for that server ("file larger than 65536 bytes"). If the limit passes during the second session the hub is not called unreachable: the files that arrived whole are used, the one being copied is dropped (a bad fetch only if it had grown past 64 KB), and one HUB line says how many are missing ("fetch did not finish: 11 of 12 servers not copied"; one problem in the log, whatever the numbers). A server whose turn never came, or whose file was cut off, is not judged, like one over the 500 limit, for about half an hour (see Limits): its copy is old only because of the link. Nothing over 64 KB or unfinished leaves that folder, which is removed after every check. Leaving the dashboard stops an sftp that still runs. When stix ends by a signal instead (TERM, HUP, INT or KILL, so also Ctrl-C on `stix status` and a closed terminal window), its sftp runs on to its own end, but only into the folder of that process, which a later check removes. Decided by sftp's exit code and what arrived, never by its message text: exit 255 is HUB "unreachable", exit 1 is HUB "folder can't be read" (missing or unreadable), and in both cases the cache stays as it was. A file the hub lists but that can't be copied is a bad fetch for that server only (UNREADABLE after two). One check runs at a time per user (a lock), so the dashboard and a cron `stix status` never collide. A check waits for another one for longer than a check that is all right can take, however slow the link: 90 seconds of copying, 1 second each for what the two sftp runs leave behind and for stopping them, and 30 for this computer's own disk, so 124. Its own 90 seconds begin when it has the lock. If one check holds it for longer, that stix hangs: "could not check: another stix hangs: the check of process 1234 has not ended in 124 s", exit 3, and nothing is judged or logged. That process is never signalled. Others that take turns don't count as one: each check writes a line of its own into the lock file. The lock has no queue, so with many dashboards at once some wait their turn for longer. sftp's output may stay open for one second after sftp has ended, should something it started live on: then what arrived is used.
+- **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 64 KB per file, 500 servers per fetch (those the client has a good copy of first, then the rest by name; one HUB line says how many were not copied). A server passed over, by this limit or by the time limit, is not judged: it keeps the state and problems shown last time, and nothing is logged for it. Once checks have missed it for 30 minutes it is judged by the age of its copy again, so servers past the 500 limit show OFFLINE after about half an hour; the HUB line stays. A copy taken in whole ends the 30 minutes, and more than 20 minutes without a check start them afresh: after a night off, an old copy means nothing yet. The problem log is shortened past 1 MB, keeping every open problem.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
-- **Draw:** screens and keys as in `docs/PLAN.md` and the mockups. `p` pings the first IP, now the WireGuard address.
+- **Draw:** screens and keys as in the mockups (`docs/mockups/stix.md`). `p` pings the first IP, now the WireGuard address.
 
 
 | Local path | Holds |
 | --- | --- |
-| `~/.config/stix/config` | hub address |
+| `~/.config/stix/config` | hub address, and the servers to expect (`expect=<server>`, optional) |
 | `~/.config/stix/id_ed25519` | this client’s key |
-| `~/.cache/stix/` | last fetched files |
-| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
+| `~/.cache/stix/` | last fetched files; mode 700, as they say who logs in where |
+| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it); mode 600, like an export, in a folder of mode 700 |
 
-Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20).
+Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20). Its last line counts them and the servers with a file on the hub, copied or not, `2 problems (3 servers)`, so a missing server is noticed; with the hub unreachable there is no count.
 
 ## Setup commands
 
@@ -216,7 +245,7 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 | --- | --- | --- |
 | `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
 | `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
-| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/` |
+| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; run again it keeps the `expect=` lines and the comments, or stops before it changes anything: at a line it doesn’t know, or at a config that is a pipe, a device, a folder with something in it, or a link to anything but the user’s own file, in a folder they can write. A link to such a file stays, and the file behind it is written. `stix status` and the dashboard refuse the same things in the same words, with two differences, because they only read: the folder doesn’t matter, and the file behind a link may also be root’s, for a config that is managed centrally |
 | `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
 | `sudo stix hub forget <name>` | hub | removes a retired server's file and its `node-<name>` key, so it drops off every client and can't report again; refuses the hub's own name; safe to repeat |
 
@@ -230,14 +259,14 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu 26.04 (resolute) only. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role, released to `ppa:odofad/stable` for Ubuntu 26.04 (resolute). The nightly also builds for 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
-| Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
+| Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `util-linux` (Recommends `iputils-ping`) |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
+| Depends | `openssh-client`, `cron`, `iproute2`, `procps` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (the series' default toolchain), and for the tests `procps`, `bsdutils`, `openssh-client`, `openssh-sftp-server` |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
@@ -246,13 +275,24 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 **Each release**
 
-1. Update `debian/changelog` (for example `0.1.3-1~resolute1`) and `STIX_COMMIT` in `debian/rules`, and commit them.
-2. `cargo vendor`, then `debuild -S`.
-3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
-   proving ground, not an experimental PPA.
+1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
+2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
+3. `dput ppa:odofad/stable`. The maintainer does this by hand, from `main`.
 4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.
+
+**The nightly** (since 27 Dec 2026)
+
+A timer outside this repository clones `dev` every night, builds it for resolute and stonking and
+publishes it to the experimental PPA only. It builds only when `dev` has moved since the last
+nightly that worked.
+
+- What goes into `dev` must build as a package, with every test.
+- A package whose version is there already is not replaced. A merge into `dev` that should reach
+  experimental needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
+  `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
+  of them are lower than `0.1.5-1~resolute1`.
 
 To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
@@ -270,6 +310,8 @@ The file format and the collector come first because everything else reads them;
 ```
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
+
+The reports named `docs/tests/…` below are now in the private `odofad/test-evidence` repo, under `Vitalstatistix/docs/tests/`.
 
 **Between phases 3 and 4: app health.** Programs such as Magvault report their own health through a health file that the collector reads (`docs/app-health.md`, locked 18 December 2026). The collector part and its tests are written; the APP and APPS rules are part of phase 4. Its testbed steps run after the phase 3 soak (`docs/test-bot.md`, app health).
 
@@ -300,7 +342,7 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 ### Phase 4 · Client core
 
-- [x] Fetch with `scp -p`; keep last copy on failure (`fetch.rs`)
+- [x] Fetch, keeping the last copy on failure (`fetch.rs`; built with `scp -p`, since replaced by `sftp`, see Client)
 - [x] Parser with `end=1` and required-key checks (`vitals.rs`)
 - [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`)
 - [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
@@ -333,11 +375,13 @@ Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
 
 - [x] `debian/` folder: control, rules, changelog, cron file, docs and app-health examples, as `docs/packaging.md` (built by the maintainer)
 - [x] `cargo vendor`; offline build passes with resolute's `rustc` (0.1.0 to 0.1.2 built on Launchpad)
-- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1; 0.1.3-1 packaged at `8cb75cf`); each build tested on the testbed from stable before real machines take it
+- [x] Upload to `ppa:odofad/stable` (0.1.0-1, 0.1.1-1, 0.1.2-1, 0.1.4-1; 0.1.3-1 was packaged at `8cb75cf` and has no test report from stable); each build tested on the testbed from stable before real machines take it
 - [x] 0.1.3 from git: the regression and MU-01 to MU-25 at `a6e7af1` found corrupted uploads (`docs/tests/release-0.1.3-a6e7af1-20261220.md`); fixed and retested at `55332fc` (`docs/tests/fsetstat-retest-55332fc-20261220.md`)
-- [ ] 0.1.3 from stable: the upgrade from 0.1.2, a two-hour cron soak and a quick pass
+- [x] 0.1.3 from stable: replaced by the 0.1.4 run below, which made the same three checks
 - [x] 0.1.4: the open findings from the `a6e7af1` run fixed (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule, now judged by time); its testbed run is MU-03, 08, 09, 10, 17, 24 and 26
-- [ ] Tag the commit; install on every machine
+- [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
+- [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
+- [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
 ## Deferred work and accepted risks
@@ -351,9 +395,19 @@ These wait until v1 has run on real machines; none blocks the build.
 | One hub account per node | Only matters if a node is compromised |
 | Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable (`stix status` already gives the answer as an exit code) |
 | bats tests for the collector | `shellcheck` plus fixtures cover phase 1 |
+| Per-server expected-offline state | No enrolled server needs it yet; `stix hub forget` covers a machine that is off for long. If built, the setting must be one all clients agree on and must never hide a server from the Servers pane |
 
 **Accepted risks**
 
-- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- A server that checks don't get to copy keeps the state and problems it was last shown with for up to 30 minutes, with a HUB line. One that was never copied is not in the list at all: only that line's count tells of it. After that a server that is fine can show STALE or OFFLINE: on a link so slow that its turn comes less than every half hour, or past the 500 limit (it passes over the same ones each time).
+- A client that checks less often than every 20 minutes, such as an hourly cron `stix status`, never reaches those 30 minutes: a server missed at every check keeps its last shown state. The HUB line and exit code 1 are the sign.
+- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only, and one they make huge is not copied. A file that grows between a check's listing and its copying is still copied until the check's 90-second limit, so it can put about 90 MB on a client's disk until the check ends, and keep the servers after it from being copied. From the next check on it is copied last, until it has been copied whole, and those it held up go first, so they recover. A key holder can still hold up the rest by growing several files, for one check each, and start again once those have been copied whole. That shows: the HUB line at each such check, UNREADABLE for a file that grew twice in a row, and after about half an hour the servers held up are judged by the age of their copy again, so none hides behind it for longer. On a link too slow for all files, one that was too large once can wait long for its next copy, because it goes last. A key holder can also fill the 500 places: a junk file that never parsed takes no known server's place, but one that parsed once counts as known and can keep out servers added later. The HUB line about files not copied shows it. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
 - A hub whose disk is completely full can’t report on itself: its collector fails with one line (`can't write …: disk full`) and its own file stops updating, so clients show it STALE, then OFFLINE, and every node’s uploads fail too. DISK warns at 90 %, long before that.
+- Any user on a server can add false entries to its `sudo_recent`, and five of them push the real ones out of it, because it holds the last five. No field that the journal fills in itself marks every real sudo line, so stix can’t tell them apart without missing some real ones. The real lines stay in the server’s own journal for as long as it goes back.
+- A journal damaged in the middle gives fewer records and still ends well (`journalctl` exits 0). stix can’t see that: `last_login` may then be an older login, or `none`.
+- logind writes a session’s class into the journal only from systemd 258 on. On an older release where `last` isn’t installed, only SSH logins are found; Ubuntu 24.04 and older have `last`.
+- **Not yet tested:** a login at a graphical login screen as `last_login`. No test machine has one. It should count like any other session (class `user`); only a made-up record of it has been read so far.
+- `failed_logins` in rare cases: with more than 1000 connections open at the same moment some count twice (sshd lets in about 100 unfinished logins by default). Someone who logs in as the made-up user “Failed password for root” counted 2 in 0.1.4 and counts 1 now, which is right. At `LogLevel VERBOSE`, keys refused on a connection that never got a closing line count 0 when a later connection with the same process id logs in.
+- The run waits without a time limit for the first line of the process that supervises a tool. Only bash itself writes it, so nothing but a stopped process (SIGSTOP) can hold it up; the run would then hold the lock until that process goes on or is killed.
+- Where `/proc` can’t be read, a tool that hangs is stopped and its value is `unknown`, but `probes_hung` doesn’t name it: that needs the process to be seen running.
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.
