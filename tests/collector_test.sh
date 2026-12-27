@@ -166,13 +166,72 @@ check "last_upgrade ignores plain installs" "2026-12-14 08:00:00" "$(parse_last_
 check "last_upgrade empty log" "" "$(parse_last_upgrade </dev/null)"
 
 # --- parse_failed_logins ---
-ssh_log='Invalid user admin from 198.51.100.88 port 51122
-Failed password for invalid user admin from 198.51.100.88 port 51122 ssh2
-Failed password for root from 198.51.100.23 port 40022 ssh2
-Failed publickey for odofad from 10.8.0.5 port 52000 ssh2
-Accepted publickey for odofad from 10.8.0.5 port 52001 ssh2'
-check "failed logins: invalid user counted once" 3 "$(parse_failed_logins <<<"$ssh_log")"
+# conn PID TEXT...: what one connection logged.
+conn() { local id="$1" l; shift; for l in "$@"; do echo "2026-12-27T03:46:22+02:00 gw02 sshd-session[$id]: $l"; done; }
+failed() { conn 100 "$@" | parse_failed_logins; }
+at='198.51.100.20 port 42964'
+# From real runs on 26.04 and 26.10 (names and addresses changed).
+check "failed logins: a key that isn't known, for a user who exists" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a user who doesn't exist" 1 \
+  "$(failed "Invalid user nosuch from $at" "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a wrong password" 1 "$(failed "Failed password for admin from $at ssh2" "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a wrong password for no one" 1 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2")"
+check "failed logins: logged in" 0 "$(failed "Accepted publickey for admin from $at ssh2: ED25519 SHA256:abc" "Disconnected from user admin $at")"
+check "failed logins: a port scan or a check" 0 \
+  "$(failed "Connection closed by $at" "Connection reset by $at [preauth]" "banner exchange: Connection from $at: invalid format")"
 check "failed logins: none" 0 "$(parse_failed_logins </dev/null)"
+# The SSH server's other words for the same.
+for line in "Connection reset by authenticating user admin $at [preauth]" "Disconnected from authenticating user admin $at [preauth]" \
+  "Disconnected from invalid user x $at [preauth]" "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]" \
+  "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" "Failed keyboard-interactive/pam for admin from $at ssh2"; do
+  check "failed logins: ${line%% admin*}" 1 "$(failed "$line")"
+done
+check "failed logins: each wrong password counts, how it ended doesn't" 3 "$(failed "Failed password for admin from $at ssh2" \
+  "Failed password for admin from $at ssh2" "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
+  "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]")"
+check "failed logins: three wrong passwords for no one" 3 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2" \
+  "Failed password for invalid user nosuch from $at ssh2" "Failed password for invalid user nosuch from $at ssh2" \
+  "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a password prompt left alone" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a slip, then in" 1 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
+check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
+# Process ids come round again. In the order the journal has them, oldest first.
+check "failed logins: the id of a login, used again" 1 "$(failed "Accepted publickey for admin from $at ssh2" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: the id of a failure, used again" 2 "$(failed "Connection closed by authenticating user root $at [preauth]" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: a wrong password, then its id used again" 2 "$(failed "Failed password for admin from $at ssh2" \
+  "Connection closed by authenticating user admin $at [preauth]" "Connection closed by authenticating user root $at [preauth]")"
+# LogLevel VERBOSE has a line per refused key. The one exception from "not less than 0.1.4".
+key="Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+check "failed logins: keys that didn't fit, then one that did" 0 "$(failed "$key" "$key" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: a wrong password between them still counts" 1 "$(failed "$key" "Failed password for admin from $at ssh2" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: keys that didn't fit" 2 "$(failed "$key" "$key" "Connection closed by authenticating user admin $at [preauth]")"
+# An hour of attack: a million lines, 250,000 connections, half of them without a closing line.
+flood() {
+  awk 'BEGIN { for (i = 0; i < 250000; i++) { h = "2026-12-27T03:46:22+02:00 gw02 sshd-session[" i "]: "; at = " from 198.51.100.20 port 42964"
+    print h "Invalid user u" i at; print h "Failed password for invalid user u" i at " ssh2"; print h "Failed password for invalid user u" i at " ssh2"
+    print h (i % 2 ? "Connection closed by invalid user u" i " 198.51.100.20 port 42964 [preauth]" : "Received disconnect" at) } }'
+}
+check "failed logins: a flood, in 64 MB" "500000" "$(flood | (ulimit -v 65536; parse_failed_logins))"
+check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
+  conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
+check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
+
+# Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
+rule_0_1_4() { awk '/Invalid user / { n++; next }
+  /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
+old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2"
+  "Failed password for invalid user nosuch from $at ssh2" "message repeated 2 times: [ Failed password for admin from $at ssh2]"
+  "message repeated 2 times: [ Invalid user nosuch from $at]" "Accepted password for admin from $at ssh2")
+for line in "$key" "${old_lines[@]}"; do
+  was=$(rule_0_1_4 <<<"$line")
+  now=$(failed "$line")
+  check "failed logins: not less than 0.1.4: ${line%% from*}" yes "$( ((now >= was)) && echo yes || echo "$now, was $was")"
+done
+check "failed logins: 0.1.4 counted 4 of these together" 4 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
+check "failed logins: and so do we, one process id for all of them" 4 "$(failed "${old_lines[@]}")"
+check "failed logins: a line without a process id" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/\[7\]//' | parse_failed_logins)"
 
 # --- parse_sudo ---
 sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/apt update
@@ -239,6 +298,9 @@ check "registration missing health" "bad health= missing" "$(printf 'max_age_min
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
 check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
 check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+long="/$(printf 'x%.0s' $(seq 1023))"
+check "registration longest path" "ok 15 $long" "$(printf 'health=%s\n' "$long" | parse_registration)"
+check "registration path too long" "bad health path over 1024 characters" "$(printf 'health=%sx\n' "$long" | parse_registration)"
 check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
 check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
 check "health problem" $'problem\nserve down\ndrive failing' \
@@ -310,8 +372,9 @@ rm -rf "$T"
 # A tool that prints something believable and then hangs: the answer is `unknown`, never
 # the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
 # from this machine.
-hang=$(mktemp -d)
-stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# Open to others: as root, a health file and the tools that read it are opened as nobody.
+hang=$(mktemp -d); chmod 755 "$hang"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
 # probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
 # never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
 # and another answers, or leaves a trace first.
@@ -340,9 +403,9 @@ running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo
 app_hangs() (
   PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
   rm -rf "$hang/slow"
-  mkdir -p "$hang/slow"
-  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
-  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  mkdir -m 755 "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod 755 "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg" "$hang/health"
   judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 60'
@@ -366,21 +429,30 @@ stub apt-get 'sleep 60'
 check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
-# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
-# would cost the whole limit; an answer takes some milliseconds.
-slow_answers() (
-  PROBE_SECONDS=30 STATE_DIR="$hang" slow=0
-  trap on_exit EXIT
-  exec 3>&2
-  for _ in $(seq 150); do
-    t=$SECONDS
-    out=$(run printf hi)
-    [ "$out" = hi ] || slow="$slow, a wrong answer"
-    [ $((SECONDS - t)) -lt 15 ] || { slow=1; break; }
-  done
-  echo "$slow"
+# Many quick answers with the trap main sets: none may be called hung, wrong or slow. Bash's
+# `wait -n` missed one in some thousands, so the rule against it is checked by itself.
+check "quick answers, over and over" "300 calls: hung 0, wrong 0, slow 0" "$("$here/probe_loop.sh" 300 | tail -n 1 | cut -d, -f1-3)"
+check "no wait -n" "" "$(grep -n '^[^#]*wait -n' "$here/../scripts/collect_vitals.sh")"
+# told: what the supervisor said, or didn't. Hung needs a process that is seen to run.
+tell() (
+  local note
+  # shellcheck disable=SC2034  # told reads it
+  PROBE_GRACE=1
+  exec {note}< <(eval "$1")
+  if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
 )
-check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+sleep 60 & alive=$!
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
+check "told: silence, and another process has its id" "ended 137" "$(tell 'sleep 3' "$alive" 1)"
+check "told: silence, and the tool is a zombie" "ended 137" "$(tell 'sleep 3' "$(cat "$hang/zombie.pid")" "$(awk '{ print $22 }' "/proc/$(cat "$hang/zombie.pid")/stat")")"
+check "told: silence, and it had ended before we looked" "ended 137" "$(tell 'sleep 3' "$alive" "")"
+check "told: late, but the tool is gone" "ended 124" "$(tell 'printf 1; sleep 1.5; echo 24; sleep 1' 4194304 1)"
+check "told: no supervisor any more" "ended 137" "$(tell : "$alive" "$(started "$alive")" 30)"
+kill "$alive" "$holder"
 # A tool that writes without end: no value from the part that was read, and no hang.
 stub zpool 'echo "all pools are healthy"; exec yes'
 check "endless output: zfs" "unknown" "$(quick probe zfs)"
@@ -501,8 +573,12 @@ rm "$hang/stuck.df"
 rm "$hang/df"
 # More than a pipe holds, read to the end.
 # shellcheck disable=SC2016  # the stub's own variables
-stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
 check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# Any user can log as sshd (`logger -t sshd`): only a process of root's counts.
+stub journalctl "n=0; case \"\$*\" in *' _UID=0') ;; *) n=5 ;; esac
+  while [ \$n -gt 0 ]; do echo \"2026-12-27T03:46:22+02:00 h sshd[\$n]: Failed password for root from 10.0.0.1 port 1\"; n=\$((n-1)); done"
+check "failed logins: lines another user wrote don't count" 0 "$(probe failed_logins)"
 # An app's health file on a file system that hangs.
 check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
 check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"

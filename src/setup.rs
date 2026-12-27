@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::fetch;
 use crate::sshkey::{self, Label, PublicKey};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
@@ -22,7 +23,7 @@ const CHROOT: &str = "/var/server-status";
 /// The vitals files on the hub's own disk, and as the `vitals` account sees them.
 const HUB_DIR: &str = "/var/server-status/files";
 #[cfg(test)]
-const REMOTE_DIR: &str = crate::fetch::REMOTE_DIR;
+const REMOTE_DIR: &str = fetch::REMOTE_DIR;
 const VITALS_USER: &str = "vitals";
 const VITALS_HOME: &str = "/var/lib/vitals";
 /// Root-owned key list for `vitals` (audit S1/S2: the account must not own it).
@@ -291,7 +292,7 @@ fn ensure_vitals_user() -> Result<()> {
 /// Writes `stix.conf`; if `sshd -t` rejects the result, puts the old file back.
 fn install_sshd_conf() -> Result<()> {
     let conf = Path::new(SSHD_CONF);
-    let old = fs::read_to_string(conf).ok();
+    let old = read_if_there(conf)?;
     if old.as_deref() == Some(SSHD_CONF_TEXT) {
         say(&format!("{SSHD_CONF} already in place"));
         return Ok(());
@@ -368,7 +369,7 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
         return Err(usage("hub forget needs exactly one argument: the server's name as the Servers pane shows it"));
     };
     require_root(true, "hub forget")?;
-    if !crate::fetch::safe_name(name) {
+    if !fetch::safe_name(name) {
         return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
     }
     if name.starts_with("node-") || name.starts_with("client-") {
@@ -472,6 +473,10 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
             "this machine is the hub, and the hub already reports on itself; \
              to watch from here, run `stix setup client` as your normal user",
         ));
+    }
+    if role == Role::Client {
+        // Before anything is asked or changed.
+        kept_lines(&client_config()?).ctx(|| "nothing was changed".to_string())?;
     }
     let hub = match &opts.hub {
         Some(h) => h.clone(),
@@ -604,6 +609,10 @@ fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()
     Ok(())
 }
 
+fn client_config() -> Result<PathBuf> {
+    Ok(home()?.join(".config/stix/config"))
+}
+
 fn write_role_config(role: Role, hub: &str) -> Result<()> {
     match role {
         Role::Node => {
@@ -611,9 +620,14 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
             say(&format!("{DEFAULT_FILE}: STIX_ROLE=node, STIX_HUB_HOST={hub}"));
         }
         Role::Client => {
-            let path = home()?.join(".config/stix/config");
-            write_atomic(&path, &render_client_config(hub), 0o600)?;
+            let path = client_config()?;
+            // Read again: the questions in between may have taken a while.
+            let kept = kept_lines(&path)?;
+            write_atomic(&path, &(render_client_config(hub) + &kept), 0o600)?;
             say(&format!("{}: hub={hub}", path.display()));
+            if !kept.is_empty() {
+                say("kept its comments and expect= lines");
+            }
         }
     }
     Ok(())
@@ -659,7 +673,7 @@ fn prove_delivery() -> Result<()> {
 /// and `stix status` use (audit A-M10).
 fn test_pull() -> Result<()> {
     let paths = crate::check::paths_from_env()?;
-    let cfg = crate::fetch::load_config(&paths)?;
+    let cfg = fetch::load_config(&paths)?;
     let c = crate::check::run(&cfg, &paths)?;
     if let Some(e) = &c.fetched.hub_error {
         return Err(Error::new(ErrorKind::Command, format!("test fetch failed: {}", e.detail())));
@@ -714,6 +728,38 @@ pub fn render_node_default(hub: &str) -> String {
 /// `~/.config/stix/config` for a client.
 pub fn render_client_config(hub: &str) -> String {
     format!("hub={hub}\nuser={VITALS_USER}\n")
+}
+
+/// The lines of a client's config that setup keeps, in their order: comments and `expect=`.
+///
+/// # Errors
+/// The file is there but can't be read, or an `expect=` line is no good. Setup stops then: a new
+/// config would lose what the operator wrote.
+fn kept_lines(config: &Path) -> Result<String> {
+    let mut kept = String::new();
+    for (n, line) in read_if_there(config)?.unwrap_or_default().lines().map(str::trim).enumerate() {
+        let expect = line.split_once('=').filter(|(key, _)| key.trim() == fetch::EXPECT);
+        if let Some((key, name)) = expect {
+            fetch::expected_server(key, name).ctx(|| format!("{}: line {}", config.display(), n + 1))?;
+        }
+        if expect.is_some() || line.starts_with('#') {
+            kept += &format!("{line}\n");
+        }
+    }
+    Ok(kept)
+}
+
+/// The text of a file that setup is about to replace; `None` when there is none, or a folder in
+/// its place, which [`write_atomic`] deals with.
+///
+/// # Errors
+/// It is there but can't be read: that must never pass for an empty file.
+fn read_if_there(path: &Path) -> Result<Option<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => Ok(None),
+        Err(e) => Err(fetch::unreadable(path, &e)),
+    }
 }
 
 /// The `ssh-ed25519` lines of `ssh-keyscan` output, newline-terminated.
@@ -939,6 +985,49 @@ mod tests {
     fn renders_config_files() {
         assert_eq!(render_node_default("10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
         assert_eq!(render_client_config("10.77.0.1"), "hub=10.77.0.1\nuser=vitals\n");
+    }
+
+    /// Setting up again keeps what the operator wrote, or changes nothing at all.
+    #[test]
+    fn setup_keeps_the_operators_lines() {
+        let dir = std::env::temp_dir().join(format!("stix-keep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config");
+        let kept = |old: &[u8]| {
+            fs::write(&path, old).unwrap();
+            let kept = kept_lines(&path).map_err(|e| e.to_string());
+            assert_eq!(fs::read(&path).unwrap(), old, "only looked at");
+            kept
+        };
+        assert_eq!(kept_lines(&path).unwrap(), "", "no file yet");
+        assert_eq!(kept(b"").unwrap(), "");
+        let old =
+            "# mine\nhub=10.77.0.9\nuser=x\n\n# the web servers\nexpect=web02\n  expect=web01.lan \nxpect=c\n#end";
+        assert_eq!(kept(old.as_bytes()).unwrap(), "# mine\n# the web servers\nexpect=web02\nexpect=web01.lan\n#end\n");
+        for (bad, says) in [
+            ("hub=a\n\nexpect=../x\n", "line 3: \"../x\" after expect= is not a server name"),
+            ("expect = web01\n", "line 1: "),
+            ("#\nexpect=web01.vitals\n", "line 2: \"web01.vitals\" after expect=: leave out the ending .vitals"),
+        ] {
+            let why = kept(bad.as_bytes()).unwrap_err();
+            assert!(why.contains(says) && why.contains(path.to_str().unwrap()), "{why}");
+        }
+        // Not readable is not empty.
+        let why = kept(b"expect=web01\n# caf\xe9\n").unwrap_err();
+        assert!(why.contains(path.to_str().unwrap()) && why.contains("by hand"), "{why}");
+        fs::write(&path, "expect=web01\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&path).is_err() {
+            // Not as root, who can read it anyway.
+            let why = kept_lines(&path).unwrap_err().to_string();
+            assert!(why.contains(path.to_str().unwrap()) && why.contains("by hand"), "{why}");
+        }
+        // A folder in its place holds no lines; writing the file deals with it.
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert_eq!(kept_lines(&path).unwrap(), "");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

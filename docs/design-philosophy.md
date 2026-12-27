@@ -12,8 +12,8 @@ but the eye goes to problems first. "Nothing to see" must mean "nothing is wrong
 
 Each server writes one plain `key=value` file every 10 minutes and copies it to the hub. There
 is no database, no agent and no network service of stix's own: SSH keys, cron and scp do the
-work. A server exists because its file exists. You can `ls` and `cat` everything when stix
-itself is not running.
+work. A server exists because its file exists; a client that wants to be told when one has none
+can list it (`expect=NAME`). You can `ls` and `cat` everything when stix itself is not running.
 
 ## The hub only stores
 

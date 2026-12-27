@@ -50,7 +50,12 @@ pub const UNREADABLE_AFTER: u32 = 2;
 pub struct Config {
     pub hub: String,
     pub user: String,
+    /// The servers that should have a file on the hub (`expect=` lines); MISSING when not.
+    pub expect: BTreeSet<String>,
 }
+
+/// The config key of a server that should be there.
+pub const EXPECT: &str = "expect";
 
 /// Where a client keeps its files.
 #[derive(Debug, Clone)]
@@ -177,8 +182,8 @@ pub struct Fetched {
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
     pub hub_now: SystemTime,
-    /// How many servers have a file on the hub, by its listing; `None` when it wasn't read.
-    pub listed: Option<usize>,
+    /// The servers that have a file on the hub, by its listing; `None` when it wasn't read.
+    pub listed: Option<BTreeSet<String>>,
     /// What the fetch had to leave out, when it worked.
     pub warnings: Vec<Warning>,
 }
@@ -190,15 +195,46 @@ pub struct Fetched {
 pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    let mut expect = BTreeSet::new();
+    let lines = text.lines().map(str::trim).enumerate();
+    for (n, line) in lines.filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         match line.split_once('=') {
             Some(("hub", v)) => hub = Some(setup::validate_host(v)?.to_string()),
             Some(("user", v)) => user = setup::validate_user(v)?.to_string(),
+            Some((key, v)) if key.trim() == EXPECT => {
+                expect.insert(expected_server(key, v).ctx(|| format!("line {}", n + 1))?.to_string());
+            }
             _ => return Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
         }
     }
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
-    Ok(Config { hub, user })
+    Ok(Config { hub, user, expect })
+}
+
+/// The name in an `expect=NAME` line, given both sides of the `=`.
+///
+/// # Errors
+/// It can't be a server's name, or there are spaces before the `=`.
+pub fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+    let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
+    if key != EXPECT {
+        return bad(format!("write {EXPECT}=NAME without spaces"));
+    }
+    match name.strip_suffix(SUFFIX) {
+        Some(short) if safe_name(short) => bad(format!("{name:?} after {EXPECT}=: leave out the ending {SUFFIX}")),
+        _ if safe_name(name) => Ok(name),
+        _ => bad(format!("{name:?} after {EXPECT}= is not a server name")),
+    }
+}
+
+/// A config that is there but can't be read. Setup won't replace it either, so nothing here
+/// sends the user to it before the file is seen to.
+pub fn unreadable(path: &Path, e: &io::Error) -> Error {
+    let why = match e.kind() {
+        io::ErrorKind::InvalidData => "it is not plain UTF-8 text".to_string(),
+        _ => e.to_string(),
+    };
+    Error::new(ErrorKind::Io, format!("{} can't be read ({why}); correct it by hand, or move it away", path.display()))
 }
 
 /// Reads the config file.
@@ -209,6 +245,8 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
     let text = fs::read_to_string(&paths.config).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
+        } else if e.kind() != io::ErrorKind::IsADirectory {
+            unreadable(&paths.config, &e)
         } else {
             // Name the file: "Is a directory" alone says nothing (MU-08).
             Error::new(
@@ -321,6 +359,10 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
     private::dir(&paths.cache)?;
     let path = paths.cache.join(".lock");
+    if private::not_a_file(&path) {
+        // Nobody can hold a lock on it. A folder stays, and opening it says so.
+        let _ = fs::remove_file(&path);
+    }
     let f = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -587,6 +629,9 @@ pub fn safe_name(n: &str) -> bool {
 /// One vitals file, or why it can't be used.
 pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
     if meta.len() > crate::vitals::MAX_FILE as u64 {
         return Err(ParseError::TooLarge.to_string());
     }
@@ -618,9 +663,16 @@ fn modified(path: &Path) -> Result<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))
 }
 
+/// What [`read_small`] gives for something that is no file: a line that makes no sense to any
+/// reader, as in a damaged one. The next write replaces it.
+const DAMAGED: &str = "?\n";
+
 /// A small bookkeeping file's text; a missing file is empty. Any other failure is an
 /// error, not an answer (Magvault rulebook: a read that fails is never "nothing").
 pub fn read_small(path: &Path) -> Result<String> {
+    if private::not_a_file(path) {
+        return Ok(DAMAGED.to_string());
+    }
     match fs::read(path) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -634,6 +686,8 @@ pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
     // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
     let _ = fs::remove_dir(path);
+    // A leftover of any kind: writing into a pipe could wait for ever.
+    let _ = fs::remove_file(&tmp);
     let done = fs::write(&tmp, text)
         .ctx(|| format!("writing {}", tmp.display()))
         .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
@@ -703,12 +757,72 @@ mod tests {
     fn config_parsing() {
         assert_eq!(
             parse_config("hub=10.77.0.1\nuser=vitals\n").unwrap(),
-            Config { hub: "10.77.0.1".into(), user: "vitals".into() }
+            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new() }
         );
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
         assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+        // Setup would stop at such a file too, so it isn't sent there.
+        let d = tmp("config");
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        fs::write(&paths.config, b"hub=a\n# caf\xe9\n").unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("not plain UTF-8 text") && why.contains("by hand") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+        let expect =
+            |text: &str| parse_config(&format!("hub=a\n{text}")).map(|c| c.expect.into_iter().collect::<Vec<_>>());
+        assert_eq!(expect("expect=b\nexpect=a.lan\n expect=b \n").unwrap(), ["a.lan", "b"], "twice is once");
+        let why = expect("# c\n\nexpect=web01.vitals\n").unwrap_err().to_string();
+        assert_eq!(why, "line 4: \"web01.vitals\" after expect=: leave out the ending .vitals");
+        assert!(expect("expect =a\n").unwrap_err().to_string().starts_with("line 2: "));
+        for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", ".vitals", &"x".repeat(65)] {
+            let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
+            assert!(why.contains("is not a server name"), "{bad}: {why}");
+        }
+    }
+
+    /// Runs `work`; it must end soon, whatever is in its way.
+    fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(work()));
+        rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
+    }
+
+    /// Opening a pipe waits for its other end, for ever.
+    #[test]
+    fn a_pipe_in_place_of_a_cache_file_is_a_damaged_one() {
+        let d = tmp("pipe");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let pipe = |name: &str| {
+            let path = d.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _ = fs::remove_file(&path);
+            assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+            path
+        };
+        for name in [".waits", ".future", ".bad/a", ".ids/a", ".waits.stix-tmp"] {
+            let path = pipe(name);
+            let plain = path.clone();
+            let wrote = soon(name, move || {
+                let _ = read_small(&path);
+                write_small(&path, "x\n")
+            });
+            assert!(wrote.is_ok() && fs::read_to_string(&plain).unwrap() == "x\n", "{name}: a new one takes its place");
+        }
+        let path = pipe(".waits.stix-tmp").with_file_name(".waits");
+        assert!(soon("the temp file", move || write_small(&path, "y\n")).is_ok());
+        let path = pipe(".bad/a");
+        assert_eq!(soon("bad", move || read_bad(&path)).unwrap().0, 1, "damaged, so a bad fetch was noted");
+        let path = pipe(".ids/a");
+        assert!(soon("ids", move || read_ids(&path)).unwrap().is_empty());
+        let path = pipe("a.vitals");
+        assert_eq!(soon("vitals", move || read_vitals(&path)).unwrap_err(), "not a regular file");
+        pipe(".lock");
+        let paths2 = paths.clone();
+        assert!(soon("the lock", move || try_lock(&paths2).map(|l| l.is_some())).unwrap());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -817,7 +931,7 @@ mod tests {
         let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
         drop_file(&d.join(INCOMING), "a", &"x".repeat(70_000), MIN);
         // Not an address ssh can use, so sftp fails without touching the network.
-        let cfg = Config { hub: "host.invalid".into(), user: "vitals".into() };
+        let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
         assert!(refresh(&cfg, &paths, SystemTime::now()).map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists());
