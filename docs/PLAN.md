@@ -30,7 +30,8 @@ The file is the only interface between the collector and the client, so it is fr
 - One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
-- Each tool the collector runs has 20 seconds (`PROBE_LIMIT`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. SMART and fail2ban ask per drive and per jail, and stop at the first that hangs; a drive that had already failed still gives `warning`. SMART’s `unknown` is not kept, so it is tried again at the next run.
+- Each tool the collector runs has 20 seconds (`PROBE_LIMIT`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. fail2ban is asked per jail and gives up at the first that hangs. SMART is asked per drive: one that hangs is passed over and the second ends the round; a failed drive among those that answered gives `warning`, otherwise a hang gives `unknown`, and neither is kept for the day, so the next run asks again.
+- With every tool hanging a run takes about 7½ minutes, inside the 10-minute schedule. A tool stuck in the kernel can’t be killed: that run never ends, the next ones stop at the lock, and the server goes STALE, then OFFLINE.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.

@@ -317,11 +317,34 @@ check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "
 # shellcheck disable=SC2016  # the stub's own arguments
 stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 5; echo "Currently banned: 3"'
 check "one hung jail: no half count" unknown "$(probe fail2ban)"
-stub smartctl 'case "$*" in --scan) echo "/dev/sda -d sat"; echo "/dev/sdb -d sat" ;; *sda*) echo PASSED ;; *) sleep 5 ;; esac'
-check "one hung drive: not healthy" unknown "$(probe smart)"
-check "a hung drive's result is not kept for a day" no "$([ -e "$hang/smart" ] && echo yes || echo no)"
-stub smartctl 'case "$*" in --scan) echo "/dev/sda -d sat"; echo "/dev/sdb -d sat" ;; *sda*) echo FAILED ;; *) sleep 5 ;; esac'
-check "a failed drive found before the hung one" warning "$(probe smart)"
+# drives NAME=VERDICT...: a smartctl with these drives; `hang` never answers. Every drive
+# asked is noted in $hang/asked.
+drives() {
+  local d scan="" answers=""
+  for d in "$@"; do
+    scan+="echo '/dev/${d%=*} -d sat';"
+    case "$d" in
+      *=hang) answers+="*/dev/${d%=*}*) sleep 5 ;; " ;;
+      *) answers+="*/dev/${d%=*}*) echo ${d#*=} ;; " ;;
+    esac
+  done
+  stub smartctl "case \"\$*\" in --scan) $scan exit ;; esac
+echo \"\$2\" >> '$hang/asked'
+case \"\$*\" in $answers esac"
+  rm -f "$hang/asked" "$hang/smart"
+}
+asked() { sed 's|/dev/||' "$hang/asked" | paste -sd' '; }
+kept() { cat "$hang/smart" 2>/dev/null || echo no; }
+drives a=PASSED b=hang c=PASSED
+check "one hung drive: not healthy" "unknown, asked a b c, kept no" "$(probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=FAILED c=PASSED
+check "a failed drive after the hung one" "warning, asked a b c, kept no" "$(probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=hang c=FAILED
+check "gives up at the second hang" "unknown, asked a b, kept no" "$(probe smart), asked $(asked), kept $(kept)"
+drives a=FAILED b=hang c=hang d=PASSED
+check "a failed drive before two hung ones" "warning, asked a b c, kept no" "$(probe smart), asked $(asked), kept $(kept)"
+drives a=PASSED b=PASSED
+check "every drive answers" "healthy, asked a b, kept healthy" "$(probe smart), asked $(asked), kept $(kept)"
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
 check "tool in time" healthy "$(probe zfs)"

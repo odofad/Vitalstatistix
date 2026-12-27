@@ -344,11 +344,12 @@ probe_ips() {
   echo "$ips"
 }
 
-# SMART once a day; the result is kept in STATE_DIR between runs. When a drive doesn't
-# answer in time the rest are not asked, so a hung controller costs one limit and not one
-# per drive; the result is `unknown`, unless a drive had already failed, and is not kept.
+# SMART once a day; the result is kept in STATE_DIR between runs. A drive that
+# hangs is passed over, but the second one ends the round, so a hung controller costs two
+# limits and not one per drive. A hang means `unknown`, unless a drive that answered has
+# failed, and that result is not kept: the next run asks again.
 probe_smart() {
-  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0
+  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0
   local -a args
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
@@ -361,8 +362,9 @@ probe_smart() {
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
     verdict=$(run smartctl -H "${args[@]}" | parse_smart_health) || {
-      [ "$failed" -eq 1 ] && echo warning || echo unknown
-      return
+      hung=$((hung + 1))
+      [ "$hung" -lt 2 ] || break
+      continue
     }
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
@@ -370,10 +372,11 @@ probe_smart() {
     esac
   done <<<"$drives"
   if [ "$failed" -eq 1 ]; then verdict=warning
+  elif [ "$hung" -gt 0 ]; then verdict=unknown
   elif [ "$checked" -gt 0 ]; then verdict=healthy
   else verdict=not_present
   fi
-  printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"
+  [ "$hung" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
   echo "$verdict"
 }
 
