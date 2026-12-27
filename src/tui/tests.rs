@@ -541,3 +541,26 @@ fn ping_only_a_real_address() {
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
     assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
 }
+
+/// The Hub box and the Problems pane agree about the hub.
+#[test]
+fn the_hub_box_says_what_a_hub_line_says() {
+    let hub_line = |a: &App| {
+        let s = screen(a, 150, 42);
+        s.lines()
+            .find_map(|l| l.split_once("Hub problems: ").map(|(_, r)| r.split('│').next().unwrap().trim().to_string()))
+    };
+    let mut c = testbed(None);
+    assert_eq!(hub_line(&app(&c)).unwrap(), "none");
+    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.77.0.1", "listing", "too many files"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files");
+    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files; DISK root disk 93% full");
+    c.fetched.servers.clear();
+    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files", "without the hub's own file too");
+    // Not reached: the reason stands there in red, so "none" would be wrong.
+    let mut c = testbed(Some("No route to host"));
+    assert_eq!(hub_line(&app(&c)), None);
+    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full");
+}

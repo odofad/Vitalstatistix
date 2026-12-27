@@ -87,7 +87,7 @@ The screen has four parts.
   Time       the local date and time.
 
   Hub        whether the hub can be reached, and how old the hub's own file is.
-             Problems on the hub machine itself are listed here too.
+             Problems on the hub machine itself, and what a HUB line says, are listed here too.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,

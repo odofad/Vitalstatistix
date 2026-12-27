@@ -103,11 +103,14 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(vec![Span::styled(" ● reachable", good()), Span::raw(format!("   {own}"))]));
     }
     let hp = app.hub_problems();
-    if hp.is_empty() {
-        lines.push(Line::raw(" Hub problems: none"));
-    } else {
-        let text: Vec<String> = hp.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect();
+    if !hp.is_empty() {
+        let text: Vec<String> = hp
+            .iter()
+            .map(|p| if p.kind == ProblemKind::Hub { p.detail.clone() } else { format!("{} {}", p.label(), p.detail) })
+            .collect();
         lines.push(Line::styled(format!(" Hub problems: {}", cut(&text.join("; "), w.saturating_sub(15))), warn()));
+    } else if app.hub_error.is_none() {
+        lines.push(Line::raw(" Hub problems: none"));
     }
     if let Some(e) = &app.error {
         lines.push(Line::styled(format!(" {}", cut(e, w)), bad()));
