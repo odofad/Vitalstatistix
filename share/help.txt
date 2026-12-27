@@ -308,6 +308,10 @@ The whole list is stale or offline at once
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
 
+The Hub box says "the check stopped"
+  A fault in stix itself. The next check starts as usual (r starts one now). If it comes back,
+  run `stix status`: it prints what went wrong. Please report that.
+
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.
 
