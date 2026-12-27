@@ -456,13 +456,13 @@ mod tests {
     fn a_file_dated_in_the_future_is_stale_with_one_clock_line() {
         let v = fixture("failed-unit.vitals");
         let s = ServerView { ahead: 12 * MIN, skew: Some(-12 * 60), ..fresh("a", &v) };
-        let p = judge(HUB, &[s.clone()]);
+        let p = judge(HUB, std::slice::from_ref(&s));
         let shown: Vec<_> = p.iter().map(ToString::to_string).collect();
         assert_eq!(shown, ["UNIT  a  stix-fail.service failed", "CLOCK  a  file dated 12 min in the future"]);
         assert_eq!(state(s.age, s.ahead), State::Stale);
         // Up to 5 minutes is what clocks do: as without it.
         let near = ServerView { ahead: 5 * MIN, ..fresh("a", &v) };
-        assert_eq!(kinds(&judge(HUB, &[near.clone()])), [ProblemKind::Unit]);
+        assert_eq!(kinds(&judge(HUB, std::slice::from_ref(&near))), [ProblemKind::Unit]);
         assert_eq!(state(near.age, near.ahead), State::Fresh);
     }
 
