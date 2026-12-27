@@ -222,6 +222,28 @@ command again; nothing from a file or an argument is executed.
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
+### Additions after 0.1.4
+
+MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins and search for the last login (`docs/PLAN.md`). Run on the state phase 3 leaves, with every machine built from the commit under test.
+
+| ID | Test | Pass when |
+|---|---|---|
+| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` is not in the Servers pane; `expect=sillyserver1`, which has a file, adds nothing |
+| AD-02 | MISSING resolves and comes back (`silly_hub`, `silly_client`) | once `ghost1.vitals` is on the hub the line is gone and the log has one `resolved` MISSING line; after the file is removed MISSING is back |
+| AD-03 | `setup client` again (`silly_client`) | exit 0, `kept its comments and expect= lines`; the config still has the comment and every `expect=` line |
+| AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (yellow on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
+| AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
+| AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
+| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, red like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
+| AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
+| AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
+| AD-11 | Last login without `last` (`silly_2610`) | `last_login` is the newest session of a person in the login journal, with its time in UTC; a later login of `syncstix` doesn't change it |
+
+A network `/home` is not tested: no machine here has one.
+
+**Gate:** AD-01 to AD-11 pass.
+
 ### Phase 6 · Release (outline)
 
 Each build is uploaded to `ppa:odofad/stable` and tested on the testbed from there (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting.

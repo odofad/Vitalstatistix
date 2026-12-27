@@ -710,6 +710,170 @@ Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then 
 with one row per MU test and a findings list ordered by how much each would hurt a real
 user.
 
+## Additions after 0.1.4
+
+Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; after a reset of the hub, join it again as in 3.8.
+
+Use `st` and `plog` from phase 4 on `silly_client`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
+
+For a colour, run the dashboard in tmux as in phase 5 and read it with `tmux capture-pane -e -p -t stix`.
+
+#### D.1 · AD-01 · An expected server without a file (`silly_client`)
+
+```bash
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
+printf '# stixtest\nexpect=ghost1\nexpect=sillyserver1\n' >> ~/.config/stix/config
+st
+```
+
+Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) MISSING is yellow, the count in the title of the Servers pane is the same as before, and `ghost1` is not listed there. `k q` before going on.
+
+#### D.2 · AD-02 · MISSING resolves and comes back
+
+On `silly_hub`: `sudo cp -p /var/server-status/files/sillyserver2.vitals /var/server-status/files/ghost1.vitals`. On `silly_client`: `st; grep -c 'resolved.MISSING.ghost1' ~/.local/state/stix/problems.log`. Then on `silly_hub`: `sudo rm /var/server-status/files/ghost1.vitals`, and on `silly_client`: `st`.
+
+Pass when the first `st` has no MISSING line and one server more, and the count is `1`; the second `st` shows MISSING again with `rc=1`.
+
+#### D.3 · AD-03 · `setup client` again (`silly_client`)
+
+Run the `stix setup client` command of 3.9 again, then `cat ~/.config/stix/config`.
+
+Pass when `rc=0`, the output has `kept its comments and expect= lines`, and the config still has `# stixtest`, `expect=ghost1` and `expect=sillyserver1` beside `hub=` and `user=`.
+
+**Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`).
+
+#### D.4 · AD-04 · A tool that never answers (`silly_server1`)
+
+The VM has no `zpool`; the stand-in is found first in `PATH`, for these runs only.
+
+```bash
+T=$(mktemp -d); chmod 755 "$T"
+printf '#!/bin/sh\necho x >> %s/calls\nexec sleep 600\n' "$T" > "$T/zpool"; chmod 755 "$T/zpool"
+with() { sudo rm -f "$T/calls"; sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; echo "calls: $(cat "$T/calls" 2>/dev/null | wc -l)"; }
+deliver
+```
+
+On `silly_hub`, `sudo cat /var/server-status/files/sillyserver1.vitals` (before). On `silly_server1`: `time with`. On `silly_hub`, print the file again and run `sudo bash tests/check_vitals.sh` on it. On `silly_client`: `st`, and the dashboard for the colour. Then on `silly_server1`: `deliver`, and on `silly_client`: `st`.
+
+Pass when `with` gives `rc=0`, `calls: 1` and `real` under 60 s; the file has `probes_hung=zpool` and `zfs=unknown`, `OK`, and its other readings are as before (times, load, memory and history move on); `st` shows `CHECK  sillyserver1  zpool did not answer in 20 s`, no ZFS line, `rc=1`, and CHECK is yellow. After the plain `deliver`, `zfs=not_present`, no `probes_hung`, and `st` is `rc=0`.
+
+#### D.5 · AD-05 · A tool still stuck from an earlier run (`silly_server1`)
+
+A tool that ran out of time is killed, and the next run asks again. Only one that can't be killed (stuck in the kernel) is noted and left alone. A stand-in can always be killed, so this step writes the note itself, for a harmless process:
+
+```bash
+sleep 3600 & P=$!
+echo "$(cat /proc/sys/kernel/random/boot_id) $P $(awk '{ print $22 }' /proc/$P/stat) " | sudo tee /var/lib/stix/stuck.zpool
+time with            # then look at the file on silly_hub
+kill $P; wait $P 2>/dev/null
+printf '#!/bin/sh\necho x >> %s/calls\necho "all pools are healthy"\n' "$T" > "$T/zpool"
+with                 # then look at the file on silly_hub
+sudo ls /var/lib/stix
+```
+
+Pass when the first `with` gives `calls: 0` and doesn't take the 20 seconds, with `probes_hung=zpool` and `zfs=unknown` in the file; the second gives `calls: 1`, `zfs=healthy` (the stand-in's answer) and no `probes_hung`; and `stuck.zpool` is gone.
+
+**Put back:** `sudo rm -rf "$T"; sudo rm -f /var/lib/stix/stuck.zpool; deliver`; the file has `zfs=not_present` again.
+
+#### D.6 · AD-06 · Quick tools are never called hung (`silly_server1`)
+
+It has one core. This takes several minutes.
+
+```bash
+cd ~/vitalstatistix
+bash tests/probe_loop.sh 20000
+bash -c 'while :; do :; done' & B=$!
+bash tests/probe_loop.sh 20000
+kill $B
+```
+
+Pass when both last lines start `20000 calls: hung 0, wrong 0`. Record the `slow` and `longest` figures; beside the busy loop a slow call is not a failure.
+
+#### D.7 · AD-07 · A `/home` disk fills up (`silly_server2`)
+
+The disk is a file, mounted over `/home`. Your key is copied first, or no new login would work while it is mounted. Run each block in one session. `/etc/fstab` stays as it is, so a restart undoes the mount.
+
+```bash
+cd /; I=/var/tmp/stixtest-home.img; M=$(mktemp -d)
+truncate -s 256M $I && mkfs.ext4 -q -m 0 $I
+sudo mount -o loop $I "$M" && (cd /home && sudo cp -a --parents ubuntu/.ssh "$M") && sudo umount "$M"; rmdir "$M"
+sudo mount -o loop $I /home
+deliver; df -P /home
+```
+
+On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/sillyserver2.vitals`. On `silly_client`: `st`. Then on `silly_server2`: `sudo fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `sudo rm /home/stixtest-fill; deliver`, and `st; plog`.
+
+Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  sillyserver2  home disk N% full` with that figure (90 or more), `rc=1`, DISK in red, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
+
+**Put back:** `cd /; sudo umount /home && rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. The old contents are there again and the file has no `home_pct` line.
+
+#### D.8 · AD-08 · No `/home` disk (`silly_server1`)
+
+`deliver`, then on `silly_hub`: `sudo grep -c '^home_pct=' /var/server-status/files/sillyserver1.vitals`. On `silly_client`: `st`. Pass when the count is `0` and there is no DISK line.
+
+#### D.9 · AD-09 · Wrong passwords (`silly_hub`, from `silly_client`)
+
+The hub takes no passwords, so allow them for this test. The exemption keeps sshd from shutting `silly_client` out for a while after the failures. On `silly_hub`:
+
+```bash
+printf 'PasswordAuthentication yes\nPerSourcePenaltyExemptList 10.77.0.4\n' | sudo tee /etc/ssh/sshd_config.d/00-stixtest.conf
+sudo sshd -t && sudo systemctl reload ssh
+n() { deliver; sudo grep '^failed_logins=' /var/server-status/files/sillyhub.vitals; }
+n
+```
+
+On `silly_client`:
+
+```bash
+A=$(mktemp); printf '#!/bin/sh\necho not-the-password\n' > "$A"; chmod 700 "$A"
+wrong() { SSH_ASKPASS="$A" SSH_ASKPASS_REQUIRE=force ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o StrictHostKeyChecking=accept-new -o NumberOfPasswordPrompts="$1" ubuntu@10.77.0.1 true; echo "rc=$?"; }
+wrong 3; wrong 1; wrong 1; rm "$A"
+```
+
+Then `n` on `silly_hub`, and `st` on `silly_client`.
+
+Pass when every `wrong` is refused (`rc=255`), the second `failed_logins` is 5 more than the first, and `st` shows `LOGINS  sillyhub  N failed SSH logins in the last hour` with that figure. The count covers the last 60 minutes, so do both `n` within a few minutes; if the difference is off, look for other failures in `journalctl -u ssh --since -1h` and report them.
+
+**Put back**, on `silly_hub`, before D.10: `sudo rm /etc/ssh/sshd_config.d/00-stixtest.conf; sudo sshd -t && sudo systemctl reload ssh`.
+
+#### D.10 · AD-10 · Attempts with only a key (`silly_hub`, from `silly_client`)
+
+`n` on `silly_hub`; then on `silly_client`:
+
+```bash
+D=$(mktemp -d); ssh-keygen -q -t ed25519 -N '' -f "$D/key"
+for i in 1 2 3; do ssh -i "$D/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes ubuntu@10.77.0.1 true; echo "rc=$?"; done
+rm -r "$D"
+```
+
+Then `n` again. Pass when all three are `Permission denied` with `rc=255`, and `failed_logins` is 3 more. If the hub shuts `silly_client` out in between, say so and wait before the next step.
+
+LOGINS stays until the failures are an hour old. That is expected; list it in the report.
+
+#### D.11 · AD-11 · Last login without `last` (`silly_2610`)
+
+Run it in one session: another login as `ubuntu` in between changes the answer. If the account `syncstix` is already there, skip this step and say so.
+
+```bash
+command -v last || echo "no last"; id syncstix
+deliver
+sudo useradd -m -s /bin/sh syncstix
+D=$(mktemp -d); ssh-keygen -q -t ed25519 -N '' -f "$D/key"
+sudo install -d -o syncstix -g syncstix -m 700 /home/syncstix/.ssh
+sudo install -o syncstix -g syncstix -m 600 "$D/key.pub" /home/syncstix/.ssh/authorized_keys
+ssh -i "$D/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null syncstix@127.0.0.1 id -un
+journalctl -r -t systemd-logind -n 20 -o short-iso | grep 'New session'
+deliver
+```
+
+After each `deliver`, on `silly_hub` through a session of its own: `sudo grep '^last_login=' /var/server-status/files/silly2610.vitals`.
+
+Pass when there is no `last`; the `ssh` prints `syncstix` and the journal shows its session as the newest; and `last_login` is both times `ubuntu` with the time of your own login in UTC.
+
+**Put back:** `sudo loginctl terminate-user syncstix; sudo userdel -r syncstix; rm -r "$D"; deliver`.
+
+Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
+
 ## Report
 
 Write one Markdown file per run, `<YYYY-MM-DD>_phase<N>_<commit>/REPORT.md`, with any captures or logs beside it. The folder goes under `Vitalstatistix/` in the `odofad/test-evidence` repo, never into this repo. Use this layout:
