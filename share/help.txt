@@ -149,7 +149,7 @@ and `stix status` always agree.
             or a network hiccup; it usually clears by itself. Its last known problems are
             still shown. Also a report dated in the future, which has no age (see CLOCK).
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
-            readings can no longer be trusted.
+            readings can no longer be trusted (and CLOCK, if its report is dated in the future).
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -169,7 +169,7 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
-  Two HUB lines appear while the hub does work:
+  Three HUB lines appear while the hub does work:
     fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied go first next
@@ -178,11 +178,18 @@ HUB - the hub can't be reached
     not copied (over 500 files; ...)         only 500 are copied, servers you already see
                                              first. Remove files that don't belong there.
                                              The others show OFFLINE after half an hour
+    its clock can't be read; ...             usually the hub's disk is full, or this
+                                             machine's small clock file on the hub can't be
+                                             written. Ages are right only as far as this
+                                             machine's own clock is right
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
     sudo /usr/lib/stix/collect_vitals.sh
   It prints one line saying what went wrong, or nothing if all went well.
+  Only OFFLINE is shown for such a server, with one exception: if its last report is dated in
+  the future, the CLOCK line stays too, until a report with a right date arrives. The minutes
+  are then counted from when stix first saw that date.
 
 STALE - no report for 15 to 35 minutes
   Usually a reboot or a short network drop. Wait for the next report, or treat it like
@@ -237,9 +244,9 @@ FAIL2BAN - fail2ban has blocked addresses
 CLOCK - the server's clock is more than 5 minutes off
   Times in its logs and reports are wrong until fixed. On the server: `timedatectl` should
   say "System clock synchronized: yes". If not: `sudo timedatectl set-ntp true`.
-  "file dated N min in the future" is about the hub instead: its clock was ahead when the
-  report arrived, or something else set the file's time. Check the hub's clock the same way.
-  It clears with the next report once the hub's clock is right.
+  "file dated N min in the future" (or hours, days) is about the hub instead: its clock was
+  ahead when the report arrived, or something else set the file's time. Check the hub's clock
+  the same way. It clears with the next report once the hub's clock is right.
 
 CPU, MEM, GPU - busy for half an hour
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
@@ -281,6 +288,8 @@ Get told about problems without the dashboard open
     */30 * * * * out=$(stix status) || echo "$out"
   Cron mails anything a job prints, so you get a mail only when something is wrong (the
   machine needs a working mail setup for cron).
+  When it runs less often than every 20 minutes, a server whose report the hub couldn't hand
+  over keeps the state stix last showed for it; the HUB line says that servers are missing.
 
 Look back at what happened
   Press l for the log: every problem that appeared or was resolved, newest first, in local

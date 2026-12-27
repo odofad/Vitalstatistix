@@ -9,6 +9,7 @@ mod clock;
 mod cmd;
 mod error;
 mod fetch;
+mod future;
 mod listing;
 mod problemlog;
 mod pull;

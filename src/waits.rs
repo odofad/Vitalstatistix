@@ -6,7 +6,7 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::fetch::{cached_names, read_small, remove_if_there, safe_name, write_small};
+use crate::fetch::{cached_names, keep_record, read_small, safe_name};
 use crate::listing::{Plan, Turn};
 
 /// Servers the last fetch didn't copy, one
@@ -52,8 +52,7 @@ pub fn note(cache: &Path, plan: &Plan, now: i64) -> BTreeSet<String> {
         }
         text += &format!("{checks} {how} {first} {now} {name}\n");
     }
-    let path = cache.join(WAITS);
-    let _ = if text.is_empty() { remove_if_there(&path) } else { write_small(&path, &text) };
+    let _ = keep_record(&cache.join(WAITS), &text);
     overdue
 }
 
@@ -178,7 +177,7 @@ mod tests {
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
         assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
         assert_eq!(f.servers[0].unreadable, None, "the link's fault is no bad fetch");
-        (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].ahead))
+        (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].future))
     }
 
     /// A cache with a good copy of `late`, 10 minutes old at minute 0.

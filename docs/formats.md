@@ -82,6 +82,11 @@ version line can only change by changing that line, together with its readers an
   epoch seconds by this client's clock. No file when all were copied. It sets the copy order
   and ends "not judged" after 30 minutes. A missing or damaged file, or a time that makes no
   sense, starts both afresh.
+- `.future`: `<file date> <first seen> <server>` per server whose file was dated in the future when
+  it was copied: its modification time, and when this client first saw that date, both in epoch
+  seconds, the second by this client's clock. The line stays until a file with another date is
+  copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
+  same date. A missing or damaged line, or a first sight in the future, starts that afresh.
 - `.incoming/`: the fetch in progress.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
