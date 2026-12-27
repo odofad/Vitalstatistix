@@ -1,11 +1,12 @@
-//! The terminal loop: draw, read keys, and run checks in a background thread so a
-//! slow or unreachable hub (up to the fetch's timeout) never freezes the screen.
+//! The terminal loop: draw, take keys, and run checks. Keys are read and checks run in
+//! background threads, so neither half a key sequence nor a slow or unreachable hub (up to the
+//! fetch's timeout) freezes the screen.
 
 use std::cell::Cell;
-use std::panic;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use std::{io, panic};
 
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
@@ -34,14 +35,24 @@ pub fn run() -> Result<()> {
             "the dashboard needs a terminal; `stix status` gives the same answer as text",
         ));
     }
-    let mut terminal = ratatui::try_init().map_err(|e| term_err(&e))?;
-    keep_the_screen_when_a_thread_stops();
-    let res = event_loop(&mut terminal, &mut app, &cfg, &paths);
-    ratatui::restore();
-    res
+    in_terminal(|terminal| event_loop(terminal, &mut app, &cfg, &paths, REFRESH))
 }
 
-fn term_err(e: &std::io::Error) -> Error {
+/// Takes the terminal for `show`, and gives it back after it, also when it panics.
+pub(super) fn in_terminal(show: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<()>) -> Result<()> {
+    let mut terminal = ratatui::try_init().map_err(|e| term_err(&e))?;
+    keep_the_screen_when_a_thread_stops();
+    let res = show(&mut terminal);
+    // `ratatui::restore` prints its error, and so does dropping `terminal`. With the terminal
+    // gone, that print panics.
+    let back = ratatui::try_restore().map_err(|e| term_err(&e));
+    if back.is_err() {
+        std::mem::forget(terminal);
+    }
+    res.and(back)
+}
+
+fn term_err(e: &io::Error) -> Error {
     Error::new(ErrorKind::Io, format!("terminal: {e}"))
 }
 
@@ -220,7 +231,51 @@ fn take_ping(app: &mut App, ping: &mut Option<Receiver<Answer<Vec<String>>>>) {
     }
 }
 
-fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Config, paths: &Paths) -> Result<()> {
+/// How long the screen stays as it is when no key comes: the clock and a check that ended show
+/// within that time.
+const TICK: Duration = Duration::from_millis(250);
+/// How many keys wait while the screen is drawn; more wait in the terminal.
+const KEYS: usize = 64;
+
+/// Reads the terminal in a thread of its own, the only one that may: `event::poll` and
+/// `event::read` hold on to it until a whole event is there. After half a key sequence, or one
+/// they don't know, that takes until the next key, whatever time limit they were given.
+/// (`Terminal::clear` asks the terminal too, for its cursor, and would wait for this thread.)
+///
+/// The thread ends with the first error, which it sends, or when nobody listens any more. It may
+/// still wait for a key when stix ends; nothing waits for it.
+pub(super) fn read_keys() -> Receiver<io::Result<Event>> {
+    let (tx, rx) = mpsc::sync_channel(KEYS);
+    thread::spawn(move || loop {
+        let read = event::read();
+        let failed = read.is_err();
+        if tx.send(read).is_err() || failed {
+            return;
+        }
+    });
+    rx
+}
+
+/// The next thing that the terminal sent; `None` after [`TICK`] without one.
+fn next_event(keys: &Receiver<io::Result<Event>>) -> Result<Option<Event>> {
+    match keys.recv_timeout(TICK) {
+        Ok(read) => read.map(Some).map_err(|e| term_err(&e)),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(Error::new(ErrorKind::Io, "terminal: the keys can't be read any more"))
+        }
+    }
+}
+
+/// Draws, takes keys and starts a check `every` so often, until `q`.
+pub(super) fn event_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    cfg: &Config,
+    paths: &Paths,
+    every: Duration,
+) -> Result<()> {
+    let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
     let mut pending = Some(start(app, cfg, paths));
     let mut last_start = Instant::now();
@@ -231,16 +286,13 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
         let size = terminal.size().map_err(|e| term_err(&e))?;
         app.scroll = app.scroll.min(pages::max_scroll(app, ratatui::layout::Rect::new(0, 0, size.width, size.height)));
         terminal.draw(|f| draw(f, app)).map_err(|e| term_err(&e))?;
-        let input = event::poll(Duration::from_millis(250)).map_err(|e| term_err(&e))?;
+        let input = next_event(&keys)?;
         // Here, so that it can't take away a message that a key set and nobody saw yet.
-        if pending.is_none() && last_start.elapsed() >= REFRESH {
+        if pending.is_none() && last_start.elapsed() >= every {
             pending = Some(start(app, cfg, paths));
             last_start = Instant::now();
         }
-        if !input {
-            continue;
-        }
-        let Event::Key(k) = event::read().map_err(|e| term_err(&e))? else { continue };
+        let Some(Event::Key(k)) = input else { continue };
         if k.kind != KeyEventKind::Press {
             continue;
         }
@@ -346,6 +398,18 @@ mod tests {
         take_check(&mut app, &paths, &mut pending);
         assert!(pending.is_none() && !app.refreshing);
         assert!(app.error.unwrap().starts_with("could not check: "));
+    }
+
+    #[test]
+    fn keys_that_can_no_longer_be_read_end_the_dashboard() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(Event::FocusGained)).unwrap();
+        tx.send(Err(io::Error::other("gone"))).unwrap();
+        assert_eq!(next_event(&rx).unwrap(), Some(Event::FocusGained));
+        assert_eq!(next_event(&rx).unwrap_err().to_string(), "terminal: gone");
+        assert_eq!(next_event(&rx).unwrap(), None, "none yet");
+        drop(tx);
+        assert!(next_event(&rx).unwrap_err().to_string().contains("can't be read"));
     }
 
     #[test]
