@@ -81,7 +81,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    were.
 5. Changes against the log's open problems are appended to the log.
 6. `stix status` prints the list; the dashboard draws it. In the dashboard the check runs in a
-   background thread, so the screen keeps working.
+   background thread, and another one reads the keys, so the screen keeps working whatever
+   either of them waits for.
 
 ## Where things live
 
