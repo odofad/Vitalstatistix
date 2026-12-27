@@ -34,10 +34,10 @@ Watching
   an hour on the hub, so the hub shows LOGINS. It stops when that server's cron job is stopped
   or the server is set up again.
 - On systems without the `last` command, such as a standard Ubuntu 26.04, the last login also
-  covers logins at the machine itself, not only SSH. The `syncstix` account is left out, and it
-  says `unknown`, not `none`, when it can't be read.
-- A server whose report is dated in the future no longer counts as fresh: it shows STALE and a
-  CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
+  covers logins at the machine itself, not only SSH. The `syncstix` account is left out.
+  When the last login can't be read it is `unknown`, not `none`.
+- A server whose report is dated in the future no longer counts as fresh: it is stale, with
+  a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
 - When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
 - On a slow connection a check uses what did arrive, and one HUB line says how many servers
   were not copied. Those go first next time, and keep the state last shown for up to half an
