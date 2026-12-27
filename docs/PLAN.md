@@ -31,7 +31,7 @@ The file is the only interface between the collector and the client, so it is fr
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
 - Each tool the collector runs has 20 seconds (`PROBE_SECONDS`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. fail2ban is asked per jail and gives up at the first that hangs. SMART is asked per drive: one that hangs is passed over and the second ends the round; a failed drive among those that answered gives `warning`, otherwise a hang gives `unknown`, and neither is kept for the day, so the next run asks again.
-- Each tool runs in a process group of its own, which is killed when the tool ends or its time is up, children included (`timeout` leaves them running on Ubuntu, and they would hold up the run). The same goes for Ctrl-C on a run by hand. A tool may write 1 MB; more gives `unknown` (`last`, `journalctl` and the old apt log may write any amount: only a line or a count of it is kept). A tool stuck in the kernel (a dead disk or pool) can’t be killed: the run goes on without it, and it holds neither the lock nor the output. The server then keeps reporting, with `unknown` for that tool, where it went OFFLINE before. The tool is not started again while its old process is there (for SMART: that drive), so they don’t pile up; it runs again at the first report after the process is gone (`stuck.<tool>` in `/var/lib/stix`). The record is per tool, so checks that share a tool share it: one stuck `journalctl` silences failed logins, sudo use and the journal’s part of the last login, and one stuck fail2ban jail silences all jails, until that process is gone. Only a drive (SMART) and an app’s health file have records of their own. Accepted limit: a child that leaves its tool’s process group is not found, so it is neither killed nor counted as stuck.
+- Each tool runs in a process group of its own, which is killed when the tool ends or its time is up, children included (`timeout` leaves them running on Ubuntu, and they would hold up the run). The same goes for Ctrl-C on a run by hand. A tool may write 1 MB; more gives `unknown` (`last`, `journalctl` and the old apt log may write any amount: only a line or a count of it is kept). A tool stuck in the kernel (a dead disk or pool) can’t be killed: the run goes on without it, and it holds neither the lock nor the output. The server then keeps reporting, with `unknown` for that tool, where it went OFFLINE before. The tool is not started again while its old process is there (for SMART: that drive), so they don’t pile up; it runs again at the first report after the process is gone (`stuck.<tool>` in `/var/lib/stix`). The record is per tool, so checks that share a tool share it: one stuck `journalctl` silences failed logins, sudo use and the journal’s part of the last login, and one stuck fail2ban jail silences all jails, until that process is gone. Only a drive (SMART), `/home`’s `df` and an app’s health file have records of their own. Accepted limit: a child that leaves its tool’s process group is not found, so it is neither killed nor counted as stuck.
 - **Longest run:** with every tool, all 16 apps and the delivery at their limits, about 7½ minutes when they ignore being stopped, and about 9 the first time none of them can be killed. An app whose health file is slow to be found, but in time, and then hangs when read adds up to 5 seconds. Not bounded: many drives or fail2ban jails that each answer slowly, but in time. A run that is still busy when cron starts the next one holds the lock: the next one ends at once, quietly, and that report is skipped, so two runs never work at the same time.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
@@ -48,6 +48,7 @@ The file is the only interface between the collector and the client, so it is fr
 | load, nproc | 1-min load average, core count | `0.42`, `4` |
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
+| home\_pct | integer %, or `unknown`; only when `/home` is a local file system of its own (see below), in the history too; optional | `48` |
 | uptime | `Nd Nh` | `14d 3h` |
 | ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
@@ -65,6 +66,18 @@ The file is the only interface between the collector and the client, so it is fr
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
 | probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
+
+**When there is a `home_pct`.** The collector reads the kernel's list of mounts, so it never touches a network folder that could hang, and never wakes an automounted one.
+
+| `/home` is | `home_pct` |
+| --- | --- |
+| a file system on a local disk of its own (also `fuseblk`, such as ntfs-3g on `/dev/…`), or a ZFS dataset | its `Use%`, from `df -P /home` under the same 20-second limit as the root's |
+| on the root file system: a plain folder, a bind mount from it, a btrfs subvolume beside it | no key: it fills up with the root disk |
+| a bind mount from another local disk | that disk's `Use%` |
+| on the network, a FUSE file system without a disk of its own (`fuse.sshfs`), a memory file system, or an automount that isn't mounted now | no key: not this server's disk, or not to be woken |
+| in `/etc/fstab` as a local file system, but not mounted | `unknown`; no key if it says `noauto`, `bind` or `x-systemd.automount` |
+
+A `df` that hangs on `/home` gives `unknown` and leaves `root_pct` alone. The `unknown` of an unmounted `/home` shows on the Detail page only, on purpose: a mount that fails at boot already shows as the failed unit `home.mount`. A ZFS dataset's `Use%` counts its own data against what the pool has left, so root and home on one full pool both show a DISK line. File systems for single users (`/home/<name>`) are not looked at, nor is a `/home` that is a link to another place.
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
@@ -101,7 +114,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | OFFLINE / STALE | state as above | file is fresh |
 | ZFS | `zfs=not_healthy` | `healthy` |
 | SMART | `smart=warning` | `healthy` |
-| DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
+| DISK | `root_pct` or `home_pct` ≥ 90, one line each (`root disk 93% full`, `home disk 93% full`; no three-sample rule: disks fill, they don't spike) | that one is under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
 | CHECK | `probes_hung` names a tool; one line per tool | the key is gone, or no longer names it |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |

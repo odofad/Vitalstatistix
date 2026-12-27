@@ -14,9 +14,10 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `home_pct`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`).
-- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
+- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct` only
+  in samples that had one.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
 - **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
 
@@ -30,9 +31,9 @@ version line can only change by changing that line, together with its readers an
   one per line (`probes_hung`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
   started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
-  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, a health file for
-  `health`, else empty. Lines of processes that are gone, from before a reboot or damaged are
-  dropped, and the file with the last one.
+  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, `home` for a `df`
+  of `/home`, a health file for `health`, else empty. Lines of processes that are gone, from
+  before a reboot or damaged are dropped, and the file with the last one.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`

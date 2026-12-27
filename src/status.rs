@@ -31,6 +31,8 @@ pub const MAX_UNITS: usize = 20;
 /// How long the collector gives a tool (`PROBE_SECONDS` in `collect_vitals.sh`: change them
 /// together), for CHECK.
 const PROBE_SECONDS: u32 = 20;
+/// The subject of a DISK problem about `/home`; the root disk has none.
+const HOME_DISK: &str = "home";
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
 
@@ -141,7 +143,7 @@ impl ProblemKind {
 pub struct Problem {
     pub kind: ProblemKind,
     pub server: String,
-    /// Stable subject: the unit for UNIT, the tool for CHECK, `app|record` for APP, empty otherwise.
+    /// Stable subject: the unit for UNIT, the tool for CHECK, `home` for that DISK, `app|record` for APP, empty otherwise.
     pub subject: String,
     pub detail: String,
 }
@@ -278,8 +280,10 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
     if v.get(key::SMART) == Some(value::WARNING) {
         out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
     }
-    if let Some(pct) = v.get(key::ROOT_PCT).filter(|p| p.parse::<f64>().is_ok_and(|x| x >= DISK_PCT_AT)) {
-        out.push(Problem::new(ProblemKind::Disk, server, "", format!("root disk {pct}% full")));
+    for (key, subject, disk) in [(key::ROOT_PCT, "", "root"), (key::HOME_PCT, HOME_DISK, HOME_DISK)] {
+        if let Some(pct) = v.get(key).filter(|p| p.parse::<f64>().is_ok_and(|x| x >= DISK_PCT_AT)) {
+            out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
+        }
     }
     if let Some(units) = v.get(key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN | "")) {
         // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
@@ -628,6 +632,23 @@ mod tests {
         // A first run has no history, so nothing can be prolonged.
         let first = edited("first-run.vitals", &[("load", "9"), ("mem_used_pct", "99")]);
         assert!(content_problems("s", &first).is_empty());
+    }
+
+    #[test]
+    fn a_home_disk_of_its_own_has_its_own_line() {
+        let shown = |root, home| {
+            let v = edited("separate-home.vitals", &[("root_pct", root), ("home_pct", home)]);
+            content_problems("s", &v).iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert!(content_problems("s", &fixture("separate-home.vitals")).is_empty());
+        assert_eq!(shown("16", "93"), ["DISK  s  home disk 93% full"]);
+        assert_eq!(shown("90", "90"), ["DISK  s  root disk 90% full", "DISK  s  home disk 90% full"]);
+        for home in ["89", "unknown", ""] {
+            assert!(shown("16", home).is_empty(), "{home}");
+        }
+        let v = edited("separate-home.vitals", &[("root_pct", "95"), ("home_pct", "95")]);
+        let p = content_problems("s", &v);
+        assert_eq!((p[0].subject.as_str(), p[1].subject.as_str()), ("", "home"), "two problems in the log");
     }
 
     #[test]

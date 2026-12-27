@@ -10,12 +10,13 @@
 #     root_pct, uptime, ips, zfs, failed_units, last_login, failed_logins,
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
+#   home_pct (only when /home is a local file system of its own);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
-#     failed_logins gpu_util smart
+#     failed_logins gpu_util smart, and home_pct when there was one
 #
 # Config: /etc/default/stix (STIX_ROLE=hub|node, STIX_HUB_HOST, STIX_HUB_USER).
 # No role set means a client-only machine: exit quietly.
@@ -57,6 +58,8 @@ readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smart
 HUNG_FILE=""
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
+MOUNTINFO=/proc/self/mountinfo
+FSTAB=/etc/fstab
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
 SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
@@ -516,10 +519,51 @@ probe_zfs() {
   echo "$out"
 }
 
-probe_root_pct() {
+# How full the file system of a folder is, in percent. TOOL_SUBJECT, so that a df that is stuck
+# on /home doesn't keep the root from being asked.
+used_pct() {
   local pct
-  pct=$(run df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  pct=$(TOOL_SUBJECT="${1#/}" run df -P "$1" | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  [[ "$pct" =~ ^[0-9]+$ ]] || pct=unknown
   echo "$pct"
+}
+
+probe_root_pct() { used_pct /; }
+
+# /proc/self/mountinfo on stdin -> what is mounted on /home: `own`, a local file system that
+# isn't the root's; `other`, something to leave alone; or `nothing`. Read from the kernel's
+# list, because asking a dead network folder could hang, and asking an automounted one mounts
+# it. The last line for a place is the one on top. Same device as the root: a bind mount or a
+# btrfs subvolume, which fills up with it. Local is what sits on a block device, or ZFS.
+home_mount() {
+  awk '$5 == "/" { root = $3 }
+       $5 == "/home" {
+         dev = $3
+         for (i = 7; i < NF && $i != "-"; i++);
+         type = $(i + 1); source = $(i + 2)
+       }
+       END {
+         if (dev == "") print "nothing"
+         else if (dev != root && (type == "zfs" || (source ~ /^\/dev\// && type !~ /^fuse\./))) print "own"
+         else print "other"
+       }'
+}
+
+# /etc/fstab on stdin -> whether a local file system for /home should be mounted from boot.
+home_expected() {
+  awk '$1 !~ /^#/ && $2 ~ /^\/home\/?$/ && $4 !~ /(^|,)(noauto|bind|rbind|x-systemd\.automount)(,|$)/ {
+         if ($3 == "zfs" || $1 ~ /^(\/dev\/|(UUID|LABEL|PARTUUID|PARTLABEL|ID)=)/) found = 1
+       }
+       END { exit !found }'
+}
+
+# Nothing when /home has no local file system of its own; `unknown` when it should have a
+# value: df gave none, or it is in fstab and not mounted.
+probe_home_pct() {
+  case "$(home_mount 2>/dev/null < "$MOUNTINFO" || true)" in
+    own) used_pct /home ;;
+    nothing) if home_expected 2>/dev/null < "$FSTAB"; then echo unknown; fi ;;
+  esac
 }
 
 probe_ips() {
@@ -802,7 +846,7 @@ deliver_hub() {
 # --- main ----------------------------------------------------------------------
 
 main() {
-  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct
+  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
   local up_s uptime_h ips hung current history_old history_count ring
 
   load_config
@@ -836,6 +880,7 @@ main() {
   mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
   root_pct=$(probe_root_pct)
+  home_pct=$(probe_home_pct)
   up_s=$(awk '{ print int($1) }' /proc/uptime)
   uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
   ips=$(probe_ips)
@@ -846,6 +891,7 @@ main() {
     kv load_pct "$load_pct"
     kv mem_used_pct "$mem_used_pct"
     kv root_pct "$root_pct"
+    [ -z "$home_pct" ] || kv home_pct "$home_pct"
     kv zfs "$(probe_zfs)"
     kv failed_units "$(probe_failed_units)"
     kv failed_logins "$(probe_failed_logins)"

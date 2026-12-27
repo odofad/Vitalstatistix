@@ -417,6 +417,48 @@ stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 60'
 check "hung tool: root_pct" unknown "$(LIMIT=1 quick probe root_pct)"
 stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
 check "root_pct" 42 "$(probe root_pct)"
+# /home: a value only when it is a local file system of its own. Mount lists as the kernel
+# writes them, with optional fields before the dash.
+root_mount='26 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw'
+# home_is MOUNT_LINES [FSTAB_LINES]: the value, and what df was asked for.
+home_is() (
+  printf '%s\n' "$1" > "$hang/mountinfo"; printf '%s\n' "${2:-}" > "$hang/fstab"; rm -f "$hang/calls"
+  echo "$(MOUNTINFO="$hang/mountinfo" FSTAB="$hang/fstab" probe home_pct), $(cat "$hang/calls" 2>/dev/null)"
+)
+stub df "echo \"\$*\" >> '$hang/calls'; echo Filesystem; echo '/dev/a 1 1 1 93% /home'"
+own="$root_mount"$'\n''30 26 8:3 / /home rw shared:2 master:1 - ext4 /dev/sda3 rw'
+check "home: on the root file system" ", " "$(home_is "$root_mount")"
+check "home: of its own" "93, -P /home" "$(home_is "$own")"
+check "home: another folder of the root disk" ", " "$(home_is "$root_mount"$'\n''30 26 8:2 /data/home /home rw - ext4 /dev/sda2 rw')"
+check "home: a folder of another disk" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:17 /home /home rw - ext4 /dev/sdb1 rw')"
+check "home: a btrfs subvolume beside the root" ", " \
+  "$(home_is '26 1 0:25 /@ / rw - btrfs /dev/sda2 rw'$'\n''30 26 0:25 /@home /home rw - btrfs /dev/sda2 rw')"
+check "home: a ZFS dataset" "93, -P /home" \
+  "$(home_is '26 1 0:25 / / rw - zfs rpool/ROOT rw'$'\n''30 26 0:30 / /home rw - zfs rpool/home rw')"
+for remote in "nfs4 nas:/home" "cifs //nas/home" "fuse.sshfs nas:/home" "fuse.x /dev/fuse" "autofs systemd-1" "tmpfs tmpfs"; do
+  check "home: ${remote%% *} is not asked" ", " "$(home_is "$root_mount"$'\n'"30 26 0:50 / /home rw - $remote rw")"
+done
+check "home: a FUSE file system on a disk (ntfs)" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:3 / /home rw - fuseblk /dev/sda3 rw')"
+check "home: automounted, and mounted now" "93, -P /home" \
+  "$(home_is "$root_mount"$'\n''29 26 0:50 / /home rw - autofs systemd-1 rw'$'\n''30 29 8:3 / /home rw - ext4 /dev/sda3 rw')"
+check "home: covered by a later network mount" ", " "$(home_is "$own"$'\n''31 30 0:51 / /home rw - nfs4 nas:/home rw')"
+check "home: only a folder in it is mounted" ", " "$(home_is "$root_mount"$'\n''30 26 8:3 / /home/work rw - ext4 /dev/sda3 rw')"
+# In fstab, but not there: it should have a value.
+for source in "UUID=1-2 /home ext4 defaults 0 2" "/dev/sda3 /home/ xfs nofail" "tank/home /home zfs defaults"; do
+  check "home: not mounted: $source" "unknown, " "$(home_is "$root_mount" "$source")"
+done
+for source in "# UUID=1-2 /home ext4 defaults" "UUID=1-2 /home ext4 noauto,user" "UUID=1-2 /home ext4 nofail,x-systemd.automount" \
+  "nas:/home /home nfs defaults" "/data/home /home none bind"; do
+  check "home: none expected: $source" ", " "$(home_is "$root_mount" "$source")"
+done
+stub df 'echo Filesystem; echo "- 0 0 0 - /home"'
+check "home: no number" "unknown, " "$(home_is "$own")"
+stub df "echo \"\$*\" >> '$hang/calls'; case \"\$*\" in */home) sleep 60 ;; *) echo x; echo '/dev/a 1 1 1 42% /' ;; esac"
+check "home: hung, beside the root" "unknown, -P /home; 42" "$(LIMIT=4 home_is "$own"); $(probe root_pct)"
+# A stuck df for /home leaves the root's value alone, and isn't started again.
+echo "$boot $$ $start home" > "$hang/stuck.df"
+check "home: stuck, beside the root" "unknown, ; 42" "$(home_is "$own"); $(probe root_pct)"
+rm "$hang/stuck.df"
 rm "$hang/df"
 # More than a pipe holds, read to the end.
 # shellcheck disable=SC2016  # the stub's own variables

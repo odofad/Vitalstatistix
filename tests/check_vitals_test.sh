@@ -38,6 +38,14 @@ sed 's/^history_count=/probes_hung=zpool smartctl\nhistory_count=/; s/^ips=.*/ip
 sed 's/^history_count=/probes_hung=\nhistory_count=/' "$base" > "$tmp/hung-bad.vitals"
 out=$(bash "$here/check_vitals.sh" "$tmp/hung-good.vitals") || { echo "FAIL probes_hung: good file rejected: $out"; fail=1; }
 grep -q "probes_hung: " <<<"$(bash "$here/check_vitals.sh" "$tmp/hung-bad.vitals")" || { echo "FAIL probes_hung: empty list accepted"; fail=1; }
+# home_pct: optional; a number or unknown, in history too.
+for k in home_pct history_1_home_pct; do for v in 7 unknown x; do sed "s/^root_pct=.*/&\n$k=$v/" "$base" > "$tmp/$k-$v.vitals"; done; done
+for f in "$tmp"/*home_pct-{7,unknown}.vitals; do
+  bash "$here/check_vitals.sh" "$f" >/dev/null || { echo "FAIL ${f##*/}: rejected"; fail=1; }
+done
+for k in home_pct history_1_home_pct; do
+  grep -q "$k: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/$k-x.vitals")" || { echo "FAIL $k: x accepted"; fail=1; }
+done
 # root_pct: a number, or unknown when df gave no answer in time.
 for v in unknown x; do sed "s/^root_pct=.*/root_pct=$v/" "$base" > "$tmp/root-$v.vitals"; done
 if ! bash "$here/check_vitals.sh" "$tmp/root-unknown.vitals" >/dev/null; then echo "FAIL root_pct: unknown rejected"; fail=1; fi

@@ -56,7 +56,7 @@ fn sample() -> Check {
             2,
             "10.8.0.20 203.0.113.7",
             "admin 2026-12-17T14:10:00Z",
-            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h")],
+            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h"), ("home_pct", "48")],
         ),
         server(
             "build01",

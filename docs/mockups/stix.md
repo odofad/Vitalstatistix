@@ -102,7 +102,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║  load           0.76  (1 core)                                                                                                                     ║
 ║  load %         76 %                                                      Current problems (2)                                                     ║
 ║  memory used    22 %                                                      LOGINS    14 failed SSH logins in the last hour                          ║
-║  root disk      26 %                                                      FAIL2BAN  3 addresses banned                                             ║
+║  root disk      26 %  ·  home disk 48 %                                   FAIL2BAN  3 addresses banned                                             ║
 ║  GPU            not present                                                                                                                        ║
 ║                                                                                                                                                    ║
 ║  Health                                                                                                                                            ║
@@ -284,7 +284,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║  load           0.76  (1 core)                                                                                       ║
 ║  load %         76 %                                       Current problems (2)                                      ║
 ║  memory used    22 %                                       LOGINS    14 failed SSH logins in the last hour           ║
-║  root disk      26 %                                       FAIL2BAN  3 addresses banned                              ║
+║  root disk      26 %  ·  home disk 48 %                    FAIL2BAN  3 addresses banned                              ║
 ║  GPU            not present                                                                                          ║
 ║                                                                                                                      ║
 ║  Health                                                                                                              ║
