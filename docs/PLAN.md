@@ -67,6 +67,8 @@ The file is the only interface between the collector and the client, so it is fr
 | probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
 
+A percentage is a whole number from 0 to 100. The client reads anything else in `mem_used_pct`, `root_pct`, `home_pct` or `gpu_util`, in the history too, as `unknown`: it raises no problem, and the file is still good. `load_pct` can be over 100.
+
 **When there is a `home_pct`.** The collector reads the kernel's list of mounts, so it never touches a network folder that could hang, and never wakes an automounted one.
 
 | `/home` is | `home_pct` |
@@ -112,6 +114,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | Problem | Raised when | Cleared when |
 | --- | --- | --- |
 | OFFLINE / STALE | state as above | file is fresh |
+| MISSING | an `expect=<server>` line in the client's config, and no file with that name in the hub's listing (`no file on the hub`) | the file is there, or the line is gone |
 | ZFS | `zfs=not_healthy` | `healthy` |
 | SMART | `smart=warning` | `healthy` |
 | DISK | `root_pct` or `home_pct` ≥ 90, one line each (`root disk 93% full`, `home disk 93% full`; no three-sample rule: disks fill, they don't spike) | that one is under 90 |
@@ -138,6 +141,7 @@ Updates available is not a problem; it turns the node red in the Servers pane. `
 - An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. One exception: a file dated in the future keeps its CLOCK line beside OFFLINE until a file with a sane date arrives, because that line says why the file's own time is no help. A **stale** server shows STALE plus the problems in its last file.
 - A **file dated in the future** has no age, so the client counts how long it has seen that same date (`~/.cache/stix/.future`, by its own clock). A server that still reports sends a new date each time and stays stale with its CLOCK line. The same date for more than 35 minutes is OFFLINE, however far ahead it is, and also once the clocks have caught up with it. The time in "no vitals for" is then counted from when the date was first seen. Only a file copied in this check starts the count, and a new date starts it afresh. So does a missing or damaged record. The client closed for a night and the same date still there is OFFLINE at once.
 - While the **hub's clock can't be read** (its folder is full, or this client's probe file can't be written), ages and future dates are measured with this client's clock and a HUB line says so; everything is judged as usual. If this client's clock is also more than 5 minutes slow, every server that just reported shows as stale with a CLOCK line, until the hub's clock can be read again.
+- **MISSING** is judged from the hub's own listing, never from what was copied: a server that was too large, over the limit or not reached is there. While the hub is unreachable, or its listing was too long to read whole, no server becomes missing, and one that was stays so. A client without `expect=` lines never shows it. Each client has its own list, so two clients can differ.
 - While the **hub is unreachable**, stix shows HUB plus exactly the problems it showed last time (the open problems in its log), and judges nothing else: it cannot tell a dead server from a dead hub, and re-judging old copies would log changes that never happened. Only HUB appearing and resolving is logged; once the hub is back, normal judging resumes.
 - An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
@@ -221,7 +225,7 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 
 | Local path | Holds |
 | --- | --- |
-| `~/.config/stix/config` | hub address |
+| `~/.config/stix/config` | hub address, and the servers to expect (`expect=<server>`, optional) |
 | `~/.config/stix/id_ed25519` | this client’s key |
 | `~/.cache/stix/` | last fetched files; mode 700, as they say who logs in where |
 | `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it); mode 600, like an export, in a folder of mode 700 |
@@ -236,7 +240,7 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 | --- | --- | --- |
 | `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
 | `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
-| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/` |
+| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; run again it keeps the `expect=` lines and the comments, or stops before it changes anything |
 | `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
 | `sudo stix hub forget <name>` | hub | removes a retired server's file and its `node-<name>` key, so it drops off every client and can't report again; refuses the hub's own name; safe to repeat |
 

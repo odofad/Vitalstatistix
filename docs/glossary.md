@@ -47,11 +47,14 @@ files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
 **Machine id** — `/etc/machine-id`, sent as `machine_id` to tell two machines with one hostname
 apart (DUPLICATE).
 
+**Expected server** — a name on an `expect=` line of a client's config. With no file on the hub
+it is MISSING.
+
 **Node** — a server being watched. Set up with `stix setup node`.
 
 **Problem** — something wrong now, shown in the Problems list until it is fixed: HUB, OFFLINE,
-STALE, UNREADABLE, DUPLICATE, ZFS, SMART, DISK, UNIT, CHECK, APPS, APP, LOGINS, FAIL2BAN,
-CLOCK, CPU, MEM, GPU.
+MISSING, STALE, UNREADABLE, DUPLICATE, ZFS, SMART, DISK, UNIT, CHECK, APPS, APP, LOGINS,
+FAIL2BAN, CLOCK, CPU, MEM, GPU.
 
 **Problem log** — `~/.local/state/stix/problems.log` on each client: one line per appearance or
 resolution.

@@ -66,7 +66,7 @@ max_age_minutes=5
 | --- | --- |
 | File name | The app’s name: 1–32 characters of `[a-z0-9-]`, starting with a letter or digit, and not ending in `-problems` (its key would be another app’s problems key). No dots, so `magvault.dpkg-old` and editor backups are ignored |
 | Owner and mode | A regular file owned by `root`, not writable by group or others (mode `644`) |
-| `health=` | Required. An absolute path of `[A-Za-z0-9._/-]` with no `..`. The file can live anywhere; `/run/<app>/health` is suggested |
+| `health=` | Required. An absolute path of `[A-Za-z0-9._/-]`, at most 1,024 characters, with no `..`. The file can live anywhere; `/run/<app>/health` is suggested |
 | `max_age_minutes=` | Optional, whole minutes from 2 to 2880 (48 hours); default 15. A nightly tool uses about `1560` (26 hours) |
 | Other lines | Blank lines and lines starting `#` are ignored; anything else makes the registration invalid |
 | Folder | `/etc/stix/apps.d/` owned by `root`, not writable by group or others (mode `755`) |

@@ -175,7 +175,8 @@ impl Vitals {
             if i == 0 && k != key::SCHEMA {
                 return Err(ParseError::NoSchema);
             }
-            if values.insert(k.to_string(), clean_value(v)).is_some() {
+            let v = if is_percentage(k) { percentage(v) } else { clean_value(v) };
+            if values.insert(k.to_string(), v).is_some() {
                 return Err(ParseError::Duplicate(k.to_string()));
             }
         }
@@ -262,6 +263,20 @@ fn split_line(line: &str) -> Option<(&str, &str)> {
     let (k, v) = line.split_once('=')?;
     let key_ok = !k.is_empty() && k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     key_ok.then_some((k, v))
+}
+
+/// Whether `key` holds a percentage that can't be over 100, now or in a history sample.
+fn is_percentage(key: &str) -> bool {
+    let sample = key.strip_prefix("history_").and_then(|k| k.split_once('_'));
+    let key = sample.filter(|(n, _)| n.bytes().all(|b| b.is_ascii_digit())).map_or(key, |(_, k)| k);
+    [key::ROOT_PCT, key::HOME_PCT, key::MEM_USED_PCT, key::GPU_UTIL].contains(&key)
+}
+
+/// A whole number from 0 to 100, or `not_present`; anything else is `unknown`, so it is never
+/// shown as a percentage or judged as one.
+fn percentage(v: &str) -> String {
+    let number = !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u8>().is_ok_and(|n| n <= 100);
+    if number || v == value::NOT_PRESENT { v } else { value::UNKNOWN }.to_string()
 }
 
 /// Values lose control characters and hidden format characters (rulebook §16, [`hidden`]).
@@ -372,6 +387,29 @@ mod tests {
         assert_eq!(apps[1].name, "magvault");
         assert_eq!(apps[1].records, vec!["serve down".to_string(), "drive x failing".to_string()]);
         assert_eq!(apps[2], AppHealth { name: "resolve-sync".into(), state: AppState::Ok, records: vec![] });
+    }
+
+    /// A hand-made file can hold anything where a percentage belongs (`inf` is a number too).
+    #[test]
+    fn a_percentage_is_a_whole_number_to_100_or_unknown() {
+        let file = std::fs::read_to_string("tests/fixtures/healthy-resolute.vitals").unwrap();
+        let with = |key: &str, v: &str| {
+            let old = file.lines().find(|l| l.starts_with(&format!("{key}="))).unwrap_or("end=1");
+            let new = if old == "end=1" { format!("{key}={v}\nend=1") } else { format!("{key}={v}") };
+            let text = file.replace(&format!("\n{old}\n"), &format!("\n{new}\n"));
+            Vitals::parse(&text).unwrap().get(key).unwrap().to_string()
+        };
+        for key in ["root_pct", "home_pct", "mem_used_pct", "gpu_util", "history_1_root_pct", "history_1_home_pct"] {
+            for good in ["0", "9", "93", "100", value::UNKNOWN, value::NOT_PRESENT] {
+                assert_eq!(with(key, good), good, "{key}");
+            }
+            for bad in ["inf", "NaN", "1e2", "101", "99999999999999999999", "-1", "+5", "93.5", "93%", " 93", "", "９"]
+            {
+                assert_eq!(with(key, bad), value::UNKNOWN, "{key}={bad}");
+            }
+        }
+        assert_eq!(with("load_pct", "250"), "250", "a load can be over 100");
+        assert_eq!(with("home_pct_x", "inf"), "inf", "not a percentage we know");
     }
 
     #[test]
