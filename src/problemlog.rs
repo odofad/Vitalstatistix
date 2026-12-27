@@ -182,6 +182,9 @@ pub fn open_since(path: &Path) -> Result<BTreeMap<Key, String>> {
 /// file that is not a `stix-problems/1` log, so a damaged log is never mistaken for an
 /// empty one and everything logged again on every check (audit A-M5).
 fn read_log(path: &Path) -> Result<String> {
+    if private::not_a_file(path) {
+        return Err(not_a_log(path));
+    }
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
@@ -195,11 +198,13 @@ fn read_log(path: &Path) -> Result<String> {
             ErrorKind::BadInput,
             format!("{} was written by a newer stix ({other}); upgrade stix", path.display()),
         )),
-        Some(_) => Err(Error::new(
-            ErrorKind::BadInput,
-            format!("{} is not a stix problem log; move it away and stix starts a new one", path.display()),
-        )),
+        Some(_) => Err(not_a_log(path)),
     }
+}
+
+fn not_a_log(path: &Path) -> Error {
+    let what = "is not a stix problem log; move it away and stix starts a new one";
+    Error::new(ErrorKind::BadInput, format!("{} {what}", path.display()))
 }
 
 /// The log, shortened when it has grown past [`MAX_LOG`]: the header, the `appeared`
@@ -475,6 +480,12 @@ mod tests {
         fs::write(&path, "hello\n").unwrap();
         let e = record(&path, &[], t).unwrap_err().to_string();
         assert!(e.contains("is not a stix problem log"), "{e}");
+        // A pipe or a folder: said the same way, and not opened, which could wait for ever.
+        fs::remove_file(&path).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let e = record(&path, &[], t).unwrap_err().to_string();
+        assert!(e.contains("is not a stix problem log"), "{e}");
+        fs::remove_file(&path).unwrap();
         fs::write(&path, "# stix-problems/2\n").unwrap();
         let e = entries(&path).unwrap_err().to_string();
         assert!(e.contains("newer stix"), "{e}");
