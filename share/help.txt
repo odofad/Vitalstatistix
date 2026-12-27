@@ -276,7 +276,7 @@ CLOCK - the server's clock is more than 5 minutes off
   ahead when the report arrived, or something else set the file's time. Check the hub's clock
   the same way. It clears with the next report once the hub's clock is right.
 
-CPU, MEM, GPU - busy for half an hour
+CPU, MEM, GPU - busy for 20 minutes or longer
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
   80 % busy. Short spikes never show: every report of the last 20 minutes must be over the
   line. Running the collector by hand a few times in a row does not count as longer.

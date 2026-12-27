@@ -55,6 +55,9 @@ Watching
 - A domain name such as `DOM\user` is shown whole as the last login.
 - A server whose report is dated in the future no longer counts as fresh: it is stale, with
   a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
+- CPU, MEM and GPU no longer say "for 30 min", which was often wrong: they show after 20 minutes.
+  The dashboard and the log say since when. A problem that is open during the update stays the
+  same one.
 - When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
 - On a slow connection a check uses what did arrive, and one HUB line says how many servers
   were not copied. Those go first next time, and keep the state last shown for up to half an

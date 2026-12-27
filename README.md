@@ -23,7 +23,7 @@ servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
   folder and a client is right the moment it starts.
 - A server is fresh (reported in the last 15 minutes), stale (15 to 35) or offline (over 35).
 - It reports problems such as failed services, full disks, ZFS and SMART trouble, failed
-  logins, a wrong clock, and load, memory or GPU busy for half an hour. Other programs can
+  logins, a wrong clock, and load, memory or GPU busy for 20 minutes. Other programs can
   report their own problems through a health file (`docs/app-health.md`).
 - List the servers you expect in the client's config, if you like, and stix also tells you
   when one of them has no file on the hub (see the help, "Troubleshooting").
