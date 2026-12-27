@@ -1006,8 +1006,8 @@ pub mod tests {
         });
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         swap.join().unwrap();
-        let wrong = found.iter().filter(|f| **f != own).count();
-        assert!(wrong == 0 && !found.is_empty(), "{wrong} of {} wrong", found.len());
+        let wrong: Vec<_> = found.iter().filter(|f| **f != own).collect();
+        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong: {wrong:?}", wrong.len(), found.len());
         fs::remove_dir_all(&d).unwrap();
     }
 
