@@ -49,9 +49,17 @@ check "a folder named like a temp file" "0, " "$rc, $output"
 check "a temp file beside it is still cleared" no "$([ -e "$T/state/out.ghijkl" ] && echo yes || echo no)"
 rmdir "$T/state/out.abcdef"
 
+# A tool that hangs is named in the file, only in that run. The limit is cut to 2 seconds.
+check "no probes_hung key when all answered" "" "$(grep '^probes_hung=' "$file")"
+mkdir "$T/bin"; printf '#!/bin/sh\nsleep 30\n' > "$T/bin/zpool"; chmod +x "$T/bin/zpool"
+# shellcheck disable=SC2016  # expanded by the inner shell
+PATH="$T/bin:$PATH" bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
+check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
+check "hung tool: the value" "zfs=unknown" "$(grep '^zfs=' "$file")"
+check "hung tool: named" yes "$(grep -qE '^probes_hung=([a-z0-9-]+ )*zpool( |$)' "$file" && echo yes || echo no)"
+check "no list left behind" "" "$(find "$T/state" -name 'out.*' -o -name 'hung*')"
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
-mkdir "$T/bin"
 hung_in() {
   local tool="$1" when="${2:-*}" pid run
   rm -f "$T/bin"/* "$T/pid"

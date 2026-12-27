@@ -41,10 +41,10 @@ check_file() {
       for (i in ints) if ((ints[i] in val) && !int_ok(val[ints[i]])) bad(ints[i] ": " val[ints[i]])
       if ("root_pct" in val && !int_ok(val["root_pct"]) && val["root_pct"] != "unknown") bad("root_pct: " val["root_pct"])
       if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
-      if ("ips" in val && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
+      if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
-      if ("last_login" in val && val["last_login"] != "none") {
+      if ("last_login" in val && val["last_login"] != "none" && val["last_login"] != "unknown") {
         split(val["last_login"], ll, " ")
         if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])
       }
@@ -58,6 +58,8 @@ check_file() {
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
+      # probes_hung: optional; tool names.
+      if ("probes_hung" in val && val["probes_hung"] !~ /^[a-z0-9-]+( [a-z0-9-]+)*$/) bad("probes_hung: " val["probes_hung"])
       # App health keys (docs/app-health.md): optional, one pair per app.
       if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
       for (k in val) {

@@ -34,7 +34,7 @@ src/
   fetch.rs         # client config and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
-  waits.rs         # how long each server has waited for its copy on a slow link
+  waits.rs         # how long each server has gone without a copy
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
@@ -154,7 +154,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 14. Typed Vocabulary
 
 - No string literals for states, problem kinds or vitals keys.
-- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
+- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Check`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
 - Vitals key names are constants in `vitals.rs`; the collector's key list matches them.
 
 ## 15. Database
