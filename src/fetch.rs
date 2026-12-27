@@ -85,7 +85,7 @@ pub struct Cached {
     /// Age of the file the age is read from (the good copy, else the bad one).
     pub age: Duration,
     /// How far that file is dated ahead of the hub's clock; zero when it isn't, or when the
-    /// hub's clock is unknown.
+    /// hub answered and its clock is unknown. With the hub away, ahead of this client's.
     pub ahead: Duration,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
@@ -256,7 +256,9 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let mut servers = load_cache(&paths.cache, hub_now)?;
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name);
-        if clock_offset.is_none() {
+        // Not judged by a hub whose time is unknown. With the hub away nothing is judged, and
+        // the row needs this to stay as it was.
+        if hub_error.is_none() && clock_offset.is_none() {
             s.ahead = Duration::ZERO;
         }
     }
@@ -707,6 +709,9 @@ mod tests {
         assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
         assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
         assert_eq!(ahead(None).1, 0, "the hub's clock is unknown");
+        let away = Pulled::Failed(HubError::Unreachable("x".into()));
+        let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
+        assert!(s.ahead > 11 * MIN, "only this client's clock is left to go by");
         fs::remove_dir_all(&d).unwrap();
     }
 
