@@ -389,7 +389,8 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
             remove_if_there(&f)?;
         }
     }
-    waits::note(cache, plan)
+    waits::note(cache, plan);
+    Ok(())
 }
 
 /// The names of every server in the cache, sorted.
@@ -416,7 +417,7 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
             Ok((name, Past { turn, good }))
         })
         .collect::<Result<_>>()?;
-    for (name, wait) in waits::read(cache)?.into_iter().filter(|(_, w)| !w.reached) {
+    for (name, wait) in waits::read(cache).into_iter().filter(|(_, w)| !w.reached) {
         known.entry(name).or_default().turn = Turn::NotReached(Reverse(wait.checks));
     }
     Ok(known)

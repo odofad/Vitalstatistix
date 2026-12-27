@@ -53,8 +53,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
    about 1 MB/s: at most 500, servers with a good copy in the cache before the rest. Those the
    time ran out for last time are copied first, the longest without a copy ahead
-   (`~/.cache/stix/.waits`); the one that was being copied then, and any too large, last. If the limit passes while copying, what arrived whole is used
-   and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
+   (`~/.cache/stix/.waits`); the one that was being copied then, and any too large, last. If
+   the limit passes while copying, what arrived whole is used and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
    connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB
    "folder can't be read"; either way the cache stays as it was. Never decided by sftp's
    message text.
@@ -91,7 +91,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
-| `~/.cache/stix/` | last good copies, `.bad`, `.ids` | client |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits` | client |
 | `~/.local/state/stix/problems.log` | the problem log | client |
 
 ## Trust boundaries
