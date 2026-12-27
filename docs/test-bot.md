@@ -738,9 +738,21 @@ Pass when the first `st` has no MISSING line and one server more, and the count 
 
 #### D.3 · AD-03 · `setup client` again (`silly_client`)
 
-Run the `stix setup client` command of 3.9 again, then `cat ~/.config/stix/config`.
+The config still has the comment and the two `expect=` lines added in D.1.
 
-Pass when `rc=0`, the output has `kept its comments and expect= lines`, and the config still has `# stixtest`, `expect=ghost1` and `expect=sillyserver1` beside `hub=` and `user=`.
+```bash
+own() { grep -e '^#' -e '^expect=' ~/.config/stix/config; }
+own > /tmp/stixtest-before
+```
+
+Run the `stix setup client` command of 3.9 again, then:
+
+```bash
+own | diff /tmp/stixtest-before - && echo same
+cat /tmp/stixtest-before ~/.config/stix/config; rm /tmp/stixtest-before
+```
+
+Pass when `rc=0`, the output has `kept its comments and expect= lines`, `diff` prints nothing but `same` follows, and the lines are `# stixtest`, `expect=ghost1`, `expect=sillyserver1`, in that order, beside `hub=` and `user=`.
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`).
 
