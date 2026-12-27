@@ -91,7 +91,9 @@ The screen has four parts.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,
-             what is wrong, and (in a wide window) since when.
+             what is wrong, and (in a wide window) since when. "before 15:46" means that it
+             was there at 15:46 already, and stix can't tell how long; after a day it says
+             "by 12-26".
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
@@ -299,7 +301,8 @@ Move the hub to another machine
 
 Get told about problems without the dashboard open
   `stix status` prints the problems and sets its exit code (see below), so cron can mail you.
-  For example, in your own crontab (`crontab -e`), every half hour:
+  Do this on one machine that is always on: then the mails come from one place, and its log
+  has no long gaps. In your own crontab there (`crontab -e`), every half hour:
     */30 * * * * out=$(stix status) || echo "$out"
   Cron mails anything a job prints, so you get a mail only when something is wrong (the
   machine needs a working mail setup for cron).
@@ -307,8 +310,8 @@ Get told about problems without the dashboard open
   over keeps the state stix last showed for it; the HUB line says that servers are missing.
 
 Look back at what happened
-  Press l for the log: every problem that appeared or was resolved, newest first, in local
-  time. e saves a copy as ~/stix-log-DATE-TIME.txt.
+  Press l for the log: every problem that appeared or was resolved, the last noticed first, in
+  local time. e saves a copy as ~/stix-log-DATE-TIME.txt.
 
 ## Troubleshooting
 
@@ -372,7 +375,15 @@ be reached. Then it exits with:
 
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
-one line per event, times in UTC. The log page (l) shows it newest first, in local time.
+one line per event, times in UTC. The log page (l) shows it in local time, with what was
+noticed last at the top.
+
+stix writes a problem down when a check finds it, but with the time it began, if the server's
+own reports of the last two hours tell it. So after a time away a line can have an earlier time
+than the line below it. "before" a time (`<=` in the file) means it was already there
+then: there is no older report, or it doesn't tell. A resolved line has the time of the check
+that found it gone.
+
 Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they

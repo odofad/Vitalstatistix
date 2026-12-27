@@ -15,6 +15,7 @@ mod private;
 mod problemlog;
 mod pull;
 mod setup;
+mod since;
 mod sshkey;
 mod status;
 mod tui;

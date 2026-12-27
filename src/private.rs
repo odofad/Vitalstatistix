@@ -86,6 +86,7 @@ mod tests {
     use super::*;
     use crate::fetch::{try_lock, Paths};
     use crate::problemlog;
+    use crate::since::Starts;
     use crate::status::{Problem, ProblemKind};
     use std::path::PathBuf;
     use std::time::SystemTime;
@@ -129,10 +130,10 @@ mod tests {
         let (d, paths) = home("log");
         let problem = |n: usize| [Problem::new(ProblemKind::Unit, "a", "x.service", format!("{n}"))];
         let now = SystemTime::now();
-        problemlog::record(&paths.log, &problem(0), now).unwrap();
+        problemlog::record(&paths.log, &problem(0), &Starts::new(), now).unwrap();
         assert_eq!(mode(&paths.log), 0o600, "new");
         set(&paths.log, 0o644);
-        problemlog::record(&paths.log, &[], now).unwrap();
+        problemlog::record(&paths.log, &[], &Starts::new(), now).unwrap();
         assert_eq!(mode(&paths.log), 0o600, "written to");
         set(&paths.log, 0o644);
         // What a crash left behind has its old mode too.
@@ -153,13 +154,13 @@ mod tests {
         let paths = Paths::under(&d, Some(state.clone()), None);
         let now = SystemTime::now();
         let folder = paths.log.parent().unwrap();
-        problemlog::record(&paths.log, &[], now).unwrap();
+        problemlog::record(&paths.log, &[], &Starts::new(), now).unwrap();
         assert_eq!((mode(folder), mode(&paths.log)), (0o700, 0o600), "new");
         set(folder, 0o755);
         set(&paths.log, 0o664);
         set(&state, 0o755);
         let before = fs::read(&paths.log).unwrap();
-        assert!(problemlog::record(&paths.log, &[], now).unwrap().is_empty());
+        assert!(problemlog::record(&paths.log, &[], &Starts::new(), now).unwrap().is_empty());
         assert_eq!((mode(folder), mode(&paths.log)), (0o700, 0o600), "nothing to write");
         assert_eq!(fs::read(&paths.log).unwrap(), before);
         assert_eq!(mode(&state), 0o755, "not only stix's");
