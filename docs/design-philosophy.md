@@ -24,7 +24,7 @@ up another one.
 ## History rides in the file
 
 Each file carries the last 12 samples. A client is right the moment it starts, the hub keeps
-no state, and the "busy for half an hour" rules need no database.
+no state, and the "busy for 20 minutes" rules need no database.
 
 ## Wrong is worse than missing
 

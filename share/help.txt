@@ -241,8 +241,9 @@ DISK - the root disk, or the home disk, is 90 % full or more
 
 UNIT - a service failed (one line per service)
   On the server: `systemctl status NAME` shows why. The problem clears when the service runs
-  again, or after `sudo systemctl reset-failed NAME`. smartmontools fails on a real machine without
-  SMART disks; stix doesn't use that service: `sudo systemctl disable --now smartmontools`.
+  again, or after `sudo systemctl reset-failed NAME`. smartmontools fails on a real machine where
+  smartctl finds no disk with SMART; stix doesn't use that service, so it can be switched off:
+  `sudo systemctl disable --now smartmontools`.
 
 CHECK - a check on the server hung (one line per tool)
   The tool named did not answer within 20 seconds, so what it checks is not known; the rest
@@ -276,7 +277,7 @@ CLOCK - the server's clock is more than 5 minutes off
   ahead when the report arrived, or something else set the file's time. Check the hub's clock
   the same way. It clears with the next report once the hub's clock is right.
 
-CPU, MEM, GPU - busy for half an hour
+CPU, MEM, GPU - busy for 20 minutes or longer
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
   80 % busy. Short spikes never show: every report of the last 20 minutes must be over the
   line. Running the collector by hand a few times in a row does not count as longer.
@@ -334,9 +335,9 @@ A server is missing from the list
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
   `stix setup client` run again keeps these lines and your comments (lines starting with #).
-  It puts `hub=` and `user=` at the top and leaves out blank lines and indents. If it can't
-  read the file, or there is a line it doesn't know or that is no good, it says so, with the
-  line's number, and changes nothing.
+  It changes only `hub=` and `user=`, where they stand. If it can't read the file, or there is a
+  line it doesn't know or that is no good, it says so, with the line's number, and changes
+  nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its

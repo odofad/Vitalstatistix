@@ -129,7 +129,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `systemctl is-failed`, `smartctl --scan` and `-i` (setup node); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.

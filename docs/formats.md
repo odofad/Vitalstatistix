@@ -56,8 +56,9 @@ version line can only change by changing that line, together with its readers an
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
   (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
   `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
-  `stix setup client` keeps these lines and the `#` comments, in their order; `hub=` and `user=`
-  go to the top, and blank lines and indents are dropped. It changes nothing when the file can't
+  `stix setup client` changes only the values of `hub=` and `user=`, where they stand (all of
+  them, should one be there twice; the last one counts), and adds at the end what isn't there
+  yet. Every other line stays as it is. It changes nothing when the file can't
   be read (its mode, or not UTF-8) or has a line that is no good or not known, and names the file
   and the line. stix up to 0.1.4 refuses a config that has them.
 
@@ -124,7 +125,8 @@ check.
   time per user. Not a contract.
 - 32 bytes, one line: the process id of the check that last took the lock, and when it did, in
   nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
-- Never written through a link: a symbolic or hard link in its place is removed first.
+- Never written through a link: a symbolic or hard link in its place is removed first. A folder
+  stays, also an empty one, and stix says to move it away.
 
 ## App health — health file and registration
 

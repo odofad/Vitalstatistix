@@ -40,6 +40,7 @@ last line end=1              vitals                                       dashbo
 | `clock.rs` | UTC parsing and local-time display without a date library |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
 | `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
+| `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
 | `error.rs` | error kinds and context |

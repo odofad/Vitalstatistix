@@ -407,17 +407,19 @@ fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
             out.push(Problem::new(kind, server, "", detail(now)));
         }
     };
+    // Without a word about how long: the log and the dashboard say since when.
     let nproc = cores(v).unwrap_or_default() as u64;
-    over(ProblemKind::Cpu, &|load| format!("load {load} on {nproc} cores for 30 min"));
-    over(ProblemKind::Mem, &|mem| format!("memory {mem}% used for 30 min"));
-    over(ProblemKind::Gpu, &|gpu| format!("GPU {gpu}% busy for 30 min"));
+    let s = if nproc == 1 { "" } else { "s" };
+    over(ProblemKind::Cpu, &|load| format!("load {load} on {nproc} core{s}"));
+    over(ProblemKind::Mem, &|mem| format!("memory {mem}% used"));
+    over(ProblemKind::Gpu, &|gpu| format!("GPU {gpu}% busy"));
     out
 }
 
 /// The current value that `kind` watches, if it has been over its limit for long enough.
 ///
 /// Judged by the samples' own times, never by how many there are: the collector run by hand
-/// three times in a minute is one moment, not half an hour. Every sample from now back to
+/// three times in a minute is one moment, not 20 minutes. Every sample from now back to
 /// the first one at least [`PROLONGED_SECS`] older must be over the limit; a file whose
 /// history doesn't reach that far, or has a time that can't be read, raises nothing.
 fn three_over(v: &Vitals, kind: ProblemKind) -> Option<&str> {
@@ -667,15 +669,19 @@ mod tests {
         };
         // nproc=1 in the fixture, so CPU needs load > 2 now and in history 1 and 2.
         let all = [("load", "2.5"), ("history_1_load", "2.1"), ("history_2_load", "3.0")];
-        assert_eq!(kinds(&content_problems("s", &spaced(&all))), vec![ProblemKind::Cpu]);
+        let says = |edits: &[(&'static str, &'static str)]| {
+            content_problems("s", &spaced(edits)).iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&all), ["CPU  s  load 2.5 on 1 core"]);
+        let two = [("nproc", "2"), ("load", "4.03"), ("history_1_load", "4.1"), ("history_2_load", "4.2")];
+        assert_eq!(says(&two), ["CPU  s  load 4.03 on 2 cores"]);
         let dip = [("load", "2.5"), ("history_1_load", "1.9"), ("history_2_load", "3.0")];
         assert!(content_problems("s", &spaced(&dip)).is_empty());
         let mem = [("mem_used_pct", "95"), ("history_1_mem_used_pct", "91"), ("history_2_mem_used_pct", "99")];
-        let p = content_problems("s", &spaced(&mem));
-        assert_eq!(p[0].to_string(), "MEM  s  memory 95% used for 30 min");
+        assert_eq!(says(&mem), ["MEM  s  memory 95% used"]);
         let gpu = [("gpu_util", "85"), ("history_1_gpu_util", "81"), ("history_2_gpu_util", "90")];
-        assert_eq!(kinds(&content_problems("s", &spaced(&gpu))), vec![ProblemKind::Gpu]);
-        // Three runs within a minute are one moment, not 30 minutes (0.1.3 testbed finding).
+        assert_eq!(says(&gpu), ["GPU  s  GPU 85% busy"]);
+        // Three runs within a minute are one moment, not 20 minutes (0.1.3 testbed finding).
         let quick = [
             ("load", "2.5"),
             ("timestamp", "2026-12-19T10:20:40Z"),
@@ -782,8 +788,8 @@ mod tests {
 
     #[test]
     fn identity_ignores_changing_numbers() {
-        let a = Problem::new(ProblemKind::Cpu, "s", "", "load 2.5 on 1 cores for 30 min");
-        let b = Problem::new(ProblemKind::Cpu, "s", "", "load 3.1 on 1 cores for 30 min");
+        let a = Problem::new(ProblemKind::Cpu, "s", "", "load 2.5 on 1 core");
+        let b = Problem::new(ProblemKind::Cpu, "s", "", "load 3.1 on 1 core");
         assert_eq!(a.identity(), b.identity());
     }
 
