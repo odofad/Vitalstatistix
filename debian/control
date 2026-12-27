@@ -2,7 +2,8 @@ Source: stix
 Section: admin
 Priority: optional
 Maintainer: Wium Dörnbrack <odofad@gmail.com>
-Build-Depends: debhelper-compat (= 13), rustc (>= 1.89), cargo, procps
+Build-Depends: debhelper-compat (= 13), rustc (>= 1.89), cargo, procps,
+ bsdutils, openssh-client, openssh-sftp-server
 Standards-Version: 4.6.2
 Homepage: https://github.com/odofad/Vitalstatistix
 Rules-Requires-Root: no

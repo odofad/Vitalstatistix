@@ -259,14 +259,14 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu 26.04 (resolute) only. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role, released to `ppa:odofad/stable` for Ubuntu 26.04 (resolute). The nightly also builds for 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
 | Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `iproute2`, `procps` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo`, `procps` (resolute's default toolchain) |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (the series' default toolchain), and for the tests `procps`, `bsdutils`, `openssh-client`, `openssh-sftp-server` |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
@@ -277,11 +277,22 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
 2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
-3. `dput ppa:odofad/stable`, by hand. `dev` is also built every night, into the experimental
-   PPA (Wilhelm, 27 Dec 2026), so all that goes into `dev` must build as a package.
+3. `dput ppa:odofad/stable`. The maintainer does this by hand, from `main`.
 4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.
+
+**The nightly** (since 27 Dec 2026)
+
+A timer outside this repository clones `dev` every night, builds it for resolute and stonking and
+publishes it to the experimental PPA only. It builds only when `dev` has moved since the last
+nightly that worked.
+
+- What goes into `dev` must build as a package, with every test.
+- A package whose version is there already is not replaced. A merge into `dev` that should reach
+  experimental needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
+  `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
+  of them are lower than `0.1.5-1~resolute1`.
 
 To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
