@@ -121,7 +121,10 @@ check.
 ## Check lock — `~/.cache/stix/.lock`
 
 - Held by `stix status`, the dashboard's check and the log's Clear, so only one runs at a
-  time per user. Empty; not a contract.
+  time per user. Not a contract.
+- 32 bytes, one line: the process id of the check that last took the lock, and when it did, in
+  nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
+- Never written through a link: a symbolic or hard link in its place is removed first.
 
 ## App health — health file and registration
 

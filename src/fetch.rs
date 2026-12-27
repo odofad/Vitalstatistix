@@ -549,59 +549,96 @@ fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
 /// # Errors
 /// The lock file can't be created or locked for another reason.
 pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
-    let (f, path) = lock_file(paths)?;
-    match f.try_lock() {
-        // Another stix can have put a new file there meanwhile, in place of a link.
-        Ok(()) => Ok(is_at(&path, &f).then_some(f)),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(e)) => Err(Error::from(e)).ctx(|| format!("locking {}", path.display())),
+    private::dir(&paths.cache)?;
+    let path = paths.cache.join(LOCK);
+    // Things come and go between two looks when many stix start at once, but not for a second.
+    for n in 0..100 {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        match look_at_lock(&path).ctx(|| format!("locking {}", path.display()))? {
+            Look::Ours(file) => return Ok(Some(file)),
+            Look::Theirs => return Ok(None),
+            Look::Again => {}
+        }
     }
+    Err(Error::new(ErrorKind::Io, format!("locking {}: it is replaced all the time", path.display())))
 }
 
 /// The check lock's file in the cache.
 const LOCK: &str = ".lock";
 
-/// The lock file `<cache>/.lock`, created if needed, and its path. Never through a link: a line is
-/// written into it, and what a link leads to is someone's file.
-fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    private::dir(&paths.cache)?;
-    let path = paths.cache.join(LOCK);
-    let mut file = open_lock(&path);
-    // Something can come or go between two looks.
-    for _ in 0..10 {
-        if !matches!(file, Ok(None)) {
-            break;
-        }
-        file = open_lock(&path);
-    }
-    let file = file.and_then(|f| f.ok_or_else(|| io::Error::other("it is replaced all the time")));
-    Ok((file.ctx(|| format!("opening {}", path.display()))?, path))
+/// What one look at the lock file gives.
+enum Look {
+    Ours(fs::File),
+    Theirs,
+    /// Something changed meanwhile, or was put right.
+    Again,
 }
 
-/// Opens or creates the lock file; `None` when another look is needed. Something else in its place
-/// goes, as nobody can hold a check's lock on it. A folder stays, and opening it says so.
-fn open_lock(path: &Path) -> io::Result<Option<fs::File>> {
+/// Takes the lock `<cache>/.lock` if it is free, and creates the file if there is none. Never
+/// through a link of either kind: a line is written into it, and what a link leads to is someone's
+/// file. Until the lock is known to be ours, nothing is written.
+///
+/// Two stix must never hold it on two files. So the lock counts only on the file that is there
+/// after it was taken, and a file that can be a check's lock is removed only by who has its lock.
+fn look_at_lock(path: &Path) -> io::Result<Look> {
     let mut how = fs::OpenOptions::new();
     how.write(true).custom_flags(private::O_NONBLOCK);
-    let there = match fs::symlink_metadata(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            // This never follows a link.
-            return match how.create_new(true).open(path) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
-                made => made.map(Some),
-            };
-        }
-        there => there?,
+    let opened = match fs::symlink_metadata(path) {
+        // This never follows a link.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => how.create_new(true).open(path),
+        Err(e) => return Err(e),
+        Ok(there) if can_be_lock(&there) => how.open(path),
+        Ok(_) => return clear_lock_place(path),
     };
-    if !there.is_file() && !there.is_dir() {
-        return fs::remove_file(path).map(|()| None);
-    }
-    let file = match how.open(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+    let file = match opened {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => return Ok(Look::Again),
         file => file?,
     };
-    // Opening alone changes nothing. A link that came since the look leads to another file.
-    Ok(is_at(path, &file).then_some(file))
+    let ours = locked(file.try_lock())?;
+    // A link that came since the look leads to another file, and another stix can have put a new
+    // file there.
+    if !is_at(path, &file) {
+        return Ok(Look::Again);
+    }
+    if !ours {
+        return Ok(Look::Theirs);
+    }
+    if file.metadata()?.nlink() > 1 {
+        // A hard link: the file has another name, and someone may need what is in it.
+        gone(fs::remove_file(path))?;
+        return Ok(Look::Again);
+    }
+    Ok(Look::Ours(file))
+}
+
+/// Whether this can be the lock file. A folder can't, but it stays, and opening it says so.
+fn can_be_lock(there: &fs::Metadata) -> bool {
+    there.is_file() || there.is_dir()
+}
+
+/// Removes what can't be the lock file, such as a link or a pipe. One stix at a time, under a lock
+/// on the folder, and after another look: what was a link a moment ago can be the file that
+/// another stix made and holds.
+fn clear_lock_place(path: &Path) -> io::Result<Look> {
+    let folder = fs::File::open(path.parent().unwrap_or(path))?;
+    if locked(folder.try_lock())? && fs::symlink_metadata(path).is_ok_and(|there| !can_be_lock(&there)) {
+        gone(fs::remove_file(path))?;
+    }
+    Ok(Look::Again)
+}
+
+/// Whether the lock was free.
+fn locked(tried: std::result::Result<(), fs::TryLockError>) -> io::Result<bool> {
+    match tried {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// A removal, where it is fine that the file had gone already.
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    removed.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
 }
 
 /// Whether `file` itself is what is at `path`, and not what a link there leads to.
@@ -966,6 +1003,8 @@ pub mod tests {
     use crate::listing::Entry;
     use std::cmp::Reverse;
     use std::fs::File;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     fn healthy() -> String {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/healthy-resolute.vitals");
@@ -1386,6 +1425,67 @@ pub mod tests {
         assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
         assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "precious");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The other name of a hard link is someone's file too, and it keeps all that it holds.
+    #[test]
+    fn a_hard_link_in_the_locks_place_costs_no_file() {
+        let d = tmp("hard");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        let text = "precious\n".repeat(150);
+        fs::write(&mine, &text).unwrap();
+        fs::hard_link(&mine, &at).unwrap();
+        drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), text);
+        assert_eq!(fs::read(&at).unwrap().len(), LINE);
+        // A lock that is held stays held when its file gets a second name, as in a backup.
+        let held = try_lock(&paths).unwrap().unwrap();
+        fs::hard_link(&at, d.join("backup")).unwrap();
+        assert!(try_lock(&paths).unwrap().is_none());
+        drop(held);
+        assert!(try_lock(&paths).unwrap().is_some());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Many stix start at once where a link is: each gets its turn, and never two of them one.
+    #[test]
+    fn many_starts_on_a_link_take_turns() {
+        const STARTS: usize = 12;
+        let d = tmp("starts");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        fs::write(&mine, "precious").unwrap();
+        for round in 0..300 {
+            let _ = fs::remove_file(&at);
+            if round % 3 == 0 {
+                fs::hard_link(&mine, &at).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&mine, &at).unwrap();
+            }
+            let (inside, together) = (AtomicUsize::new(0), Barrier::new(STARTS));
+            thread::scope(|s| {
+                for _ in 0..STARTS {
+                    s.spawn(|| {
+                        together.wait();
+                        let lock = loop {
+                            if let Some(lock) = try_lock(&paths).unwrap() {
+                                break lock;
+                            }
+                            thread::sleep(Duration::from_millis(1));
+                        };
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two have the lock, round {round}");
+                        thread::sleep(Duration::from_micros(300));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        drop(lock);
+                    });
+                }
+            });
+        }
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
         fs::remove_dir_all(&d).unwrap();
     }
 

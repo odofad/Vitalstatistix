@@ -336,6 +336,7 @@ mod tests {
         assert_eq!(clear_keep_open(&path).unwrap(), 1);
         assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
         assert!(!path.is_symlink());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// Records without knowing when anything began.
