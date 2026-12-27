@@ -344,11 +344,19 @@ parse_last_upgrade() {
        END { if (last != "") print last }'
 }
 
-# sshd journal lines: failed attempts, each counted once.
+# sshd journal lines (`-o short-iso`): the connections that named a user and didn't get in,
+# each counted once, however many keys or passwords it tried. All lines of a connection carry
+# one process id. A refused key leaves no line of its own, only how the connection ended. One
+# that never named a user (a port scan, a check whether sshd is there) doesn't count.
 parse_failed_logins() {
-  awk '/Invalid user / { n++; next }
-       /Failed (password|publickey) for / && !/for invalid user/ { n++ }
-       END { print n + 0 }'
+  awk '!match($0, / sshd(-session)?\[[0-9]+\]: /) { next }
+       { id = substr($0, RSTART, RLENGTH); text = substr($0, RSTART + RLENGTH) }
+       text ~ /^Accepted / { in_[id] = 1; next }
+       text ~ /^Invalid user / ||
+       text ~ /^Failed (password|publickey|keyboard-interactive[^ ]*) for / ||
+       text ~ /^(Connection (closed|reset) by|Disconnected from|Disconnecting) (authenticating|invalid) user / ||
+       text ~ /^error: maximum authentication attempts exceeded for / { failed[id] = 1 }
+       END { for (id in failed) if (!(id in in_)) n++; print n + 0 }'
 }
 
 # sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,
@@ -412,7 +420,7 @@ probe_failed_units() {
 probe_failed_logins() {
   local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins) || n=unknown
+  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session | parse_failed_logins) || n=unknown
   echo "$n"
 }
 

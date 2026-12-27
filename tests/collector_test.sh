@@ -127,13 +127,34 @@ check "last_upgrade ignores plain installs" "2026-12-14 08:00:00" "$(parse_last_
 check "last_upgrade empty log" "" "$(parse_last_upgrade </dev/null)"
 
 # --- parse_failed_logins ---
-ssh_log='Invalid user admin from 198.51.100.88 port 51122
-Failed password for invalid user admin from 198.51.100.88 port 51122 ssh2
-Failed password for root from 198.51.100.23 port 40022 ssh2
-Failed publickey for odofad from 10.8.0.5 port 52000 ssh2
-Accepted publickey for odofad from 10.8.0.5 port 52001 ssh2'
-check "failed logins: invalid user counted once" 3 "$(parse_failed_logins <<<"$ssh_log")"
+# conn PID TEXT...: what one connection logged.
+conn() { local id="$1" l; shift; for l in "$@"; do echo "2026-12-27T03:46:22+02:00 gw02 sshd-session[$id]: $l"; done; }
+failed() { conn 100 "$@" | parse_failed_logins; }
+at='198.51.100.20 port 42964'
+# From real runs on 26.04 and 26.10 (names and addresses changed).
+check "failed logins: a key that isn't known, for a user who exists" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a user who doesn't exist" 1 \
+  "$(failed "Invalid user nosuch from $at" "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a wrong password" 1 "$(failed "Failed password for admin from $at ssh2" "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a wrong password for no one" 1 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2")"
+check "failed logins: logged in" 0 "$(failed "Accepted publickey for admin from $at ssh2: ED25519 SHA256:abc" "Disconnected from user admin $at")"
+check "failed logins: a port scan or a check" 0 \
+  "$(failed "Connection closed by $at" "Connection reset by $at [preauth]" "banner exchange: Connection from $at: invalid format")"
 check "failed logins: none" 0 "$(parse_failed_logins </dev/null)"
+# The SSH server's other words for the same.
+for line in "Connection reset by authenticating user admin $at [preauth]" "Disconnected from authenticating user admin $at [preauth]" \
+  "Disconnected from invalid user x $at [preauth]" "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]" \
+  "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" "Failed keyboard-interactive/pam for admin from $at ssh2"; do
+  check "failed logins: ${line%% admin*}" 1 "$(failed "$line")"
+done
+check "failed logins: a connection counts once, however often it tried" 1 "$(failed "Failed password for admin from $at ssh2" \
+  "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
+  "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]")"
+check "failed logins: a slip, then in" 0 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
+check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
+check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
+  conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
+check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
 
 # --- parse_sudo ---
 sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/apt update
@@ -462,7 +483,7 @@ rm "$hang/stuck.df"
 rm "$hang/df"
 # More than a pipe holds, read to the end.
 # shellcheck disable=SC2016  # the stub's own variables
-stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
 check "a long answer is read whole" 4000 "$(probe failed_logins)"
 # An app's health file on a file system that hangs.
 check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"

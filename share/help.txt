@@ -237,8 +237,10 @@ APPS - app reports on that server are switched off for safety
     sudo chown root:root /etc/stix/apps.d && sudo chmod 755 /etc/stix/apps.d
 
 LOGINS - 5 or more failed SSH logins in the last hour
-  Someone is trying passwords. Look at who: `journalctl -u ssh --since -1h`. Normal on a
-  server open to the internet; worth a look on one that isn't.
+  Someone or something tried to log in and didn't get in: a wrong password, a key the server
+  doesn't know, or a user who doesn't exist. Each connection counts once. Look at who:
+  `journalctl -u ssh --since -1h`. Normal on a server open to the internet; worth a look on one
+  that isn't. A script or a server whose key was removed goes on trying and shows here too.
 
 FAIL2BAN - fail2ban has blocked addresses
   Usually fine: fail2ban is doing its job. Look closer if the number is high, or if one of
