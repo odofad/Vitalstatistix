@@ -254,11 +254,11 @@ fn no_key_is_lost() {
     s.press(b"?");
     s.press(&[&b"\x1b[B"[..]; 10].concat());
     let top = |s: &Sitting| s.screen().lines().skip(1).take(20).collect::<Vec<_>>().join("\n");
-    thread::sleep(Duration::from_millis(700));
+    // Slower than any frame, also while the other tests run.
+    thread::sleep(Duration::from_secs(2));
     let ten = top(&s);
     s.press(&[&b"\x1b[A"[..]; 10].concat());
-    thread::sleep(Duration::from_millis(700));
-    assert_ne!(top(&s), ten);
+    s.until("another place", |s| top(s) != ten);
     s.press(&[[&b"\x1b[B"[..]; 60].concat(), [&b"\x1b[A"[..]; 50].concat()].concat());
     s.until("the same place", |s| top(s) == ten);
     s.press(b"\x1b");

@@ -14,7 +14,6 @@ use ratatui::Terminal;
 use super::app::{Action, App, Pane, Screen};
 use super::marks::Mark;
 use super::view::draw;
-use super::widgets::cut;
 use crate::check::Check;
 use crate::clock::Local;
 use crate::fetch::{Cached, Fetched, HubError};
@@ -386,13 +385,13 @@ fn detail_shows_the_selected_server() {
         let s = screen(&a, w, h);
         for want in [
             "Servers > sillyserver1 ",
-            "hostname       test-a",
-            "state          ✓ fresh",
-            "load           0.74  (1 core)",
-            "failed units   ! stix-fail.service",
-            "last login     ubuntu  19 Dec 2026 15:40",
-            "Recent sudo (who and when)",
-            "Current problems (1)",
+            "│ Hostname        test-a ",
+            "│ State           ✓ fresh ",
+            "│ Load            0.74   1 core ",
+            "│ Failed units    ! stix-fail.service ",
+            "│ Last login      ubuntu   19 Dec 2026 15:40 ",
+            "╭─ Recent sudo ─",
+            "╭─ Problems 1 ─",
             "stix-fail.service failed",
         ] {
             assert!(s.contains(want), "{w}x{h} detail lacks {want:?}:\n{s}");
@@ -409,9 +408,7 @@ fn detail_shows_the_selected_server() {
 
 #[test]
 fn detail_shows_a_home_disk_of_its_own() {
-    for (home, want) in
-        [(None, "16 %"), (Some("100"), "16 %  ·  home disk 100 %"), (Some("unknown"), "16 %  ·  home disk — unknown")]
-    {
+    for (home, want) in [(None, ""), (Some("100"), "✖ 100 %"), (Some("unknown"), "— unknown")] {
         let file = if home.is_some() { "separate-home.vitals" } else { "hung-zpool.vitals" };
         let v =
             vitals(file, &[("root_pct", "16"), ("home_pct", home.unwrap_or("0"))][..1 + usize::from(home.is_some())]);
@@ -423,9 +420,8 @@ fn detail_shows_a_home_disk_of_its_own() {
         press(&mut a, &[KeyCode::Enter]);
         for (w, h) in [(120, 36), (150, 42)] {
             let s = screen(&a, w, h);
-            let row = s.lines().find(|l| l.contains("root disk")).unwrap();
-            assert!(row.contains(want), "{w}x{h}: {row}");
-            assert_eq!(row.contains("home disk"), home.is_some());
+            assert!(s.contains("│ Root disk       16 % "), "{w}x{h}: {s}");
+            assert_eq!(s.contains(&format!("│ Home disk       {want} ")), home.is_some(), "{w}x{h}: {s}");
         }
     }
 }
@@ -444,7 +440,7 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     }];
     a.screen = Screen::Log;
     let s = screen(&a, 120, 36);
-    assert!(s.contains(&format!("RESOLVE-S… {}… down", "s".repeat(14))), "{s}");
+    assert!(s.contains(&format!("  RESOLVE-SYNC  {}  ! APPEARED  down ", "s".repeat(20))), "{s}");
 }
 
 /// A problem that was there in the oldest sample: "before" a time, in the column, the log and
@@ -493,11 +489,11 @@ fn before_a_time() {
     })
     .to_vec();
     a.screen = Screen::Log;
-    let line = |time: &str, detail: &str| format!("  {time:>24}  ! APPEARED  UNIT       sillyserver1    {detail}");
+    let line = |time: &str, detail: &str| format!("│ {time:>24}  UNIT  sillyserver1  ! APPEARED  {detail}");
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
         for l in [
-            "  date and time             event       kind       server          detail".to_string(),
+            "│ WHEN                      KIND  SERVER        WHAT ".to_string(),
             line("before 18 Dec 2026 22:30", "last night"),
             line("before 13:45", "today"),
             line("19 Dec 2026 15:40", "exact"),
@@ -519,7 +515,7 @@ fn before_a_time() {
 fn an_apps_name_never_runs_into_its_state() {
     let long = "a".repeat(32);
     for names in [&["demo"][..], &["syncstix"], &["demo", "syncstix"], &["demo", &long]] {
-        let widest = names.iter().map(|n| n.len()).max().unwrap() + " health".len();
+        let widest = names.iter().map(|n| n.len()).max().unwrap();
         let mut extra: Vec<(String, &str)> = names.iter().map(|n| (format!("app_{n}"), "ok")).collect();
         extra.push((format!("app_{}_problems", names[0]), "none"));
         let extra: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (k.as_str(), *v)).collect();
@@ -532,10 +528,11 @@ fn an_apps_name_never_runs_into_its_state() {
         for (w, h) in [(120, 36), (150, 42)] {
             let s = screen(&a, w, h);
             for n in names {
-                let gap = " ".repeat(15.max(widest + 2) - n.len() - " health".len());
-                assert!(s.contains(&format!("  {n} health{gap}✓ ok")), "{w}x{h} {n}:\n{s}");
-                let label = cut(&n.to_uppercase(), 12);
-                assert!(s.contains(&format!("  ! {label}  ")), "{w}x{h} {label} beside its problem:\n{s}");
+                let gap = " ".repeat(16.max(widest + 2) - n.len());
+                assert!(s.contains(&format!("│ {n}{gap}✓ ok")), "{w}x{h} {n}:\n{s}");
+                // A long one goes on in the next line.
+                let label = &n.to_uppercase()[..n.len().min(12)];
+                assert!(s.contains(&format!("│ ! {label}  ")), "{w}x{h} {label} beside its problem:\n{s}");
             }
         }
     }
@@ -554,12 +551,7 @@ fn detail_says_when_smart_is_not_checked() {
     press(&mut a, &[KeyCode::Enter]);
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        let row = s.lines().find(|l| l.contains("SMART (daily)")).unwrap();
-        assert!(row.contains("SMART (daily)  — not checked (no smartctl or SMART disk) "), "{w}x{h}: {row}");
-        // The right column holds a problem on this row and stays in line with the one above.
-        let above = s.lines().find(|l| l.contains("  ZFS  ")).unwrap();
-        let column = |l: &str| l.chars().collect::<String>().rfind("UNIT").map(|i| l[..i].chars().count());
-        assert!(column(row).is_some() && column(row) == column(above), "{w}x{h}:\n{s}");
+        assert!(s.contains("│ SMART           — not checked: no smartctl or no disk "), "{w}x{h}: {s}");
     }
 }
 
@@ -592,7 +584,7 @@ fn log_screen_clear_asks_first() {
         detail: "stix-fail.service failed".into(),
     }];
     let s = screen(&a, 150, 42);
-    assert!(s.contains("19 Dec 2026 15:45  ! APPEARED  UNIT       sillyserver1    stix-fail.service failed"), "{s}");
+    assert!(s.contains("19 Dec 2026 15:45  UNIT  sillyserver1  ! APPEARED  stix-fail.service failed"), "{s}");
     assert!(press(&mut a, &[KeyCode::Char('c')]).is_empty());
     assert!(screen(&a, 150, 42).contains("Clear the problem log?"));
     assert!(press(&mut a, &[KeyCode::Char('n')]).is_empty(), "anything but y keeps it");

@@ -34,7 +34,7 @@ pub const MAX_UNITS: usize = 20;
 /// together), for CHECK.
 const PROBE_SECONDS: u32 = 20;
 /// The subject of a DISK problem about `/home`; the root disk has none.
-const HOME_DISK: &str = "home";
+pub const HOME_DISK: &str = "home";
 /// The subject of the UNIT line for the units past [`MAX_UNITS`].
 const MORE_UNITS: &str = "+more";
 /// Separator between app name and record in an APP problem's subject.

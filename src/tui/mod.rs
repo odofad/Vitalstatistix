@@ -2,11 +2,11 @@
 //! arguments.
 //!
 //! Files: `app` (state), `keys` (one handler per screen), `frame` (the header and the foot
-//! line of every page), `view` (the dashboard) with `servers`
-//! (its Servers pane), `pages` (Detail, Log, Help, About and the
-//! overlays), `run` (the terminal loop, checks and ping in background threads, the log's Clear
-//! and Export), `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the screens say
-//! for what is stored), `tests`.
+//! line of every page), `view` (the dashboard) with `servers` (its Servers pane),
+//! `server_page` (one server), `pages` (Log, Help, About and the overlays), `run` (the
+//! terminal loop, checks and ping in background threads, the log's Clear and Export),
+//! `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the
+//! screens say for what is stored), `tests`.
 
 mod app;
 mod frame;
@@ -15,6 +15,7 @@ mod look;
 mod marks;
 mod pages;
 mod run;
+mod server_page;
 mod servers;
 mod view;
 mod widgets;
@@ -38,6 +39,8 @@ mod frame_tests;
 mod look_tests;
 #[cfg(test)]
 mod mockups;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]

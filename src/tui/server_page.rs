@@ -1,0 +1,307 @@
+//! The page of one server: its readings on the left, who was there and its problems on the
+//! right, each in a pane of its own. Pure, like `view`.
+//!
+//! The panes are placed on a sheet as high as they need. What the screen can't hold of it is
+//! reached by scrolling, and the last row then counts it. Anything that needs the full width has
+//! its place under both columns.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+use ratatui::Frame;
+
+use super::app::App;
+use super::look;
+use super::marks::{self, Mark};
+use super::view::{plain, quiet};
+use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, Part, GAP};
+use super::words;
+use crate::clock;
+use crate::status::{self, Problem, ProblemKind, State};
+use crate::vitals::{key, value, Vitals};
+
+/// How wide the labels are.
+const LABEL_W: usize = 16;
+/// The widest KIND, as on the dashboard; a longer name goes on in the next line.
+const KIND_MAX: usize = 12;
+/// `27 Dec 2026 17:22`.
+const TIME_W: usize = 17;
+
+/// A pane on the sheet.
+struct Placed {
+    at: Rect,
+    title: String,
+    lines: Vec<Line<'static>>,
+}
+
+/// The rows for the sheet in a body of `rows`: all of them, or one less when the last has to
+/// count what isn't shown.
+fn window(height: usize, rows: usize) -> usize {
+    if height > rows {
+        rows.saturating_sub(1)
+    } else {
+        rows
+    }
+}
+
+/// How far the page can scroll in `body`.
+pub fn max_scroll(app: &App, body: Rect) -> usize {
+    let (_, height) = sheet(app, body.width);
+    height.saturating_sub(window(height, usize::from(body.height)))
+}
+
+pub fn draw(f: &mut Frame, app: &App, body: Rect) {
+    let (panes, height) = sheet(app, body.width);
+    let rows = window(height, usize::from(body.height));
+    let top = app.scroll.min(height.saturating_sub(rows));
+    let mut all = Buffer::empty(Rect::new(0, 0, body.width, u16::try_from(height).unwrap_or(u16::MAX)));
+    for p in panes {
+        let inner = usize::from(p.at.width.saturating_sub(2));
+        // Nothing can be selected here, so no pane is the one in use.
+        Paragraph::new(cut_lines(p.lines, inner)).block(pane(&p.title, false, app.depth)).render(p.at, &mut all);
+    }
+    let buf = f.buffer_mut();
+    for (y, row) in (body.y..).zip(top..height.min(top + rows)) {
+        for x in 0..body.width {
+            let from = u16::try_from(row).ok().and_then(|row| all.cell((x, row)));
+            if let (Some(from), Some(to)) = (from, buf.cell_mut((body.x + x, y))) {
+                *to = from.clone();
+            }
+        }
+    }
+    if let Some(rest) = hidden(top, height.saturating_sub(top + rows), "lines ") {
+        let last = Rect { y: body.bottom().saturating_sub(1), height: 1, ..body };
+        f.render_widget(Paragraph::new(Line::from(quiet(&format!(" {rest}")))), last);
+    }
+}
+
+/// The panes for a page `w` columns wide, and how high they are together.
+fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
+    let half = w / 2;
+    let room = |w: u16| usize::from(w.saturating_sub(2));
+    let name = app.detail.as_deref().unwrap_or_default();
+    let vitals = app.vitals.get(name);
+    let mut left = vec![("State".to_string(), state(app, name, vitals, room(half)))];
+    let mut right = Vec::new();
+    if let Some(v) = vitals {
+        // The rule that lists a problem also marks the reading that it is about.
+        let raised = status::content_problems(name, v);
+        left.push(("Resources".into(), resources(v, &raised, room(half))));
+        left.push(("Health".into(), health(app, v, &raised, room(half))));
+        let apps = v.apps().len();
+        if apps > 0 {
+            left.push((format!("Apps {apps}"), apps_lines(v, room(half))));
+        }
+        right.push(("Logins".into(), logins(app, v, &raised, room(w - half))));
+        right.push(("Recent sudo".into(), sudo(app, v, room(w - half))));
+    }
+    let count = app.problems.iter().filter(|p| p.problem.server == name).count();
+    right.push((format!("Problems {count}"), problems(app, name, room(w - half))));
+    let height = |panes: &[(String, Vec<Line>)]| panes.iter().map(|(_, l)| l.len() + 2).sum::<usize>();
+    let all = height(&left).max(height(&right));
+    let mut placed = Vec::new();
+    for (x, w, panes) in [(0, half, left), (half, w - half, right)] {
+        let mut y = 0;
+        let last = panes.len() - 1;
+        for (i, (title, lines)) in panes.into_iter().enumerate() {
+            // Both columns end on the same row.
+            let h = if i == last { all - y } else { lines.len() + 2 };
+            let at = Rect::new(x, u16::try_from(y).unwrap_or(u16::MAX), w, u16::try_from(h).unwrap_or(u16::MAX));
+            placed.push(Placed { at, title, lines });
+            y += h;
+        }
+    }
+    (placed, all)
+}
+
+/// A label and its value, in as many lines as it needs.
+fn row(label: &str, parts: Vec<Part>, w: usize) -> Vec<Line<'static>> {
+    row_after(label, LABEL_W, parts, w)
+}
+
+fn row_after(label: &str, label_w: usize, parts: Vec<Part>, w: usize) -> Vec<Line<'static>> {
+    let lines = flow(parts, w.saturating_sub(1 + label_w + 1)).into_iter().enumerate();
+    lines
+        .map(|(i, line)| {
+            let label = fit(if i == 0 { label } else { "" }, label_w);
+            Line::from([vec![quiet(&format!(" {label}"))], line].concat())
+        })
+        .collect()
+}
+
+/// `text`, with the mark of the problem it is about when that is there.
+fn reading(text: &str, unit: &str, kind: ProblemKind, raised: bool) -> Part {
+    if raised {
+        vec![words::kind(kind).with(&format!("{text}{unit}"))]
+    } else {
+        vec![plain(text), quiet(unit)]
+    }
+}
+
+/// Whether the file raises this problem.
+fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
+    raised.iter().any(|p| p.kind == kind && p.subject == subject)
+}
+
+fn state(app: &App, name: &str, v: Option<&Vitals>, w: usize) -> Vec<Line<'static>> {
+    let Some(s) = app.servers.iter().find(|s| s.name == name) else {
+        return vec![Line::from(vec![Span::raw(" "), Mark::Look.with("no file on the hub")])];
+    };
+    let now = app.state(s);
+    let (mark, word) = words::state(now);
+    let age = clock::ago(app.now - s.seen);
+    let mut l = row("State", vec![vec![mark.with(word)]], w);
+    l.extend(row("Last report", vec![vec![plain(&app.local.day_time(s.seen))], vec![quiet(&age)]], w));
+    if let Some(why) = &s.unreadable {
+        l.extend(row("Unreadable", vec![vec![words::kind(ProblemKind::Unreadable).with(why)]], w));
+    }
+    let Some(v) = v else {
+        l.extend(row("Readings", vec![vec![Mark::NotYet.with("no readable file from this server yet")]], w));
+        return l;
+    };
+    l.extend(row("Hostname", vec![vec![words::says(key::HOSTNAME, v.get(key::HOSTNAME))]], w));
+    let mut up = vec![vec![words::says(key::UPTIME, v.get(key::UPTIME))]];
+    if now == State::Offline {
+        up.push(vec![quiet("at the last report")]);
+    }
+    l.extend(row("Uptime", up, w));
+    let addresses = match v.get(key::IPS) {
+        Some(list) if list != value::UNKNOWN => list.split_whitespace().map(|ip| vec![plain(ip)]).collect(),
+        other => vec![vec![words::says(key::IPS, other)]],
+    };
+    l.extend(row("Addresses", addresses, w));
+    l
+}
+
+fn resources(v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
+    let load = match v.get(key::LOAD) {
+        Some(x) if x != value::UNKNOWN => reading(x, "", ProblemKind::Cpu, has(raised, ProblemKind::Cpu, "")),
+        other => vec![words::says(key::LOAD, other)],
+    };
+    let cores = match v.get(key::NPROC) {
+        Some("1") => "1 core".to_string(),
+        other => format!("{} cores", other.unwrap_or(value::UNKNOWN)),
+    };
+    let pct = |label: &str, key: &str, raises: Option<(ProblemKind, &str)>| {
+        let value = match (v.get(key), raises) {
+            (Some(x), Some((kind, about))) if x.parse::<f64>().is_ok() => {
+                reading(x, " %", kind, has(raised, kind, about))
+            }
+            (Some(x), None) if x.parse::<f64>().is_ok() => vec![plain(x), quiet(" %")],
+            (other, _) => vec![words::says(key, other)],
+        };
+        row(label, vec![value], w)
+    };
+    let mut l = row("Load", vec![load, vec![quiet(&cores)]], w);
+    l.extend(pct("Load %", key::LOAD_PCT, None));
+    l.extend(pct("Memory used", key::MEM_USED_PCT, Some((ProblemKind::Mem, ""))));
+    l.extend(pct("Root disk", key::ROOT_PCT, Some((ProblemKind::Disk, ""))));
+    if v.get(key::HOME_PCT).is_some() {
+        l.extend(pct("Home disk", key::HOME_PCT, Some((ProblemKind::Disk, status::HOME_DISK))));
+    }
+    l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, ""))));
+    l
+}
+
+fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
+    let says = |key: &str| vec![words::says(key, v.get(key))];
+    let units = match v.get(key::FAILED_UNITS) {
+        // Past a limit the units share one problem, so the first of them stands for all.
+        Some(list) if raised.iter().any(|p| p.kind == ProblemKind::Unit) => {
+            list.split_whitespace().map(|unit| vec![words::kind(ProblemKind::Unit).with(unit)]).collect()
+        }
+        _ => vec![says(key::FAILED_UNITS)],
+    };
+    let mut smart = vec![says(key::SMART)];
+    if matches!(v.get(key::SMART), Some(s) if s != value::NOT_PRESENT && s != value::UNKNOWN) {
+        smart.push(vec![quiet("checked daily")]);
+    }
+    let upgraded = v.get(key::LAST_UPGRADE).and_then(clock::parse_utc_iso).map(|t| app.local.day(t));
+    let last = vec![quiet("last "), upgraded.map_or_else(|| Mark::NoValue.with("unknown"), |day| plain(&day))];
+    let mut l = row("ZFS", vec![says(key::ZFS)], w);
+    l.extend(row("Failed units", units, w));
+    l.extend(row("SMART", smart, w));
+    l.extend(row("Updates", vec![last, says(key::UPDATES_AVAILABLE)], w));
+    if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
+        l.extend(row("Apps", vec![says(key::APPS_DIR)], w));
+    }
+    l
+}
+
+/// Each registered app: its state, and what it says about it.
+fn apps_lines(v: &Vitals, w: usize) -> Vec<Line<'static>> {
+    let apps = v.apps();
+    // One column for all states, apart from the longest name.
+    let longest = apps.iter().map(|a| width(&a.name)).max().unwrap_or(0);
+    let label_w = (longest + GAP.len()).clamp(LABEL_W, (w * 2 / 3).max(LABEL_W));
+    let app = |a: crate::vitals::AppHealth| {
+        let (mark, word) = words::app(a.state);
+        let says = a.records.iter().map(|r| vec![plain(r)]);
+        row_after(&a.name, label_w, [vec![mark.with(word)]].into_iter().chain(says).collect(), w)
+    };
+    apps.into_iter().flat_map(app).collect()
+}
+
+fn logins(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
+    let last = match v.get(key::LAST_LOGIN).map(|s| (s, s.split_once(' '))) {
+        Some((s, Some((user, t)))) => match clock::parse_utc_iso(t) {
+            Some(t) => vec![vec![plain(user)], vec![quiet(&app.local.day_time(t))]],
+            None => vec![vec![plain(s)]],
+        },
+        other => vec![vec![words::says(key::LAST_LOGIN, other.map(|(s, _)| s))]],
+    };
+    let failed = match v.get(key::FAILED_LOGINS) {
+        Some(n) if n != value::UNKNOWN => {
+            reading(n, " in the last hour", ProblemKind::Logins, has(raised, ProblemKind::Logins, ""))
+        }
+        other => vec![words::says(key::FAILED_LOGINS, other)],
+    };
+    let mut l = row("Last login", last, w);
+    l.extend(row("Failed logins", vec![failed], w));
+    l.extend(row("fail2ban", vec![vec![words::says(key::FAIL2BAN, v.get(key::FAIL2BAN))]], w));
+    l
+}
+
+/// Who used sudo and when; never the command, which stix doesn't collect.
+fn sudo(app: &App, v: &Vitals, w: usize) -> Vec<Line<'static>> {
+    let list = match v.get(key::SUDO_RECENT) {
+        Some(value::NONE) | None => return vec![Line::from(plain(" none"))],
+        Some(value::UNKNOWN) => return vec![Line::from(vec![Span::raw(" "), Mark::NoValue.with("unknown")])],
+        Some(list) => list,
+    };
+    let who_w = w.saturating_sub(1 + TIME_W + GAP.len() + 1);
+    let mut l = vec![heads(&[("WHEN", TIME_W), ("WHO", who_w)])];
+    for rec in list.split('|') {
+        let time = rec.split_once(' ').and_then(|(who, t)| Some((who, clock::parse_utc_iso(t)?)));
+        // A record that can't be read stands there as it is.
+        let (when, who) = time.map_or((String::new(), rec), |(who, t)| (app.local.day_time(t), who));
+        let who = wrap(who, who_w, usize::MAX).iter().map(|s| plain(s)).collect();
+        l.extend(columns(vec![(vec![quiet(&right(&when, TIME_W))], TIME_W), (who, who_w)]));
+    }
+    l
+}
+
+/// This server's problems, each with all of its text.
+fn problems(app: &App, name: &str, w: usize) -> Vec<Line<'static>> {
+    let mine: Vec<_> = app.problems.iter().filter(|p| p.problem.server == name).collect();
+    if mine.is_empty() {
+        return vec![Line::from(vec![Span::raw(" "), Mark::Good.with("none")])];
+    }
+    let since = |p: &super::app::ProblemRow| p.since.map(|s| s.full(app.local, app.now)).unwrap_or_default();
+    let kind_w = mine.iter().map(|p| width(&p.problem.label())).max().unwrap_or(0).clamp("KIND".len(), KIND_MAX);
+    let since_w = mine.iter().map(|p| width(&since(p))).max().unwrap_or(0).max("SINCE".len());
+    let kind_col = marks::WIDTH + kind_w;
+    let text_w = w.saturating_sub(1 + kind_col + since_w + 2 * GAP.len() + 1);
+    let since_head = right("SINCE", since_w);
+    let mut l = vec![heads(&[("  KIND", kind_col), ("PROBLEM", text_w), (&since_head, since_w)])];
+    for p in mine {
+        let mark = words::kind(p.problem.kind);
+        let label = wrap(&p.problem.label(), kind_w, usize::MAX).into_iter().enumerate();
+        let label = label.map(|(i, s)| if i == 0 { mark.with(&s) } else { mark.goes_on(&s) }).collect();
+        let text = wrap(&p.problem.detail, text_w, usize::MAX).iter().map(|s| plain(s)).collect();
+        let since = Span::styled(right(&since(p), since_w), look::quiet());
+        l.extend(columns(vec![(label, kind_col), (text, text_w), (vec![since], since_w)]));
+    }
+    l
+}

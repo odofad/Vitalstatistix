@@ -1,5 +1,7 @@
-//! The full-screen pages (Detail, Log, Help, About) and the overlays (ping, the
+//! The pages in one pane (Log, Help, About; `server_page` has the other) and the overlays (ping, the
 //! clear question). Pure: they read the [`App`] only.
+
+use std::sync::LazyLock;
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -10,89 +12,111 @@ use super::app::{App, Screen};
 use super::frame;
 use super::look::{self, Depth};
 use super::marks::Mark;
-use super::widgets::{centered, cut_lines, fit, pane, right, width};
+use super::server_page;
+use super::view::{plain, quiet};
+use super::widgets::{centered, columns, cut, cut_lines, fit, heads, pane, right, width, wrap, GAP};
 use super::words;
 use crate::about;
-use crate::clock;
 use crate::problemlog::{Entry, Event};
-use crate::status::{Problem, ProblemKind};
-use crate::vitals::{key, value, AppHealth, Vitals};
+use crate::status::Problem;
 
-/// How wide the labels on the Detail page are.
-const LABEL_W: usize = 15;
+/// The widest KIND in the log, and the column of a line's event: `✖ APPEARED`.
+const KIND_MAX: usize = 12;
+const EVENT_W: usize = 10;
+/// How wide the ping window is over a page.
+const PING_W: u16 = 90;
 /// `27 Dec 2026 17:22`.
 const TIME_W: usize = 17;
 /// The help text (`share/help.txt`): `## ` starts a heading.
 const HELP: &str = include_str!("../../share/help.txt");
 
-/// The title of the open page and its lines, in a frame with this much room inside.
-fn page(app: &App, inner: Rect) -> (&'static str, Vec<Line<'static>>) {
+/// A page in one pane, as it shows now: its title, the heads that stay when it scrolls, the lines
+/// that show, and how far it can scroll.
+struct Page {
+    title: &'static str,
+    heads: Vec<Line<'static>>,
+    shown: Vec<Line<'static>>,
+    last: usize,
+}
+
+fn page(app: &App, inner: Rect) -> Page {
+    let rows = usize::from(inner.height);
+    let of = |title, lines: &[Line<'static>]| {
+        let last = lines.len().saturating_sub(rows);
+        let shown = lines.iter().skip(app.scroll.min(last)).take(rows).cloned().collect();
+        Page { title, heads: Vec::new(), shown, last }
+    };
     match app.screen {
-        Screen::Detail => {
-            let name = app.detail.clone().unwrap_or_default();
-            ("Details", detail_lines(app, &name, usize::from(inner.width.saturating_sub(2))))
-        }
-        Screen::Log => ("Problem log", log_lines(app)),
-        Screen::Help => ("Help", help_lines()),
-        Screen::About => ("About stix", about_lines(inner)),
-        Screen::Dashboard => ("", Vec::new()),
+        Screen::Log => log_page(app, usize::from(inner.width), rows),
+        Screen::Help => of("Help", &HELP_LINES),
+        Screen::About => of("About stix", &about_lines(inner)),
+        Screen::Detail | Screen::Dashboard => of("", &[]),
     }
 }
 
 /// How far the open page can scroll in `area` (the run loop keeps `scroll` within it).
 pub fn max_scroll(app: &App, area: Rect) -> usize {
-    let inner = page_inner(area);
-    let (_, lines) = page(app, inner);
-    lines.len().saturating_sub(usize::from(inner.height))
+    let [_, body, _] = frame::areas(area);
+    if app.screen == Screen::Detail {
+        return server_page::max_scroll(app, body);
+    }
+    page(app, page_inner(body)).last
 }
 
-/// Where a page's text goes in `area`: the same rectangle [`draw_page`] uses, so End
+/// Where a page's text goes in `body`: the same rectangle [`draw_page`] uses, so End
 /// leaves no dead line (audit A-M13).
-fn page_inner(area: Rect) -> Rect {
-    let [_, body, _] = frame::areas(area);
+fn page_inner(body: Rect) -> Rect {
     pane("", true, Depth::Exact).inner(body)
 }
 
 /// Draws the open page between the header and the foot line.
 pub fn draw_page(f: &mut Frame, app: &App, area: Rect) {
     let [_, body, _] = frame::areas(area);
-    let inner = page_inner(area);
-    let (title, lines) = page(app, inner);
-    f.render_widget(pane(title, !app.window_open(), app.depth), body);
-    let rows = usize::from(inner.height);
-    let top = app.scroll.min(lines.len().saturating_sub(rows));
-    let shown: Vec<Line> = cut_lines(lines.into_iter().skip(top).take(rows), usize::from(inner.width));
-    f.render_widget(Paragraph::new(shown), inner);
+    if app.screen == Screen::Detail {
+        return server_page::draw(f, app, body);
+    }
+    let inner = page_inner(body);
+    let page = page(app, inner);
+    f.render_widget(pane(page.title, !app.window_open(), app.depth), body);
+    let shown = page.heads.into_iter().chain(page.shown);
+    f.render_widget(Paragraph::new(cut_lines(shown, usize::from(inner.width))), inner);
 }
 
 /// The ping overlay and the clear question, over whatever screen is open.
 pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
     if let Some(p) = &app.ping {
+        let over = (app.screen == Screen::Dashboard).then(|| super::view::servers_area(area));
+        let w = usize::from(over.map_or(PING_W, |r| r.width)).saturating_sub(4);
         let mut lines: Vec<Line> = vec![Line::raw("")];
         if p.done {
-            lines.extend(p.lines.iter().map(|l| Line::raw(format!("  {l}"))));
+            lines.extend(
+                p.lines.iter().flat_map(|l| wrap(l, w, usize::MAX)).map(|l| Line::from(plain(&format!("  {l}")))),
+            );
         } else {
             lines.push(Line::from(vec![Span::raw("  "), Mark::Now.with("pinging (4 packets) …")]));
         }
         lines.push(Line::raw(""));
-        lines.push(keys(&[("  any key", " closes")]));
+        lines.push(keys(&[("any key", "closes")]));
         // On the dashboard it covers the Servers pane exactly, so no cut-off pieces of the
         // pane show beside it (testbed PPA run, 19 Dec 2026); on a page it sits in the middle.
-        let r = if app.screen == Screen::Dashboard {
-            super::view::servers_area(area)
-        } else {
-            centered(area, 90, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX))
-        };
+        let r = over.unwrap_or_else(|| centered(area, PING_W, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX)));
         f.render_widget(Clear, r);
-        f.render_widget(Paragraph::new(lines).block(pane(&format!("Ping {}", p.target), true, app.depth)), r);
+        f.render_widget(
+            Paragraph::new(lines).block(pane(
+                &cut(&format!("Ping {}", p.target), w.saturating_sub(2)),
+                true,
+                app.depth,
+            )),
+            r,
+        );
     }
     if app.confirm_clear {
         let lines = vec![
             Line::raw(""),
-            Line::raw("  Clear the problem log?"),
+            Line::styled("  Clear the problem log?", look::strong()),
             Line::raw("  Lines for problems that are still open are kept, so they are not logged as new."),
             Line::raw(""),
-            keys(&[("  y", "  clear"), ("       any other key", "  keep it")]),
+            keys(&[("y", "clear"), ("any other key", "keep it")]),
         ];
         let r = centered(area, 90, 7);
         f.render_widget(Clear, r);
@@ -100,240 +124,60 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// Keys inside a window, with the spaces as given.
+/// Keys inside a window, as in the foot line.
 fn keys(keys: &[(&'static str, &'static str)]) -> Line<'static> {
-    let parts = keys.iter().flat_map(|(k, does)| [Span::styled(*k, look::strong()), quiet(*does)]);
-    Line::from(parts.collect::<Vec<_>>())
-}
-
-fn quiet(s: impl Into<String>) -> Span<'static> {
-    Span::styled(s.into(), look::quiet())
-}
-
-fn plain(s: impl Into<String>) -> Span<'static> {
-    Span::styled(s.into(), look::text())
+    let one = |(k, does): &(&'static str, &str)| {
+        [Span::raw("  "), Span::styled(*k, look::strong()), quiet(&format!(" {does} "))]
+    };
+    Line::from(keys.iter().flat_map(one).collect::<Vec<_>>())
 }
 
 fn heading(s: &str) -> Line<'static> {
     Line::styled(format!("  {s}"), look::strong())
 }
 
-fn row<const N: usize>(label: &str, value: [Span<'static>; N]) -> Line<'static> {
-    let mut spans = vec![quiet(format!("  {}", fit(label, LABEL_W)))];
-    spans.extend(value);
-    Line::from(spans)
-}
-
-/// The row of one value of the file.
-fn value_row(label: &str, v: &Vitals, key: &str) -> Line<'static> {
-    row(label, [words::says(key, v.get(key))])
-}
-
-fn cores(v: Option<&str>) -> Span<'static> {
-    match v {
-        Some("1") => quiet("  (1 core)"),
-        other => quiet(format!("  ({} cores)", other.unwrap_or(value::UNKNOWN))),
-    }
-}
-
-/// A percentage: the figure and its unit.
-fn pct(key: &str, v: Option<&str>) -> [Span<'static>; 2] {
-    match v {
-        Some(x) if x.parse::<f64>().is_ok() => [plain(x), quiet(" %")],
-        other => [words::says(key, other), plain("")],
-    }
-}
-
-/// How full the root disk is and, when it is one of its own, the home disk.
-fn disks(v: &Vitals) -> Line<'static> {
-    let mut line = row("root disk", pct(key::ROOT_PCT, v.get(key::ROOT_PCT)));
-    if let Some(home) = v.get(key::HOME_PCT) {
-        line.spans.push(quiet("  ·  home disk "));
-        line.spans.extend(pct(key::HOME_PCT, Some(home)));
-    }
-    line
-}
-
-fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
-    let Some(row_) = app.servers.iter().find(|s| s.name == name) else {
-        return vec![Line::raw(""), Line::from(quiet("  The hub has no file for this server."))];
-    };
-    let (mark, word) = words::state(app.state(row_));
-    let mut left = vec![Line::raw(""), heading("State"), row("state", [mark.with(word)])];
-    left.push(row(
-        "last report",
-        [quiet(format!("{} · {}", app.local.day_time(row_.seen), clock::ago(app.now - row_.seen)))],
-    ));
-    if let Some(why) = &row_.unreadable {
-        left.push(row("unreadable", [words::kind(ProblemKind::Unreadable).with(why)]));
-    }
-    let Some(v) = app.vitals.get(name) else {
-        left.push(Line::raw(""));
-        left.push(Line::from(vec![Span::raw("  "), Mark::NotYet.with("no readable file from this server yet")]));
-        return left;
-    };
-    left.extend(state_rows(v));
-    left.extend(resource_rows(v));
-    left.extend(health_rows(app, v));
-    let right = activity_rows(app, name, v);
-    merge(left, right, width)
-}
-
-fn state_rows(v: &Vitals) -> Vec<Line<'static>> {
-    let ips = match v.get(key::IPS) {
-        Some(list) if list != value::UNKNOWN => plain(list.split_whitespace().collect::<Vec<_>>().join("  ")),
-        other => words::says(key::IPS, other),
-    };
-    vec![
-        value_row("hostname", v, key::HOSTNAME),
-        row("uptime", [quiet("up "), words::says(key::UPTIME, v.get(key::UPTIME))]),
-        row("IPs", [ips]),
-        Line::raw(""),
-    ]
-}
-
-fn resource_rows(v: &Vitals) -> Vec<Line<'static>> {
-    let share = |label, key| row(label, pct(key, v.get(key)));
-    vec![
-        heading("Resources"),
-        row("load", [words::says(key::LOAD, v.get(key::LOAD)), cores(v.get(key::NPROC))]),
-        share("load %", key::LOAD_PCT),
-        share("memory used", key::MEM_USED_PCT),
-        disks(v),
-        share("GPU", key::GPU_UTIL),
-        Line::raw(""),
-    ]
-}
-
-fn health_rows(app: &App, v: &Vitals) -> Vec<Line<'static>> {
-    let upgraded = v.get(key::LAST_UPGRADE).and_then(clock::parse_utc_iso).map(|t| app.local.day(t));
-    let units = match v.get(key::FAILED_UNITS) {
-        Some(value::NONE) => Mark::Good.with("none"),
-        Some(list) if list != value::UNKNOWN => words::kind(ProblemKind::Unit).with(list),
-        other => words::says(key::FAILED_UNITS, other),
-    };
-    let mut l = vec![
-        heading("Health"),
-        value_row("ZFS", v, key::ZFS),
-        row("failed units", [units]),
-        value_row("SMART (daily)", v, key::SMART),
-        row(
-            "updates",
-            [
-                quiet("last "),
-                upgraded.map_or_else(|| Mark::NoValue.with("unknown"), plain),
-                quiet(" · "),
-                words::says(key::UPDATES_AVAILABLE, v.get(key::UPDATES_AVAILABLE)),
-            ],
-        ),
-    ];
-    if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
-        l.push(value_row("apps", v, key::APPS_DIR));
-    }
-    let apps: Vec<(String, AppHealth)> = v.apps().into_iter().map(|a| (format!("{} health", a.name), a)).collect();
-    // One column for all states, two spaces past the longest name.
-    let w = apps.iter().map(|(label, _)| width(label) + 2).max().unwrap_or(0).max(LABEL_W);
-    for (label, a) in apps {
-        let (mark, word) = words::app(a.state);
-        let mut spans = vec![quiet(format!("  {}", fit(&label, w))), mark.with(word)];
-        if !a.records.is_empty() {
-            spans.push(plain(format!(": {}", a.records.join("; "))));
-        }
-        l.push(Line::from(spans));
-    }
-    l
-}
-
-fn activity_rows(app: &App, name: &str, v: &Vitals) -> Vec<Line<'static>> {
-    let login = match v.get(key::LAST_LOGIN).map(|s| (s, s.split_once(' '))) {
-        Some((s, Some((user, t)))) => match clock::parse_utc_iso(t) {
-            Some(t) => [plain(user), quiet(format!("  {}", app.local.day_time(t)))],
-            None => [plain(s), plain("")],
-        },
-        other => [words::says(key::LAST_LOGIN, other.map(|(s, _)| s)), plain("")],
-    };
-    let mut r = vec![Line::raw(""), heading("Logins and activity")];
-    r.push(row("last login", login));
-    let failed = words::says(key::FAILED_LOGINS, v.get(key::FAILED_LOGINS));
-    r.push(row("failed logins", [failed, quiet(" in the last hour")]));
-    r.push(value_row("fail2ban", v, key::FAIL2BAN));
-    r.push(Line::raw(""));
-    r.push(heading("Recent sudo (who and when)"));
-    match v.get(key::SUDO_RECENT) {
-        Some(value::NONE) | None => r.push(Line::from(quiet("  none"))),
-        Some(value::UNKNOWN) => r.push(Line::from(vec![Span::raw("  "), Mark::NoValue.with("unknown")])),
-        Some(list) => {
-            for rec in list.split('|') {
-                let time = rec.split_once(' ').and_then(|(u, t)| Some((u, clock::parse_utc_iso(t)?)));
-                r.push(Line::from(match time {
-                    Some((u, t)) => vec![quiet(format!("  {}  ", right(&app.local.day_time(t), TIME_W))), plain(u)],
-                    None => vec![plain(format!("  {rec}"))],
-                }));
-            }
-        }
-    }
-    let mine: Vec<&Problem> = app.problems.iter().map(|p| &p.problem).filter(|p| p.server == name).collect();
-    r.push(Line::raw(""));
-    r.push(heading(&format!("Current problems ({})", mine.len())));
-    if mine.is_empty() {
-        r.push(Line::from(vec![Span::raw("  "), Mark::Good.with("none")]));
-    }
-    let w = mine.iter().map(|p| width(&p.label())).max().unwrap_or(0).clamp(8, 12);
-    for p in mine {
-        r.push(Line::from(vec![
-            Span::raw("  "),
-            words::kind(p.kind).with(&fit(&p.label(), w)),
-            plain(format!("  {}", p.detail)),
-        ]));
-    }
-    r
-}
-
-/// Two columns side by side (the right one from the middle), or one under the other
-/// when the page is narrow.
-fn merge(left: Vec<Line<'static>>, right: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
-    let half = width / 2;
-    if half < 50 {
-        let mut all = left;
-        all.extend(right);
-        return all;
-    }
-    let n = left.len().max(right.len());
-    (0..n)
-        .map(|i| {
-            let l = left.get(i).cloned().unwrap_or_default();
-            let pad = half.saturating_sub(l.width());
-            let mut spans = l.spans;
-            spans.push(Span::raw(" ".repeat(pad)));
-            if let Some(r) = right.get(i) {
-                spans.extend(r.spans.iter().cloned());
-            }
-            Line::from(spans)
-        })
-        .collect()
-}
-
-/// The log, newest first.
-fn log_lines(app: &App) -> Vec<Line<'static>> {
+/// The log, newest first, in `rows` rows with the heads. A long text goes on in the next line, so
+/// all of it is there. The log can have many thousands of entries: all are measured for every
+/// frame, and only those that show are written.
+fn log_page(app: &App, w: usize, rows: usize) -> Page {
     let when = |e: &Entry| e.at.full(app.local, app.now);
-    let w = app.log.iter().map(|e| width(&when(e))).max().unwrap_or(0).max(TIME_W);
-    let head = format!("  {}  event       kind       server          detail", fit("date and time", w));
-    let mut l = vec![Line::from(quiet(head))];
-    if app.log.is_empty() {
-        l.push(Line::from(quiet("  The log is empty.")));
-    }
-    for e in app.log.iter().rev() {
+    let label = |e: &Entry| Problem::new(e.kind, &e.server, e.subject.clone(), "").label();
+    // Only a "before" makes a time longer than usual.
+    let when_w = app.log.iter().filter(|e| e.at.or_earlier).map(|e| width(&when(e))).max().unwrap_or(0).max(TIME_W);
+    let kind_w = app.log.iter().map(|e| width(&label(e))).max().unwrap_or(0).clamp("KIND".len(), KIND_MAX);
+    let server_w = app.log.iter().map(|e| width(&e.server)).max().unwrap_or(0).clamp("SERVER".len(), w / 4);
+    let what_w = w.saturating_sub(1 + when_w + kind_w + server_w + EVENT_W + 4 * GAP.len() + 1);
+    let what = heads(&[("WHEN", when_w), ("KIND", kind_w), ("SERVER", server_w), ("WHAT", EVENT_W + what_w)]);
+    let cell = |s: &str, w: usize| wrap(s, w, usize::MAX).iter().map(|s| plain(s)).collect::<Vec<_>>();
+    let lines_of = |e: &Entry| {
         let mark = match e.event {
             Event::Appeared => words::kind(e.kind),
             Event::Resolved => Mark::Good,
         };
-        l.push(Line::from(vec![
-            quiet(format!("  {}  ", right(&when(e), w))),
-            mark.with(&fit(words::event(e.event), 10)),
-            plain(entry_text(e)),
-        ]));
+        columns(vec![
+            (vec![quiet(&right(&when(e), when_w))], when_w),
+            (cell(&label(e), kind_w), kind_w),
+            (cell(&e.server, server_w), server_w),
+            (vec![mark.with(words::event(e.event))], EVENT_W),
+            (cell(&e.detail, what_w), what_w),
+        ])
+    };
+    let high = |s: &str, w: usize| if width(s) <= w { 1 } else { wrap(s, w, usize::MAX).len() };
+    let height = |e: &Entry| high(&label(e), kind_w).max(high(&e.server, server_w)).max(high(&e.detail, what_w));
+    let heights: Vec<usize> = app.log.iter().rev().map(height).collect();
+    let rows = rows.saturating_sub(1);
+    let last = heights.iter().sum::<usize>().saturating_sub(rows);
+    // The first entry that shows, and how many of its lines are above the page.
+    let (mut first, mut above) = (0, app.scroll.min(last));
+    while heights.get(first).is_some_and(|&h| h <= above) {
+        above -= heights[first];
+        first += 1;
     }
-    l
+    let shown = match app.log.is_empty() {
+        true => vec![Line::from(quiet(" The log is empty."))],
+        false => app.log.iter().rev().skip(first).flat_map(lines_of).skip(above).take(rows).collect(),
+    };
+    Page { title: "Problem log", heads: vec![what], shown, last }
 }
 
 /// What a log line says after its event.
@@ -359,23 +203,62 @@ pub fn log_text(app: &App) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The keys that the help's text names. A letter of these never stands there alone as a word.
+const KEYS: [&str; 13] = ["F1", "Esc", "Enter", "PgUp", "PgDn", "r", "l", "p", "e", "c", "d", "q", "L"];
+/// The section of the help that is a table of keys, and how far in its rows start.
+const KEYS_SECTION: &str = "Keys";
+const KEYS_INDENT: &str = "    ";
+
+/// The help never changes, and it is long: its keys are looked for once, not for every frame.
+static HELP_LINES: LazyLock<Vec<Line<'static>>> = LazyLock::new(help_lines);
+
 fn help_lines() -> Vec<Line<'static>> {
     let mut l = vec![Line::raw("")];
+    let mut section = "";
     for line in HELP.lines() {
-        match line.strip_prefix("## ") {
-            Some(h) => {
-                l.push(heading(h));
-            }
-            None => l.push(Line::raw(format!("  {line}"))),
+        if let Some(h) = line.strip_prefix("## ") {
+            section = h;
+            l.push(heading(h));
+        } else if section == KEYS_SECTION && line.starts_with(KEYS_INDENT) {
+            // The key, or several, up to the first wide gap.
+            let end = line.trim_start().find("  ").map_or(line.len(), |at| at + KEYS_INDENT.len());
+            l.push(Line::from(vec![Span::styled(format!("  {}", &line[..end]), look::strong()), plain(&line[end..])]));
+        } else {
+            l.push(with_keys(line));
         }
     }
     l
 }
 
+/// A line of the help in which every key looks like one.
+fn with_keys(line: &str) -> Line<'static> {
+    let mut spans = vec![Span::raw("  ")];
+    for word in line.split_inclusive(' ') {
+        let name = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        // `-h` or `/r` is part of a command.
+        let (before, after) = word.split_once(name).unwrap_or(("", word));
+        if KEYS.contains(&name) && matches!(before, "" | "(") {
+            spans.extend([plain(before), Span::styled(name.to_string(), look::strong()), plain(after)]);
+        } else {
+            spans.push(plain(word));
+        }
+    }
+    Line::from(spans)
+}
+
 fn about_lines(inner: Rect) -> Vec<Line<'static>> {
     let logo = about::LOGO.len();
-    let block = about::short().into_iter().enumerate();
-    let block = block.map(|(i, s)| if i < logo { Line::styled(s, look::accent()) } else { Line::raw(s) }).collect();
+    let line = |(i, s): (usize, String)| match s.split_once("  ") {
+        _ if i < logo => Line::styled(s, look::accent()),
+        // The program's name, and what stands over a list.
+        _ if s.starts_with(about::NAME) || s.ends_with(':') => Line::styled(s, look::strong()),
+        Some((label, _)) if !label.is_empty() => {
+            let (label, rest) = s.split_at(s.len() - s[label.len()..].trim_start().len());
+            Line::from(vec![quiet(label), plain(rest)])
+        }
+        _ => Line::from(plain(&s)),
+    };
+    let block = about::short().into_iter().enumerate().map(line).collect();
     centred_block(block, usize::from(inner.width), usize::from(inner.height))
 }
 

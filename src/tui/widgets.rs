@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
 use super::look::{self, Depth};
+use super::marks::mark_len;
 
 /// A bordered pane. The one in use has the accent colour, and a double border where there are
 /// no colours.
@@ -83,13 +84,14 @@ pub fn as_many_as_fit(items: &[String], between: &str, w: usize) -> String {
     }
 }
 
-/// What a list doesn't show: `3 more below`, `2 more above`, or both; `None` when it shows all.
-pub fn hidden(above: usize, below: usize) -> Option<String> {
+/// What isn't shown: `3 more below`, `2 more above`, or both; `None` when all is. `what` is empty
+/// for the rows of a list, or names what is counted, `lines `.
+pub fn hidden(above: usize, below: usize, what: &str) -> Option<String> {
     match (above, below) {
         (0, 0) => None,
-        (0, n) => Some(format!("{n} more below")),
-        (n, 0) => Some(format!("{n} more above")),
-        (a, b) => Some(format!("{a} more above, {b} more below")),
+        (0, n) => Some(format!("{n} more {what}below")),
+        (n, 0) => Some(format!("{n} more {what}above")),
+        (a, b) => Some(format!("{a} more {what}above, {b} more below")),
     }
 }
 
@@ -119,6 +121,67 @@ pub fn wrap(text: &str, w: usize, rows: usize) -> Vec<String> {
         rest = rest[end..].trim_start();
     }
     lines
+}
+
+/// Between two columns of a table.
+pub const GAP: &str = "  ";
+/// Between two parts of a value.
+const PART_GAP: &str = "   ";
+/// One part of a value: it stays in one line when it fits in one.
+pub type Part = Vec<Span<'static>>;
+
+/// `parts` one after the other in lines of `w` columns; nothing is cut. A text that is too long
+/// for a line goes on in the next, under its first word.
+pub fn flow(parts: Vec<Part>, w: usize) -> Vec<Vec<Span<'static>>> {
+    let wide = |part: &[Span]| part.iter().map(Span::width).sum::<usize>();
+    let mut lines: Vec<Vec<Span>> = vec![Vec::new()];
+    for part in parts {
+        if let Some(last) = lines.last_mut().filter(|l| !l.is_empty()) {
+            if wide(last) + PART_GAP.len() + wide(&part) <= w {
+                last.push(Span::raw(PART_GAP));
+                last.extend(part);
+                continue;
+            }
+        } else {
+            lines.pop();
+        }
+        match part.as_slice() {
+            [text] if text.width() > w => {
+                let (mark, words) = text.content.split_at(mark_len(&text.content));
+                let indent = width(mark);
+                for (i, s) in wrap(words, w.saturating_sub(indent), usize::MAX).into_iter().enumerate() {
+                    let before = if i == 0 { mark.to_string() } else { " ".repeat(indent) };
+                    lines.push(vec![Span::styled(before + &s, text.style)]);
+                }
+            }
+            _ => lines.push(part),
+        }
+    }
+    lines
+}
+
+/// The heads of a table's columns, in quiet capitals.
+pub fn heads(columns: &[(&str, usize)]) -> Line<'static> {
+    let cells: Vec<String> = columns.iter().map(|(head, w)| fit(head, *w)).collect();
+    Line::styled(format!(" {}", cells.join(GAP)), look::quiet())
+}
+
+/// One row of a table: each cell's lines, and how wide its column is. The row is as high as its
+/// highest cell.
+pub fn columns(cells: Vec<(Vec<Span<'static>>, usize)>) -> Vec<Line<'static>> {
+    let rows = cells.iter().map(|(lines, _)| lines.len()).max().unwrap_or(0);
+    let row = |n: usize| {
+        let mut spans = vec![Span::raw(" ")];
+        for (lines, w) in &cells {
+            let cell = lines.get(n).cloned().unwrap_or_default();
+            let pad = w.saturating_sub(cell.width()) + GAP.len();
+            spans.extend([cell, Span::raw(" ".repeat(pad))]);
+        }
+        // Nothing stands after the last column.
+        spans.pop();
+        Line::from(spans)
+    };
+    (0..rows).map(row).collect()
 }
 
 /// `line` cut to `w` columns, each part in its own style.
@@ -167,6 +230,21 @@ mod tests {
     }
 
     #[test]
+    fn a_long_value_goes_on_in_the_next_line() {
+        let text = |parts: &[&str], w| -> Vec<String> {
+            let parts = parts.iter().map(|p| vec![Span::raw((*p).to_string())]).collect();
+            flow(parts, w).into_iter().map(|l| Line::from(l).to_string()).collect()
+        };
+        assert_eq!(text(&["10.0.0.1", "10.0.0.2", "10.0.0.3"], 19), ["10.0.0.1   10.0.0.2", "10.0.0.3"]);
+        assert_eq!(text(&["10.0.0.1", "10.0.0.2"], 18), ["10.0.0.1", "10.0.0.2"]);
+        assert_eq!(text(&["! ab cd ef", "gh"], 7), ["! ab cd", "  ef", "gh"], "under its word");
+        assert_eq!(text(&["ab", "abcdefgh"], 7), ["ab", "abcdefg", "h"]);
+        assert_eq!(text(&[], 7), [""], "a label keeps its line");
+        let row = columns(vec![(vec![Span::raw("a")], 2), (vec![Span::raw("b"), Span::raw("c")], 3)]);
+        assert_eq!(row.iter().map(ToString::to_string).collect::<Vec<_>>(), [" a   b", "     c"]);
+    }
+
+    #[test]
     fn what_does_not_fit_is_counted() {
         let ips = ["10.0.0.1", "10.0.0.2", "10.0.0.3"].map(String::from);
         assert_eq!(as_many_as_fit(&ips, "  ", 28), "10.0.0.1  10.0.0.2  10.0.0.3");
@@ -174,10 +252,10 @@ mod tests {
         assert_eq!(as_many_as_fit(&ips, "  ", 26), "10.0.0.1  +2 more");
         assert_eq!(as_many_as_fit(&ips, "  ", 14), "10.0…  +2 more", "the first, whatever happens");
         assert_eq!(
-            [hidden(0, 0), hidden(0, 3), hidden(2, 0)].map(Option::unwrap_or_default),
+            [hidden(0, 0, ""), hidden(0, 3, ""), hidden(2, 0, "")].map(Option::unwrap_or_default),
             ["", "3 more below", "2 more above"]
         );
-        assert_eq!(hidden(2, 3).unwrap(), "2 more above, 3 more below");
+        assert_eq!(hidden(2, 3, "lines ").unwrap(), "2 more lines above, 3 more below");
         assert_eq!((capital("could"), capital(""), right("ab", 4)), ("Could".into(), "".into(), "  ab".into()));
     }
 

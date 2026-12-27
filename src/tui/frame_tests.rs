@@ -219,7 +219,10 @@ fn the_page_is_between_the_header_and_the_foot_line() {
         for a in pages() {
             let s = screen(&a, w, h);
             let line = |y: u16| s.lines().nth(usize::from(y)).unwrap().to_string();
-            assert!(line(page.y).starts_with(['╭', '╔']) && line(page.bottom() - 1).starts_with(['╰', '╚']), "{s}");
+            assert!(line(page.y).starts_with(['╭', '╔']), "{s}");
+            // A server's page is as high as what it holds.
+            let last = line(page.bottom() - 1);
+            assert!(a.screen == Screen::Detail || last.starts_with(['╰', '╚']), "{s}");
         }
     }
 }
@@ -229,8 +232,10 @@ fn the_page_is_between_the_header_and_the_foot_line() {
 fn one_pane_is_in_use() {
     for a in pages() {
         let a = App { depth: super::look::Depth::NoColour, ..a };
+        // On a server's page nothing can be selected.
+        let in_use = usize::from(a.screen != Screen::Detail || a.window_open());
         for (w, h) in SIZES {
-            assert_eq!(screen(&a, w, h).matches('╔').count(), 1, "{:?}", a.screen);
+            assert_eq!(screen(&a, w, h).matches('╔').count(), in_use, "{:?}", a.screen);
         }
     }
 }

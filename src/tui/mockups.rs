@@ -216,6 +216,11 @@ pub(super) fn screens() -> Vec<Drawing> {
     }
     let mut a = sample_app();
     a.focus = Pane::Servers;
+    a.srv_sel = 1;
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Server detail with an app and hardware problems, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
     a.srv_sel = 2;
     a.on_key(key(KeyCode::Char('p')));
     if let Some(p) = &mut a.ping {
@@ -296,8 +301,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
-  recent sudo use (who and when, never the command) and its current problems.
-- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  recent sudo use (who and when, never the command) and its current problems, each in a pane. A
+  value that is a problem has the mark of that problem. The problems are there with all their
+  text. When it is higher than the screen, the last row counts the lines that don't show.
+- **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
+  The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
   problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.

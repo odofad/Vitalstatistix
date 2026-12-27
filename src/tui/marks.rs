@@ -67,6 +67,14 @@ impl Mark {
     }
 }
 
+/// How much of `text` is a mark and its space: the next line of the same text starts under its
+/// word.
+pub fn mark_len(text: &str) -> usize {
+    use Mark::{Good, Look, NoValue, NotYet, Now, Stop};
+    let starts = |m: Mark| text.strip_prefix(m.symbol()).is_some_and(|rest| rest.starts_with(' '));
+    [Good, Look, NoValue, NotYet, Now, Stop].into_iter().find(|m| starts(*m)).map_or(0, |m| m.symbol().len() + 1)
+}
+
 /// What stands in front of a row of a list.
 pub fn selected(on: bool) -> Span<'static> {
     if on {

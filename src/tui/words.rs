@@ -10,20 +10,19 @@ use crate::status::{ProblemKind, State};
 use crate::vitals::{key, value, AppState};
 
 /// Key, stored value, mark, and what the screen says.
-const TABLE: [(&str, &str, Mark, &str); 12] = [
+const TABLE: [(&str, &str, Mark, &str); 11] = [
     (key::ZFS, "healthy", Mark::Good, "healthy"),
     (key::ZFS, value::NOT_HEALTHY, Mark::Stop, "not healthy"),
-    (key::ZFS, value::NOT_PRESENT, Mark::NoValue, "no pools"),
+    (key::ZFS, value::NOT_PRESENT, Mark::NoValue, "not used"),
     (key::SMART, "healthy", Mark::Good, "healthy"),
     (key::SMART, value::WARNING, Mark::Stop, "a drive is failing"),
     // Unlike a missing GPU, this means that nobody watches the drives.
-    (key::SMART, value::NOT_PRESENT, Mark::NoValue, "not checked (no smartctl or SMART disk)"),
-    (key::GPU_UTIL, value::NOT_PRESENT, Mark::NoValue, "not present"),
+    (key::SMART, value::NOT_PRESENT, Mark::NoValue, "not checked: no smartctl or no disk"),
+    (key::GPU_UTIL, value::NOT_PRESENT, Mark::NoValue, "none fitted"),
     (key::FAIL2BAN, value::NOT_PRESENT, Mark::NoValue, "not installed"),
     (key::FAIL2BAN, "banned 0", Mark::Good, "none banned"),
     (key::UPDATES_AVAILABLE, "yes", Mark::Look, UPDATES_WAITING),
-    (key::UPDATES_AVAILABLE, "no", Mark::Good, "no updates waiting"),
-    (key::APPS_DIR, value::UNSAFE, Mark::Look, "/etc/stix/apps.d is not safe; no app health read"),
+    (key::APPS_DIR, value::UNSAFE, Mark::Look, "not read: /etc/stix/apps.d isn't safe"),
 ];
 
 pub const UPDATES_WAITING: &str = "updates waiting";
@@ -39,11 +38,17 @@ pub fn says(key: &str, stored: Option<&str>) -> Span<'static> {
         return mark.with(words);
     }
     let words = match (key, stored.strip_prefix(value::BANNED_PREFIX)) {
-        (key::FAIL2BAN, Some(n)) => return kind(ProblemKind::Fail2ban).with(&format!("{n} banned")),
+        (key::FAIL2BAN, Some(n)) => return kind(ProblemKind::Fail2ban).with(&banned(n)),
+        // Beside the date of the last upgrade, and nothing to look at.
+        (key::UPDATES_AVAILABLE, _) if stored == "no" => "none waiting".to_string(),
         // A value that this version doesn't know.
         _ => stored.replace('_', " "),
     };
     Span::styled(words, look::text())
+}
+
+fn banned(n: &str) -> String {
+    format!("{n} {} banned", if n == "1" { "address" } else { "addresses" })
 }
 
 pub fn state(s: State) -> (Mark, &'static str) {
@@ -57,7 +62,7 @@ pub fn state(s: State) -> (Mark, &'static str) {
 pub fn app(s: AppState) -> (Mark, &'static str) {
     match s {
         AppState::Ok => (Mark::Good, "ok"),
-        AppState::Problem => (Mark::Stop, "problem"),
+        AppState::Problem => (kind(ProblemKind::App), "problem"),
         AppState::Unknown => (Mark::Look, "unknown"),
     }
 }
@@ -100,7 +105,10 @@ pub(super) mod tests {
             (key::ZFS, Some("unknown"), "— unknown"),
             (key::GPU_UTIL, None, "— unknown"),
             (key::FAIL2BAN, Some("banned 0"), "✓ none banned"),
-            (key::FAIL2BAN, Some("banned 3"), "! 3 banned"),
+            (key::FAIL2BAN, Some("banned 3"), "! 3 addresses banned"),
+            (key::FAIL2BAN, Some("banned 1"), "! 1 address banned"),
+            (key::UPDATES_AVAILABLE, Some("no"), "none waiting"),
+            (key::FAILED_UNITS, Some("none"), "none"),
             (key::HOSTNAME, Some("a"), "a"),
             (key::ZFS, Some("some_new_word"), "some new word"),
         ] {

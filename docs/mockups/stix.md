@@ -29,8 +29,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
-  recent sudo use (who and when, never the command) and its current problems.
-- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  recent sudo use (who and when, never the command) and its current problems, each in a pane. A
+  value that is a problem has the mark of that problem. The problems are there with all their
+  text. When it is higher than the screen, the last row counts the lines that don't show.
+- **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
+  The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or "before" one. c clears but keeps open
   problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
@@ -103,45 +106,45 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > gw02                                                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭─ Details ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                                                                                    │
-│  State                                                                    Logins and activity                                                      │
-│  state          ✓ fresh                                                   last login     admin  17 Dec 2026 16:10                                  │
-│  last report    17 Dec 2026 17:30 · 2 min ago                             failed logins  14 in the last hour                                       │
-│  hostname       gw02                                                      fail2ban       ! 3 banned                                                │
-│  uptime         up 62d 9h                                                                                                                          │
-│  IPs            10.8.0.20  203.0.113.7                                    Recent sudo (who and when)                                               │
-│                                                                           17 Dec 2026 16:11  admin                                                 │
-│  Resources                                                                17 Dec 2026 16:14  admin                                                 │
-│  load           0.76  (1 core)                                                                                                                     │
-│  load %         76 %                                                      Current problems (2)                                                     │
-│  memory used    22 %                                                      ! LOGINS    14 failed SSH logins in the last hour                        │
-│  root disk      26 %  ·  home disk 48 %                                   ! FAIL2BAN  3 addresses banned                                           │
-│  GPU            — not present                                                                                                                      │
-│                                                                                                                                                    │
-│  Health                                                                                                                                            │
-│  ZFS            — no pools                                                                                                                         │
-│  failed units   ✓ none                                                                                                                             │
-│  SMART (daily)  — not checked (no smartctl or SMART disk)                                                                                          │
-│  updates        last 14 Dec 2026 · ✓ no updates waiting                                                                                            │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-│                                                                                                                                                    │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ State ─────────────────────────────────────────────────────────────────╮╭─ Logins ────────────────────────────────────────────────────────────────╮
+│ State           ✓ fresh                                                 ││ Last login      admin   17 Dec 2026 16:10                               │
+│ Last report     17 Dec 2026 17:30   2 min ago                           ││ Failed logins   ! 14 in the last hour                                   │
+│ Hostname        gw02                                                    ││ fail2ban        ! 3 addresses banned                                    │
+│ Uptime          62d 9h                                                  │╰─────────────────────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.20   203.0.113.7                                 │╭─ Recent sudo ───────────────────────────────────────────────────────────╮
+╰─────────────────────────────────────────────────────────────────────────╯│ WHEN               WHO                                                  │
+╭─ Resources ─────────────────────────────────────────────────────────────╮│ 17 Dec 2026 16:11  admin                                                │
+│ Load            0.76   1 core                                           ││ 17 Dec 2026 16:14  admin                                                │
+│ Load %          76 %                                                    │╰─────────────────────────────────────────────────────────────────────────╯
+│ Memory used     22 %                                                    │╭─ Problems 2 ────────────────────────────────────────────────────────────╮
+│ Root disk       26 %                                                    ││   KIND      PROBLEM                                               SINCE │
+│ Home disk       48 %                                                    ││ ! LOGINS    14 failed SSH logins in the last hour     17 Dec 2026 17:05 │
+│ GPU             — none fitted                                           ││ ! FAIL2BAN  3 addresses banned                        17 Dec 2026 17:05 │
+╰─────────────────────────────────────────────────────────────────────────╯│                                                                         │
+╭─ Health ────────────────────────────────────────────────────────────────╮│                                                                         │
+│ ZFS             — not used                                              ││                                                                         │
+│ Failed units    none                                                    ││                                                                         │
+│ SMART           — not checked: no smartctl or no disk                   ││                                                                         │
+│ Updates         last 14 Dec 2026   none waiting                         ││                                                                         │
+╰─────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
  Esc back   p ping   r check now   F1 all keys
 ```
 
@@ -151,17 +154,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  stix   Servers > Problem log                                                               laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
 ╭─ Problem log ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  date and time      event       kind       server          detail                                                                                  │
-│  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                                                         │
-│  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                               │
-│  17 Dec 2026 16:58  ✖ APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                    │
-│       before 16:40  ! APPEARED  UNIT       media01         jellyfin.service failed                                                                 │
-│  17 Dec 2026 15:20  ✓ RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                 │
-│  17 Dec 2026 14:02  ! APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                 │
-│  17 Dec 2026 11:48  ✓ RESOLVED  STALE      pve02           no vitals for 16 min                                                                    │
-│  17 Dec 2026 11:22  ! APPEARED  STALE      pve02           no vitals for 16 min                                                                    │
-│  16 Dec 2026 23:40  ✓ RESOLVED  UNIT       media01         plex.service failed                                                                     │
-│  16 Dec 2026 23:10  ! APPEARED  UNIT       media01         plex.service failed                                                                     │
+│ WHEN               KIND     SERVER   WHAT                                                                                                          │
+│ 17 Dec 2026 16:50  SMART    dl385    ✖ APPEARED  a drive reports a SMART failure                                                                   │
+│ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                                                         │
+│ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                                              │
+│      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                                                           │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                                              │
+│ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                                              │
+│ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                                               │
+│ 16 Dec 2026 23:10  UNIT     media01  ! APPEARED  plex.service failed                                                                               │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
@@ -198,17 +201,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  stix   Servers > Problem log                                                               laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
 ╭─ Problem log ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  date and time      event       kind       server          detail                                                                                  │
-│  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                                                         │
-│  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                               │
-│  17 Dec 2026 16:58  ✖ APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                    │
-│       before 16:40  ! APPEARED  UNIT       media01         jellyfin.service failed                                                                 │
-│  17 Dec 2026 15:20  ✓ RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                 │
-│  17 Dec 2026 14:02  ! APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                 │
-│  17 Dec 2026 11:48  ✓ RESOLVED  STALE      pve02           no vitals for 16 min                                                                    │
-│  17 Dec 2026 11:22  ! APPEARED  STALE      pve02           no vitals for 16 min                                                                    │
-│  16 Dec 2026 23:40  ✓ RESOLVED  UNIT       media01         plex.service failed                                                                     │
-│  16 Dec 2026 23:10  ! APPEARED  UNIT       media01         plex.service failed                                                                     │
+│ WHEN               KIND     SERVER   WHAT                                                                                                          │
+│ 17 Dec 2026 16:50  SMART    dl385    ✖ APPEARED  a drive reports a SMART failure                                                                   │
+│ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                                                         │
+│ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                                              │
+│      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                                                           │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                                              │
+│ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                                              │
+│ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                                               │
+│ 16 Dec 2026 23:10  UNIT     media01  ! APPEARED  plex.service failed                                                                               │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
@@ -217,7 +220,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                             │  Clear the problem log?                                                                │                             │
 │                             │  Lines for problems that are still open are kept, so they are not logged as new.       │                             │
 │                             │                                                                                        │                             │
-│                             │  y  clear       any other key  keep it                                                 │                             │
+│                             │  y clear   any other key keep it                                                       │                             │
 │                             ╰────────────────────────────────────────────────────────────────────────────────────────╯                             │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
@@ -285,39 +288,39 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > gw02                                        laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭─ Details ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│                                                                                                                      │
-│  State                                                     Logins and activity                                       │
-│  state          ✓ fresh                                    last login     admin  17 Dec 2026 16:10                   │
-│  last report    17 Dec 2026 17:30 · 2 min ago              failed logins  14 in the last hour                        │
-│  hostname       gw02                                       fail2ban       ! 3 banned                                 │
-│  uptime         up 62d 9h                                                                                            │
-│  IPs            10.8.0.20  203.0.113.7                     Recent sudo (who and when)                                │
-│                                                            17 Dec 2026 16:11  admin                                  │
-│  Resources                                                 17 Dec 2026 16:14  admin                                  │
-│  load           0.76  (1 core)                                                                                       │
-│  load %         76 %                                       Current problems (2)                                      │
-│  memory used    22 %                                       ! LOGINS    14 failed SSH logins in the last hour         │
-│  root disk      26 %  ·  home disk 48 %                    ! FAIL2BAN  3 addresses banned                            │
-│  GPU            — not present                                                                                        │
-│                                                                                                                      │
-│  Health                                                                                                              │
-│  ZFS            — no pools                                                                                           │
-│  failed units   ✓ none                                                                                               │
-│  SMART (daily)  — not checked (no smartctl or SMART disk)                                                            │
-│  updates        last 14 Dec 2026 · ✓ no updates waiting                                                              │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ✓ fresh                                  ││ Last login      admin   17 Dec 2026 16:10                │
+│ Last report     17 Dec 2026 17:30   2 min ago            ││ Failed logins   ! 14 in the last hour                    │
+│ Hostname        gw02                                     ││ fail2ban        ! 3 addresses banned                     │
+│ Uptime          62d 9h                                   │╰──────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.20   203.0.113.7                  │╭─ Recent sudo ────────────────────────────────────────────╮
+╰──────────────────────────────────────────────────────────╯│ WHEN               WHO                                   │
+╭─ Resources ──────────────────────────────────────────────╮│ 17 Dec 2026 16:11  admin                                 │
+│ Load            0.76   1 core                            ││ 17 Dec 2026 16:14  admin                                 │
+│ Load %          76 %                                     │╰──────────────────────────────────────────────────────────╯
+│ Memory used     22 %                                     │╭─ Problems 2 ─────────────────────────────────────────────╮
+│ Root disk       26 %                                     ││   KIND      PROBLEM                                SINCE │
+│ Home disk       48 %                                     ││ ! LOGINS    14 failed SSH logins in    17 Dec 2026 17:05 │
+│ GPU             — none fitted                            ││             the last hour                                │
+╰──────────────────────────────────────────────────────────╯│ ! FAIL2BAN  3 addresses banned         17 Dec 2026 17:05 │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             — not used                               ││                                                          │
+│ Failed units    none                                     ││                                                          │
+│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ Updates         last 14 Dec 2026   none waiting          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
  Esc back   p ping   r check now   F1 all keys
 ```
 
@@ -327,17 +330,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  stix   Servers > Problem log                                 laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
 ╭─ Problem log ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  date and time      event       kind       server          detail                                                    │
-│  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                           │
-│  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                 │
-│  17 Dec 2026 16:58  ✖ APPEARED  OFFLINE    nas01           no vitals for 36 min                                      │
-│       before 16:40  ! APPEARED  UNIT       media01         jellyfin.service failed                                   │
-│  17 Dec 2026 15:20  ✓ RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                   │
-│  17 Dec 2026 14:02  ! APPEARED  GPU        ai01            GPU 91% busy for 30 min                                   │
-│  17 Dec 2026 11:48  ✓ RESOLVED  STALE      pve02           no vitals for 16 min                                      │
-│  17 Dec 2026 11:22  ! APPEARED  STALE      pve02           no vitals for 16 min                                      │
-│  16 Dec 2026 23:40  ✓ RESOLVED  UNIT       media01         plex.service failed                                       │
-│  16 Dec 2026 23:10  ! APPEARED  UNIT       media01         plex.service failed                                       │
+│ WHEN               KIND     SERVER   WHAT                                                                            │
+│ 17 Dec 2026 16:50  SMART    dl385    ✖ APPEARED  a drive reports a SMART failure                                     │
+│ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                           │
+│ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                │
+│      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                             │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                             │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                             │
+│ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                │
+│ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                │
+│ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                 │
+│ 16 Dec 2026 23:10  UNIT     media01  ! APPEARED  plex.service failed                                                 │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -360,6 +363,47 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Esc back   e export   c clear   r check now   F1 all keys
+```
+
+## Server detail with an app and hardware problems, 120x36
+
+```text
+ stix   Servers > dl385                                       laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ✓ fresh                                  ││ Last login      admin   17 Dec 2026 14:22                │
+│ Last report     17 Dec 2026 17:30   2 min ago            ││ Failed logins   0 in the last hour                       │
+│ Hostname        dl385                                    ││ fail2ban        — not installed                          │
+│ Uptime          14d 3h                                   │╰──────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.12   192.168.1.50                 │╭─ Recent sudo ────────────────────────────────────────────╮
+╰──────────────────────────────────────────────────────────╯│ WHEN               WHO                                   │
+╭─ Resources ──────────────────────────────────────────────╮│ 17 Dec 2026 16:11  admin                                 │
+│ Load            0.76   1 core                            ││ 17 Dec 2026 16:14  admin                                 │
+│ Load %          76 %                                     │╰──────────────────────────────────────────────────────────╯
+│ Memory used     22 %                                     │╭─ Problems 3 ─────────────────────────────────────────────╮
+│ Root disk       26 %                                     ││   KIND      PROBLEM                                SINCE │
+│ GPU             — none fitted                            ││ ✖ ZFS       a ZFS pool is not healthy  17 Dec 2026 16:50 │
+╰──────────────────────────────────────────────────────────╯│ ✖ SMART     a drive reports a SMART    17 Dec 2026 16:50 │
+╭─ Health ─────────────────────────────────────────────────╮│             failure                                      │
+│ ZFS             ✖ not healthy                            ││ ! MAGVAULT  zmag-02 drive EXAMPLE0001  17 Dec 2026 17:10 │
+│ Failed units    none                                     ││             failing                                      │
+│ SMART           ✖ a drive is failing   checked daily     ││                                                          │
+│ Updates         last 14 Dec 2026   ! updates waiting     ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ Apps 1 ─────────────────────────────────────────────────╮│                                                          │
+│ magvault        ! problem                                ││                                                          │
+│                 zmag-02 drive EXAMPLE0001 failing        ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
 ```
 
 ## Ping (p), 150x42

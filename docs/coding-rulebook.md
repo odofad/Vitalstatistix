@@ -214,6 +214,9 @@ Keyboard first, the same keys as Magvault where they overlap:
 - Marks, only in `marks.rs`, each with its word: ✓ done or checked, ● happening now (in the good colour for a link that is up, `Mark::Live`), ○ not yet, `!` needs a look, ✖ failed or refused, ▶ the selected row, — no value. A state that fits none is a question for the design, not a new mark.
 - A stored value reaches a screen only through the table in `words.rs`.
 - Tables: heads in quiet capitals, columns as wide as their content needs up to a limit, the same in every row. The free text gets the rest; only that and a very long name end in `…`. What a list leaves out is counted (`+2 more`, `3 more below`), and the selected row is always whole on the screen.
+- On a server's page a reading takes its mark from `status::content_problems`, the rule that lists the problem; the page has no limits of its own. A label is quiet, its value in one column with the others, and what is too long goes on under it (`widgets::flow`).
+- Pages cut nothing: they scroll, and where the panes of a page are higher than the screen, the last row counts the lines that don't show. The heads of a table stay.
+- A pane in which nothing can be selected is never the one in use, and has no ▶.
 - An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.
 - Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
 - Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.

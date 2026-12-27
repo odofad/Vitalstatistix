@@ -63,7 +63,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         lines.extend(block);
         lines.push(Line::raw(""));
     }
-    if let Some(foot) = hidden(top, app.row_count().saturating_sub(top + fits)) {
+    if let Some(foot) = hidden(top, app.row_count().saturating_sub(top + fits), "") {
         lines.pop();
         lines.push(Line::from(quiet(&format!(" {}{foot}", " ".repeat(marks::WIDTH)))));
     }

@@ -69,7 +69,8 @@ fn every_box_is_closed() {
             }
         }
         assert!(thin + double > 0, "{title}");
-        assert_eq!(double > 0, depth == Depth::NoColour, "{title}: double only without colours");
+        let in_use = !title.starts_with("Server detail");
+        assert_eq!(double > 0, in_use && depth == Depth::NoColour, "{title}: double only without colours");
     }
 }
 

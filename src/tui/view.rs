@@ -9,7 +9,7 @@ use ratatui::Frame;
 use super::app::{App, Pane, ProblemRow, Screen};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap};
+use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap, GAP};
 use super::{frame, pages, servers, words};
 use super::{MIN_H, MIN_W};
 use crate::clock;
@@ -24,8 +24,6 @@ const REASON_ROWS: usize = 3;
 /// The narrowest and widest KIND, and the narrowest SERVER. The widest is a quarter of the pane.
 const KIND_W: (usize, usize) = (4, 12);
 const NAME_MIN: usize = 6;
-/// Between two columns.
-const GAP: &str = "  ";
 
 pub fn draw(f: &mut Frame, app: &App) {
     draw_screen(f, app);
@@ -212,7 +210,7 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'stat
         lines.push(if on && focused { look::bar(row, w) } else { row });
     }
     lines.resize(h.saturating_sub(1), Line::raw(""));
-    let foot = hidden(top, app.problems.len().saturating_sub(top + rows));
+    let foot = hidden(top, app.problems.len().saturating_sub(top + rows), "");
     let foot = foot.unwrap_or_else(|| "Current problems only. Resolved ones are in the log.".into());
     lines.push(Line::from(quiet(&format!(" {foot}"))));
     lines

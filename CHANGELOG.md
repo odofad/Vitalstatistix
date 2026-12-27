@@ -84,6 +84,13 @@ Using it
   15 minutes.
 - When the hub can't be reached or a check fails, the Hub box says why in whole sentences, that
   the last reports are still shown, and where the help says what to do.
+- A server's page has its readings, logins, sudo use, apps and problems in panes of their own. A
+  reading that is a problem has that problem's mark and colour, long texts go on in the next
+  line, and all addresses, failed services and app records show. If they don't fit, the last
+  line says how many lines there are below.
+- The problem log is a table with heads that stay when it scrolls, and long lines are no longer
+  cut. An exported log is unchanged.
+- In the help every key stands out. Lines of ping are whole in a narrow window.
 - "updates waiting" is yellow, not red, because it is no problem.
 - The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`
   are unchanged.
