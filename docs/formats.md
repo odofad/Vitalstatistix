@@ -51,7 +51,8 @@ version line can only change by changing that line, together with its readers an
 
 ## Problem log — `~/.local/state/stix/problems.log`
 
-- **Writer and reader:** the client (`src/problemlog.rs`).
+- **Writer and reader:** the client (`src/problemlog.rs`). Mode 600; an older one is closed at its
+  next write.
 - **Version:** the first line, `# stix-problems/1`. A file with another first line is refused
   (a newer version: "upgrade stix"; anything else: "move it away"), never read as empty.
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
@@ -64,6 +65,9 @@ version line can only change by changing that line, together with its readers an
   it, for people; not read back.
 
 ## Client cache bookkeeping — `~/.cache/stix/`
+
+The folder is mode 700, so nothing in it can be read by others; an older one is closed at the next
+check.
 
 - `<server>.vitals`: the last good copy.
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`

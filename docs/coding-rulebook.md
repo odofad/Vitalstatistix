@@ -35,6 +35,7 @@ src/
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
   waits.rs         # how long each server has waited for its copy on a slow link
+  private.rs       # files and folders only this user may read
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
@@ -167,6 +168,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - `stix hub add-key` runs as root through `sudo`: accept only one well-formed `ssh-ed25519` public key and a label of `[A-Za-z0-9._-]`; refuse everything else.
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
+- What a client keeps about the servers is for its user only: the cache folder is mode 700, the problem log and an exported log 600, from the moment they are created (`private.rs`).
 - The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats

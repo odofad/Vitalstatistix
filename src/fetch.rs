@@ -16,6 +16,7 @@ use std::time::{Duration, SystemTime};
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::listing::{Known, Past, Plan, Turn};
+use crate::private;
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::vitals::{key, ParseError, Vitals};
@@ -215,7 +216,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// Only for local file problems; an unreachable hub is reported in
 /// [`Fetched::hub_error`] with the last good cache.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let incoming = paths.cache.join(INCOMING);
     // A check that was killed may have left files behind.
     clear_folder(&incoming)?;
@@ -300,7 +301,7 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 
 /// The lock file `<cache>/.lock`, created if needed, and its path.
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let path = paths.cache.join(".lock");
     let f = fs::OpenOptions::new()
         .create(true)

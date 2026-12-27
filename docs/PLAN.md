@@ -203,8 +203,8 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 | --- | --- |
 | `~/.config/stix/config` | hub address |
 | `~/.config/stix/id_ed25519` | this client’s key |
-| `~/.cache/stix/` | last fetched files |
-| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
+| `~/.cache/stix/` | last fetched files; mode 700, as they say who logs in where |
+| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it); mode 600, like an export |
 
 Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20). Its last line counts them and the servers with a file on the hub, copied or not, `2 problems (3 servers)`, so a missing server is noticed; with the hub unreachable there is no count.
 

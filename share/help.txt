@@ -330,6 +330,7 @@ be reached. Then it exits with:
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
 one line per event, times in UTC. The log page (l) shows it newest first, in local time.
+Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.

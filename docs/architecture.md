@@ -33,6 +33,7 @@ last line end=1              vitals                                       dashbo
 | `waits.rs` | how many checks each server has gone without a copy because the time ran out (`.waits`); sets the copy order |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
+| `private.rs` | creates the cache folder and the log for this user only (700 and 600), and closes ones an older stix left open |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
 | `clock.rs` | UTC parsing and local-time display without a date library |
 | `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
@@ -91,8 +92,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
-| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits` | client |
-| `~/.local/state/stix/problems.log` | the problem log | client |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits`; mode 700 | client |
+| `~/.local/state/stix/problems.log` | the problem log; mode 600 | client |
 
 ## Trust boundaries
 

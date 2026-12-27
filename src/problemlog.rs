@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use crate::clock::utc_iso;
 
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::private;
 use crate::status::{Problem, ProblemKind};
 
 /// First line of every problem log.
@@ -164,7 +165,9 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
 /// Replaces the log through a temp file and a rename.
 fn replace(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("log.stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    let mut f = private::open(&tmp, OpenOptions::new().write(true).truncate(true))?;
+    f.write_all(text.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
+    drop(f);
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
 }
 
@@ -291,8 +294,7 @@ pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<E
         existing = compact(&existing);
         replace(path, &existing)?;
     }
-    let mut f =
-        OpenOptions::new().create(true).append(true).open(path).ctx(|| format!("opening {}", path.display()))?;
+    let mut f = private::open(path, OpenOptions::new().append(true))?;
     let mut text = String::new();
     if existing.is_empty() {
         text.push_str(HEADER);

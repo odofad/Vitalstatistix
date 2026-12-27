@@ -10,6 +10,7 @@ mod cmd;
 mod error;
 mod fetch;
 mod listing;
+mod private;
 mod problemlog;
 mod pull;
 mod setup;
