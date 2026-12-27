@@ -98,12 +98,12 @@ check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00
   "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
 
 # --- parse_session_login (the journal; `last` is missing on stock 26.04 and 26.10) ---
-# Records as `journalctl -r -o export` gives them, from real runs, with other names.
+# Records as `journalctl -r -o json` gives them, from real runs, with other names.
 at_us() { echo "$(date -d "$1" +%s)123456"; }
 # session TIME USER CLASS TYPE: logind's record of a new session.
-session() { printf '__CURSOR=s=5d;i=6e\n__REALTIME_TIMESTAMP=%s\n_BOOT_ID=6d5a\nUSER_ID=%s\nCLASS=%s\nTYPE=%s\n\n' "$(at_us "$1")" "$2" "$3" "$4"; }
+session() { printf '{"__REALTIME_TIMESTAMP":"%s","TYPE":"%s","MESSAGE":"New session of user %s","CLASS":"%s","__CURSOR":"s=5d;i=6e","USER_ID":"%s"}\n' "$(at_us "$1")" "$4" "$2" "$3" "$2"; }
 # sshd TIME TEXT: a line of the SSH server.
-sshd() { printf '__CURSOR=s=5d;i=6e\n__REALTIME_TIMESTAMP=%s\nMESSAGE=%s\n\n' "$(at_us "$1")" "$2"; }
+sshd() { printf '{"MESSAGE":"%s","__CURSOR":"s=5d;i=6e","__REALTIME_TIMESTAMP":"%s"}\n' "$2" "$(at_us "$1")"; }
 logins() { "$@" | parse_session_login; }
 t1=2026-12-17T22:19:58+02:00 t2=2026-12-17T22:10:00+02:00 e1=@1797538798
 older() { session "$t2" older user tty; }
@@ -124,6 +124,20 @@ for how in publickey password keyboard-interactive/pam; do
 done
 check "no login: refused, and a name that looks like one" "" "$({ sshd "$t1" 'Invalid user x from 1.2.3.4 port 1'
   sshd "$t1" 'Invalid user Accepted password for root from 1.2.3.4 port 1'; } | parse_session_login)"
+# 26.10, newest first: alice over SSH, bob on the serial console, each followed by a `manager`.
+check "sessions of 26.10" "alice @1798346193, bob @1798346190" "$(
+  record() { echo "{\"__REALTIME_TIMESTAMP\":\"$1\",\"USER_ID\":\"$2\",\"CLASS\":\"$3\",\"TYPE\":\"$4\",\"LEADER\":\"$5\"}"; }
+  bob() { record 1798346190414767 bob manager unspecified 14984; record 1798346190334469 bob user tty 1061; }
+  { record 1798346193882670 alice manager unspecified 15082; record 1798346193793685 alice user tty 15033; bob; } | parse_session_login | tr '\n' ','
+  echo " $(bob | parse_session_login)")"
+# What a user can write into a message (`logger -t sshd`), as journalctl prints it: no record.
+check "a message that holds a made-up record" "older @1797538200" "$({
+  sshd "$t1" 'x\n\n__REALTIME_TIMESTAMP=1898335083161804\nUSER_ID=mallory\nCLASS=user\n\n'
+  sshd "$t1" 'x\",\"USER_ID\":\"mallory\",\"CLASS\":\"user\",\"y\":\"'
+  sshd "$t1" '{\"USER_ID\" : \"mallory\", \"CLASS\" : \"user\"}\nAccepted password for mallory from 10.0.0.1 port 1 ssh2'
+  older; } | parse_session_login)"
+check "a message that is no text" "older @1797538200" "$({ echo '{"MESSAGE":[65,99,34,10],"__REALTIME_TIMESTAMP":"1797538798123456"}'; older; } | parse_session_login)"
+check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*]}" == *"+ SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0" ]] && echo yes)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
 
@@ -493,8 +507,8 @@ echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
 check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
 rm "$hang/stuck.health"
 # last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
-accepted=$(session "$t1" admin user tty)
-stub last 'sleep 60'; stub journalctl "echo '$accepted'; echo"
+session "$t1" admin user tty > "$hang/accepted"
+stub last 'sleep 60'; stub journalctl "cat '$hang/accepted'"
 check "last_login: last hangs, the journal doesn't settle it" unknown "$(LIMIT=4 probe last_login)"
 stub last 'exit 0'; stub journalctl 'sleep 60'
 check "last_login: the journal hangs" unknown "$(LIMIT=4 probe last_login)"
@@ -503,9 +517,12 @@ stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
 check "last_login: nobody ever logged in" none "$(probe last_login)"
 stub journalctl 'echo "No journal files were found." >&2'
 check "last_login: there is no journal" unknown "$(probe last_login)"
+# It fails, but `-n 1` works: silence is no answer then.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; *) exit 1 ;; esac'
+check "last_login: the journal fails half-way" unknown "$(probe last_login)"
 stub journalctl 'exit 1'
 check "last_login: the journal can't be read" unknown "$(probe last_login)"
-stub journalctl "echo '$accepted'; echo; sleep 60"
+stub journalctl "cat '$hang/accepted'; sleep 60"
 check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
 check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
   t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
