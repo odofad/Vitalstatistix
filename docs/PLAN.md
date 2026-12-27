@@ -54,7 +54,7 @@ The file is the only interface between the collector and the client, so it is fr
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
 | last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04); `unknown` when that can’t be read | `odofad 2026-12-17T12:22:00Z` |
-| failed\_logins | count in the last 60 min | `0` |
+| failed\_logins | failed SSH logins in the last 60 min: every wrong password (also when the right one follows), and 1 for a connection that named a user and ended without a login or a wrong password, such as one with only a wrong key or a user who doesn’t exist; not a port scan. Only lines from a process of root’s. Never less than 0.1.4 counted, with one exception: at sshd’s `LogLevel VERBOSE`, keys refused before one that fits no longer count | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
 | updates\_available | `yes`, `no`, `unknown` | `no` |
