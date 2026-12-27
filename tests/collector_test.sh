@@ -97,14 +97,53 @@ printf '#!/bin/sh\nyes "%s"\n' "${last_out#*$'\n'}" > "$stubs/last"
 check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00Z" \
   "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
 
-# --- parse_ssh_login (journal fallback; `last` is missing on stock 26.04) ---
-ssh_journal='2026-12-17T22:20:08+02:00 sillyhub sshd-session[2100]: Accepted publickey for vitals from 10.77.0.2 port 50100 ssh2: ED25519 SHA256:abc
-2026-12-17T22:19:58+02:00 sillyhub sshd-session[2090]: Accepted publickey for ubuntu from 192.168.122.1 port 50000 ssh2: ED25519 SHA256:def
-2026-12-17T22:10:00+02:00 sillyhub sshd-session[2000]: Accepted password for admin from 192.168.122.1 port 49000 ssh2'
-check "ssh login skips vitals, newest real user" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$ssh_journal")"
-sync_ssh='2026-12-17T22:21:00+02:00 sillyhub sshd-session[2110]: Accepted publickey for syncstix from 10.77.0.3 port 50200 ssh2: ED25519 SHA256:ghi'
-check "ssh login skips syncstix" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$sync_ssh"$'\n'"$ssh_journal")"
-check "ssh login none accepted" "" "$(parse_ssh_login <<<'2026-12-17T22:00:00+02:00 h sshd-session[1]: Invalid user x from 1.2.3.4 port 1')"
+# --- parse_session_login (the journal; `last` is missing on stock 26.04 and 26.10) ---
+# Records as `journalctl -r -o json` gives them, from real runs, with other names.
+at_us() { echo "$(date -d "$1" +%s)123456"; }
+# session TIME USER CLASS TYPE: logind's record of a new session.
+session() { printf '{"__REALTIME_TIMESTAMP":"%s","TYPE":"%s","MESSAGE":"New session of user %s","CLASS":"%s","__CURSOR":"s=5d;i=6e","USER_ID":"%s"}\n' "$(at_us "$1")" "$4" "$2" "$3" "$2"; }
+# sshd TIME TEXT: a line of the SSH server.
+sshd() { printf '{"MESSAGE":"%s","__CURSOR":"s=5d;i=6e","__REALTIME_TIMESTAMP":"%s"}\n' "$2" "$(at_us "$1")"; }
+logins() { "$@" | parse_session_login; }
+t1=2026-12-17T22:19:58+02:00 t2=2026-12-17T22:10:00+02:00 e1=@1797538798
+older() { session "$t2" older user tty; }
+check "login on the console" "admin $e1" "$(logins session "$t1" admin user tty)"
+check "login on the desktop" "admin $e1" "$(logins session "$t1" admin user wayland)"
+check "login over SSH" "admin $e1" "$({ session "$t1" admin user tty; sshd "$t1" 'Accepted publickey for admin from 10.0.0.1 port 1 ssh2: ED25519 SHA256:abc'; older; } | parse_session_login)"
+check "login as root" "root $e1" "$(logins session "$t1" root user-early tty)"
+check "the display manager's greeter is no login" "older @1797538200" "$({ session "$t1" gdm-greeter greeter wayland; older; } | parse_session_login)"
+for class in manager manager-early lock-screen background background-light none ''; do
+  check "a session of class '$class' is no login" "older @1797538200" "$({ session "$t1" admin "$class" unspecified; older; } | parse_session_login)"
+done
+for name in $SERVICE_ACCOUNTS; do
+  check "a session of $name is no person's login" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted publickey for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
+# Without pam_systemd there are no sessions, only the SSH server's lines.
+for how in publickey password keyboard-interactive/pam; do
+  check "SSH login without a session: $how" "admin $e1" "$(logins sshd "$t1" "Accepted $how for admin from 10.0.0.1 port 1 ssh2")"
+done
+check "no login: refused, and a name that looks like one" "" "$({ sshd "$t1" 'Invalid user x from 1.2.3.4 port 1'
+  sshd "$t1" 'Invalid user Accepted password for root from 1.2.3.4 port 1'; } | parse_session_login)"
+# 26.10, newest first: alice over SSH, bob on the serial console, each followed by a `manager`.
+check "sessions of 26.10" "alice @1798346193, bob @1798346190" "$(
+  record() { echo "{\"__REALTIME_TIMESTAMP\":\"$1\",\"USER_ID\":\"$2\",\"CLASS\":\"$3\",\"TYPE\":\"$4\",\"LEADER\":\"$5\"}"; }
+  bob() { record 1798346190414767 bob manager unspecified 14984; record 1798346190334469 bob user tty 1061; }
+  { record 1798346193882670 alice manager unspecified 15082; record 1798346193793685 alice user tty 15033; bob; } | parse_session_login | tr '\n' ','
+  echo " $(bob | parse_session_login)")"
+# What a user can write into a message (`logger -t sshd`), as journalctl prints it: no record.
+check "a message that holds a made-up record" "older @1797538200" "$({
+  sshd "$t1" 'x\n\n__REALTIME_TIMESTAMP=1898335083161804\nUSER_ID=mallory\nCLASS=user\n\n'
+  sshd "$t1" 'x\",\"USER_ID\":\"mallory\",\"CLASS\":\"user\",\"y\":\"'
+  sshd "$t1" '{\"USER_ID\" : \"mallory\", \"CLASS\" : \"user\"}\nAccepted password for mallory from 10.0.0.1 port 1 ssh2'
+  older; } | parse_session_login)"
+# A name with its domain, as winbind gives it. JSON writes the backslash twice.
+check "a domain name" 'DOM\admin '"$e1" "$(logins session "$t1" 'DOM\\admin' user tty)"
+check "a domain name, only in the SSH server's line" 'DOM\admin '"$e1" "$(logins sshd "$t1" 'Accepted password for DOM\\admin from 10.0.0.1 port 1 ssh2')"
+for name in 'x\"y' 'x\ny' 'x\u001by' 'x\\\"y'; do
+  check "no name: $name" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted password for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
+check "a message that is no text" "older @1797538200" "$({ echo '{"MESSAGE":[65,99,34,10],"__REALTIME_TIMESTAMP":"1797538798123456"}'; older; } | parse_session_login)"
+check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*]}" == *"+ SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0" ]] && echo yes)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
 
@@ -127,13 +166,72 @@ check "last_upgrade ignores plain installs" "2026-12-14 08:00:00" "$(parse_last_
 check "last_upgrade empty log" "" "$(parse_last_upgrade </dev/null)"
 
 # --- parse_failed_logins ---
-ssh_log='Invalid user admin from 198.51.100.88 port 51122
-Failed password for invalid user admin from 198.51.100.88 port 51122 ssh2
-Failed password for root from 198.51.100.23 port 40022 ssh2
-Failed publickey for odofad from 10.8.0.5 port 52000 ssh2
-Accepted publickey for odofad from 10.8.0.5 port 52001 ssh2'
-check "failed logins: invalid user counted once" 3 "$(parse_failed_logins <<<"$ssh_log")"
+# conn PID TEXT...: what one connection logged.
+conn() { local id="$1" l; shift; for l in "$@"; do echo "2026-12-27T03:46:22+02:00 gw02 sshd-session[$id]: $l"; done; }
+failed() { conn 100 "$@" | parse_failed_logins; }
+at='198.51.100.20 port 42964'
+# From real runs on 26.04 and 26.10 (names and addresses changed).
+check "failed logins: a key that isn't known, for a user who exists" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a user who doesn't exist" 1 \
+  "$(failed "Invalid user nosuch from $at" "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a wrong password" 1 "$(failed "Failed password for admin from $at ssh2" "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a wrong password for no one" 1 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2")"
+check "failed logins: logged in" 0 "$(failed "Accepted publickey for admin from $at ssh2: ED25519 SHA256:abc" "Disconnected from user admin $at")"
+check "failed logins: a port scan or a check" 0 \
+  "$(failed "Connection closed by $at" "Connection reset by $at [preauth]" "banner exchange: Connection from $at: invalid format")"
 check "failed logins: none" 0 "$(parse_failed_logins </dev/null)"
+# The SSH server's other words for the same.
+for line in "Connection reset by authenticating user admin $at [preauth]" "Disconnected from authenticating user admin $at [preauth]" \
+  "Disconnected from invalid user x $at [preauth]" "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]" \
+  "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" "Failed keyboard-interactive/pam for admin from $at ssh2"; do
+  check "failed logins: ${line%% admin*}" 1 "$(failed "$line")"
+done
+check "failed logins: each wrong password counts, how it ended doesn't" 3 "$(failed "Failed password for admin from $at ssh2" \
+  "Failed password for admin from $at ssh2" "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
+  "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]")"
+check "failed logins: three wrong passwords for no one" 3 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2" \
+  "Failed password for invalid user nosuch from $at ssh2" "Failed password for invalid user nosuch from $at ssh2" \
+  "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a password prompt left alone" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a slip, then in" 1 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
+check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
+# Process ids come round again. In the order the journal has them, oldest first.
+check "failed logins: the id of a login, used again" 1 "$(failed "Accepted publickey for admin from $at ssh2" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: the id of a failure, used again" 2 "$(failed "Connection closed by authenticating user root $at [preauth]" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: a wrong password, then its id used again" 2 "$(failed "Failed password for admin from $at ssh2" \
+  "Connection closed by authenticating user admin $at [preauth]" "Connection closed by authenticating user root $at [preauth]")"
+# LogLevel VERBOSE has a line per refused key. The one exception from "not less than 0.1.4".
+key="Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+check "failed logins: keys that didn't fit, then one that did" 0 "$(failed "$key" "$key" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: a wrong password between them still counts" 1 "$(failed "$key" "Failed password for admin from $at ssh2" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: keys that didn't fit" 2 "$(failed "$key" "$key" "Connection closed by authenticating user admin $at [preauth]")"
+# An hour of attack: a million lines, 250,000 connections, half of them without a closing line.
+flood() {
+  awk 'BEGIN { for (i = 0; i < 250000; i++) { h = "2026-12-27T03:46:22+02:00 gw02 sshd-session[" i "]: "; at = " from 198.51.100.20 port 42964"
+    print h "Invalid user u" i at; print h "Failed password for invalid user u" i at " ssh2"; print h "Failed password for invalid user u" i at " ssh2"
+    print h (i % 2 ? "Connection closed by invalid user u" i " 198.51.100.20 port 42964 [preauth]" : "Received disconnect" at) } }'
+}
+check "failed logins: a flood, in 64 MB" "500000" "$(flood | (ulimit -v 65536; parse_failed_logins))"
+check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
+  conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
+check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
+
+# Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
+rule_0_1_4() { awk '/Invalid user / { n++; next }
+  /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
+old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2"
+  "Failed password for invalid user nosuch from $at ssh2" "message repeated 2 times: [ Failed password for admin from $at ssh2]"
+  "message repeated 2 times: [ Invalid user nosuch from $at]" "Accepted password for admin from $at ssh2")
+for line in "$key" "${old_lines[@]}"; do
+  was=$(rule_0_1_4 <<<"$line")
+  now=$(failed "$line")
+  check "failed logins: not less than 0.1.4: ${line%% from*}" yes "$( ((now >= was)) && echo yes || echo "$now, was $was")"
+done
+check "failed logins: 0.1.4 counted 4 of these together" 4 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
+check "failed logins: and so do we, one process id for all of them" 4 "$(failed "${old_lines[@]}")"
+check "failed logins: a line without a process id" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/\[7\]//' | parse_failed_logins)"
 
 # --- parse_sudo ---
 sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/apt update
@@ -331,21 +429,30 @@ stub apt-get 'sleep 60'
 check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
-# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
-# would cost the whole limit; an answer takes some milliseconds.
-slow_answers() (
-  PROBE_SECONDS=30 STATE_DIR="$hang" slow=0
-  trap on_exit EXIT
-  exec 3>&2
-  for _ in $(seq 150); do
-    t=$SECONDS
-    out=$(run printf hi)
-    [ "$out" = hi ] || slow="$slow, a wrong answer"
-    [ $((SECONDS - t)) -lt 15 ] || { slow=1; break; }
-  done
-  echo "$slow"
+# Many quick answers with the trap main sets: none may be called hung, wrong or slow. Bash's
+# `wait -n` missed one in some thousands, so the rule against it is checked by itself.
+check "quick answers, over and over" "300 calls: hung 0, wrong 0, slow 0" "$("$here/probe_loop.sh" 300 | tail -n 1 | cut -d, -f1-3)"
+check "no wait -n" "" "$(grep -n '^[^#]*wait -n' "$here/../scripts/collect_vitals.sh")"
+# told: what the supervisor said, or didn't. Hung needs a process that is seen to run.
+tell() (
+  local note
+  # shellcheck disable=SC2034  # told reads it
+  PROBE_GRACE=1
+  exec {note}< <(eval "$1")
+  if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
 )
-check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+sleep 60 & alive=$!
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
+check "told: silence, and another process has its id" "ended 137" "$(tell 'sleep 3' "$alive" 1)"
+check "told: silence, and the tool is a zombie" "ended 137" "$(tell 'sleep 3' "$(cat "$hang/zombie.pid")" "$(awk '{ print $22 }' "/proc/$(cat "$hang/zombie.pid")/stat")")"
+check "told: silence, and it had ended before we looked" "ended 137" "$(tell 'sleep 3' "$alive" "")"
+check "told: late, but the tool is gone" "ended 124" "$(tell 'printf 1; sleep 1.5; echo 24; sleep 1' 4194304 1)"
+check "told: no supervisor any more" "ended 137" "$(tell : "$alive" "$(started "$alive")" 30)"
+kill "$alive" "$holder"
 # A tool that writes without end: no value from the part that was read, and no hang.
 stub zpool 'echo "all pools are healthy"; exec yes'
 check "endless output: zfs" "unknown" "$(quick probe zfs)"
@@ -466,8 +573,12 @@ rm "$hang/stuck.df"
 rm "$hang/df"
 # More than a pipe holds, read to the end.
 # shellcheck disable=SC2016  # the stub's own variables
-stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
 check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# Any user can log as sshd (`logger -t sshd`): only a process of root's counts.
+stub journalctl "n=0; case \"\$*\" in *' _UID=0') ;; *) n=5 ;; esac
+  while [ \$n -gt 0 ]; do echo \"2026-12-27T03:46:22+02:00 h sshd[\$n]: Failed password for root from 10.0.0.1 port 1\"; n=\$((n-1)); done"
+check "failed logins: lines another user wrote don't count" 0 "$(probe failed_logins)"
 # An app's health file on a file system that hangs.
 check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
 check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"
@@ -478,14 +589,24 @@ echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
 check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
 rm "$hang/stuck.health"
 # last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
-accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
-stub last 'sleep 60'; stub journalctl "echo '$accepted'"
+session "$t1" admin user tty > "$hang/accepted"
+stub last 'sleep 60'; stub journalctl "cat '$hang/accepted'"
 check "last_login: last hangs, the journal doesn't settle it" unknown "$(LIMIT=4 probe last_login)"
 stub last 'exit 0'; stub journalctl 'sleep 60'
 check "last_login: the journal hangs" unknown "$(LIMIT=4 probe last_login)"
-stub journalctl 'exit 0'
+# A journal with something in it, but no login: only then nobody ever logged in.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
 check "last_login: nobody ever logged in" none "$(probe last_login)"
-stub journalctl "echo '$accepted'; sleep 60"
+stub journalctl 'echo "No journal files were found." >&2'
+check "last_login: there is no journal" unknown "$(probe last_login)"
+# It fails, but `-n 1` works: silence is no answer then.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; *) exit 1 ;; esac'
+check "last_login: the journal fails half-way" unknown "$(probe last_login)"
+stub journalctl 'exit 1'
+check "last_login: the journal can't be read" unknown "$(probe last_login)"
+# Much more follows: mawk looks at its input only when it has a large block of it, or all.
+{ yes "$(older)" || true; } 2>/dev/null | head -n 3000 > "$hang/rest"
+stub journalctl "cat '$hang/accepted' '$hang/rest'; sleep 60"
 check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
 check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
   t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
