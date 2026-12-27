@@ -197,15 +197,6 @@ fn unreachable_hub_shows_its_reason() {
     assert!(s.contains("HUB"), "{s}");
 }
 
-/// The mockups have a stand-in for it.
-#[test]
-fn the_header_has_the_real_version() {
-    let s = screen(&app(&testbed(None)), 150, 42);
-    // A nightly's can be too long for the pane.
-    let start: String = env!("CARGO_PKG_VERSION").chars().take(10).collect();
-    assert!(s.contains(&format!("·  stix {start}")), "{s}");
-}
-
 #[test]
 fn before_the_first_check() {
     let a = App::new("10.77.0.1", Local { offset: 0 }, NOW);

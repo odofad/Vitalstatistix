@@ -6,10 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::layout::Rect;
-use ratatui::widgets::{Paragraph, Widget};
 
 use super::app::{App, Pane};
 use super::look::Depth;
@@ -323,28 +320,13 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 /// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
 const VERSION: &str = "X.Y.Z";
 
-/// `line` as it is with [`VERSION`]. Only a line that is drawn as it should be with the real one
-/// changes, so that a header off centre still differs from the file.
+/// The About page's line as it is with [`VERSION`]; the frame stays where it is.
 fn without_version(line: &str) -> String {
-    let real = env!("CARGO_PKG_VERSION");
-    let header = |part: &str| {
-        let drawn = |version: &str| {
-            let area = Rect::new(0, 0, part.chars().count() as u16, 1);
-            let mut buf = Buffer::empty(area);
-            Paragraph::new(format!("Vitalstatistix  ·  stix {version}")).centered().render(area, &mut buf);
-            buf.content.iter().map(|c| c.symbol().to_string()).collect::<String>()
-        };
-        if part == drawn(real) {
-            drawn(VERSION)
-        } else {
-            part.to_string()
-        }
-    };
-    let line = line.split('│').map(header).collect::<Vec<_>>().join("│");
     let about = |version: &str| format!("Version    {version}, built from commit ");
-    let Some((start, end)) = line.split_once(&about(real)) else { return line };
-    // The frame stays where it is.
-    let Some(end) = end.strip_suffix('│') else { return line.clone() };
+    let parts = line.split_once(&about(env!("CARGO_PKG_VERSION")));
+    let Some((start, end)) = parts.and_then(|(start, end)| Some((start, end.strip_suffix('│')?))) else {
+        return line.to_string();
+    };
     let text = format!("{start}{}{}", about(VERSION), end.trim_end());
     format!("{text:<w$}│", w = line.chars().count() - 1)
 }
