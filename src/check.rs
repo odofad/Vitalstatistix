@@ -282,7 +282,7 @@ mod tests {
                  move it away{more}"
             )
         };
-        for path in [".bad/a.count", ".bad/a.vitals", ".ids/a"] {
+        for path in ["a.vitals", ".bad/a.count", ".bad/a.vitals", ".ids/a"] {
             for a in [good.as_str(), "junk"] {
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(paths.cache.join(path).join("mine")).unwrap();
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(lines, [line(".ids/a", " (and 1 more)")], "one line, however many");
         // An empty one is in nobody's way.
         let _ = std::fs::remove_dir_all(&dir);
-        for path in [".bad/a.count", ".bad/a.vitals", ".ids/a"] {
+        for path in ["a.vitals", ".bad/a.count", ".bad/a.vitals", ".ids/a"] {
             std::fs::create_dir_all(paths.cache.join(path)).unwrap();
         }
         assert_eq!(check(&[("a", &good)]).unwrap(), (vec!["a".to_string()], vec![]));

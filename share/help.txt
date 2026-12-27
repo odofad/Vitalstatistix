@@ -188,9 +188,9 @@ HUB - the hub can't be reached
     old reports may look new: ...            stix can't note how long it has missed a server,
                                              because a folder has the name of its record in
                                              ~/.cache/stix. Move that folder away
-    problems of web01 may not show: ...      the same for one server: stix can't note that its
-                                             file is broken, or that two machines share its
-                                             name. Everything else is checked as usual
+    problems of web01 may not show: ...      the same for one server: stix can't keep its file,
+                                             or note that it is broken or that two machines
+                                             share the name. Everything else is checked as usual
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:

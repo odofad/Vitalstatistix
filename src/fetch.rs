@@ -355,9 +355,14 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
 
-/// Where the cache keeps what it notes about the server `name`.
-fn records(name: &str) -> [String; 3] {
-    [format!("{BAD}/{name}{COUNT}"), format!("{BAD}/{name}{SUFFIX}"), format!("{IDS}/{name}")]
+/// Where the cache keeps the good copy of the server `name`, and what it notes about it.
+fn records(name: &str) -> [String; 4] {
+    [
+        format!("{name}{SUFFIX}"),
+        format!("{BAD}/{name}{COUNT}"),
+        format!("{BAD}/{name}{SUFFIX}"),
+        format!("{IDS}/{name}"),
+    ]
 }
 
 /// The warning for records of these servers that can't be kept (see [`unless_blocked`]).
@@ -481,13 +486,14 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
         } else {
             Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
         };
-        let [counter, bad_copy, ids] = records(name).map(|record| cache.join(record));
+        let [good, counter, bad_copy, ids] = records(name).map(|record| cache.join(record));
         match parsed {
             Ok(v) => {
                 if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
                     unless_blocked(&ids, note_machine_id(cache, name, id, clock::epoch(SystemTime::now())))?;
                 }
-                fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
+                let _ = fs::remove_dir(&good); // Only an empty one goes.
+                unless_blocked(&good, fs::rename(&file, &good).ctx(|| format!("replacing {}", private::shown(&good))))?;
                 unless_blocked(&counter, remove_if_there(&counter))?;
                 unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
             }
@@ -506,7 +512,6 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
         }
     }
     for gone in cached_names(cache)?.iter().filter(|n| plan.is_gone(n)) {
-        remove_if_there(&cache.join(format!("{gone}{SUFFIX}")))?;
         for f in records(gone).map(|record| cache.join(record)) {
             unless_blocked(&f, remove_if_there(&f))?;
         }
