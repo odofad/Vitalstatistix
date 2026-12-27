@@ -15,9 +15,9 @@ use crate::problemlog::Event;
 use crate::status::{Problem, State};
 use crate::vitals::{key, value, AppHealth, AppState, Vitals};
 
-/// The help text (`share/help.txt`): `## ` starts a heading.
 /// How wide the labels on the Detail page are.
 const LABEL_W: usize = 15;
+/// The help text (`share/help.txt`): `## ` starts a heading.
 const HELP: &str = include_str!("../../share/help.txt");
 
 /// The lines of the open page in a frame with this much room inside, and the hint under it.
