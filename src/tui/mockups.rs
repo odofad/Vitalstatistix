@@ -229,6 +229,11 @@ fn screens() -> Vec<(String, String)> {
     out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
     a.on_key(key(KeyCode::Char('a')));
     out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
+    a.srv_sel = a.row_count() - 1;
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Enter on an expected server without a file, 120x36".into(), screen(&a, 120, 36)));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
@@ -265,6 +270,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
   when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+  After them, in yellow and not counted, the expected servers without one, by name.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
 - **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
