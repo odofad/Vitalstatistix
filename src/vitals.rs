@@ -203,6 +203,15 @@ impl Vitals {
         self.get(&format!("history_{n}_{key}"))
     }
 
+    /// The value of `key` in sample `n`: 0 is now, 1 the newest earlier one.
+    pub fn sample(&self, n: u32, key: &str) -> Option<&str> {
+        if n == 0 {
+            self.get(key)
+        } else {
+            self.history(n, key)
+        }
+    }
+
     /// How many history samples the file holds.
     pub fn history_count(&self) -> u32 {
         self.get(key::HISTORY_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)

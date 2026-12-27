@@ -18,6 +18,8 @@ use crate::status::{ProblemKind, State};
 const SERVER_ROWS: usize = 5;
 /// The Problems pane shows "since" from this inner width (the 150×42 layout).
 const SINCE_FROM: usize = 70;
+/// `before 15:46`, or `since 15:46`.
+const SINCE_W: usize = 12;
 const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
@@ -147,13 +149,14 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let lw = app.problems.iter().map(|r| r.problem.label().chars().count()).max().unwrap_or(0).clamp(8, 12);
     let sw = app.problems.iter().map(|r| r.problem.server.chars().count()).max().unwrap_or(0).clamp(6, 14);
     // The narrow layout drops "since" so the detail keeps its room (as in the 120×36 mockup).
-    let since_w = if w >= SINCE_FROM { 12 } else { 0 };
+    let wide = w >= SINCE_FROM;
     // " ▶ " + label + 2 + server + 2 + detail + (2 + since) + one space before the border.
-    let dw = w.saturating_sub(3 + lw + 2 + sw + 2 + if since_w > 0 { 2 + since_w } else { 0 } + 1);
+    let room = w.saturating_sub(3 + lw + 2 + sw + 2 + 1);
     let top = top_for(app.prob_sel, rows);
     for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
         let on = i == app.prob_sel;
-        let since = r.since.map(|t| format!("since {}", app.local.short(t, app.now))).unwrap_or_default();
+        let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
+        let dw = room.saturating_sub(if wide { 2 + SINCE_W } else { 0 });
         let mut row_style = Style::default();
         if on && focused {
             row_style = row_style.add_modifier(Modifier::BOLD);
@@ -163,8 +166,8 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(fit(&r.problem.label(), lw), kind_style(r.problem.kind)),
             Span::styled(format!("  {}  {}", fit(&r.problem.server, sw), fit(&r.problem.detail, dw)), row_style),
         ];
-        if since_w > 0 {
-            spans.push(Span::styled(format!("  {since:>since_w$}"), dim()));
+        if wide {
+            spans.push(Span::styled(format!("  {since:>SINCE_W$}"), dim()));
         }
         lines.push(Line::from(spans));
     }

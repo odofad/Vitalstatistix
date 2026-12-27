@@ -8,6 +8,11 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "$(id -u)" -ne 0 ] || { echo "run as a normal user"; exit 2; }
+# What starts with SIGINT ignored can't be stopped with Ctrl-C, and neither can its children.
+if [ -n "$(trap -p INT)" ]; then
+  echo "SIGINT is ignored here, as for a command started in the background with &: the Ctrl-C tests can't work. Run this in the foreground."
+  exit 2
+fi
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
