@@ -135,6 +135,11 @@ impl Plan {
         !self.take.iter().any(|e| e.name == name) && !self.is_passed_over(name)
     }
 
+    /// How many servers within the limit were not copied: refused, cut off or not reached.
+    pub fn missing(&self) -> usize {
+        self.take.iter().filter(|e| e.refused.is_some()).count() + self.not_reached.len()
+    }
+
     /// How many servers have a file on the hub, copied or not.
     pub fn listed(&self) -> usize {
         self.take.len() + self.left_out.len() + self.not_reached.len()

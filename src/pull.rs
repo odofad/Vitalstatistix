@@ -474,7 +474,7 @@ mod tests {
         assert_eq!(copied, ["ab", "de", "cg", "fb", "ae"]);
         for (_, f) in &turns {
             assert!(f.servers.iter().all(|s| s.unreadable.is_none()), "{:?}", f.servers);
-            assert_eq!(f.warnings, [fetch::Warning::Unfinished], "one line, not one per server");
+            assert_eq!(f.warnings, [fetch::Warning::Unfinished { missing: 5, of: 7 }], "one line, not one per server");
         }
         let first = &turns[0].1;
         assert_eq!((first.servers.len(), first.listed), (2, Some(7)), "stix status counts the files on the hub");
@@ -506,6 +506,21 @@ mod tests {
         for name in ["x", "y", "z"] {
             assert!(slow.iter().filter(|c| *c == name).count() >= 2, "{name}: {slow:?}");
         }
+    }
+
+    /// The reviewer's case: two files that take turns growing, on a fresh cache.
+    #[test]
+    fn files_that_take_turns_growing_hold_up_nobody_for_long() {
+        let (d, _, _) = folders("turns");
+        let honest: Vec<String> = (1..=10).map(|i| format!("s{i:02}")).collect();
+        let names: Vec<&str> = ["a0", "a1"].into_iter().chain(honest.iter().map(String::as_str)).collect();
+        let checks: Vec<_> = ["a0", "a1", "a0", "a1", "a0", "a1"].map(|g| check_over(&d, &names, 99, &[g])).into();
+        assert_eq!(checks[0].1.warnings[0].detail(), "fetch did not finish: 12 of 12 servers not copied");
+        let copied: Vec<String> = checks.iter().map(|(c, _)| c.concat()).collect();
+        let all: Vec<bool> = copied.iter().map(|c| c.contains(&honest.concat())).collect();
+        // Copied whole in check 4, a0 is in the usual order again, so check 5 is held up once.
+        assert_eq!(all, [false, false, true, true, false, true], "{copied:?}");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

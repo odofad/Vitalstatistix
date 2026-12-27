@@ -128,8 +128,9 @@ pub enum Warning {
     LeftOut(usize),
     /// The folder's listing was too long to read whole.
     ListingCut,
-    /// The time limit passed before every file was copied.
-    Unfinished,
+    /// The time limit passed before every file was copied: `missing` of the `of` this check
+    /// was to copy didn't come, whatever the reason.
+    Unfinished { missing: usize, of: usize },
 }
 
 impl Warning {
@@ -138,7 +139,7 @@ impl Warning {
         match self {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
-            Self::Unfinished => "fetch",
+            Self::Unfinished { .. } => "fetch",
         }
     }
 
@@ -147,7 +148,10 @@ impl Warning {
         match self {
             Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
-            Self::Unfinished => "fetch did not finish; servers not copied keep their last good file".to_string(),
+            Self::Unfinished { missing, of } => {
+                let servers = if of == 1 { "server" } else { "servers" };
+                format!("fetch did not finish: {missing} of {of} {servers} not copied")
+            }
         }
     }
 }
@@ -243,7 +247,10 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                 warnings.push(Warning::ListingCut);
             }
             if unfinished {
-                warnings.push(Warning::Unfinished);
+                warnings.push(Warning::Unfinished {
+                    missing: plan.missing(),
+                    of: plan.take.len() + plan.not_reached.len(),
+                });
             }
             overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
             listed = Some(plan.listed());

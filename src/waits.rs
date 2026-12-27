@@ -166,7 +166,7 @@ mod tests {
         fs::create_dir_all(&inc).unwrap();
         let pulled = Pulled::Listed { plan, hub_now: Some(at(minute)), unfinished: true };
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
-        assert!(f.warnings.contains(&Warning::Unfinished), "the HUB line shows either way");
+        assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
         (!f.servers[0].left_out).then(|| status::state_for_age(f.servers[0].age))
     }
 

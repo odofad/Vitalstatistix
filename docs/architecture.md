@@ -55,9 +55,10 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    time ran out for last time are copied first, the longest without a copy ahead
    (`~/.cache/stix/.waits`); then the one that was being copied, and any too large last. If
    the limit passes while copying, what arrived whole is used and one HUB line says "fetch
-   did not finish"; it is not "unreachable". Exit 255 (no connection or login) is HUB
-   "unreachable"; exit 1 (the folder can't be listed) is HUB "folder can't be read"; either
-   way the cache stays as it was. Never decided by sftp's message text.
+   did not finish" and how many servers are missing; it is not "unreachable". Exit 255 (no
+   connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB
+   "folder can't be read"; either way the cache stays as it was. Never decided by sftp's
+   message text.
 2. Each listed file is parsed. A good one replaces the cached copy and its machine id is
    noted; a bad one, one that is too large, or one that couldn't be copied, is counted, and
    two bad fetches in a row make that server UNREADABLE.
