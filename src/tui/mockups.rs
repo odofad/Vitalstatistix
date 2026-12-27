@@ -109,6 +109,7 @@ fn sample() -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
+            ahead: c.ahead,
             unreadable: None,
             // build01's clock runs 7 minutes fast.
             skew: (c.name == "build01").then_some(7 * 60 + 12),
@@ -116,15 +117,6 @@ fn sample() -> Check {
         })
         .collect();
     let problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
-    let appeared = |server: &str| match server {
-        "backup02" => "2026-12-16T10:31:00Z",
-        "nas01" => "2026-12-17T14:58:00Z",
-        "pve02" => "2026-12-17T15:22:00Z",
-        "dl385" => "2026-12-17T15:10:00Z",
-        "media01" => "2026-12-17T14:40:00Z",
-        "gw02" => "2026-12-17T15:05:00Z",
-        _ => "2026-12-17T15:00:00Z",
-    };
     let since: BTreeMap<_, _> = problems
         .iter()
         .map(|p| {
@@ -136,6 +128,19 @@ fn sample() -> Check {
     let fetched =
         Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), listed, warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
+}
+
+/// When each server's problems appeared.
+fn appeared(server: &str) -> &'static str {
+    match server {
+        "backup02" => "2026-12-16T10:31:00Z",
+        "nas01" => "2026-12-17T14:58:00Z",
+        "pve02" => "2026-12-17T15:22:00Z",
+        "dl385" => "2026-12-17T15:10:00Z",
+        "media01" => "2026-12-17T14:40:00Z",
+        "gw02" => "2026-12-17T15:05:00Z",
+        _ => "2026-12-17T15:00:00Z",
+    }
 }
 
 fn now() -> std::time::SystemTime {

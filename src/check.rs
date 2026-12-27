@@ -95,6 +95,7 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
+            ahead: c.ahead,
             unreadable: c.unreadable.as_deref(),
             skew: skew(c, fetched.hub_now),
             duplicate: c.duplicate.as_deref(),
@@ -179,6 +180,7 @@ mod tests {
             name: "a".into(),
             vitals: None,
             age: std::time::Duration::from_secs(24 * 3600),
+            ahead: std::time::Duration::ZERO,
             unreadable: None,
             duplicate: None,
             left_out: true,
@@ -215,6 +217,7 @@ mod tests {
                 name: me,
                 vitals: None,
                 age: std::time::Duration::ZERO,
+                ahead: std::time::Duration::ZERO,
                 unreadable: None,
                 duplicate: None,
                 left_out: true,
@@ -232,6 +235,46 @@ mod tests {
         assert!(
             details.contains(&own.detail) && details.contains(&"this client's clock is 20 min behind the hub's".into())
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Judged or passed over, a server with a future-dated copy has one CLOCK line at most,
+    /// and passing it over logs nothing.
+    #[test]
+    fn a_future_file_gives_one_clock_line() {
+        let dir = std::env::temp_dir().join(format!("stix-check-future-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let now = SystemTime::now();
+        // The server's own clock is off as well, by its file's timestamp of years ago.
+        let file = std::fs::read_to_string("tests/fixtures/healthy-resolute.vitals").unwrap();
+        let a = Cached {
+            name: "a".into(),
+            vitals: Some(crate::vitals::Vitals::parse(&file).unwrap()),
+            age: std::time::Duration::ZERO,
+            ahead: std::time::Duration::from_secs(12 * 60),
+            unreadable: None,
+            duplicate: None,
+            left_out: false,
+        };
+        let mut fetched = Fetched {
+            servers: vec![a],
+            hub_error: None,
+            clock_offset: Some(0),
+            hub_now: now,
+            listed: Some(1),
+            warnings: Vec::new(),
+        };
+        let mut lines = || {
+            let p = problems(&cfg, &paths, &fetched).unwrap();
+            let logged = problemlog::record(&paths.log, &p, now).unwrap().len();
+            fetched.servers[0].left_out = true;
+            (p.iter().map(ToString::to_string).collect::<Vec<_>>(), logged)
+        };
+        let clock = vec!["CLOCK  a  file dated 12 min in the future".to_string()];
+        assert_eq!(lines(), (clock.clone(), 1), "judged");
+        assert_eq!(lines(), (clock, 0), "left out");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

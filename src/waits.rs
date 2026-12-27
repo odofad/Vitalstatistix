@@ -167,7 +167,7 @@ mod tests {
         let pulled = Pulled::Listed { plan, hub_now: Some(at(minute)), unfinished: true };
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
         assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
-        (!f.servers[0].left_out).then(|| status::state_for_age(f.servers[0].age))
+        (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].ahead))
     }
 
     /// A cache with a good copy of `late`, 10 minutes old at minute 0.
