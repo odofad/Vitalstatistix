@@ -193,7 +193,9 @@ HUB - the hub can't be reached
                                              ~/.cache/stix. Move that folder away
     problems of web01 may not show: ...      the same for one server: stix can't keep its file,
                                              or note that it is broken or that two machines
-                                             share the name. Everything else is checked as usual
+                                             share the name. Everything else is checked as usual.
+                                             Its file: its problems stay as shown last for half
+                                             an hour, and then it is UNREADABLE
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:

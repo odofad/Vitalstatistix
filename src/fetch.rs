@@ -104,8 +104,8 @@ pub struct Cached {
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
-    /// Not copied by this fetch (see [`Plan::is_passed_over`]): its copy is old for that reason
-    /// alone, so it is not judged and keeps the state and problems shown last time. Not set
+    /// Not copied by this fetch (see [`Plan::is_passed_over`]), so that its copy is old for that
+    /// reason alone, or [`copy_blocked`]: it is not judged and keeps the state and problems shown last time. Not set
     /// once that has gone on for long (see [`waits::note`]).
     pub left_out: bool,
 }
@@ -348,8 +348,14 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
     }
     warnings.extend(listed.as_ref().and_then(|names| no_record(&paths.cache, names)));
+    let known: BTreeSet<String> = servers.iter().map(|s| s.name.clone()).collect();
+    let blocked = |n: &&String| copy_blocked(&paths.cache, n) && !known.contains(*n);
+    let blocked: BTreeSet<&String> = listed.iter().flatten().filter(blocked).collect();
+    servers.extend(blocked.iter().map(|name| without_copy(name)));
+    servers.sort_by(|a, b| a.name.cmp(&b.name));
     for s in &mut servers {
-        s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
+        let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
+        s.left_out = not_judged && !overdue.contains(&s.name);
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
@@ -362,6 +368,25 @@ fn records(name: &str) -> [String; 4] {
         format!("{BAD}/{name}{SUFFIX}"),
         format!("{IDS}/{name}"),
     ]
+}
+
+/// Whether a folder with something in it is in the place of this server's good copy.
+pub fn copy_blocked(cache: &Path, name: &str) -> bool {
+    private::full_folder(&cache.join(format!("{name}{SUFFIX}")))
+}
+
+/// A server that [`copy_blocked`] keeps stix from knowing.
+fn without_copy(name: &str) -> Cached {
+    Cached {
+        name: name.to_string(),
+        vitals: None,
+        age: Duration::ZERO,
+        ahead: Duration::ZERO,
+        future: None,
+        unreadable: Some(format!("{name}{SUFFIX} in this computer's stix cache is a folder; move it away")),
+        duplicate: None,
+        left_out: false,
+    }
 }
 
 /// The warning for records of these servers that can't be kept (see [`unless_blocked`]).

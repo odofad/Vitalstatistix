@@ -62,7 +62,8 @@ Watching
 - When a folder in the client's cache keeps stix from noting how long it has missed a server, a
   HUB line says so (`old reports may look new`) and which folder to move away. The same goes for
   what it keeps about one server (`problems of web01 may not show`); that no longer stops the
-  check for all the others.
+  check for all the others. When its report can't be kept, its problems stay as shown last for
+  half an hour, and then it is UNREADABLE.
 - A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
   reason for a failed write has the same 20-second limit, so it can't hold up the reports.
 - A disk, memory or GPU percentage that isn't a whole number from 0 to 100 is shown as unknown.
