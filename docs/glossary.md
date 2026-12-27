@@ -48,7 +48,8 @@ files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
 apart (DUPLICATE).
 
 **Expected server** — a name on an `expect=` line of a client's config. With no file on the hub
-it is MISSING.
+it is MISSING, and has a row of its own after the others in the Servers pane, not counted as a
+server.
 
 **Node** — a server being watched. Set up with `stix setup node`.
 

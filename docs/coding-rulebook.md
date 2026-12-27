@@ -28,11 +28,13 @@ src/
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # stix setup hub|node|client, stix hub add-key|forget
+  smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   since.rs         # when a problem began, from the samples (§17)
   status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # client config and paths, check lock, cache, last good copy
+  config.rs        # what stands where the client's config belongs, and its text
+  fetch.rs         # client config lines and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
   future.rs        # how long each file date in the future has been seen

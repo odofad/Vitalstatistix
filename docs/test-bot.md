@@ -387,7 +387,7 @@ cat ~/.config/stix/config
 ls ~/.cache/stix/
 ```
 
-Pass when `rc=0`, the output says `test pull worked: 3 vitals file(s)`, modes `700 600 600 644`, the config is `hub=10.77.0.1` and `user=vitals`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
+Pass when `rc=0`, the output says `test fetch worked: 3 server(s) on the hub`, modes `700 600 600 644`, the config is `hub=10.77.0.1` and `user=vitals`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
 
 #### 3.10 · P3-10 · Wrong fingerprint refused (`silly_server1`)
 
@@ -481,7 +481,7 @@ After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step s
 |---|---|---|---|
 | AH.1 | AH-01 | `shellcheck scripts/*.sh tests/*.sh; bash tests/collector_test.sh; sudo bash tests/collector_test.sh; bash tests/check_vitals_test.sh; bash tests/collector_run_test.sh` | no shellcheck output; both collector test runs end `0 failed`; `all fixtures as expected`; `collector_run_test: passed` |
 | AH.2 | AH-02 | `put ok; deliver`, then `chk` on the hub | `rc=0`; `app_demo=ok`, `app_demo_problems=none`; `OK` |
-| AH.3 | AH-03 | `put problem "serve not accepting commits" "drive 314AKTRKFWCC failing"; deliver` | `app_demo=problem`, `app_demo_problems=serve not accepting commits\|drive 314AKTRKFWCC failing` |
+| AH.3 | AH-03 | `put problem "serve not accepting commits" "drive EXAMPLE0001 failing"; deliver` | `app_demo=problem`, `app_demo_problems=serve not accepting commits\|drive EXAMPLE0001 failing` |
 | AH.4 | AH-04 | `put ok; touch -d '-10 min' /run/stix-demo/health; deliver` | `app_demo=problem`, `app_demo_problems=not updating` |
 | AH.5 | AH-05 | `rm /run/stix-demo/health; deliver`; then `sudo mv /etc/stix/apps.d/demo /tmp/demo.reg; deliver`; then `sudo mv /tmp/demo.reg /etc/stix/apps.d/demo` | first `not updating`; then no `app_` lines at all |
 | AH.6 | AH-06 | `put ok; chmod 600 /run/stix-demo/health; deliver` | `app_demo=unknown`, `app_demo_problems=health file not readable by others` |
@@ -584,9 +584,9 @@ Pass when `st` no longer mentions `fake` (`rc=0`) and the count is `1`.
 
 #### 4.10 · P4-10 · App problems
 
-On `silly_server1`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive 314AKTRKFWCC failing"; deliver`. On `silly_client`: `st`. Then on `silly_server1`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `silly_client`: `st`.
+On `silly_server1`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive EXAMPLE0001 failing"; deliver`. On `silly_client`: `st`. Then on `silly_server1`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `silly_client`: `st`.
 
-Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and then `DEMO  sillyserver1  drive 314AKTRKFWCC failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
+Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and then `DEMO  sillyserver1  drive EXAMPLE0001 failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
 
 Write `<YYYY-MM-DD>_phase4_<commit>/REPORT.md` in the report layout below, with one column.
 
@@ -726,9 +726,9 @@ printf '# stixtest\nexpect=ghost1\nexpect=sillyserver1\n' >> ~/.config/stix/conf
 st
 ```
 
-Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) MISSING is yellow, the count in the title of the Servers pane is the same as before, and `ghost1` is not listed there. `k q` before going on.
+Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) MISSING is yellow, and the count in the title of the Servers pane is the same as before.
 
-Planned: a row for the expected server in the Servers pane, after the servers that have files and not counted as a server. A step for it will be added when that lands.
+After the last server with a file, the Servers pane has a row for `ghost1`: the name and `no file on the hub` in the same yellow as MISSING, then `–`, `up –   last login: –` and `last upgrade: –`. Select it with `k Tab` and `k Down` until the `▶` stays on it, then try `k Enter`, `k d` and `k p`, with `show` after each: the dashboard stays, nothing opens, no ping starts, and the bottom line says `ghost1 has no file on the hub`. `k q` before going on.
 
 #### D.2 · AD-02 · MISSING resolves and comes back
 
@@ -738,21 +738,22 @@ Pass when the first `st` has no MISSING line and one server more, and the count 
 
 #### D.3 · AD-03 · `setup client` again (`silly_client`)
 
-The config still has the comment and the two `expect=` lines added in D.1.
+Setup must change the values of `hub=` and `user=` where they stand and nothing else. So the config gets lines around them, and two values to correct:
 
 ```bash
-own() { grep -e '^#' -e '^expect=' ~/.config/stix/config; }
-own > /tmp/stixtest-before
+C=~/.config/stix/config
+printf '# stixtest above\n  hub=10.77.0.250\n\nexpect=ghost1\nuser=someone\n# stixtest below\n  expect=sillyserver1\n' > $C
+sed -e 's/10\.77\.0\.250/10.77.0.1/' -e 's/someone/vitals/' $C > /tmp/stixtest-want
 ```
 
 Run the `stix setup client` command of 3.9 again, then:
 
 ```bash
-own | diff /tmp/stixtest-before - && echo same
-cat /tmp/stixtest-before ~/.config/stix/config; rm /tmp/stixtest-before
+diff /tmp/stixtest-want $C && echo same
+cat $C; rm /tmp/stixtest-want
 ```
 
-Pass when `rc=0`, the output has `kept its comments and expect= lines`, `diff` prints nothing but `same` follows, and the lines are `# stixtest`, `expect=ghost1`, `expect=sillyserver1`, in that order, beside `hub=` and `user=`.
+Pass when `rc=0`, the output has `kept its comments and expect= lines`, and `diff` prints nothing but `same` follows: both values are corrected in their place, and the comments, the blank line, the indents and the `expect=` lines are as they were.
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`).
 

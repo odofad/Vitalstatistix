@@ -17,7 +17,7 @@ Everything is a file: the app writes its state, root says where to find it, and 
 3. **The collector reads it** every 10 minutes, as the user `nobody`, and judges it: fresh and ok, fresh with problems, too old or missing, or unreadable.
 4. **The result goes into the vitals file** as `app_<name>` and `app_<name>_problems`.
 5. **The file reaches the hub and the clients** as now.
-6. **The client shows** one APP problem line per problem, such as `MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing`, until the app reports it gone.
+6. **The client shows** one APP problem line per problem, such as `MAGVAULT  serval  zmag-02 drive EXAMPLE0001 failing`, until the app reports it gone.
 
 Removing the registration removes the keys, and any open APP problems for that app clear.
 
@@ -30,7 +30,7 @@ format: app-health/1
 at: 2026-12-18T11:40:00Z
 state: problem
 problem: serve not accepting commits
-problem: zmag-02 drive 314AKTRKFWCC failing
+problem: zmag-02 drive EXAMPLE0001 failing
 ```
 
 | Line | Rule |
@@ -49,7 +49,7 @@ problem: zmag-02 drive 314AKTRKFWCC failing
 - **Keep it small**: stix reads at most the first 4 KB.
 - **The same problem prints the same line on every run.** Stix matches problems by their text, so a time, count or percentage in a line makes the problem log fill with appear/resolve pairs.
 - **Write problem lines in plain ASCII.** Stix turns other bytes into `?`, removes `|`, `=` and control characters, and cuts each line to 120 characters.
-- **Put the broken thing first and keep it short**: `zmag-02 drive 314AKTRKFWCC failing`, not `ERROR at 14:02: …`. Don’t repeat the app or host name; stix shows both.
+- **Put the broken thing first and keep it short**: `zmag-02 drive EXAMPLE0001 failing`, not `ERROR at 14:02: …`. Don’t repeat the app or host name; stix shows both.
 - **Writing the file must not add to the app’s own logs or state.** It happens every minute or every run.
 
 ## Registering an app
@@ -94,7 +94,7 @@ Each registered app adds two keys after `smart` and before `history_count`; a ma
 | Key | Values | Example |
 | --- | --- | --- |
 | `app_<key-name>` | `ok`, `problem`, `unknown` | `app_magvault=problem` |
-| `app_<key-name>_problems` | 1–5 records separated by `\|`, or `none` | `app_magvault_problems=serve not accepting commits\|zmag-02 drive 314AKTRKFWCC failing` |
+| `app_<key-name>_problems` | 1–5 records separated by `\|`, or `none` | `app_magvault_problems=serve not accepting commits\|zmag-02 drive EXAMPLE0001 failing` |
 | `apps_dir` | `unsafe`; present only when the folder failed its check | `apps_dir=unsafe` |
 
 - **Key names.** `<key-name>` is the app’s name with `-` turned into `_`: `resolve-sync` becomes `app_resolve_sync`. App names never contain `_`, so the client turns it back for display: `RESOLVE-SYNC`.
@@ -113,7 +113,7 @@ App problems behave like ZFS and SMART: a state shown while it lasts, with no �
 
 | Problem | Raised when | Cleared when | Problems line |
 | --- | --- | --- | --- |
-| APP | `app_<name>=problem`; one per record | that record is gone, the app is `ok`, or its keys are gone | `MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing` |
+| APP | `app_<name>=problem`; one per record | that record is gone, the app is `ok`, or its keys are gone | `MAGVAULT  serval  zmag-02 drive EXAMPLE0001 failing` |
 | APPS | `apps_dir=unsafe` | the key is gone | `APPS  serval  /etc/stix/apps.d is unsafe; no app health read` |
 
 - **Typed vocabulary (rulebook §14):** `ProblemKind::App` and `ProblemKind::Apps` are fixed variants; the app name and record are data carried with them.
