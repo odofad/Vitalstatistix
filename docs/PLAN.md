@@ -282,7 +282,7 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.
 
-**The nightly** (Wilhelm, 27 Dec 2026)
+**The nightly** (since 27 Dec 2026)
 
 A timer outside this repository clones `dev` every night, builds it for resolute and stonking and
 publishes it to the experimental PPA only. It builds only when `dev` has moved since the last
