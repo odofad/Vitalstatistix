@@ -288,6 +288,8 @@ Get told about problems without the dashboard open
     */30 * * * * out=$(stix status) || echo "$out"
   Cron mails anything a job prints, so you get a mail only when something is wrong (the
   machine needs a working mail setup for cron).
+  When it runs less often than every 20 minutes, a server whose report the hub couldn't hand
+  over keeps the state stix last showed for it; the HUB line says that servers are missing.
 
 Look back at what happened
   Press l for the log: every problem that appeared or was resolved, newest first, in local

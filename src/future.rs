@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use crate::clock;
-use crate::fetch::{read_small, remove_if_there, safe_name, write_small, Cached};
+use crate::fetch::{keep_record, read_small, safe_name, Cached};
 use crate::status::{self, Future};
 
 /// One `<file date> <first seen> <name>` line per such server, in epoch seconds, the second by
@@ -40,8 +40,7 @@ pub fn note(
         s.future = first.map(|first| Future { ahead: s.ahead.max(secs(dated - first)), seen_for: secs(now - first) });
     }
     if copied.is_some() {
-        let path = cache.join(FUTURE);
-        let _ = if text.is_empty() { remove_if_there(&path) } else { write_small(&path, &text) };
+        let _ = keep_record(&cache.join(FUTURE), &text);
     }
 }
 

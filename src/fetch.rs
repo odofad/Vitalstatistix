@@ -627,11 +627,28 @@ pub fn read_small(path: &Path) -> Result<String> {
     }
 }
 
-/// Writes a small bookkeeping file through a temp file and a rename.
+/// Writes a small bookkeeping file through a temp file and a rename. No temp file is left
+/// when that fails, and a folder with something in it is left alone.
 pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+    // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
+    let _ = fs::remove_dir(path);
+    let done = fs::write(&tmp, text)
+        .ctx(|| format!("writing {}", tmp.display()))
+        .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Keeps `text` as the record `path`, or no file when there is nothing to note.
+pub fn keep_record(path: &Path, text: &str) -> Result<()> {
+    if text.is_empty() {
+        remove_if_there(path)
+    } else {
+        write_small(path, text)
+    }
 }
 
 /// Removes a file; one that is already gone is fine.
@@ -888,5 +905,33 @@ mod tests {
         assert!(!valid_machine_id("0123"));
         assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What stands in the way of a record: an empty folder goes, one with something in it stays,
+    /// and either way no temp file is left (the reviewer's case).
+    #[test]
+    fn a_folder_where_a_record_belongs() {
+        for name in [".waits", ".future"] {
+            let d = std::env::temp_dir().join(format!("stix-record{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            let path = d.join(name);
+            fs::create_dir_all(&path).unwrap();
+            keep_record(&path, "x\n").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "x\n", "an empty folder is replaced");
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("kept"), "y").unwrap();
+            assert!(keep_record(&path, "x\n").is_err());
+            assert!(keep_record(&path, "").is_err());
+            assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "y");
+            let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(left, [name], "no temp file");
+            // A link to a folder is a file here: replaced, and the folder untouched.
+            let link = d.join(".link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            keep_record(&link, "x\n").unwrap();
+            assert!(!link.is_symlink() && path.join("kept").exists());
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 }
