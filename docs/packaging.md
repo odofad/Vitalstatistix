@@ -59,13 +59,16 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 | Field | Value | Why |
 | --- | --- | --- |
-| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `flock`, `runuser`, `setsid`; `ip` for the addresses |
+| Depends | `openssh-client`, `cron`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses |
 | Recommends | `iputils-ping`, `smartmontools` | the dashboard's ping (`p`); `smartctl`, without which a failing drive is never reported (`smart=not_present`). It comes with its own service, `smartmontools` (alias `smartd`), which stix doesn't use, and which fails on a real machine without SMART disks; in a virtual machine it doesn't start. One package serves every role, so hubs and clients get it too; `--no-install-recommends` leaves it out |
 | Suggests | `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
 
-Two tools the collector uses are not in the list:
+Some tools the collector uses are not in the list:
 
+- `flock`, `runuser`, `setsid`: in `util-linux`, which is essential, so every Ubuntu has it and
+  lintian calls a dependency on it an error. 26.04, 26.10 and 27.04 all have the three in
+  `util-linux` itself, and the options used are old ones.
 - `awk`: the base system always has one (`base-files` needs it), normally `mawk`. The
   collector must run with `gawk` too.
 - `last`: stock 26.04 and 26.10 don't have it. The last login then comes from the journal.
