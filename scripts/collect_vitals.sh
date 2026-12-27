@@ -344,28 +344,36 @@ parse_last_upgrade() {
        END { if (last != "") print last }'
 }
 
-# sshd journal lines (`-o short-iso`): how many logins failed. Every wrong password counts,
-# also when the right one follows. A user who doesn't exist counts once, or as often as a
-# password was tried. sshd writes no line for a refused key or an unanswered password prompt,
-# only how the connection ended: one that named a user, didn't get in and has nothing else
-# counted adds 1. All lines of a connection carry one process id. A connection that never
-# named a user (a port scan, a check whether sshd is there) doesn't count.
+# sshd journal lines (`-o short-iso`, oldest first): how many logins failed. Every wrong
+# password counts, also when the right one follows. A user who doesn't exist counts once, or as
+# often as a password was tried. sshd writes no line for a refused key (only at LogLevel VERBOSE,
+# where each counts unless the login succeeds) or an unanswered password prompt, only how the
+# connection ended: one that named a user, didn't get in and has nothing else counted adds 1.
+# One that never named a user (a port scan, a check whether sshd is there) doesn't count.
+# All lines of a connection carry one process id. It is forgotten at the line that ends it: the
+# id comes round again, and in an attack there are hundreds of thousands. Those that never get
+# such a line are dropped KEEP at a time, which at worst counts an open one once more.
 parse_failed_logins() {
-  awk '!match($0, / sshd(-session)?(\[[0-9]+\])?: /) { next }
-       { id = substr($0, RSTART, RLENGTH); text = substr($0, RSTART + RLENGTH) }
-       text ~ /^Accepted / { in_[id] = 1; next }
-       text ~ /Invalid user / { seen[id]; no_user[id]++; next }
-       text ~ /Failed (password|publickey|keyboard-interactive[^ ]*) for / {
-         seen[id]
-         if (text ~ /for invalid user/) no_user_tries[id]++; else tries[id]++
+  awk 'function forget() { if (id in counted) kept--; delete counted[id]; delete no_user[id]; delete keys[id] }
+       function count() { n++; if (!(id in counted)) { counted[id]; if (++kept > KEEP) drop() } }
+       function drop() { split("", counted); split("", no_user); split("", keys); kept = 0 }
+       BEGIN { KEEP = 1000 }
+       $3 !~ /^sshd/ { next }
+       { id = $3; what = $4 }
+       # "message repeated N times: [ ... ]", as some log services fold repeats. It counts once.
+       what == "message" { what = $9 }
+       what == "Accepted" { n -= keys[id]; forget(); next }
+       what == "Invalid" { count(); no_user[id]++; next }
+       what == "Failed" && / Failed (password|publickey|keyboard-interactive[^ ]*) for / {
+         # The line that said there is no such user has counted the first try.
+         if (/ for invalid user / && no_user[id] > 0) { no_user[id]--; next }
+         count(); if ($5 == "publickey") keys[id]++
          next }
-       text ~ /^(Connection (closed|reset) by|Disconnected from|Disconnecting) (authenticating|invalid) user / ||
-       text ~ /^error: maximum authentication attempts exceeded for / { seen[id] }
-       END { for (id in seen) {
-               c = tries[id] + (no_user[id] > no_user_tries[id] ? no_user[id] : no_user_tries[id])
-               n += c ? c : !(id in in_)
-             }
-             print n + 0 }'
+       what ~ /^(Connection|Disconnected|Disconnecting)$/ && / (closed by|reset by|from|Disconnecting) (authenticating|invalid) user / {
+         if (!(id in counted)) n++
+         forget(); next }
+       what == "error:" && / maximum authentication attempts exceeded for / { if (!(id in counted)) count() }
+       END { print n + 0 }'
 }
 
 # sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,

@@ -156,6 +156,25 @@ check "failed logins: three wrong passwords for no one" 3 "$(failed "Invalid use
 check "failed logins: a password prompt left alone" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
 check "failed logins: a slip, then in" 1 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
 check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
+# Process ids come round again. In the order the journal has them, oldest first.
+check "failed logins: the id of a login, used again" 1 "$(failed "Accepted publickey for admin from $at ssh2" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: the id of a failure, used again" 2 "$(failed "Connection closed by authenticating user root $at [preauth]" \
+  "Connection closed by authenticating user root $at [preauth]")"
+check "failed logins: a wrong password, then its id used again" 2 "$(failed "Failed password for admin from $at ssh2" \
+  "Connection closed by authenticating user admin $at [preauth]" "Connection closed by authenticating user root $at [preauth]")"
+# LogLevel VERBOSE has a line per refused key. The one exception from "not less than 0.1.4".
+key="Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+check "failed logins: keys that didn't fit, then one that did" 0 "$(failed "$key" "$key" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: a wrong password between them still counts" 1 "$(failed "$key" "Failed password for admin from $at ssh2" "Accepted publickey for admin from $at ssh2")"
+check "failed logins: keys that didn't fit" 2 "$(failed "$key" "$key" "Connection closed by authenticating user admin $at [preauth]")"
+# An hour of attack: a million lines, 250,000 connections, half of them without a closing line.
+flood() {
+  awk 'BEGIN { for (i = 0; i < 250000; i++) { h = "2026-12-27T03:46:22+02:00 gw02 sshd-session[" i "]: "; at = " from 198.51.100.20 port 42964"
+    print h "Invalid user u" i at; print h "Failed password for invalid user u" i at " ssh2"; print h "Failed password for invalid user u" i at " ssh2"
+    print h (i % 2 ? "Connection closed by invalid user u" i " 198.51.100.20 port 42964 [preauth]" : "Received disconnect" at) } }'
+}
+check "failed logins: a flood, in 64 MB" "500000" "$(flood | (ulimit -v 65536; parse_failed_logins))"
 check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
   conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
 check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
@@ -163,16 +182,16 @@ check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for ad
 # Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
 rule_0_1_4() { awk '/Invalid user / { n++; next }
   /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
-old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2" "Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2"
   "Failed password for invalid user nosuch from $at ssh2" "message repeated 2 times: [ Failed password for admin from $at ssh2]"
   "message repeated 2 times: [ Invalid user nosuch from $at]" "Accepted password for admin from $at ssh2")
-for line in "${old_lines[@]}"; do
+for line in "$key" "${old_lines[@]}"; do
   was=$(rule_0_1_4 <<<"$line")
   now=$(failed "$line")
   check "failed logins: not less than 0.1.4: ${line%% from*}" yes "$( ((now >= was)) && echo yes || echo "$now, was $was")"
 done
-check "failed logins: 0.1.4 counted 5 of these together" 5 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
-check "failed logins: and so do we, one process id for all of them" 5 "$(failed "${old_lines[@]}")"
+check "failed logins: 0.1.4 counted 4 of these together" 4 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
+check "failed logins: and so do we, one process id for all of them" 4 "$(failed "${old_lines[@]}")"
 check "failed logins: a line without a process id" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/\[7\]//' | parse_failed_logins)"
 
 # --- parse_sudo ---
