@@ -465,9 +465,15 @@ check "a failing drive's exit status is no time-out" "warning" "$(probe smart)"
 rm -f "$hang/smart"; stub smartctl 'sleep 60'
 # The process that hands the answer on is killed: an empty answer isn't "none".
 : > "$hang/hung"
+# The stand-in signals nothing but that process. Signal 0 only asks, so these two are harmless.
+bash "$here/signal_reader.sh" 0 $$ "$hang/signalled" > /dev/null
+check "signals nobody when the output is no pipe" "refused: the output is /dev/null, not a pipe" "$(cat "$hang/signalled")"
+bash "$here/signal_reader.sh" 0 4194304 "$hang/signalled" | cat
+check "signals nobody outside the test" "refused: the reader is not the test's own" "$(cat "$hang/signalled")"
 for sig in TERM KILL HUP; do
-  stub systemctl "exec 4>&1; for p in /proc/[0-9]*; do [ \"\$(readlink \$p/fd/0)\" != \"\$(readlink /proc/\$\$/fd/4)\" ] || kill -$sig \"\${p#/proc/}\"; done 2>/dev/null; sleep 0.3"
-  check "the copier gets $sig" "unknown, named " "$(quick probe failed_units), named $(cat "$hang/hung")"
+  stub systemctl "exec bash '$here/signal_reader.sh' $sig $$ '$hang/signalled'"
+  check "the copier gets $sig" "unknown, named , sent to 1" \
+    "$(quick probe failed_units), named $(cat "$hang/hung"), $(cat "$hang/signalled")"
 done
 rm "$hang/hung"; stub systemctl 'echo a.service failed; sleep 60'
 # A write that fails while df hangs: the reason is less exact, but the run ends.
@@ -483,10 +489,10 @@ rm "$hang/df"
 # caller's files, such as cron's pipe.
 check "nobody keeps the caller's stderr" "closed" "$(
   exec 4> >(cat >/dev/null; echo closed); reader=$!
-  ( exec 2>&4 4>&-; { STATE_DIR="$hang" HUNG_FILE="$hang/hung"; run sleep 30.7; } >/dev/null & sleep 0.5; kill -KILL "$!" )
+  ( exec 2>&4 4>&-; { STATE_DIR="$hang" HUNG_FILE="$hang/hung"; run sh -c 'echo $$ > "$1"; exec sleep 60' sh "$hang/left.pid"; } >/dev/null & sleep 0.5; kill -KILL "$!" )
   exec 4>&-
   for _ in $(seq 50); do kill -0 "$reader" 2>/dev/null || break; sleep 0.1; done
-  kill "$reader" 2>/dev/null; pkill -KILL -f '^sleep 30[.]7$'
+  kill "$reader" 2>/dev/null; kill -KILL "$(cat "$hang/left.pid")"
 )"
 # The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
 stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'; wait; sleep 60"
