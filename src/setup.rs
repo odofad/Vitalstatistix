@@ -612,8 +612,12 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
         }
         Role::Client => {
             let path = home()?.join(".config/stix/config");
-            write_atomic(&path, &render_client_config(hub), 0o600)?;
+            let expect = expect_lines(&fs::read_to_string(&path).unwrap_or_default());
+            write_atomic(&path, &(render_client_config(hub) + &expect), 0o600)?;
             say(&format!("{}: hub={hub}", path.display()));
+            if !expect.is_empty() {
+                say(&format!("kept its {} expect= line(s)", expect.lines().count()));
+            }
         }
     }
     Ok(())
@@ -714,6 +718,13 @@ pub fn render_node_default(hub: &str) -> String {
 /// `~/.config/stix/config` for a client.
 pub fn render_client_config(hub: &str) -> String {
     format!("hub={hub}\nuser={VITALS_USER}\n")
+}
+
+/// The `expect=` lines of a client's config, which setup keeps. As they are: the check at the end
+/// of setup names a bad one, and nothing the operator wrote is lost.
+fn expect_lines(config: &str) -> String {
+    let expect = |l: &&str| l.split_once('=').is_some_and(|(key, _)| key == crate::fetch::EXPECT);
+    config.lines().map(str::trim).filter(expect).map(|l| format!("{l}\n")).collect()
 }
 
 /// The `ssh-ed25519` lines of `ssh-keyscan` output, newline-terminated.
@@ -939,6 +950,10 @@ mod tests {
     fn renders_config_files() {
         assert_eq!(render_node_default("10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
         assert_eq!(render_client_config("10.77.0.1"), "hub=10.77.0.1\nuser=vitals\n");
+        // Setting up again keeps the servers to expect, and nothing else.
+        let old = "hub=10.77.0.9\nuser=x\n# expect=no\nexpect=a\n  expect=b.lan \nexpected=c\nexpect=../bad\n";
+        assert_eq!(expect_lines(old), "expect=a\nexpect=b.lan\nexpect=../bad\n");
+        assert_eq!(expect_lines("hub=a\n"), "");
     }
 
     #[test]

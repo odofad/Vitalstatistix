@@ -105,7 +105,7 @@ fn status() -> Result<ExitCode> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
-    cmd::out(&status::report(&problems, fetched.listed))?;
+    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
     Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 

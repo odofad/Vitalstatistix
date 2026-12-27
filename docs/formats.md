@@ -46,6 +46,10 @@ version line can only change by changing that line, together with its readers an
 - **Writer:** `stix setup client`. **Reader:** `src/fetch.rs`. Mode 600.
 - `hub=<address>` (required) and `user=<user>` (default `vitals`). Blank lines and `#` comments
   are allowed; any other line is an error.
+- `expect=<server>`, optional, any number of them: a server that should have a file on the hub
+  (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
+  `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
+  `stix setup client` keeps these lines. stix up to 0.1.4 refuses a config that has them.
 
 ## Key list — `/etc/stix/authorized_keys/vitals` (hub)
 

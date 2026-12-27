@@ -47,7 +47,12 @@ pub const UNREADABLE_AFTER: u32 = 2;
 pub struct Config {
     pub hub: String,
     pub user: String,
+    /// The servers that should have a file on the hub (`expect=` lines); MISSING when not.
+    pub expect: BTreeSet<String>,
 }
+
+/// The config key of a server that should be there.
+pub const EXPECT: &str = "expect";
 
 /// Where a client keeps its files.
 #[derive(Debug, Clone)]
@@ -168,8 +173,8 @@ pub struct Fetched {
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
     pub hub_now: SystemTime,
-    /// How many servers have a file on the hub, by its listing; `None` when it wasn't read.
-    pub listed: Option<usize>,
+    /// The servers that have a file on the hub, by its listing; `None` when it wasn't read.
+    pub listed: Option<BTreeSet<String>>,
     /// What the fetch had to leave out, when it worked.
     pub warnings: Vec<Warning>,
 }
@@ -181,15 +186,22 @@ pub struct Fetched {
 pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
+    let mut expect = BTreeSet::new();
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         match line.split_once('=') {
             Some(("hub", v)) => hub = Some(setup::validate_host(v)?.to_string()),
             Some(("user", v)) => user = setup::validate_user(v)?.to_string(),
+            Some((EXPECT, v)) if safe_name(v) => {
+                expect.insert(v.to_string());
+            }
+            Some((EXPECT, v)) => {
+                return Err(Error::new(ErrorKind::BadInput, format!("{v:?} after {EXPECT}= is not a server name")))
+            }
             _ => return Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
         }
     }
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
-    Ok(Config { hub, user })
+    Ok(Config { hub, user, expect })
 }
 
 /// Reads the config file.
@@ -676,12 +688,19 @@ mod tests {
     fn config_parsing() {
         assert_eq!(
             parse_config("hub=10.77.0.1\nuser=vitals\n").unwrap(),
-            Config { hub: "10.77.0.1".into(), user: "vitals".into() }
+            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new() }
         );
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
         assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+        let expect =
+            |text: &str| parse_config(&format!("hub=a\n{text}")).map(|c| c.expect.into_iter().collect::<Vec<_>>());
+        assert_eq!(expect("expect=b\nexpect=a.lan\n expect=b \n").unwrap(), ["a.lan", "b"], "twice is once");
+        for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", &"x".repeat(65)] {
+            let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
+            assert!(why.contains("is not a server name"), "{bad}: {why}");
+        }
     }
 
     #[test]
@@ -790,7 +809,7 @@ mod tests {
         let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
         drop_file(&d.join(INCOMING), "a", &"x".repeat(70_000), MIN);
         // Not an address ssh can use, so sftp fails without touching the network.
-        let cfg = Config { hub: "host.invalid".into(), user: "vitals".into() };
+        let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
         assert!(refresh(&cfg, &paths, SystemTime::now()).map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists());
