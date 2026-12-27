@@ -144,7 +144,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Ratatui (with its crossterm backend), 0.30, the same as Magvault. Nothing else unless it clearly earns its place.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
-- Crates are vendored for the Launchpad build (§23).
+- Crates are vendored for the package build (§23).
 
 ## 12. Data Integrity
 
@@ -241,10 +241,10 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 ## 23. Packaging & Releases (Stix-only)
 
-- `debian/changelog` is committed before every `dput`, so GitHub always matches the PPA.
-- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`.
-- Every release goes to `ppa:odofad/stable`. The testbed installs it from there and passes its checks before any real machine upgrades.
-- Each upload is tagged (`debian/<version>`).
+- `debian/changelog` is committed before every package build, so git always matches the published package.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. Whether they are still vendored by hand is not settled yet.
+- Every release follows "Each release" in `docs/PLAN.md`: built from `main` on the owner's package server, started by hand by the maintainer. The testbed installs it and passes its checks before any real machine upgrades. Which repository the testbed installs from is not settled yet.
+- Each release is tagged (`debian/<version>`).
 
 ---
 
