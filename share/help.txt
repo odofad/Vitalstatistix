@@ -220,6 +220,11 @@ UNIT - a service failed (one line per service)
   On the server: `systemctl status NAME` shows why. The problem clears when the service runs
   again, or after `sudo systemctl reset-failed NAME`.
 
+CHECK - a check on the server hung (one line per tool)
+  The tool named did not answer within 20 seconds, so what it checks is not known; the rest
+  of the report is. On the server, run the tool by hand to see why: `sudo zpool status -x`,
+  `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is a common cause.
+
 APP - a program on the server reports a problem
   The line starts with the program's name (for example MAGVAULT) and says what is wrong; see
   that program's own documentation. "not updating" means the program stopped reporting.
@@ -316,6 +321,10 @@ The whole list is stale or offline at once
 `stix status` says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
+
+The Hub box says "the check stopped"
+  A fault in stix itself. The next check starts as usual (r starts one now). If it comes back,
+  run `stix status`: it prints what went wrong. Please report that.
 
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.

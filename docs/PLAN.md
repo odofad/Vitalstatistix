@@ -30,6 +30,9 @@ The file is the only interface between the collector and the client, so it is fr
 - One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
+- Each tool the collector runs has 20 seconds (`PROBE_SECONDS`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. fail2ban is asked per jail and gives up at the first that hangs. SMART is asked per drive: one that hangs is passed over and the second ends the round; a failed drive among those that answered gives `warning`, otherwise a hang gives `unknown`, and neither is kept for the day, so the next run asks again.
+- Each tool runs in a process group of its own, which is killed when the tool ends or its time is up, children included (`timeout` leaves them running on Ubuntu, and they would hold up the run). The same goes for Ctrl-C on a run by hand. A tool may write 1 MB; more gives `unknown` (`last`, `journalctl` and the old apt log may write any amount: only a line or a count of it is kept). A tool stuck in the kernel (a dead disk or pool) can’t be killed: the run goes on without it, and it holds neither the lock nor the output. The server then keeps reporting, with `unknown` for that tool, where it went OFFLINE before. The tool is not started again while its old process is there (for SMART: that drive), so they don’t pile up; it runs again at the first report after the process is gone (`stuck.<tool>` in `/var/lib/stix`).
+- **Longest run:** with every tool, all 16 apps and the delivery at their limits, about 7½ minutes when they ignore being stopped, and about 9 the first time none of them can be killed. Not bounded: many drives or fail2ban jails that each answer slowly, but in time. A run that is still busy when cron starts the next one holds the lock: the next one ends at once, quietly, and that report is skipped, so two runs never work at the same time.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
@@ -46,10 +49,10 @@ The file is the only interface between the collector and the client, so it is fr
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
 | uptime | `Nd Nh` | `14d 3h` |
-| ips | space-separated, `wg*` address first | `10.8.0.12 192.168.1.50` |
+| ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
-| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04) | `odofad 2026-12-17T12:22:00Z` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04); `unknown` when that can’t be read | `odofad 2026-12-17T12:22:00Z` |
 | failed\_logins | count in the last 60 min | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
@@ -60,6 +63,7 @@ The file is the only interface between the collector and the client, so it is fr
 | app\_&lt;name&gt; | `ok`, `problem`, `unknown`; one per registered app (`docs/app-health.md`), optional | `app_magvault=ok` |
 | app\_&lt;name&gt;\_problems | 1–5 records separated by `\|`, or `none`; optional | `none` |
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
+| probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
@@ -99,6 +103,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | SMART | `smart=warning` | `healthy` |
 | DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
+| CHECK | `probes_hung` names a tool; one line per tool | the key is gone, or no longer names it |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
 | CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
@@ -113,7 +118,7 @@ The three are judged by the samples’ own times, never their count: the collect
 | APPS | `apps_dir=unsafe` | the key is gone |
 | HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`) | a fetch works; that no longer holds |
 
-Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
+Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only; when one comes from a tool that hung, CHECK says so.
 
 **How problems combine**
 

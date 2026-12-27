@@ -155,7 +155,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 14. Typed Vocabulary
 
 - No string literals for states, problem kinds or vitals keys.
-- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
+- `State` (`Fresh`, `Stale`, `Offline`) and `ProblemKind` (`Hub`, `Offline`, `Stale`, `Unreadable`, `Duplicate`, `Zfs`, `Smart`, `Disk`, `Unit`, `Check`, `Apps`, `App`, `Logins`, `Fail2ban`, `Clock`, `Cpu`, `Mem`, `Gpu`) are enums with `as_str()` for display and the log.
 - Vitals key names are constants in `vitals.rs`; the collector's key list matches them.
 
 ## 15. Database
@@ -226,7 +226,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 ## 22. Collector Scripts (Stix-only)
 
 - `#!/usr/bin/env bash` with `set -euo pipefail` and `export LC_ALL=C`.
-- Every check runs through `run()`, so one failing tool never stops the report.
+- Every probe runs its tools through `run` or `limited`: one that fails never stops the report, and one that runs past `PROBE_SECONDS`, or writes more than `OUTPUT_MAX`, gives `unknown`.
 - A check that cannot run writes `unknown`; an absent optional tool writes `not_present`.
 - Every value goes through `kv()`, which strips `=`, newlines and control characters.
 - Network steps use `ConnectTimeout`, `BatchMode=yes`, the node's own key and `/etc/stix/known_hosts`; the whole delivery runs under `timeout`.

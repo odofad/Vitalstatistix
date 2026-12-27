@@ -33,6 +33,15 @@ sed 's/^history_count=/machine_id=0123456789abcdef0123456789abcdef\nhistory_coun
 sed 's/^history_count=/machine_id=XYZ\nhistory_count=/' "$base" > "$tmp/id-bad.vitals"
 if ! bash "$here/check_vitals.sh" "$tmp/id-good.vitals" >/dev/null; then echo "FAIL machine_id: good id rejected"; fail=1; fi
 grep -q "machine_id: XYZ" <<<"$(bash "$here/check_vitals.sh" "$tmp/id-bad.vitals")" || { echo "FAIL machine_id: bad id accepted"; fail=1; }
+# probes_hung: optional tool names; the values a hung tool leaves are allowed.
+sed 's/^history_count=/probes_hung=zpool smartctl\nhistory_count=/; s/^ips=.*/ips=unknown/; s/^last_login=.*/last_login=unknown/' "$base" > "$tmp/hung-good.vitals"
+sed 's/^history_count=/probes_hung=\nhistory_count=/' "$base" > "$tmp/hung-bad.vitals"
+out=$(bash "$here/check_vitals.sh" "$tmp/hung-good.vitals") || { echo "FAIL probes_hung: good file rejected: $out"; fail=1; }
+grep -q "probes_hung: " <<<"$(bash "$here/check_vitals.sh" "$tmp/hung-bad.vitals")" || { echo "FAIL probes_hung: empty list accepted"; fail=1; }
+# root_pct: a number, or unknown when df gave no answer in time.
+for v in unknown x; do sed "s/^root_pct=.*/root_pct=$v/" "$base" > "$tmp/root-$v.vitals"; done
+if ! bash "$here/check_vitals.sh" "$tmp/root-unknown.vitals" >/dev/null; then echo "FAIL root_pct: unknown rejected"; fail=1; fi
+grep -q "root_pct: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/root-x.vitals")" || { echo "FAIL root_pct: x accepted"; fail=1; }
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"
