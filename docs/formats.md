@@ -41,7 +41,9 @@ version line can only change by changing that line, together with its readers an
 - **Writer:** `stix setup hub` / `stix setup node`. **Reader:** the collector (read, never
   sourced).
 - `STIX_ROLE=hub` or `STIX_ROLE=node`; a node also has `STIX_HUB_HOST=<address>` and may have
-  `STIX_HUB_USER=<user>` (default `vitals`). Missing file or no role: the collector does nothing.
+  `STIX_HUB_USER=<user>` (default `vitals`). Missing file or no role: the collector does
+  nothing, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to
+  run `setup node` again, exit 1.
 
 ## Client config — `~/.config/stix/config`
 
