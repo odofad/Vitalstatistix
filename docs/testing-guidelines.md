@@ -47,6 +47,11 @@ bot runs the steps in `docs/test-bot.md` against a named commit and writes a rep
 to the `odofad/test-evidence` repo. Each failed step becomes a Forgejo issue
 (`CONTRIBUTING.md`).
 
+A fifth VM, `silly_2610` (.5), runs Ubuntu 26.10 and stands in for desktops on the interim
+release. It is a node or a client, never the hub. It has no graphical login, no real SMART, no
+GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so a
+test there puts back what it changed.
+
 - Every report names the commit, quotes the output it relies on, lists failures with their
   evidence, and says what was left on the machines.
 - A failure is fixed in the code, then retested at the new commit; the bot never retries a

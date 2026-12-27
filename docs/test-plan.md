@@ -29,7 +29,15 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-Stix targets Ubuntu 26.04 (resolute) only, the same release as every VM here.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node or a client, never the hub, and only the tests that name it use it.
+
+| VM | `hostname -s` | NAT IP | WireGuard | Role |
+|---|---|---|---|---|
+| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client |
+
+It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
+
+Stix targets Ubuntu 26.04 (resolute), the release of the first four VMs.
 
 ## Phase gates
 
@@ -44,7 +52,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-03 | Hub-mode run as root on each phase 1 machine | exit 0, no output, file written, no `out.*` files left in `/var/lib/stix` |
 | P1-04 | File checks out | `check_vitals.sh` prints `OK` |
 | P1-05 | File ownership on the hub folder | `vitals:vitals`, mode 640 |
-| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last`, `/var/log/apt/history.log` |
+| P1-06 | Values match the machine | hostname, nproc, IPs (wg first), uptime, root %, last login and last upgrade agree with `hostname -s`, `nproc`, `ip -4 addr`, `uptime -p`, `df /`, `last` (the journal where it isn't installed, as on stock 26.04), `/var/log/apt/history.log` |
 | P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
 | P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
@@ -213,6 +221,28 @@ command again; nothing from a file or an argument is executed.
 | MU-26 | Quick runs are not half an hour | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU … for 30 min` appears; stop the load: it clears on the next report |
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
+
+### Additions after 0.1.4
+
+MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins and search for the last login (`docs/PLAN.md`). Run on the state phase 3 leaves, with every machine built from the commit under test.
+
+| ID | Test | Pass when |
+|---|---|---|
+| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` is not in the Servers pane; `expect=sillyserver1`, which has a file, adds nothing. (Planned: a row for the expected server in the Servers pane, after the servers that have files and not counted as a server. A step for it will be added when that lands.) |
+| AD-02 | MISSING resolves and comes back (`silly_hub`, `silly_client`) | once `ghost1.vitals` is on the hub the line is gone and the log has one `resolved` MISSING line; after the file is removed MISSING is back |
+| AD-03 | `setup client` again (`silly_client`) | on a client already set up, with a comment and `expect=` lines added to its config: exit 0, `kept its comments and expect= lines`; the comment and every `expect=` line are still there, in the same order |
+| AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (yellow on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
+| AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
+| AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
+| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, red like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
+| AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
+| AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
+| AD-11 | Last login without `last` (`silly_2610`) | `last_login` is the newest session of a person in the login journal, with its time in UTC; a later login of `syncstix` doesn't change it |
+
+A network `/home` is not tested: no machine here has one.
+
+**Gate:** AD-01 to AD-11 pass.
 
 ### Phase 6 · Release (outline)
 
