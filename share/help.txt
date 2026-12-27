@@ -88,6 +88,7 @@ The screen has four parts.
 
   Hub        whether the hub can be reached, and how old the hub's own file is.
              Problems on the hub machine itself, and what a HUB line says, are listed here too.
+             "+2 more" counts those that don't fit; the Problems list has them all.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,

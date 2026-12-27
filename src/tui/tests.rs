@@ -600,6 +600,47 @@ fn ping_only_a_real_address() {
     assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
 }
 
+/// The lines of the Hub box, without its border.
+fn hub_box(a: &App, w: u16, h: u16) -> Vec<String> {
+    let s = screen(a, w, h);
+    let inner = |l: &str| l.split('│').nth(1).unwrap_or_default().trim().to_string();
+    s.lines().skip(4).take(3).map(inner).collect()
+}
+
+/// The problems of the hub's machine and what a HUB line says each have a line, and what doesn't
+/// fit is counted.
+#[test]
+fn nothing_is_cut_from_the_hub_box_without_a_sign() {
+    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.77.0.1", subject, detail);
+    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "sillyhub", subject, detail);
+    let waits = "old reports may look new: .waits in this computer's stix cache is a folder; move it away";
+    let mut c = testbed(None);
+    c.problems = vec![hub("times", waits), own(ProblemKind::Disk, "", "root disk 93% full")];
+    for (w, h) in [(120, 36), (150, 42)] {
+        let lines = hub_box(&app(&c), w, h);
+        assert_eq!(lines[1], "Hub problems: DISK root disk 93% full", "{w}");
+        assert!(lines[2].starts_with("old reports may look new: .waits in this computer's stix"), "{w}: {lines:?}");
+    }
+    // Too many for either line.
+    c.problems.push(hub("clock", "its clock can't be read; ages use this computer's clock"));
+    c.problems.push(hub("listing", "too many files in the folder to list them all"));
+    for i in 1..=4 {
+        let unit = format!("backup{i}.service");
+        c.problems.push(own(ProblemKind::Unit, &unit, &format!("{unit} failed")));
+    }
+    let mut a = app(&c);
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1], "Hub problems: DISK root disk 93% full +4 more");
+    assert!(lines[2].starts_with("old reports may look new:") && lines[2].ends_with("… +2 more"), "{lines:?}");
+    // A check that failed needs a line too, so the rest shares one.
+    a.error = Some("could not check: disk full".into());
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1..], ["Hub problems: DISK root disk 93% full +7 more", "could not check: disk full"]);
+    a.hub_error = Some(HubError::Unreachable("No route to host".into()));
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1..], ["No route to host", "could not check: disk full +5 hub problems"]);
+}
+
 /// The Hub box and the Problems pane agree about the hub.
 #[test]
 fn the_hub_box_says_what_a_hub_line_says() {
@@ -613,7 +654,7 @@ fn the_hub_box_says_what_a_hub_line_says() {
     c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.77.0.1", "listing", "too many files"));
     assert_eq!(hub_line(&app(&c)).unwrap(), "too many files");
     c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
-    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files; DISK root disk 93% full");
+    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full", "its machine first");
     c.fetched.servers.clear();
     assert_eq!(hub_line(&app(&c)).unwrap(), "too many files", "without the hub's own file too");
     // Not reached: the reason stands there in red, so "none" would be wrong.
