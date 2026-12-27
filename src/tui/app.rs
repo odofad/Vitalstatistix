@@ -157,6 +157,11 @@ impl App {
     }
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.
+    /// Whether no check has ever ended with an answer: `Some(true)` while the first one may still.
+    pub fn waiting(&self) -> Option<bool> {
+        self.checked.is_none().then_some(self.error.is_none())
+    }
+
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
         let keep = self.servers.get(self.srv_sel).map(|s| s.name.clone());

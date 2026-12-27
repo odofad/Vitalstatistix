@@ -193,6 +193,17 @@ fn before_the_first_check() {
     assert!(s.contains("Problems (0)"), "{s}");
 }
 
+/// A first check that was lost isn't running any more.
+#[test]
+fn after_a_lost_first_check() {
+    let mut a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
+    a.error = Some("the check stopped (src/pull.rs:7): x".into());
+    let s = screen(&a, 120, 36);
+    assert!(!s.contains("checking"), "{s}");
+    assert_eq!(s.matches("not checked yet").count(), 3, "all three panes: {s}");
+    assert!(s.contains("the check stopped (src/pull.rs:7): x"), "{s}");
+}
+
 #[test]
 fn too_small_says_so() {
     let a = app(&testbed(None));
