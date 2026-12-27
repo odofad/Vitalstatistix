@@ -201,7 +201,9 @@ ZFS - a ZFS pool is not healthy
 
 SMART - a drive says it is failing
   On the server: `sudo smartctl -H /dev/sdX` for each drive. Plan to replace the failing
-  one soon. SMART is checked once a day.
+  one soon. SMART is checked once a day, and only where `smartctl` is installed. If a
+  server's details say "not checked" and it has real drives, run
+  `sudo apt install smartmontools` there.
 
 DISK - the root disk is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),
