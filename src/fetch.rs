@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::clock;
+use crate::config::{self, quoted, Found};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
-use crate::private;
+use crate::private::{self, shown};
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::status;
@@ -235,7 +236,7 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
             Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
             Some(("user", v)) => Ok(ConfigLine::User(v)),
             Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
-            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
+            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
         };
         known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
     }
@@ -252,20 +253,12 @@ fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
         return bad(format!("write {EXPECT}=NAME without spaces"));
     }
     match name.strip_suffix(SUFFIX) {
-        Some(short) if safe_name(short) => bad(format!("{name:?} after {EXPECT}=: leave out the ending {SUFFIX}")),
+        Some(short) if safe_name(short) => {
+            bad(format!("{} after {EXPECT}=: leave out the ending {SUFFIX}", quoted(name)))
+        }
         _ if safe_name(name) => Ok(name),
-        _ => bad(format!("{name:?} after {EXPECT}= is not a server name")),
+        _ => bad(format!("{} after {EXPECT}= is not a server name", quoted(name))),
     }
-}
-
-/// A config that is there but can't be read. Setup won't replace it either, so nothing here
-/// sends the user to it before the file is seen to.
-pub fn unreadable(path: &Path, e: &io::Error) -> Error {
-    let why = match e.kind() {
-        io::ErrorKind::InvalidData => "it is not plain UTF-8 text".to_string(),
-        _ => e.to_string(),
-    };
-    Error::new(ErrorKind::Io, format!("{} can't be read ({why}); correct it by hand, or move it away", path.display()))
 }
 
 /// Reads the config file.
@@ -273,24 +266,13 @@ pub fn unreadable(path: &Path, e: &io::Error) -> Error {
 /// # Errors
 /// A missing file says to run `stix setup client`; a bad one says what is wrong.
 pub fn load_config(paths: &Paths) -> Result<Config> {
-    // An empty folder is what setup can put right; anything else that is no file stays.
-    if private::full_folder(&paths.config) || (private::not_a_file(&paths.config) && !paths.config.is_dir()) {
-        return Err(private::refused(&paths.config));
+    let path = shown(&paths.config);
+    let not_yet = |what: &str| Err(Error::new(ErrorKind::Io, format!("{path} {what}")));
+    match config::look(&paths.config)? {
+        Found::File(_, text) => parse_config(&text).ctx(|| path),
+        Found::Nothing => not_yet("not found; run `stix setup client` first"),
+        Found::EmptyFolder => not_yet("is an empty folder; `stix setup client` puts it right"),
     }
-    let text = fs::read_to_string(&paths.config).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
-        } else if e.kind() != io::ErrorKind::IsADirectory {
-            unreadable(&paths.config, &e)
-        } else {
-            // Name the file: "Is a directory" alone says nothing (MU-08).
-            Error::new(
-                ErrorKind::Io,
-                format!("{} can't be read ({e}); `stix setup client` puts it right", paths.config.display()),
-            )
-        }
-    })?;
-    parse_config(&text).ctx(|| paths.config.display().to_string())
 }
 
 /// Copies the hub's vitals files into the cache and reads them back.
@@ -793,6 +775,14 @@ pub mod tests {
         integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
     }
 
+    /// Where the client keeps its files under a new home, with the config's folder made.
+    fn new_home(tag: &str) -> (PathBuf, Paths) {
+        let d = tmp(tag);
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        (d, paths)
+    }
+
     #[test]
     fn config_parsing() {
         assert_eq!(
@@ -810,9 +800,7 @@ pub mod tests {
             assert!(why(text).starts_with(&format!("line {line}: ")), "{}", why(text));
         }
         // Setup would stop at such a file too, so it isn't sent there.
-        let d = tmp("config");
-        let paths = Paths::under(&d, None, None);
-        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let (d, paths) = new_home("config");
         fs::write(&paths.config, b"hub=a\n# caf\xe9\n").unwrap();
         let why = load_config(&paths).unwrap_err().to_string();
         assert!(why.contains("not plain UTF-8 text") && why.contains("by hand") && !why.contains("setup"), "{why}");
@@ -832,9 +820,7 @@ pub mod tests {
     /// What isn't a file is not opened: a pipe would hold `stix status` up for ever.
     #[test]
     fn a_config_that_is_no_file_is_refused() {
-        let d = tmp("config-kind");
-        let paths = Paths::under(&d, None, None);
-        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let (d, paths) = new_home("config-kind");
         let why = |what: &str| {
             let p = paths.clone();
             let why = soon(what, move || load_config(&p)).unwrap_err().to_string();
@@ -851,6 +837,91 @@ pub mod tests {
         fs::write(paths.config.join("mine"), "").unwrap();
         let why = load_config(&paths).unwrap_err().to_string();
         assert!(why.contains("move it away") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The checks say what setup says about a link, and don't send anyone to setup.
+    #[test]
+    fn a_config_that_is_a_bad_link_is_named_with_its_target() {
+        let (d, paths) = new_home("config-link");
+        let path = shown(&paths.config);
+        let link = |to: &str| std::os::unix::fs::symlink(to, &paths.config).unwrap();
+        let why = || {
+            let why = load_config(&paths).unwrap_err().to_string();
+            fs::remove_file(&paths.config).unwrap();
+            why
+        };
+        link("gone\u{1b}[2J");
+        let says = r#"is a link to "gone\u{1b}[2J", which isn't there; remove the link or fix its target"#;
+        assert_eq!(why(), format!("{path} {says}"));
+        link("config");
+        assert!(why().contains(r#"is a link to "config", which can't be reached"#), "a link to itself");
+        if setup::euid().unwrap() != 0 {
+            link("/etc/hostname");
+            let says = r#"is a link to "/etc/hostname", which isn't your file; remove the link or fix its target"#;
+            assert_eq!(why(), format!("{path} {says}"));
+        }
+        fs::write(d.join("mine"), "hub=a\n").unwrap();
+        link(d.join("mine").to_str().unwrap());
+        assert_eq!(load_config(&paths).unwrap().hub, "a", "the user's own file");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Whole in the file, but no message repeats kilobytes of it, or a path's escape codes.
+    #[test]
+    fn a_bad_line_is_cut_and_a_path_escaped() {
+        let long = "é".repeat(5000);
+        for text in ["", "hub=", "user=", "expect="].map(|key| format!("{key}{long}\n")) {
+            let why = parse_config(&text).unwrap_err().to_string();
+            assert!(why.chars().count() < 160 && why.contains("é…\""), "{why}");
+        }
+        let why = parse_config(&format!("{}\n", "x".repeat(80))).unwrap_err().to_string();
+        assert!(why.ends_with(&format!("\"{}\"", "x".repeat(80))), "80 fit: {why}");
+        let (d, mut paths) = new_home("config-shown");
+        paths.config = d.join("a\u{1b}[2J\nb");
+        for make in
+            [|_: &Path| (), |p: &Path| fs::create_dir(p).unwrap(), |p: &Path| fs::write(p.join("x"), "").unwrap()]
+        {
+            make(&paths.config);
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b ") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&paths.config).unwrap();
+        for text in [&b"\xff"[..], b"x\n"] {
+            fs::write(&paths.config, text).unwrap();
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A pipe that takes the file's place between the look and the opening.
+    #[test]
+    fn a_config_that_turns_into_a_pipe_never_hangs() {
+        let (d, paths) = new_home("config-swap");
+        let (file, pipe) = (d.join("file"), d.join("pipe"));
+        fs::write(&file, "hub=a\n").unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        fs::hard_link(&file, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                for from in [&pipe, &file] {
+                    fs::hard_link(from, &tmp).unwrap();
+                    fs::rename(&tmp, &config).unwrap();
+                }
+            }
+        });
+        let (files, others) = soon("a config that changes", move || {
+            let read: Vec<_> = (0..20_000).map(|_| load_config(&paths)).collect();
+            let files = read.iter().filter(|r| r.as_ref().is_ok_and(|c| c.hub == "a")).count();
+            let says = |e: &Error| e.to_string().contains("not a regular file");
+            (files, read.iter().filter(|r| r.as_ref().is_err_and(says)).count())
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        assert!(files > 0 && others > 0 && files + others == 20_000, "{files} files, {others} refused");
         fs::remove_dir_all(&d).unwrap();
     }
 

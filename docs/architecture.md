@@ -34,7 +34,8 @@ last line end=1              vitals                                       dashbo
 | `waits.rs` | how many checks and how long each server has gone without a copy (`.waits`); sets the copy order, and when an old copy is judged by age again |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
-| `private.rs` | creates the cache folder, the log's folder (both 700) and the log (600) for this user only, and closes ones an older stix left open |
+| `config.rs` | what stands where the client's config belongs (a file, a link, a pipe, nothing), and its text; setup and the checks both ask here |
+| `private.rs` | reads a file that something else could stand in for; creates the cache folder, the log's folder (both 700) and the log (600) for this user only, and closes ones an older stix left open |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
 | `clock.rs` | UTC parsing and local-time display without a date library |
 | `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |

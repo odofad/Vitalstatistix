@@ -7,6 +7,7 @@ mod about;
 mod check;
 mod clock;
 mod cmd;
+mod config;
 mod error;
 mod fetch;
 mod future;
