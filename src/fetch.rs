@@ -196,21 +196,45 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
     let mut expect = BTreeSet::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    let lines = text.lines().map(str::trim).enumerate();
+    for (n, line) in lines.filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         match line.split_once('=') {
             Some(("hub", v)) => hub = Some(setup::validate_host(v)?.to_string()),
             Some(("user", v)) => user = setup::validate_user(v)?.to_string(),
-            Some((EXPECT, v)) if safe_name(v) => {
-                expect.insert(v.to_string());
-            }
-            Some((EXPECT, v)) => {
-                return Err(Error::new(ErrorKind::BadInput, format!("{v:?} after {EXPECT}= is not a server name")))
+            Some((key, v)) if key.trim() == EXPECT => {
+                expect.insert(expected_server(key, v).ctx(|| format!("line {}", n + 1))?.to_string());
             }
             _ => return Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
         }
     }
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
     Ok(Config { hub, user, expect })
+}
+
+/// The name in an `expect=NAME` line, given both sides of the `=`.
+///
+/// # Errors
+/// It can't be a server's name, or there are spaces before the `=`.
+pub fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+    let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
+    if key != EXPECT {
+        return bad(format!("write {EXPECT}=NAME without spaces"));
+    }
+    match name.strip_suffix(SUFFIX) {
+        Some(short) if safe_name(short) => bad(format!("{name:?} after {EXPECT}=: leave out the ending {SUFFIX}")),
+        _ if safe_name(name) => Ok(name),
+        _ => bad(format!("{name:?} after {EXPECT}= is not a server name")),
+    }
+}
+
+/// A config that is there but can't be read. Setup won't replace it either, so nothing here
+/// sends the user to it before the file is seen to.
+pub fn unreadable(path: &Path, e: &io::Error) -> Error {
+    let why = match e.kind() {
+        io::ErrorKind::InvalidData => "it is not plain UTF-8 text".to_string(),
+        _ => e.to_string(),
+    };
+    Error::new(ErrorKind::Io, format!("{} can't be read ({why}); correct it by hand, or move it away", path.display()))
 }
 
 /// Reads the config file.
@@ -221,6 +245,8 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
     let text = fs::read_to_string(&paths.config).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
+        } else if e.kind() != io::ErrorKind::IsADirectory {
+            unreadable(&paths.config, &e)
         } else {
             // Name the file: "Is a directory" alone says nothing (MU-08).
             Error::new(
@@ -721,10 +747,21 @@ mod tests {
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
         assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+        // Setup would stop at such a file too, so it isn't sent there.
+        let d = tmp("config");
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        fs::write(&paths.config, b"hub=a\n# caf\xe9\n").unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("not plain UTF-8 text") && why.contains("by hand") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
         let expect =
             |text: &str| parse_config(&format!("hub=a\n{text}")).map(|c| c.expect.into_iter().collect::<Vec<_>>());
         assert_eq!(expect("expect=b\nexpect=a.lan\n expect=b \n").unwrap(), ["a.lan", "b"], "twice is once");
-        for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", &"x".repeat(65)] {
+        let why = expect("# c\n\nexpect=web01.vitals\n").unwrap_err().to_string();
+        assert_eq!(why, "line 4: \"web01.vitals\" after expect=: leave out the ending .vitals");
+        assert!(expect("expect =a\n").unwrap_err().to_string().starts_with("line 2: "));
+        for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", ".vitals", &"x".repeat(65)] {
             let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
             assert!(why.contains("is not a server name"), "{bad}: {why}");
         }

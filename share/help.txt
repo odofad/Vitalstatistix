@@ -312,6 +312,8 @@ A server is missing from the list
   not, run `sudo stix setup node` again.
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
+  `stix setup client` run again keeps these lines and your comments (lines starting with #).
+  If it can't read the file, or one of the lines is no good, it says so and changes nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its

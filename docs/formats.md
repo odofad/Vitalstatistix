@@ -51,7 +51,9 @@ version line can only change by changing that line, together with its readers an
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
   (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
   `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
-  `stix setup client` keeps these lines. stix up to 0.1.4 refuses a config that has them.
+  `stix setup client` keeps these lines and the `#` comments, in their order. It changes nothing
+  when the file can't be read (its mode, or not UTF-8) or one of these lines is no good, and names
+  the file and the line. stix up to 0.1.4 refuses a config that has them.
 
 ## Key list — `/etc/stix/authorized_keys/vitals` (hub)
 
