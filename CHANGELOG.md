@@ -73,6 +73,9 @@ Watching
 
 Using it
 - `l` opens the log as well as `L`.
+- Half a key sequence, such as Alt and `[` together, or a key that the dashboard doesn't know no
+  longer stops the clock, the running check and the next checks until another key is pressed.
+- When its terminal is gone, stix ends in every case; before, it could go on and use a whole CPU.
 - When there are problems, `stix status` has a new last line that counts them and the servers,
   such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
   server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
