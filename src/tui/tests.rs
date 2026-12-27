@@ -41,6 +41,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         name: name.into(),
         vitals: Some(v),
         age: Duration::from_secs(age_min * MIN),
+        ahead: Duration::ZERO,
         unreadable: None,
         duplicate: None,
         left_out: false,
@@ -75,6 +76,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
+            ahead: c.ahead,
             unreadable: None,
             skew: None,
             duplicate: None,
@@ -239,6 +241,15 @@ fn ages_tick_between_checks() {
     let s = screen(&a, 150, 42);
     assert!(s.contains("sillyserver1  stale    15:45 · 18m ago"), "{s}");
     assert_eq!(clock::ago(18 * 60), "18m");
+}
+
+#[test]
+fn a_server_with_a_future_file_is_not_fresh() {
+    let mut c = testbed(None);
+    c.fetched.servers[1].age = Duration::ZERO;
+    c.fetched.servers[1].ahead = Duration::from_secs(12 * MIN);
+    let s = screen(&app(&c), 150, 42);
+    assert!(s.contains("sillyserver1  stale    15:58 · 0s ago"), "its own time, not now: {s}");
 }
 
 #[test]

@@ -60,7 +60,8 @@ pub struct ServerRow {
     pub name: String,
     /// When the server's file was written (epoch seconds), so its age ticks between fetches.
     pub seen: i64,
-    /// The state shown last time, for a server this check left out: its age says nothing.
+    /// The state while its age says nothing: the one shown last time, for a server this check
+    /// left out, or stale, for a file dated in the future.
     pub held: Option<State>,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
@@ -223,7 +224,9 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
             State::Fresh
         }
     };
-    let seen = at - i64::try_from(c.age.as_secs()).unwrap_or(0);
+    let secs = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(0);
+    let seen = at - secs(c.age) + secs(c.ahead);
+    let in_future = status::in_future(c.ahead);
     let v = c.vitals.as_ref();
     let get = |k: &str| v.and_then(|v| v.get(k)).unwrap_or(value::UNKNOWN).to_string();
     let last_login = match get(key::LAST_LOGIN).as_str() {
@@ -236,7 +239,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     ServerRow {
         name: c.name.clone(),
         seen,
-        held: c.left_out.then(last_state),
+        held: if in_future { Some(status::state(c.age, c.ahead)) } else { c.left_out.then(last_state) },
         unreadable: c.unreadable.clone(),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),
