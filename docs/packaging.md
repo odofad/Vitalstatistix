@@ -41,12 +41,11 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   `export STIX_COMMIT = <short commit of the release>` and
   `export STIX_COMMIT_DATE = <its date, YYYY-MM-DD>` (write them when cutting the
   release, for example from `git log -1 --format='%h %cs'`).
-- **Skip the clean step.** `dpkg-buildpackage` first runs `debian/rules clean`, and the
-  `dh_clean` in it deletes every `*.orig` file in the tree. Each vendored crate has a
-  `Cargo.toml.orig` that is listed in its `.cargo-checksum.json`, so cargo then stops with
-  "failed to open file …/Cargo.toml.orig". Build with `-nc` (`--no-pre-clean`); with `-S` for
-  a source package, give both. Nothing is cleaned then, so start from a tree without
-  `target/` and `debian/.cargo-home/`. If the clean step did run, run `cargo vendor` again.
+- **The clean step.** `dpkg-buildpackage` first runs `debian/rules clean`, and the `dh_clean`
+  in it deletes every `*.orig` file. Each vendored crate has a `Cargo.toml.orig` that is listed
+  in its `.cargo-checksum.json`, and cargo stops without it, so `debian/rules` tells `dh_clean`
+  to leave those (`override_dh_clean`). A source package and a package built from it need no
+  `-nc`.
 - **Tests during the build.** `cargo test --release --offline --locked` (every test) must
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
   keep them (they must be in the orig tarball). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
@@ -60,13 +59,16 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 | Field | Value | Why |
 | --- | --- | --- |
-| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `flock`, `runuser`, `setsid`; `ip` for the addresses |
+| Depends | `openssh-client`, `cron`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses |
 | Recommends | `iputils-ping`, `smartmontools` | the dashboard's ping (`p`); `smartctl`, without which a failing drive is never reported (`smart=not_present`). It comes with its own service, `smartmontools` (alias `smartd`), which stix doesn't use, and which fails on a real machine without SMART disks; in a virtual machine it doesn't start. One package serves every role, so hubs and clients get it too; `--no-install-recommends` leaves it out |
 | Suggests | `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
 
-Two tools the collector uses are not in the list:
+Some tools the collector uses are not in the list:
 
+- `flock`, `runuser`, `setsid`: in `util-linux`, which is essential, so every Ubuntu has it and
+  lintian calls a dependency on it an error. 26.04, 26.10 and 27.04 all have the three in
+  `util-linux` itself, and the options used are old ones.
 - `awk`: the base system always has one (`base-files` needs it), normally `mawk`. The
   collector must run with `gawk` too.
 - `last`: stock 26.04 and 26.10 don't have it. The last login then comes from the journal.

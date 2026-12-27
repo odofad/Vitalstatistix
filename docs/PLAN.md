@@ -265,7 +265,7 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 | --- | --- |
 | Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
+| Depends | `openssh-client`, `cron`, `iproute2` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
@@ -276,7 +276,7 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 **Each release**
 
 1. Update `debian/changelog` (for example `0.1.3-1~resolute1`) and `STIX_COMMIT` in `debian/rules`, and commit them.
-2. `cargo vendor`, then `debuild -S` without its clean step (`docs/packaging.md`, Build details).
+2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
 3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
    proving ground, not an experimental PPA.
 4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
