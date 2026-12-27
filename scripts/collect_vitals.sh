@@ -161,8 +161,9 @@ write_stuck() {
 boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 
 # What the last `limited` found: OUTCOME is empty when the tool ended, else `hung` or `cut`
-# (it wrote more than OUTPUT_MAX, or `relay` was killed; 141 is a reader that had enough). SURVIVOR is "PID START" of what could not be killed. Not
-# the exit status: smartctl's can be any number, 124 included.
+# (it wrote more than OUTPUT_MAX, or `relay` was killed; 141 is a reader that had enough). Not the
+# exit status: smartctl's can be any number, 124 included. SURVIVOR is "PID START" of what could
+# not be killed.
 OUTCOME=""
 SURVIVOR=""
 

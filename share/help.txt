@@ -87,7 +87,8 @@ The screen has four parts.
   Time       the local date and time.
 
   Hub        whether the hub can be reached, and how old the hub's own file is.
-             Problems on the hub machine itself are listed here too.
+             Problems on the hub machine itself, and what a HUB line says, are listed here too.
+             "+2 more" counts those that don't fit; the Problems list has them all.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,
@@ -190,6 +191,9 @@ HUB - the hub can't be reached
     old reports may look new: ...            stix can't note how long it has missed a server,
                                              because a folder has the name of its record in
                                              ~/.cache/stix. Move that folder away
+    problems of web01 may not show: ...      the same for one server: stix can't keep its file,
+                                             or note that it is broken or that two machines
+                                             share the name. Everything else is checked as usual
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:

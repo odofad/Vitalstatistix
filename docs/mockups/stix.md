@@ -532,7 +532,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ┌ Hub ─────────────────────────────────────────────────────────┐│   10.8.0.1                                           │
 │ ● unreachable   10.8.0.1                                     ││   up 41d 2h   last login: admin  2026-12-17 09:05    │
 │ ssh: connect to host 10.8.0.1 port 22: No route to host; Co… ││   last upgrade: 2026-12-14                           │
-│ Hub problems: none                                           ││ ==================================================== │
+│                                                              ││ ==================================================== │
 └──────────────────────────────────────────────────────────────┘│   dl385         fresh    17:30 · 2m ago              │
 ╔ Problems (16) ═══════════════════════════════════════════════╗│   10.8.0.12  192.168.1.50                            │
 ║ ▶ HUB       10.8.0.1  unreachable: ssh: connect to host 10.… ║│   up 14d 3h   last login: admin  2026-12-17 14:22    │

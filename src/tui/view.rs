@@ -77,6 +77,21 @@ fn no_answer_yet(running: bool) -> &'static str {
     }
 }
 
+/// These in one line of `w` characters, and "+2 more" for those that don't fit: nothing goes
+/// missing without a sign. The first is always there, cut if it has to be.
+fn as_many_as_fit(items: &[String], w: usize) -> String {
+    let mut n = items.len();
+    loop {
+        let more = items.len() - n;
+        let tail = if more > 0 { format!(" +{more} more") } else { String::new() };
+        let text = items[..n].join("; ");
+        if n <= 1 || text.chars().count() + tail.len() <= w {
+            return cut(&text, w.saturating_sub(tail.len())) + &tail;
+        }
+        n -= 1;
+    }
+}
+
 fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
     let w = usize::from(area.width.saturating_sub(4));
     let mut lines = Vec::new();
@@ -104,15 +119,35 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
         };
         lines.push(Line::from(vec![Span::styled(" ● reachable", good()), Span::raw(format!("   {own}"))]));
     }
-    let hp = app.hub_problems();
-    if hp.is_empty() {
+    let rows = usize::from(area.height.saturating_sub(2));
+    let room = rows.saturating_sub(lines.len() + usize::from(app.error.is_some()));
+    let (hub, machine): (Vec<_>, Vec<_>) = app.hub_problems().into_iter().partition(|p| p.kind == ProblemKind::Hub);
+    let mut groups = [
+        machine.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect(),
+        hub.iter().map(|p| p.detail.clone()).collect(),
+    ];
+    if room < 2 {
+        groups = [groups.concat(), Vec::new()];
+    }
+    let mut unshown = 0;
+    let mut title = " Hub problems: ";
+    for group in groups.iter().filter(|g| !g.is_empty()) {
+        if room == 0 {
+            unshown = group.len();
+            continue;
+        }
+        lines.push(Line::styled(
+            format!("{title}{}", as_many_as_fit(group, (w + 1).saturating_sub(title.len()))),
+            warn(),
+        ));
+        title = " ";
+    }
+    if groups.iter().all(Vec::is_empty) && app.hub_error.is_none() {
         lines.push(Line::raw(" Hub problems: none"));
-    } else {
-        let text: Vec<String> = hp.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect();
-        lines.push(Line::styled(format!(" Hub problems: {}", cut(&text.join("; "), w.saturating_sub(15))), warn()));
     }
     if let Some(e) = &app.error {
-        lines.push(Line::styled(format!(" {}", cut(e, w)), bad()));
+        let tail = if unshown > 0 { format!(" +{unshown} hub problems") } else { String::new() };
+        lines.push(Line::styled(format!(" {}{tail}", cut(e, w.saturating_sub(tail.len()))), bad()));
     }
     f.render_widget(Paragraph::new(lines).block(pane("Hub", false)), area);
 }

@@ -220,10 +220,15 @@ impl App {
         self.servers.iter().find(|s| s.ips.contains(&self.hub) || s.name == self.hub || s.name == short)
     }
 
-    /// The problems on the hub machine itself (not HUB, which is shown on its own).
+    /// The problems with the hub: those of its machine, and what a HUB line says about a fetch
+    /// that worked. Why the hub can't be reached is shown on its own.
     pub fn hub_problems(&self) -> Vec<&Problem> {
-        let Some(h) = self.hub_server() else { return Vec::new() };
-        self.problems.iter().map(|r| &r.problem).filter(|p| p.kind != ProblemKind::Hub && p.server == h.name).collect()
+        let machine = self.hub_server().map(|h| h.name.as_str());
+        let of_hub = |p: &&Problem| match p.kind {
+            ProblemKind::Hub => self.hub_error.is_none(),
+            _ => Some(p.server.as_str()) == machine,
+        };
+        self.problems.iter().map(|r| &r.problem).filter(of_hub).collect()
     }
 
     /// The state a server is in now, from its age.

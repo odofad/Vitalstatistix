@@ -44,6 +44,7 @@ check_file() {
       also["mem_used_pct"]; also["root_pct"] = also["home_pct"] = "unknown"; also["gpu_util"] = "not_present unknown"
       for (k in val) {
         pk = k; sub(/^history_[0-9]+_/, "", pk)
+        if (pk == "load_pct" && k != pk && !int_ok(val[k])) bad(k ": " val[k])
         if ((pk in also) && !pct_ok(val[k]) && !oneof(val[k], also[pk])) bad(k ": " val[k])
       }
       if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])

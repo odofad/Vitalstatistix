@@ -2,14 +2,30 @@
 //! there are, who logs in to them and what is wrong with them.
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::vitals;
 
 /// Everything for group and others.
 const OTHERS: u32 = 0o077;
+/// The most that [`TextFile::read`] takes in, in bytes: far more than any config holds.
+const TEXT_MAX: u64 = 1024 * 1024;
+
+/// Linux's `O_NONBLOCK`: opening a pipe with it doesn't wait for the other end. The standard
+/// library has no name for it. The kernel gives it this value on every architecture but these
+/// few old ones, where stix then doesn't compile.
+#[cfg(not(any(
+    target_arch = "mips",
+    target_arch = "mips32r6",
+    target_arch = "mips64",
+    target_arch = "mips64r6",
+    target_arch = "sparc",
+    target_arch = "sparc64"
+)))]
+const O_NONBLOCK: i32 = 0o4000;
 
 /// Creates the folder `path` with mode 700, or takes group and others off an existing one.
 /// Folders above it are created with the usual mode: they are not only stix's.
@@ -42,9 +58,55 @@ pub fn full_folder(path: &Path) -> bool {
     fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
 }
 
+/// A text file that was opened, and what the system says about the opened file.
+pub struct TextFile {
+    file: File,
+    pub about: fs::Metadata,
+}
+
+/// Opens the text file `path`; `None` when something else is there, such as a pipe. What was
+/// opened is asked for its kind, so nothing can take its place in between. [`not_a_file`] comes
+/// first all the same: opening some devices does something.
+///
+/// # Errors
+/// There is nothing, a folder (`IsADirectory`), or it can't be opened.
+pub fn open_text(path: &Path) -> io::Result<Option<TextFile>> {
+    if not_a_file(path) && !path.is_dir() {
+        return Ok(None);
+    }
+    let file = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
+    let about = file.metadata()?;
+    if about.is_dir() {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
+    Ok(about.is_file().then_some(TextFile { file, about }))
+}
+
+impl TextFile {
+    /// The whole text.
+    ///
+    /// # Errors
+    /// It can't be read, is no UTF-8 (`InvalidData`) or is larger than [`TEXT_MAX`]
+    /// (`FileTooLarge`), of which no more is read.
+    pub fn read(self) -> io::Result<String> {
+        let mut bytes = Vec::new();
+        self.file.take(TEXT_MAX + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > TEXT_MAX {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+}
+
+/// A path as a message shows it: what would disturb the screen or start a new line is escaped.
+pub fn shown(path: &Path) -> String {
+    let escape = |c: char| if vitals::hidden(c) { c.escape_unicode().to_string() } else { c.to_string() };
+    path.to_string_lossy().chars().map(escape).collect()
+}
+
 /// The error for something [`not_a_file`] at `path`.
 pub fn refused(path: &Path) -> Error {
-    Error::new(ErrorKind::Io, format!("{} is not a regular file; move it away", path.display()))
+    Error::new(ErrorKind::Io, format!("{} is not a regular file; move it away", shown(path)))
 }
 
 /// Opens the file `path` for writing as `how` says, creating it with mode 600, or taking group

@@ -14,10 +14,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::clock;
+use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
-use crate::private;
+use crate::private::{self, shown};
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::status;
@@ -134,7 +135,7 @@ impl HubError {
 }
 
 /// Something about a fetch that worked, or worked in part, worth a HUB line of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     /// More files than [`MAX_SERVERS`]; this many were left out.
     LeftOut(usize),
@@ -147,32 +148,42 @@ pub enum Warning {
     ClockUnknown,
     /// The cache's record of this name can't be kept, because a folder is in its place.
     NoTimes(&'static str),
+    /// The same for `record`, one of `server`'s own, and for `more` others.
+    NoRecord { server: String, record: String, more: usize },
 }
 
 impl Warning {
     /// The HUB problem's subject: each warning is a problem of its own in the log.
-    pub fn subject(self) -> &'static str {
+    pub fn subject(&self) -> &'static str {
         match self {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
             Self::ClockUnknown => "clock",
             Self::NoTimes(_) => "times",
+            Self::NoRecord { .. } => "records",
         }
     }
 
     /// The HUB problem's detail.
-    pub fn detail(self) -> String {
+    pub fn detail(&self) -> String {
         match self {
             Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
             Self::Unfinished { missing, of } => {
-                let servers = if of == 1 { "server" } else { "servers" };
+                let servers = if *of == 1 { "server" } else { "servers" };
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
             Self::NoTimes(name) => {
                 format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+            }
+            Self::NoRecord { server, record, more } => {
+                let others = if *more > 0 { format!(" (and {more} more)") } else { String::new() };
+                format!(
+                    "problems of {server} may not show: {record} in this computer's stix cache is a folder; \
+                     move it away{others}"
+                )
             }
         }
     }
@@ -235,7 +246,7 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
             Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
             Some(("user", v)) => Ok(ConfigLine::User(v)),
             Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
-            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
+            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
         };
         known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
     }
@@ -252,20 +263,12 @@ fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
         return bad(format!("write {EXPECT}=NAME without spaces"));
     }
     match name.strip_suffix(SUFFIX) {
-        Some(short) if safe_name(short) => bad(format!("{name:?} after {EXPECT}=: leave out the ending {SUFFIX}")),
+        Some(short) if safe_name(short) => {
+            bad(format!("{} after {EXPECT}=: leave out the ending {SUFFIX}", quoted(name)))
+        }
         _ if safe_name(name) => Ok(name),
-        _ => bad(format!("{name:?} after {EXPECT}= is not a server name")),
+        _ => bad(format!("{} after {EXPECT}= is not a server name", quoted(name))),
     }
-}
-
-/// A config that is there but can't be read. Setup won't replace it either, so nothing here
-/// sends the user to it before the file is seen to.
-pub fn unreadable(path: &Path, e: &io::Error) -> Error {
-    let why = match e.kind() {
-        io::ErrorKind::InvalidData => "it is not plain UTF-8 text".to_string(),
-        _ => e.to_string(),
-    };
-    Error::new(ErrorKind::Io, format!("{} can't be read ({why}); correct it by hand, or move it away", path.display()))
 }
 
 /// Reads the config file.
@@ -273,24 +276,13 @@ pub fn unreadable(path: &Path, e: &io::Error) -> Error {
 /// # Errors
 /// A missing file says to run `stix setup client`; a bad one says what is wrong.
 pub fn load_config(paths: &Paths) -> Result<Config> {
-    // An empty folder is what setup can put right; anything else that is no file stays.
-    if private::full_folder(&paths.config) || (private::not_a_file(&paths.config) && !paths.config.is_dir()) {
-        return Err(private::refused(&paths.config));
+    let path = shown(&paths.config);
+    let not_yet = |what: &str| Err(Error::new(ErrorKind::Io, format!("{path} {what}")));
+    match config::look(&paths.config, Purpose::Read)? {
+        Found::File(_, text) => parse_config(&text).ctx(|| path),
+        Found::Nothing => not_yet("not found; run `stix setup client` first"),
+        Found::EmptyFolder => not_yet("is an empty folder; `stix setup client` puts it right"),
     }
-    let text = fs::read_to_string(&paths.config).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
-        } else if e.kind() != io::ErrorKind::IsADirectory {
-            unreadable(&paths.config, &e)
-        } else {
-            // Name the file: "Is a directory" alone says nothing (MU-08).
-            Error::new(
-                ErrorKind::Io,
-                format!("{} can't be read ({e}); `stix setup client` puts it right", paths.config.display()),
-            )
-        }
-    })?;
-    parse_config(&text).ctx(|| paths.config.display().to_string())
 }
 
 /// Copies the hub's vitals files into the cache and reads them back.
@@ -356,10 +348,38 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         let blocked = |name: &&str| private::full_folder(&paths.cache.join(name));
         warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
     }
+    warnings.extend(listed.as_ref().and_then(|names| no_record(&paths.cache, names)));
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
+}
+
+/// Where the cache keeps the good copy of the server `name`, and what it notes about it.
+fn records(name: &str) -> [String; 4] {
+    [
+        format!("{name}{SUFFIX}"),
+        format!("{BAD}/{name}{COUNT}"),
+        format!("{BAD}/{name}{SUFFIX}"),
+        format!("{IDS}/{name}"),
+    ]
+}
+
+/// The warning for records of these servers that can't be kept (see [`unless_blocked`]).
+fn no_record(cache: &Path, servers: &BTreeSet<String>) -> Option<Warning> {
+    let of = |name: &String| records(name).map(|record| (name.clone(), record));
+    let mut blocked = servers.iter().flat_map(of).filter(|(_, record)| private::full_folder(&cache.join(record)));
+    let (server, record) = blocked.next()?;
+    Some(Warning::NoRecord { server, record, more: blocked.count() })
+}
+
+/// What became of a change to the record `path` of one server. That a folder with something in
+/// it is in its place is no failure: it must not stop the check for all. [`no_record`] tells.
+fn unless_blocked(path: &Path, done: Result<()>) -> Result<()> {
+    match done {
+        Err(_) if private::full_folder(path) => Ok(()),
+        done => done,
+    }
 }
 
 /// Removes a folder and what is in it; one that isn't there is fine.
@@ -466,37 +486,34 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
         } else {
             Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
         };
-        let counter = bad_dir.join(format!("{name}{COUNT}"));
+        let [good, counter, bad_copy, ids] = records(name).map(|record| cache.join(record));
         match parsed {
             Ok(v) => {
                 if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
-                    note_machine_id(cache, name, id, clock::epoch(SystemTime::now()))?;
+                    unless_blocked(&ids, note_machine_id(cache, name, id, clock::epoch(SystemTime::now())))?;
                 }
-                fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
-                remove_if_there(&counter)?;
-                remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                let _ = fs::remove_dir(&good); // Only an empty one goes.
+                unless_blocked(&good, fs::rename(&file, &good).ctx(|| format!("replacing {}", private::shown(&good))))?;
+                unless_blocked(&counter, remove_if_there(&counter))?;
+                unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
             }
             Err(why) => {
                 let n = read_bad(&counter)?.0 + 1;
-                write_small(&counter, &format!("{n}\n{why}\n"))?;
+                unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n")))?;
                 if entry.refused.is_some() {
                     // Nothing newer to keep, and an old bad copy can be of any size.
-                    remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                    unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
                 } else if arrived.contains(name) {
                     // Kept beside the counter for its age, in case no good copy exists.
-                    fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
+                    let _ = fs::remove_dir(&bad_copy); // Only an empty one goes.
+                    unless_blocked(&bad_copy, fs::rename(&file, &bad_copy).ctx(|| format!("keeping {name}")))?;
                 }
             }
         }
     }
     for gone in cached_names(cache)?.iter().filter(|n| plan.is_gone(n)) {
-        for f in [
-            cache.join(IDS).join(gone),
-            cache.join(format!("{gone}{SUFFIX}")),
-            bad_dir.join(format!("{gone}{COUNT}")),
-            bad_dir.join(format!("{gone}{SUFFIX}")),
-        ] {
-            remove_if_there(&f)?;
+        for f in records(gone).map(|record| cache.join(record)) {
+            unless_blocked(&f, remove_if_there(&f))?;
         }
     }
     Ok(waits::note(cache, plan, now))
@@ -553,7 +570,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         // hub listed the file at the last check, so it exists now).
         let (age_from, from_hub) = if vitals.is_some() {
             (good, true)
-        } else if bad_copy.exists() {
+        } else if bad_copy.is_file() {
             (bad_copy, true)
         } else {
             (bad_dir.join(format!("{name}{COUNT}")), false)
@@ -746,11 +763,12 @@ pub fn keep_record(path: &Path, text: &str) -> Result<()> {
     }
 }
 
-/// Removes a file; one that is already gone is fine.
+/// Removes a file, or an empty folder in its place; one that is already gone is fine.
 pub fn remove_if_there(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory && fs::remove_dir(path).is_ok() => Ok(()),
         Err(e) => Err(Error::from(e)).ctx(|| format!("removing {}", path.display())),
     }
 }
@@ -793,6 +811,14 @@ pub mod tests {
         integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
     }
 
+    /// Where the client keeps its files under a new home, with the config's folder made.
+    fn new_home(tag: &str) -> (PathBuf, Paths) {
+        let d = tmp(tag);
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        (d, paths)
+    }
+
     #[test]
     fn config_parsing() {
         assert_eq!(
@@ -810,9 +836,7 @@ pub mod tests {
             assert!(why(text).starts_with(&format!("line {line}: ")), "{}", why(text));
         }
         // Setup would stop at such a file too, so it isn't sent there.
-        let d = tmp("config");
-        let paths = Paths::under(&d, None, None);
-        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let (d, paths) = new_home("config");
         fs::write(&paths.config, b"hub=a\n# caf\xe9\n").unwrap();
         let why = load_config(&paths).unwrap_err().to_string();
         assert!(why.contains("not plain UTF-8 text") && why.contains("by hand") && !why.contains("setup"), "{why}");
@@ -832,9 +856,7 @@ pub mod tests {
     /// What isn't a file is not opened: a pipe would hold `stix status` up for ever.
     #[test]
     fn a_config_that_is_no_file_is_refused() {
-        let d = tmp("config-kind");
-        let paths = Paths::under(&d, None, None);
-        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let (d, paths) = new_home("config-kind");
         let why = |what: &str| {
             let p = paths.clone();
             let why = soon(what, move || load_config(&p)).unwrap_err().to_string();
@@ -851,6 +873,141 @@ pub mod tests {
         fs::write(paths.config.join("mine"), "").unwrap();
         let why = load_config(&paths).unwrap_err().to_string();
         assert!(why.contains("move it away") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The checks say what setup says about a link, and don't send anyone to setup.
+    #[test]
+    fn a_config_that_is_a_bad_link_is_named_with_its_target() {
+        let (d, paths) = new_home("config-link");
+        let path = shown(&paths.config);
+        let link = |to: &str| std::os::unix::fs::symlink(to, &paths.config).unwrap();
+        let why = || {
+            let why = load_config(&paths).unwrap_err().to_string();
+            fs::remove_file(&paths.config).unwrap();
+            why
+        };
+        link("gone\u{1b}[2J");
+        let says = r#"is a link to "gone\u{1b}[2J", which isn't there; remove the link or fix its target"#;
+        assert_eq!(why(), format!("{path} {says}"));
+        link("config");
+        assert!(why().contains(r#"is a link to "config", which can't be reached"#), "a link to itself");
+        if setup::euid().unwrap() != 0 {
+            // Root's file is read, though this one is no config.
+            link("/etc/hostname");
+            assert!(why().starts_with(&format!("{path}: line 1: unexpected line in config: ")));
+        }
+        fs::write(d.join("mine"), "hub=a\n").unwrap();
+        link(d.join("mine").to_str().unwrap());
+        assert_eq!(load_config(&paths).unwrap().hub, "a", "the user's own file");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Whole in the file, but no message repeats kilobytes of it, or a path's escape codes.
+    #[test]
+    fn a_bad_line_is_cut_and_a_path_escaped() {
+        let long = "é".repeat(5000);
+        for text in ["", "hub=", "user=", "expect="].map(|key| format!("{key}{long}\n")) {
+            let why = parse_config(&text).unwrap_err().to_string();
+            assert!(why.chars().count() < 160 && why.contains("é…\""), "{why}");
+        }
+        let why = parse_config(&format!("{}\n", "x".repeat(80))).unwrap_err().to_string();
+        assert!(why.ends_with(&format!("\"{}\"", "x".repeat(80))), "80 fit: {why}");
+        let (d, mut paths) = new_home("config-shown");
+        paths.config = d.join("a\u{1b}[2J\nb");
+        for make in
+            [|_: &Path| (), |p: &Path| fs::create_dir(p).unwrap(), |p: &Path| fs::write(p.join("x"), "").unwrap()]
+        {
+            make(&paths.config);
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b ") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&paths.config).unwrap();
+        for text in [&b"\xff"[..], b"x\n"] {
+            fs::write(&paths.config, text).unwrap();
+            let why = load_config(&paths).unwrap_err().to_string();
+            assert!(why.contains(r"/a\u{1b}[2J\u{a}b") && !why.contains(crate::vitals::hidden), "{why:?}");
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A pipe that takes the file's place between the look and the opening.
+    #[test]
+    fn a_config_that_turns_into_a_pipe_never_hangs() {
+        let (d, paths) = new_home("config-swap");
+        let (file, pipe) = (d.join("file"), d.join("pipe"));
+        fs::write(&file, "hub=a\n").unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        fs::hard_link(&file, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                for from in [&pipe, &file] {
+                    fs::hard_link(from, &tmp).unwrap();
+                    fs::rename(&tmp, &config).unwrap();
+                }
+            }
+        });
+        let (files, others) = soon("a config that changes", move || {
+            let read: Vec<_> = (0..20_000).map(|_| load_config(&paths)).collect();
+            let files = read.iter().filter(|r| r.as_ref().is_ok_and(|c| c.hub == "a")).count();
+            let says = |e: &Error| e.to_string().contains("not a regular file");
+            (files, read.iter().filter(|r| r.as_ref().is_err_and(says)).count())
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        assert!(files > 0 && others > 0 && files + others == 20_000, "{files} files, {others} refused");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_config_of_any_size_is_not_read_whole() {
+        let (d, paths) = new_home("config-size");
+        let text = |bytes: usize| format!("hub=a\n#{}", "x".repeat(bytes - 7));
+        fs::write(&paths.config, text(1024 * 1024)).unwrap();
+        assert_eq!(load_config(&paths).unwrap().hub, "a");
+        fs::write(&paths.config, text(1024 * 1024 + 1)).unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("it is larger than 1 MB") && why.contains("move it away"), "{why}");
+        // Of no real length, and whose it is counts first: nothing of it is read.
+        fs::File::create(&paths.config).unwrap().set_len(1 << 40).unwrap();
+        assert!(load_config(&paths).unwrap_err().to_string().contains("larger than 1 MB"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A link to someone else's file that comes and goes while setup and the checks look.
+    #[test]
+    fn a_config_that_turns_into_a_link_never_slips_through() {
+        use crate::config::{look, Found, Purpose};
+        use std::os::unix::fs::MetadataExt;
+        const ROOTS: &str = "/etc/passwd";
+        let (d, paths) = new_home("config-link-swap");
+        let mine = d.join("mine");
+        fs::write(&mine, "hub=a\n").unwrap();
+        if fs::metadata(ROOTS).unwrap().uid() == fs::metadata(&mine).unwrap().uid() {
+            return; // run by root, whose file that is
+        }
+        fs::hard_link(&mine, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::os::unix::fs::symlink(ROOTS, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+                fs::hard_link(&mine, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+            }
+        });
+        let config = paths.config.clone();
+        let own = Found::File(config.clone(), "hub=a\n".to_string());
+        let found = soon("a config that changes", move || {
+            (0..50_000).filter_map(|_| look(&config, Purpose::Write).ok()).collect::<Vec<_>>()
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        let wrong = found.iter().filter(|f| **f != own).count();
+        assert!(wrong == 0 && !found.is_empty(), "{wrong} of {} wrong", found.len());
         fs::remove_dir_all(&d).unwrap();
     }
 

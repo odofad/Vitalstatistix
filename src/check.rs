@@ -250,6 +250,68 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A folder with something in it, in the place of a record about one server: the check goes
+    /// on, everything else is judged as usual, and a HUB line says what to move away.
+    #[test]
+    fn a_folder_among_the_records_stops_nothing() {
+        let dir = std::env::temp_dir().join(format!("stix-check-folder-{}", std::process::id()));
+        let paths = Paths::under(&dir, None, None);
+        let now = SystemTime::now();
+        let good = include_str!("../tests/fixtures/healthy-resolute.vitals")
+            .replace("end=1", "machine_id=0123456789abcdef0123456789abcdef\nend=1");
+        // What the hub has for a, b and c: a file, or nothing at all.
+        let check = |files: &[(&str, &str)]| {
+            let inc = dir.join("in");
+            std::fs::create_dir_all(&inc).unwrap();
+            let mut text = String::new();
+            for (name, vitals) in files {
+                std::fs::write(inc.join(format!("{name}.vitals")), vitals).unwrap();
+                text += &format!("-rw-r----- 1 999 988 900 Dec 27 10:00 /files/{name}.vitals\n");
+            }
+            let plan = crate::listing::Plan::new(&text, "/files", false, &crate::listing::Known::new());
+            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false };
+            let fetched = fetch::take_in(pulled, &paths, &inc, now)?;
+            let of_hub = |p: &Problem| p.kind == ProblemKind::Hub || p.kind == ProblemKind::Unreadable;
+            let found = problems(&config(""), &paths, &fetched)?;
+            let lines = found.iter().filter(|p| of_hub(p)).map(ToString::to_string).collect::<Vec<_>>();
+            crate::error::Result::Ok((fetched.servers.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), lines))
+        };
+        let line = |path: &str, more: &str| {
+            format!(
+                "HUB  10.77.0.1  problems of a may not show: {path} in this computer's stix cache is a folder; \
+                 move it away{more}"
+            )
+        };
+        for path in ["a.vitals", ".bad/a.count", ".bad/a.vitals", ".ids/a"] {
+            for a in [good.as_str(), "junk"] {
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(paths.cache.join(path).join("mine")).unwrap();
+                for _ in 0..3 {
+                    let (servers, lines) = check(&[("a", a), ("b", &good), ("c", "junk")]).unwrap();
+                    assert!(servers.contains(&"b".to_string()), "{path}: {servers:?}");
+                    assert_eq!(lines[0], line(path, ""), "{path}");
+                }
+                let (_, lines) = check(&[("a", a), ("b", &good), ("c", "junk")]).unwrap();
+                assert!(lines.iter().any(|l| l.starts_with("UNREADABLE  c  ")), "the others as usual: {lines:?}");
+                // Its server is gone from the hub: nothing to say, and nothing stops.
+                assert_eq!(check(&[("b", &good)]).unwrap(), (vec!["b".to_string()], vec![]), "{path}");
+                assert!(paths.cache.join(path).join("mine").exists(), "someone's data stays");
+            }
+        }
+        std::fs::create_dir_all(paths.cache.join(".bad/b.count/mine")).unwrap();
+        std::fs::create_dir_all(paths.cache.join(".ids/a/mine")).unwrap();
+        let (_, lines) = check(&[("a", &good), ("b", &good)]).unwrap();
+        assert_eq!(lines, [line(".ids/a", " (and 1 more)")], "one line, however many");
+        // An empty one is in nobody's way.
+        let _ = std::fs::remove_dir_all(&dir);
+        for path in ["a.vitals", ".bad/a.count", ".bad/a.vitals", ".ids/a"] {
+            std::fs::create_dir_all(paths.cache.join(path)).unwrap();
+        }
+        assert_eq!(check(&[("a", &good)]).unwrap(), (vec!["a".to_string()], vec![]));
+        assert!(check(&[("a", "junk")]).is_ok() && check(&[("a", "junk")]).unwrap().1[0].starts_with("UNREADABLE"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Its copy is a day old only because it wasn't copied: not OFFLINE, and its open
     /// problem is neither resolved nor logged again.
     #[test]

@@ -286,7 +286,7 @@ fn span(minutes: u64) -> String {
 /// The one place for these rules: [`content_problems`] asks it about now, and `since::start`
 /// about each earlier sample.
 pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<bool> {
-    let reads = |k: &str, bad: &str| v.sample(n, k).filter(|s| *s != value::UNKNOWN).map(|s| s == bad);
+    let reads = |k: &str, bad: &str| known(v, n, k).map(|s| s == bad);
     match kind {
         ProblemKind::Zfs => reads(key::ZFS, value::NOT_HEALTHY),
         ProblemKind::Smart => reads(key::SMART, value::WARNING),
@@ -303,6 +303,11 @@ pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<boo
     }
 }
 
+/// The value of a sample; `None` when it is missing, empty or unknown.
+fn known<'a>(v: &'a Vitals, n: u32, k: &str) -> Option<&'a str> {
+    v.sample(n, k).filter(|s| !matches!(*s, "" | value::UNKNOWN))
+}
+
 fn number(v: &Vitals, n: u32, k: &str) -> Option<f64> {
     v.sample(n, k)?.parse().ok()
 }
@@ -317,7 +322,7 @@ fn disk_key(subject: &str) -> &'static str {
 
 /// The failed units of a sample; `None` when it can't tell.
 fn failed_units(v: &Vitals, n: u32) -> Option<impl Iterator<Item = &str>> {
-    let units = v.sample(n, key::FAILED_UNITS).filter(|u| *u != value::UNKNOWN)?;
+    let units = known(v, n, key::FAILED_UNITS)?;
     Some(if units == value::NONE { "" } else { units }.split_whitespace())
 }
 

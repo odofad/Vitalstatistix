@@ -61,6 +61,13 @@ for k in {,history_1_}{root_pct,mem_used_pct,gpu_util,home_pct}; do for v in 0 1
 done; done
 sed 's/^load_pct=.*/load_pct=250/' "$base" > "$tmp/load.vitals"
 bash "$here/check_vitals.sh" "$tmp/load.vitals" >/dev/null || { echo "FAIL load_pct=250 rejected"; fail=1; }
+# In history too, load_pct is a whole number.
+for v in 250 x 5.5 ""; do
+  sed "s/^history_1_load_pct=.*/history_1_load_pct=$v/" "$base" > "$tmp/load.vitals"
+  out=$(bash "$here/check_vitals.sh" "$tmp/load.vitals"); rc=$?
+  if [ "$v" = 250 ]; then [ "$rc" -eq 0 ] || { echo "FAIL history_1_load_pct=$v rejected: $out"; fail=1; }
+  else grep -q "history_1_load_pct: $v" <<<"$out" || { echo "FAIL history_1_load_pct=$v accepted"; fail=1; }; fi
+done
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"
