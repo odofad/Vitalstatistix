@@ -18,6 +18,9 @@ bash tests/collector_run_test.sh            # a full collector run in a temp fol
 bash tests/third-party.sh                   # share/third-party.txt matches Cargo.lock
 ```
 
+The two collector tests send signals, so run them in the foreground and without `nohup`. Where
+Ctrl-C, or for `collector_test.sh` SIGHUP, is ignored, they stop at once with exit 2 and say so.
+
 None of these touch the system: setup commands and root-only paths are tested against temp
 folders, and `stix setup` itself is never run on a developer machine.
 

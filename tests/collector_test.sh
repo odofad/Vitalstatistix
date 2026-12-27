@@ -5,6 +5,12 @@
 
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# What starts with a signal ignored can't be stopped with it, and neither can its children. Then
+# the signals that the tests below send do nothing, which looks like a fault of the collector.
+if [ -n "$(trap -p HUP INT)" ]; then
+  echo "SIGHUP or SIGINT is ignored here, as under nohup or for a script's command started with &: the signal tests can't work. Run this in the foreground, without nohup."
+  exit 2
+fi
 # shellcheck source-path=SCRIPTDIR source=../scripts/collect_vitals.sh
 . "$here/../scripts/collect_vitals.sh"
 set +e
