@@ -43,15 +43,14 @@ impl Since {
         Some(Self { at: clock::parse_utc_iso(time.unwrap_or(s))?, or_earlier: time.is_some() })
     }
 
-    /// For a narrow column: "since 22:30", or "before 22:30" for up to a day, also across
+    /// For a narrow column: "since 22:30" or "before 22:30" for up to a day, also across
     /// midnight. After that a date has to do; "before 12-26" would leave out that day, so "by".
     pub fn narrow(self, local: Local, now: i64) -> String {
-        if !self.or_earlier {
-            format!("since {}", local.short(self.at, now))
-        } else if now - self.at < DAY {
-            format!("before {}", local.time(self.at))
-        } else {
-            format!("by {}", local.month_day(self.at))
+        match (self.or_earlier, now - self.at < DAY) {
+            (false, true) => format!("since {}", local.time(self.at)),
+            (false, false) => format!("since {}", local.month_day(self.at)),
+            (true, true) => format!("before {}", local.time(self.at)),
+            (true, false) => format!("by {}", local.month_day(self.at)),
         }
     }
 
@@ -165,6 +164,7 @@ pub(crate) mod tests {
         assert_eq!(zfs(&[(0, bad), (10, bad), (20, "healthy"), (30, bad)]), Some((10, false)));
         assert_eq!(zfs(&[(0, bad), (10, bad), (20, "unknown"), (30, bad)]), Some((10, true)), "unknown ends it");
         assert_eq!(zfs(&[(0, bad), (10, "unknown"), (20, "healthy")]), Some((0, true)), "and tells nothing");
+        assert_eq!(zfs(&[(0, bad), (10, ""), (20, "healthy")]), Some((0, true)), "nor does an empty value");
         assert_eq!(zfs(&[(0, bad), (10, "not_present")]), Some((0, false)), "no pool yet");
         assert_eq!(zfs(&[(0, bad), (15, bad), (30, bad)]), Some((30, true)), "15 minutes is no gap");
         assert_eq!(zfs(&[(0, bad), (10, bad), (26, bad), (36, bad)]), Some((10, true)), "16 minutes is");
@@ -206,6 +206,8 @@ pub(crate) mod tests {
         ] {
             let v = file(k, &[(0, bad), (10, bad), (20, bad), (30, bad), (40, good), (50, bad)], more);
             assert_eq!(starts(&v), [(kind, subject.to_string(), Some((30, false)))]);
+            let v = file(k, &[(0, bad), (10, bad), (20, bad), (30, bad), (40, "")], more);
+            assert_eq!(starts(&v), [(kind, subject.to_string(), Some((30, true)))], "an empty value can't tell");
         }
     }
 
@@ -232,7 +234,8 @@ pub(crate) mod tests {
         assert_eq!(ago(1440, true)[..2], ["by 12-26", "before 2026-12-26 00:10"], "24 hours");
         assert_eq!(ago(1441, true)[0], "by 12-26");
         assert_eq!(ago(5, false), ["since 00:05", "2026-12-27 00:05", "2026-12-27 00:05"]);
-        assert_eq!(ago(100, false), ["since 12-26", "2026-12-26 22:30", "2026-12-26 22:30"]);
+        assert_eq!(ago(100, false), ["since 22:30", "2026-12-26 22:30", "2026-12-26 22:30"], "midnight");
+        assert_eq!([ago(1439, false)[0].as_str(), &ago(1440, false)[0]], ["since 00:11", "since 12-26"], "24 hours");
     }
 
     #[test]
@@ -244,6 +247,8 @@ pub(crate) mod tests {
         );
         let unit = |name: &str, at| (ProblemKind::Unit, name.to_string(), Some((at, false)));
         assert_eq!(starts(&v), [unit("a.service", 10), unit("b.service", 20)]);
+        let v = file(key::FAILED_UNITS, &[(0, "a.service"), (10, "")], &[]);
+        assert_eq!(only(&v), Some((0, true)), "an empty value can't tell");
         // The line for those past the limit is there from the first sample with too many.
         let many: Vec<String> = (0..=status::MAX_UNITS).map(|i| format!("u{i}.service")).collect();
         let v =
