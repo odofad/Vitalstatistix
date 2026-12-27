@@ -109,7 +109,7 @@ check.
   seconds, the second by this client's clock. The line stays until a file with another date is
   copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
   same date. A missing or damaged line, or a first sight in the future, starts that afresh.
-- `.incoming/`: the fetch in progress.
+- `.incoming.<pid>/`: the fetch in progress, by the process that does it.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
 ## Clock probe — `/files/.clock-<host>-<user>` (hub)

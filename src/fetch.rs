@@ -30,6 +30,7 @@ use crate::waits;
 /// The vitals folder as the hub's `vitals` account sees it: the account is
 /// chrooted to `/var/server-status`, so this is `/var/server-status/files`.
 pub const REMOTE_DIR: &str = "/files";
+/// How the names of the download folders begin.
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 /// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
@@ -296,10 +297,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
     private::dir(&paths.cache)?;
-    let incoming = paths.cache.join(INCOMING);
-    // A check that was killed may have left files behind.
-    clear_folder(&incoming)?;
-    fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
+    let incoming = download_folder(&paths.cache)?;
     let known = known_servers(&paths.cache)?;
     let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
@@ -381,6 +379,22 @@ fn unless_blocked(path: &Path, done: Result<()>) -> Result<()> {
         Err(_) if private::full_folder(path) => Ok(()),
         done => done,
     }
+}
+
+/// A new, empty folder for this check's files. Its name has this process's id: when a stix was
+/// killed, its sftp may still be copying for a moment, into the folder of that one.
+fn download_folder(cache: &Path) -> Result<PathBuf> {
+    // What such a check left behind. One that is still being written to may not go: the next check
+    // tries again.
+    for entry in fs::read_dir(cache).into_iter().flatten().filter_map(io::Result::ok) {
+        if entry.file_name().to_string_lossy().starts_with(INCOMING) {
+            let _ = clear_folder(&entry.path());
+        }
+    }
+    let folder = cache.join(format!("{INCOMING}.{}", std::process::id()));
+    clear_folder(&folder)?;
+    fs::create_dir_all(&folder).ctx(|| format!("creating {}", folder.display()))?;
+    Ok(folder)
 }
 
 /// Removes a folder and what is in it; one that isn't there is fine.
@@ -1201,7 +1215,35 @@ pub mod tests {
         assert!(
             refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
         );
-        assert!(!d.join(INCOMING).exists());
+        assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The sftp of a stix that was killed still copies into that one's folder.
+    #[test]
+    fn a_copy_that_still_runs_stops_no_new_check() {
+        let d = tmp("still");
+        let old = d.join(format!("{INCOMING}.1"));
+        fs::create_dir(&old).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, into) = (done.clone(), old.clone());
+        let copies = thread::spawn(move || {
+            for i in 0_u64.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let _ = fs::create_dir(&into); // Like a folder that couldn't be removed.
+                let _ = fs::write(into.join(format!("s{}.vitals", i % 500)), "x");
+            }
+        });
+        for _ in 0..300 {
+            let new = download_folder(&d).unwrap();
+            assert!(new != old && fs::read_dir(&new).unwrap().next().is_none());
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        copies.join().unwrap();
+        download_folder(&d).unwrap();
+        assert!(!old.exists() && !d.join(INCOMING).exists(), "gone at the next check");
         fs::remove_dir_all(&d).unwrap();
     }
 

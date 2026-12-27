@@ -13,6 +13,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,16 +60,82 @@ impl Ran {
 /// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
 /// runs past `limit` (its process group is then killed).
 pub fn capture(prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) -> Result<Ran> {
-    let mut child = Command::new(prog)
+    RUNNING.capture(prog, args, stdin, limit)
+}
+
+/// Stops every tool that [`capture`] runs, and lets it start no more; for the end of stix, whose
+/// tools would go on without it. Each such `capture` fails, so that nobody takes what came until
+/// then for an answer. Waits for them, for [`GRACE`] at most.
+pub fn stop_all() {
+    RUNNING.stop();
+}
+
+/// The tools of this process.
+static RUNNING: Tools = Tools(Mutex::new(Running { stopped: false, groups: Vec::new() }));
+
+/// What [`capture`] runs now.
+struct Tools(Mutex<Running>);
+
+struct Running {
+    /// No tool may start any more.
+    stopped: bool,
+    /// The process groups, each with the id of the tool that leads it.
+    groups: Vec<u32>,
+}
+
+impl Tools {
+    /// Nothing that holds the lock can panic halfway through a change.
+    fn now(&self) -> MutexGuard<'_, Running> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn stop(&self) {
+        let mut now = self.now();
+        now.stopped = true;
+        now.groups.iter().for_each(|id| kill_group(*id));
+        drop(now);
+        let start = Instant::now();
+        while !self.now().groups.is_empty() && start.elapsed() < GRACE {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// See [`capture`].
+    fn capture(&self, prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) -> Result<Ran> {
+        let stopped = || Error::new(ErrorKind::Command, format!("{prog} was stopped, because stix ends"));
+        let mut now = self.now();
+        if now.stopped {
+            return Err(stopped());
+        }
+        let child = start(prog, args, stdin.is_some())?;
+        let id = child.id();
+        now.groups.push(id);
+        drop(now);
+        let ran = watch(child, prog, stdin, limit);
+        let mut now = self.now();
+        now.groups.retain(|g| *g != id);
+        if now.stopped {
+            return Err(stopped());
+        }
+        ran
+    }
+}
+
+/// Starts `prog` in a process group of its own, with its outputs to be read.
+fn start(prog: &str, args: &[&str], with_stdin: bool) -> Result<Child> {
+    Command::new(prog)
         .args(args)
         .env("LC_ALL", "C")
-        .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdin(if with_stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-        .map_err(|e| spawn_error(prog, &e))?;
+        .map_err(|e| spawn_error(prog, &e))
+}
 
+/// Feeds `child` and takes in what it says, until it has ended or `limit` has passed.
+fn watch(mut child: Child, prog: &str, stdin: Option<&str>, limit: Duration) -> Result<Ran> {
     if let Some((mut pipe, text)) = child.stdin.take().zip(stdin.map(str::to_string)) {
         // It ends when the tool has read it all, or when nobody can read it any more. A tool that
         // exits without reading its input is not an error here.
@@ -76,7 +143,7 @@ pub fn capture(prog: &str, args: &[&str], stdin: Option<&str>, limit: Duration) 
     }
     let done = collect(&mut child, limit);
     if !matches!(done, Ok(Some(_))) {
-        kill_group(&child);
+        kill_group(child.id());
         let _ = child.kill();
         // Not without a limit: one that waits for a dead disk doesn't end, killed or not.
         let _ = ends_within(&mut child, GRACE);
@@ -106,7 +173,7 @@ fn collect(child: &mut Child, limit: Duration) -> std::io::Result<Option<(ExitSt
         match ended {
             Some((status, _)) if out.pipe.is_none() && err.pipe.is_none() => return Ok(Some((status, out, err))),
             Some((status, until)) if start.elapsed() >= until => {
-                kill_group(child);
+                kill_group(child.id());
                 return Ok(Some((status, out, err)));
             }
             None if start.elapsed() >= limit => return Ok(None),
@@ -229,11 +296,11 @@ const ONE_LINE_MAX: usize = 300;
 /// read to the end, so the tool never blocks on it.
 const CAPTURE_MAX: usize = 1024 * 1024;
 
-/// Kills what is left of the process group that `child` leads.
-fn kill_group(child: &Child) {
+/// Kills what is left of the process group that the tool with this process id leads.
+fn kill_group(id: u32) {
     // -PID names the group. The number is not given to another process while the group exists.
     let _ = Command::new("kill")
-        .args(["-KILL", "--", &format!("-{}", child.id())])
+        .args(["-KILL", "--", &format!("-{id}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -389,6 +456,35 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         panic!("{}", stat());
+    }
+
+    /// Stix ends while a tool works, whose child lives on without it.
+    #[test]
+    fn at_the_end_every_tool_is_stopped() {
+        let tools = std::sync::Arc::new(Tools(Mutex::new(Running { stopped: false, groups: Vec::new() })));
+        let marker = std::env::temp_dir().join(format!("stix-stop-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let script = format!("echo part; (while echo x >> {}; do sleep 0.05; done) & wait", marker.display());
+        let works = {
+            let tools = tools.clone();
+            thread::spawn(move || tools.capture("sh", &["-c", &script], None, SHORT))
+        };
+        while !marker.exists() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let start = Instant::now();
+        tools.stop();
+        assert!(start.elapsed() < GRACE, "it was there to be stopped");
+        let written = || std::fs::metadata(&marker).unwrap().len();
+        let then = written();
+        assert_eq!(works.join().unwrap().unwrap_err().to_string(), "sh was stopped, because stix ends");
+        assert_eq!(
+            tools.capture("true", &[], None, SHORT).unwrap_err().to_string(),
+            "true was stopped, because stix ends"
+        );
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(written(), then, "its child too");
+        std::fs::remove_file(&marker).unwrap();
     }
 
     #[test]

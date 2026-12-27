@@ -89,6 +89,8 @@ Using it
   limit: another stix on the same computer that hangs in its check, and something that the copying
   had started and that lives on. For the first, `stix status` and the Hub box say
   "could not check: another stix on this computer is still busy".
+- Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
+  could say "could not check: clearing …".
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
