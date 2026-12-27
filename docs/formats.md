@@ -26,6 +26,11 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
+- `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
+  started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
+  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, a health file for
+  `health`, else empty. Lines of processes that are gone, from before a reboot or damaged are
+  dropped, and the file with the last one.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
@@ -69,9 +74,12 @@ version line can only change by changing that line, together with its readers an
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
-- `.waits`: `<checks> <reached|waiting> <server>` per server the last fetch ran out of time for: how
-  many checks in a row it wasn't copied, and whether its turn came. No file when all were copied. It only sets the copy order: a missing or
-  damaged one is ignored.
+- `.waits`: `<checks> <cut|refused|waiting|over> <first> <last> <server>` per server the last fetch
+  didn't copy: how many checks in a row, why (the time ran out during its copy; it was refused
+  or grew too large; its turn never came; it was past the 500 limit), and when the first and the latest of those checks were, in
+  epoch seconds by this client's clock. No file when all were copied. It sets the copy order
+  and ends "not judged" after 30 minutes. A missing or damaged file, or a time that makes no
+  sense, starts both afresh.
 - `.incoming/`: the fetch in progress.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
