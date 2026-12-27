@@ -86,10 +86,11 @@ Using it
   managed centrally; setup leaves such a file alone. A link to nothing or to any other user's
   file is refused, and the message names the target. A pipe, a device, a folder with files in it
   or a config over 1 MB is refused at once, by `stix status` too.
-- Every check now ends, within about 90 seconds. Before, two things could hold one up without a
-  limit: another stix on the same computer that hangs in its check, and something that the copying
-  had started and that lives on. For the first, `stix status` and the Hub box say
-  "could not check: another stix on this computer is still busy".
+- Every check now ends. Before, two things could hold one up without a limit: another stix on the
+  same computer that hangs in its check, and something that the copying had started and that
+  lives on. For the first, `stix status` and the Hub box now say
+  "could not check: another stix hangs" and name the process, after about two minutes.
+- While another stix checks, the dashboard says "waiting for another stix", not "refreshing".
 - Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
   could say "could not check: clearing …".
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next

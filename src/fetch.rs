@@ -9,12 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::clock;
+use crate::cmd;
 use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
@@ -431,28 +433,99 @@ fn clear_folder(dir: &Path) -> Result<()> {
     }
 }
 
-/// How long a check waits for another one to end: half of [`cmd::NETWORK`], in which both the
-/// wait and the copying must be done, so that enough is left for the copying. A hub that doesn't
-/// answer takes a check about 10 seconds.
-pub const LOCK_WAIT: Duration = Duration::from_secs(45);
+/// The time limits of a check.
+pub struct Limits {
+    /// For the copying, from the moment that the check has the lock.
+    pub copying: Duration,
+    /// What a check may take beside its tools: this computer's own disk can be slow.
+    pub margin: Duration,
+}
+
+/// Those of every check but in tests.
+pub const LIMITS: Limits = Limits { copying: cmd::NETWORK, margin: Duration::from_secs(30) };
+
+impl Limits {
+    /// The longest that the tools of a check that is all right can take. Each of its two sftp runs
+    /// can take, after its limit, a [`cmd::GRACE`] for what it left behind and one for the kill.
+    pub const fn longest_hold(&self) -> Duration {
+        self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
+    }
+
+    /// How long one check may hold the lock before the others say that it hangs. A slow link must
+    /// never lead to that.
+    pub const fn hangs_after(&self) -> Duration {
+        self.longest_hold().saturating_add(self.margin)
+    }
+}
 
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+/// `waiting` is told when another stix has it, and when that is over. As long as others take
+/// turns, this one waits for its own.
 ///
 /// # Errors
-/// The lock file can't be created or locked, or another stix still holds it after `limit`.
-pub fn lock(paths: &Paths, limit: Duration) -> Result<fs::File> {
-    let start = Instant::now();
+/// The lock file can't be created or locked, or one check of another stix holds it for
+/// [`Limits::hangs_after`].
+pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+    let mut held: Option<(Holder, Instant)> = None;
     loop {
-        if let Some(lock) = try_lock(paths)? {
+        if let Some(mut lock) = try_lock(paths)? {
+            if held.is_some() {
+                waiting(false);
+            }
+            // Tells this check from the next one of the same process. Without it (a full disk),
+            // only the process is known.
+            let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+            let _ = lock.set_len(0).and_then(|()| writeln!(lock, "{} {since}", std::process::id()));
             return Ok(lock);
         }
-        if start.elapsed() >= limit {
-            let secs = limit.as_secs();
-            let why = format!("another stix on this computer is still busy with its check after {secs} s");
-            return Err(Error::new(ErrorKind::Timeout, why));
+        let holder = Holder::of(&paths.cache.join(LOCK));
+        if held.is_none() {
+            waiting(true);
         }
-        thread::sleep(Duration::from_millis(50));
+        match &held {
+            Some((same, since)) if *same == holder => {
+                if since.elapsed() >= limits.hangs_after() {
+                    return Err(holder.hangs(limits.hangs_after()));
+                }
+            }
+            _ => held = Some((holder, Instant::now())),
+        }
+        thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Who holds the check lock, as far as that can be known.
+#[derive(Debug, PartialEq, Eq)]
+struct Holder {
+    /// By the kernel's list. An older stix writes nothing into the file.
+    process: Option<u32>,
+    /// What it wrote into the file: another text for every check.
+    check: Vec<u8>,
+}
+
+impl Holder {
+    fn of(file: &Path) -> Self {
+        let locks = fs::read_to_string("/proc/locks").unwrap_or_default();
+        let process = fs::metadata(file).ok().and_then(|m| lock_holder(&locks, m.dev(), m.ino()));
+        Self { process, check: fs::read(file).unwrap_or_default() }
+    }
+
+    fn hangs(&self, after: Duration) -> Error {
+        let who = self.process.map_or("its check".to_string(), |id| format!("the check of process {id}"));
+        Error::new(ErrorKind::Timeout, format!("another stix hangs: {who} has not ended in {} s", after.as_secs()))
+    }
+}
+
+/// The process that holds a lock on the file `inode` of the device `dev`, from the text of
+/// `/proc/locks`: `1: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF`, the device in hex.
+fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
+    let major = (dev >> 8) & 0xfff | (dev >> 32) & !0xfff;
+    let minor = dev & 0xff | (dev >> 12) & 0xffff_ff00;
+    let file = format!("{major:02x}:{minor:02x}:{inode}");
+    locks.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [_, "FLOCK", _, _, id, on, ..] if on == file => id.parse().ok().filter(|id| *id > 0),
+        _ => None,
+    })
 }
 
 /// The check lock if it is free now, `None` if a check holds it: for the dashboard's
@@ -469,10 +542,13 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
     }
 }
 
+/// The check lock's file in the cache.
+const LOCK: &str = ".lock";
+
 /// The lock file `<cache>/.lock`, created if needed, and its path.
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
     private::dir(&paths.cache)?;
-    let path = paths.cache.join(".lock");
+    let path = paths.cache.join(LOCK);
     if private::not_a_file(&path) {
         // Nobody can hold a lock on it. A folder stays, and opening it says so.
         let _ = fs::remove_file(&path);
@@ -1072,26 +1148,101 @@ pub mod tests {
         rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
     }
 
-    /// Another stix holds the lock, and doesn't end.
+    /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
+    const SHORT: Limits = Limits { copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
+
     #[test]
-    fn a_held_lock_is_waited_for_and_no_longer() {
-        let d = tmp("lock");
+    fn no_healthy_check_is_said_to_hang() {
+        for limits in [LIMITS, SHORT] {
+            // Both runs of sftp share one limit; each has its leftovers and its kill after that.
+            let healthy = limits.copying + 2 * (cmd::GRACE + cmd::GRACE);
+            assert_eq!(limits.longest_hold(), healthy);
+            assert!(limits.hangs_after() > healthy);
+        }
+        assert_eq!(LIMITS.copying, cmd::NETWORK);
+        assert_eq!(LIMITS.hangs_after(), Duration::from_secs(124));
+    }
+
+    fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {
+        let d = tmp(tag);
         let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
-        let held = lock(&paths, Duration::ZERO).unwrap();
-        let waiting = |limit: Duration| {
-            let paths = paths.clone();
-            soon("the lock", move || lock(&paths, limit).map(|_| ()))
-        };
-        let e = waiting(Duration::from_secs(1)).unwrap_err();
-        assert_eq!(e.kind(), ErrorKind::Timeout);
-        assert_eq!(e.to_string(), "another stix on this computer is still busy with its check after 1 s");
+        let held = lock(&paths, &SHORT, &|_| panic!("free")).unwrap();
+        (d, paths, held)
+    }
+
+    /// Another check needs nearly all that a check may need: this one waits, and is then made whole.
+    #[test]
+    fn a_long_check_is_waited_for() {
+        let (d, paths, held) = with_lock("lock-long");
         let ends = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(300));
+            thread::sleep(SHORT.longest_hold().saturating_sub(Duration::from_millis(200)));
             drop(held);
         });
-        waiting(Duration::from_secs(15)).unwrap();
+        let told = std::cell::RefCell::new(Vec::new());
+        let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let start = Instant::now();
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now));
+        assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
+        assert_eq!(told.take(), [true, false]);
+        match check {
+            Ok(c) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
+            Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
+        }
         ends.join().unwrap();
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_hangs_is_named() {
+        let (d, paths, held) = with_lock("lock-hangs");
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        assert!(
+            start.elapsed() >= SHORT.hangs_after() && start.elapsed() < SHORT.hangs_after() + Duration::from_secs(3)
+        );
+        assert_eq!(e.kind(), ErrorKind::Timeout);
+        let me = std::process::id();
+        assert_eq!(e.to_string(), format!("another stix hangs: the check of process {me} has not ended in 7 s"));
+        let unknown = Holder { process: None, check: Vec::new() }.hangs(LIMITS.hangs_after()).to_string();
+        assert_eq!(unknown, "another stix hangs: its check has not ended in 124 s");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Two others check in turns, each within its time, and together for longer than one may.
+    #[test]
+    fn others_that_take_turns_dont_hang() {
+        let (d, paths, held) = with_lock("lock-turns");
+        let turns = {
+            let paths = paths.clone();
+            thread::spawn(move || {
+                let mut held = held;
+                for n in 0..2 {
+                    thread::sleep(Duration::from_secs(4));
+                    // The next check, with no moment at which the lock is free.
+                    held.set_len(0).unwrap();
+                    fs::write(paths.cache.join(LOCK), format!("another {n}")).unwrap();
+                }
+                thread::sleep(Duration::from_secs(1));
+                held.flush().unwrap();
+            })
+        };
+        let start = Instant::now();
+        lock(&paths, &SHORT, &|_| ()).unwrap();
+        assert!(start.elapsed() > SHORT.hangs_after());
+        turns.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_kernels_list_names_the_locks_holder() {
+        let locks = "1: POSIX  ADVISORY  WRITE 7 fd:10:5678 0 EOF\n2: FLOCK  ADVISORY  WRITE 8 fd:01:5678 0 EOF\n\
+                     3: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF\n4: FLOCK  ADVISORY  WRITE -1 00:23:9 0 EOF\n?\n";
+        assert_eq!(lock_holder(locks, 0xfd10, 5678), Some(1234));
+        assert_eq!(lock_holder(locks, 0xfd10, 5679), None);
+        assert_eq!(lock_holder(locks, 0x23, 9), None, "a process that isn't in sight");
+        // A minor number past 255 has its upper part elsewhere in the number.
+        assert_eq!(lock_holder("1: FLOCK  ADVISORY  WRITE 5 103:1a2:3 0 EOF", 0x0011_03a2, 3), Some(5));
     }
 
     /// Opening a pipe waits for its other end, for ever.

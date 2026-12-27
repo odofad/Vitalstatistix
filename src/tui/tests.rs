@@ -731,6 +731,21 @@ fn a_missing_server_opens_nothing_and_says_why() {
     assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "its line in Problems");
 }
 
+/// Another stix is checking: the bottom line says that this check waits, and the keys work.
+#[test]
+fn a_check_that_waits_says_so_and_takes_keys() {
+    let mut a = app(&testbed(None));
+    a.check_started();
+    assert!(screen(&a, 120, 36).contains("refreshing …"));
+    a.waits_for_other.store(true, std::sync::atomic::Ordering::Relaxed);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("q quit") && s.contains("waiting for another stix …") && !s.contains("refreshing"), "{s}");
+    press(&mut a, &[KeyCode::F(1), KeyCode::Esc]);
+    assert_eq!(press(&mut a, &[KeyCode::Char('q')]), [Action::Quit]);
+    a.check_started();
+    assert!(screen(&a, 120, 36).contains("refreshing …"), "the next check begins afresh");
+}
+
 /// A check can end between the key and the next frame: what the key said must still be drawn.
 #[test]
 fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {

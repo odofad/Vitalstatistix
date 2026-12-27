@@ -184,7 +184,7 @@ fn collect(child: &mut Child, limit: Duration) -> std::io::Result<Option<(ExitSt
 }
 
 /// How long an output may stay open once the tool has ended.
-const GRACE: Duration = Duration::from_secs(1);
+pub const GRACE: Duration = Duration::from_secs(1);
 
 /// One output of a tool, and what it has said there so far.
 #[derive(Default)]

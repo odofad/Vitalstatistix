@@ -5,10 +5,9 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use crate::clock;
-use crate::cmd;
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog;
@@ -74,13 +73,18 @@ fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
 /// Fetches, judges and records.
 ///
 /// # Errors
-/// Local file problems, or another stix that doesn't finish; an unreachable hub is a HUB problem, not an error.
+/// Local file problems, or another stix that hangs; an unreachable hub is a HUB problem, not an error.
 pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
+    run_within(cfg, paths, &fetch::LIMITS, &|_| ())
+}
+
+/// [`run`] within these limits; `waiting` is told when this check begins to wait for another
+/// stix, and when it no longer does.
+pub fn run_within(cfg: &Config, paths: &Paths, limits: &fetch::Limits, waiting: &dyn Fn(bool)) -> Result<Check> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log.
-    let start = Instant::now();
-    let _lock = fetch::lock(paths, fetch::LOCK_WAIT)?;
+    let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let fetched = fetch::refresh(cfg, paths, now, cmd::NETWORK.saturating_sub(start.elapsed()))?;
+    let fetched = fetch::refresh(cfg, paths, now, limits.copying)?;
     let problems = problems(cfg, paths, &fetched)?;
     problemlog::record(&paths.log, &problems, &starts(&fetched, &problems), now)?;
     let since = problemlog::open_since(&paths.log)?;
@@ -208,12 +212,6 @@ mod tests {
         assert_eq!(check("", hub, false).0, none, "taken off the list");
         std::fs::remove_dir_all(&dir).unwrap();
     }
-    /// What waiting for another stix took is taken from the copying's time.
-    #[test]
-    fn a_check_waits_at_most_half_of_its_time_for_another() {
-        assert_eq!(fetch::LOCK_WAIT * 2, cmd::NETWORK);
-    }
-
     use crate::fetch::Warning;
     use crate::problemlog::Event;
 
