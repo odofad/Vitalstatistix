@@ -753,11 +753,15 @@ fn old_config(config: &Path) -> Result<(PathBuf, String)> {
     Ok((path, kept))
 }
 
+/// The most that [`render_client_config`] gives, in bytes: its longest address has 253.
+const OWN_LINES_MAX: usize = 300;
+
 /// The lines of a client's config that setup keeps, in their order: comments and `expect=`.
 ///
 /// # Errors
 /// There is a line that stix doesn't know or that is no good. Setup stops then: a new config
-/// would lose what the operator wrote.
+/// would lose what the operator wrote. So it does when they leave no room for setup's own lines
+/// in the most that stix reads.
 fn kept_lines(text: &str) -> Result<String> {
     let mut kept = String::new();
     fetch::config_lines(text, |line, what| {
@@ -766,6 +770,10 @@ fn kept_lines(text: &str) -> Result<String> {
         }
         Ok(())
     })?;
+    if (kept.len() + OWN_LINES_MAX) as u64 > private::TEXT_MAX {
+        let why = "with setup's own lines it would be larger than 1 MB, which stix doesn't read; shorten its comments";
+        return Err(Error::new(ErrorKind::BadInput, why));
+    }
     Ok(kept)
 }
 
@@ -1092,6 +1100,17 @@ mod tests {
         refused("a link to a device", "not a regular file");
         link(&dir.join("dotfiles"));
         refused("a link to a folder", "not a regular file");
+        // As large as stix reads, and without the line `user=` that setup writes.
+        let full = |bytes: usize| format!("hub=a\n#{}\n", "x".repeat(bytes - 8));
+        fs::write(&path, full(1024 * 1024)).unwrap();
+        assert!(
+            fetch::load_config(&fetch::Paths { config: path.clone(), ..fetch::Paths::under(&dir, None, None) }).is_ok()
+        );
+        refused("a full config", "larger than 1 MB, which stix doesn't read");
+        fs::write(&path, full(1024 * 1024 - 300)).unwrap();
+        let new = render_client_config(&format!("{0}.{0}.{0}.{1}", "a".repeat(63), "a".repeat(61)));
+        assert!(new.len() <= OWN_LINES_MAX && (new + &check("one with room").unwrap().1).len() <= 1024 * 1024);
+        fs::remove_file(&path).unwrap();
         link(Path::new("gone\u{1b}[2J\u{202e}"));
         let shown = r#"is a link to "gone\u{1b}[2J\u{202e}", which isn't there; "#;
         refused("a link to nothing", &format!("{shown}remove the link or fix its target"));

@@ -12,7 +12,7 @@ use crate::vitals;
 /// Everything for group and others.
 const OTHERS: u32 = 0o077;
 /// The most that [`TextFile::read`] takes in, in bytes: far more than any config holds.
-const TEXT_MAX: u64 = 1024 * 1024;
+pub const TEXT_MAX: u64 = 1024 * 1024;
 
 /// Linux's `O_NONBLOCK`: opening a pipe with it doesn't wait for the other end. The standard
 /// library has no name for it. The kernel gives it this value on every architecture but these
