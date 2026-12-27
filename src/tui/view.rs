@@ -1,7 +1,5 @@
 //! Drawing the dashboard (docs/mockups/stix.md). Pure: it reads the [`App`] only.
 
-use std::sync::atomic::Ordering;
-
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
@@ -10,9 +8,9 @@ use ratatui::Frame;
 use super::app::{App, Login, Pane, Screen, ServerRow};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::widgets::{cut, cut_line, cut_lines, fit, keys_line, pane, top_for, width, Keys};
-use super::{pages, words};
-use super::{MIN_H, MIN_W, REFRESH};
+use super::widgets::{cut, cut_lines, fit, pane, top_for, width};
+use super::{frame, pages, words};
+use super::{MIN_H, MIN_W};
 use crate::clock;
 use crate::fetch::HubError;
 use crate::status::ProblemKind;
@@ -27,16 +25,6 @@ const SINCE_W: usize = 12;
 /// A name in the Servers pane, and the word for its state.
 const NAME_W: usize = 15;
 const STATE_W: usize = 8;
-const KEYS: Keys = &[
-    ("←→ / Tab", "pane"),
-    ("↑↓", "move"),
-    ("Enter/d", "detail"),
-    ("p", "ping"),
-    ("l", "log"),
-    ("r", "refresh"),
-    ("F1", "help"),
-    ("q", "quit"),
-];
 
 pub fn draw(f: &mut Frame, app: &App) {
     draw_screen(f, app);
@@ -53,6 +41,7 @@ fn draw_screen(f: &mut Frame, app: &App) {
         f.render_widget(Paragraph::new(msg).wrap(ratatui::widgets::Wrap { trim: true }), area);
         return;
     }
+    frame::draw(f, app, area);
     if app.screen == Screen::Dashboard {
         draw_dashboard(f, app, area);
     } else {
@@ -61,35 +50,23 @@ fn draw_screen(f: &mut Frame, app: &App) {
     pages::draw_overlays(f, app, area);
 }
 
-/// The dashboard's two columns (and the hint line under them).
-fn columns(area: Rect) -> (Rect, Rect, Rect) {
-    let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
-    let [left, right] = Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(body);
-    (left, right, hint)
+/// The dashboard's two columns.
+fn columns(area: Rect) -> [Rect; 2] {
+    let [_, page, _] = frame::areas(area);
+    Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(page)
 }
 
 /// Where the Servers pane is: the ping window covers exactly it.
 pub fn servers_area(area: Rect) -> Rect {
-    columns(area).1
+    columns(area)[1]
 }
 
 fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
-    let (left, right, hint) = columns(area);
-    let [top, hub, problems] =
-        Layout::vertical([Constraint::Length(3), Constraint::Length(5), Constraint::Min(0)]).areas(left);
-    let [time, name] = Layout::horizontal([Constraint::Length(24), Constraint::Min(0)]).areas(top);
-
-    let now = format!(" {}  {}", app.local.day(app.now), app.local.time(app.now));
-    f.render_widget(Paragraph::new(now).block(pane("Time", false, app.depth)), time);
-    let title = Line::from(vec![
-        Span::styled("Vitalstatistix", look::accent()),
-        Span::styled(format!("  ·  stix {}", env!("CARGO_PKG_VERSION")), look::quiet()),
-    ]);
-    f.render_widget(Paragraph::new(title).centered().block(pane("Vitalstatistix", false, app.depth)), name);
+    let [left, right] = columns(area);
+    let [hub, problems] = Layout::vertical([Constraint::Length(5), Constraint::Min(0)]).areas(left);
     draw_hub(f, app, hub);
     draw_problems(f, app, problems);
     draw_servers(f, app, right);
-    draw_hint(f, app, hint);
 }
 
 /// A pane's text before the first answer; not "checking" once a check was lost.
@@ -193,7 +170,7 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Problems;
-    let block = pane(&format!("Problems ({})", app.problems.len()), focused, app.depth);
+    let block = pane(&format!("Problems {}", app.problems.len()), focused && !app.window_open(), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let w = usize::from(inner.width);
@@ -294,7 +271,7 @@ fn no_file_lines(name: &str, on: bool) -> Vec<Line<'static>> {
 
 fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Servers;
-    let block = pane(&format!("Servers ({})", app.servers.len()), focused, app.depth);
+    let block = pane(&format!("Servers {}", app.servers.len()), focused && !app.window_open(), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let w = usize::from(inner.width);
@@ -332,23 +309,4 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     };
     lines.push(Line::styled(foot, look::quiet()));
     f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
-}
-
-fn draw_hint(f: &mut Frame, app: &App, area: Rect) {
-    let status = if let Some((mark, m)) = &app.message {
-        mark.with(m)
-    } else if app.refreshing {
-        let waits = app.waits_for_other.load(Ordering::Relaxed);
-        Mark::Now.with(if waits { "waiting for another stix …" } else { "refreshing …" })
-    } else if let Some(t) = app.checked {
-        let next = t + i64::try_from(REFRESH.as_secs()).unwrap_or(600);
-        quiet(&format!("checked {} · next {}", app.local.time(t), app.local.time(next)))
-    } else {
-        Span::raw("")
-    };
-    let w = usize::from(area.width);
-    let mut line = cut_line(keys_line(KEYS), w.saturating_sub(status.width() + 2));
-    line.spans.push(Span::raw(" ".repeat(w.saturating_sub(line.width() + status.width() + 1))));
-    line.spans.push(status);
-    f.render_widget(Paragraph::new(line), area);
 }

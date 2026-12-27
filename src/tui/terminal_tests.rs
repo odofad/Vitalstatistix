@@ -212,16 +212,16 @@ fn wait_for(file: &Path) {
 
 /// Half a key sequence, or one that nobody knows: the library that reads the keys then waits for
 /// the next byte. Until now the whole dashboard waited with it, for as long as nobody pressed a
-/// key: "refreshing" stayed, and no check started any more.
+/// key: the running check stayed on the screen, and no check started any more.
 #[test]
 fn half_a_key_holds_up_only_the_keys() {
     let sit = |(tag, half): (&str, &'static [u8])| {
         let mut s = Sitting::down(tag, "dashboard", "");
-        s.until("the first check's end", |s| s.screen().contains("checked "));
+        s.until("the first check's end", |s| s.screen().contains("   next "));
         s.press(b"r");
-        s.until("a check", |s| s.checks() == 2 && s.screen().contains("refreshing"));
+        s.until("a check", |s| s.checks() == 2 && s.screen().contains("● checking"));
         s.press(half);
-        s.until("that check's end", |s| s.screen().contains("checked "));
+        s.until("that check's end", |s| s.screen().contains("   next "));
         s.until("two more checks, by themselves", |s| s.checks() >= 4);
         // The first ends what was begun, whatever that was; the next is read as always.
         s.press(b"~");
@@ -249,7 +249,7 @@ fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
 #[test]
 fn no_key_is_lost() {
     let mut s = Sitting::down("many", "dashboard", "");
-    s.until("the dashboard", |s| s.screen().contains("checked "));
+    s.until("the dashboard", |s| s.screen().contains("   next "));
     // Help, 60 down and 50 up again, and what shows there is what 10 down show.
     s.press(b"?");
     s.press(&[&b"\x1b[B"[..]; 10].concat());
@@ -262,7 +262,7 @@ fn no_key_is_lost() {
     s.press(&[[&b"\x1b[B"[..]; 60].concat(), [&b"\x1b[A"[..]; 50].concat()].concat());
     s.until("the same place", |s| top(s) == ten);
     s.press(b"\x1b");
-    s.until("the dashboard again", |s| s.screen().contains("checked ") || s.screen().contains("refreshing"));
+    s.until("the dashboard again", |s| s.screen().contains("╭ Servers "));
     s.press(b"q");
     assert_eq!(s.end(), "0");
 }
@@ -273,9 +273,9 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
     let mut s = Sitting::down("waits", "waits", "");
     s.until("the wait", |s| s.screen().contains("waiting for another stix"));
     s.press(b"?");
-    s.until("the help", |s| !s.screen().contains("waiting for another stix"));
+    s.until("the help", |s| s.screen().contains("Servers > Help"));
     s.press(b"\x1b");
-    s.until("the wait again", |s| s.screen().contains("waiting for another stix"));
+    s.until("the wait again", |s| s.screen().contains("╭ Servers ") && s.screen().contains("waiting for another stix"));
     assert_eq!(s.checks(), 0, "nothing is copied meanwhile");
     let from = Instant::now();
     s.press(b"q");
@@ -287,7 +287,7 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
 #[test]
 fn it_ends_when_the_terminal_is_gone() {
     let mut s = Sitting::down("gone", "dashboard", "trap '' HUP;");
-    s.until("the dashboard", |s| s.screen().contains("checked "));
+    s.until("the dashboard", |s| s.screen().contains("   next "));
     s.script.kill().unwrap();
     s.script.wait().unwrap();
     s.until("the end", |s| s.dir.join("after").exists());

@@ -12,6 +12,8 @@ pub enum Mark {
     Good,
     /// Happening now.
     Now,
+    /// Connected now: the only one that shares its sign, as what it says is good and is now.
+    Live,
     NotYet,
     /// Needs a look.
     Look,
@@ -29,7 +31,7 @@ impl Mark {
     pub fn symbol(self) -> &'static str {
         match self {
             Self::Good => "✓",
-            Self::Now => "●",
+            Self::Now | Self::Live => "●",
             Self::NotYet => "○",
             Self::Look => "!",
             Self::Stop => "✖",
@@ -40,7 +42,7 @@ impl Mark {
 
     pub fn style(self) -> Style {
         match self {
-            Self::Good => look::good(),
+            Self::Good | Self::Live => look::good(),
             Self::Now => look::accent(),
             Self::NotYet | Self::NoValue => look::quiet(),
             Self::Look => look::look(),
@@ -73,8 +75,8 @@ pub fn selected(on: bool) -> Span<'static> {
 pub(super) mod tests {
     use super::*;
 
-    pub const ALL: [Mark; 7] =
-        [Mark::Good, Mark::Now, Mark::NotYet, Mark::Look, Mark::Stop, Mark::Selected, Mark::NoValue];
+    pub const ALL: [Mark; 8] =
+        [Mark::Good, Mark::Now, Mark::Live, Mark::NotYet, Mark::Look, Mark::Stop, Mark::Selected, Mark::NoValue];
 
     #[test]
     fn every_mark_is_one_column_wide() {

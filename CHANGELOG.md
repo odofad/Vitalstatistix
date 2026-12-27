@@ -100,14 +100,19 @@ Using it
   same computer that hangs in its check, and something that the copying had started and that
   lives on. For the first, `stix status` and the Hub box now say
   "could not check: another stix hangs" and name the process, after about two minutes.
-- While another stix checks, the dashboard says "waiting for another stix", not "refreshing".
+- While another stix checks, the dashboard says "waiting for another stix".
 - Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
   could say "could not check: clearing …".
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
   "+2 more" counts what doesn't fit.
-- A message in the dashboard's bottom line goes away at the next key or check.
+- Every page has the same top line: where you are, with the number of serious problems and of
+  warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
+  last checked and checks next. After a check that failed it shows the time of the last good one.
+  The boxes with the time and the version are gone; the version is in About.
+- The bottom line shows only the keys that do something right now. F1 still lists them all. A
+  message takes its place until the next key or check, on every page.
 - The About screen is centred, and it and `stix about` no longer have a Family line.
 
 Security

@@ -3,11 +3,13 @@
 //! I/O here; keys are in `keys`.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use super::look::Depth;
 use super::marks::Mark;
+use super::REFRESH;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, HubError};
@@ -46,7 +48,7 @@ pub enum Action {
     ClearLog,
     ExportLog,
     /// Ping this address (already checked to be an IP address).
-    Ping(std::net::IpAddr),
+    Ping(IpAddr),
 }
 
 /// The ping overlay.
@@ -104,6 +106,8 @@ pub type Message = (Mark, String);
 pub struct App {
     /// How many colours the terminal shows.
     pub depth: Depth,
+    /// This computer's name.
+    pub machine: String,
     /// The hub's address from the config.
     pub hub: String,
     pub local: Local,
@@ -119,6 +123,10 @@ pub struct App {
     /// When the last check ran; `None` before the first one finishes.
     pub checked: Option<i64>,
     pub refreshing: bool,
+    /// When a check last reached the hub.
+    pub reached: Option<i64>,
+    /// When the next check starts by itself.
+    pub next_check: Option<i64>,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
     /// A local error from the last check (the cache or log could not be used).
@@ -148,6 +156,7 @@ impl App {
     pub fn new(hub: &str, local: Local, now: i64) -> Self {
         Self {
             depth: Depth::Exact,
+            machine: String::new(),
             hub: hub.to_string(),
             local,
             now,
@@ -157,6 +166,8 @@ impl App {
             hub_error: None,
             checked: None,
             refreshing: false,
+            reached: None,
+            next_check: None,
             waits_for_other: Arc::default(),
             error: None,
             focus: Pane::Problems,
@@ -190,14 +201,38 @@ impl App {
         self.servers.len() + self.no_file.len()
     }
 
-    /// A check starts. It takes the dashboard's message away, and not the check's end: that can come
+    /// The server under the cursor: the selected server, or the selected problem's server.
+    pub fn selected(&self) -> Option<&str> {
+        match self.focus {
+            Pane::Servers => self.row_name(self.srv_sel),
+            Pane::Problems => self.problems.get(self.prob_sel).map(|r| r.problem.server.as_str()),
+        }
+    }
+
+    /// Whether there is anything to open for this name.
+    pub fn has_file(&self, name: &str) -> bool {
+        self.servers.iter().any(|s| s.name == name)
+    }
+
+    /// The first address of a server. It comes from a vitals file (untrusted, rulebook §16), so
+    /// only a real IP address counts.
+    pub fn address(&self, name: &str) -> Option<IpAddr> {
+        let row = self.servers.iter().find(|s| s.name == name)?;
+        row.ips.iter().find_map(|ip| ip.parse().ok())
+    }
+
+    /// Whether a window is open over the page; it is then what is in use.
+    pub fn window_open(&self) -> bool {
+        self.ping.is_some() || self.confirm_clear
+    }
+
+    /// A check starts. It takes the message away, and not the check's end: that can come
     /// before the message was ever drawn.
     pub fn check_started(&mut self) {
         self.refreshing = true;
         self.waits_for_other = Arc::default();
-        if self.screen == Screen::Dashboard {
-            self.message = None;
-        }
+        self.next_check = i64::try_from(REFRESH.as_secs()).ok().map(|every| self.now + every);
+        self.message = None;
     }
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.
@@ -222,6 +257,9 @@ impl App {
         self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
+        if self.hub_error.is_none() {
+            self.reached = self.checked;
+        }
         self.error = None;
         self.srv_sel = (0..self.row_count()).find(|&i| self.row_name(i) == keep.as_deref()).unwrap_or(0);
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));

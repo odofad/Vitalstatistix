@@ -86,7 +86,9 @@ pub fn suit(screen: &mut Buffer, depth: Depth) {
         }
     };
     for cell in &mut screen.content {
-        cell.fg = turn(cell.fg, &TEXT);
+        // The terminal's own ground is no colour to write with.
+        let on_chip = depth == Depth::Of16 && cell.fg == GROUND.exact;
+        cell.fg = if on_chip { Color::Black } else { turn(cell.fg, &TEXT) };
         cell.bg = turn(cell.bg, &GROUND);
     }
 }
@@ -99,6 +101,11 @@ pub fn text() -> Style {
 /// Headings, and the keys in the last line.
 pub fn strong() -> Style {
     text().bold()
+}
+
+/// The program's name in the header.
+pub fn chip() -> Style {
+    Style::new().fg(GROUND.exact).bg(ACCENT.exact).bold()
 }
 
 pub fn quiet() -> Style {
@@ -147,7 +154,7 @@ pub(super) mod tests {
             Depth::Of16 => s.of_16,
             Depth::NoColour => Color::Reset,
         };
-        ALL.into_iter().map(of).collect()
+        ALL.into_iter().map(of).chain((depth == Depth::Of16).then_some(Color::Black)).collect()
     }
 
     #[test]

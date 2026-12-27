@@ -1,15 +1,16 @@
 //! The full-screen pages (Detail, Log, Help, About) and the overlays (ping, the
 //! clear question). Pure: they read the [`App`] only.
 
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 
 use super::app::{App, Screen};
+use super::frame;
 use super::look::{self, Depth};
 use super::marks::Mark;
-use super::widgets::{centered, cut_line, cut_lines, fit, keys_line, pane, width, Keys};
+use super::widgets::{centered, cut_lines, fit, pane, width};
 use super::words;
 use crate::about;
 use crate::clock;
@@ -24,68 +25,44 @@ const TIME_W: usize = 17;
 /// The help text (`share/help.txt`): `## ` starts a heading.
 const HELP: &str = include_str!("../../share/help.txt");
 
-/// The lines of the open page in a frame with this much room inside, and the hint under it.
-fn page(app: &App, inner: Rect) -> (String, Vec<Line<'static>>, Keys) {
+/// The title of the open page and its lines, in a frame with this much room inside.
+fn page(app: &App, inner: Rect) -> (&'static str, Vec<Line<'static>>) {
     match app.screen {
         Screen::Detail => {
             let name = app.detail.clone().unwrap_or_default();
-            (
-                format!("Detail · {name}"),
-                detail_lines(app, &name, usize::from(inner.width.saturating_sub(2))),
-                &[("Esc", "back"), ("↑↓", "scroll"), ("p", "ping"), ("r", "refresh"), ("F1", "help")],
-            )
+            ("Details", detail_lines(app, &name, usize::from(inner.width.saturating_sub(2))))
         }
-        Screen::Log => (
-            "Log · history".into(),
-            log_lines(app),
-            &[
-                ("↑↓", "scroll"),
-                ("PgUp/PgDn", "page"),
-                ("c", "clear"),
-                ("e", "export"),
-                ("Esc", "back"),
-                ("F1", "help"),
-            ],
-        ),
-        Screen::Help => {
-            ("Help · stix".into(), help_lines(), &[("↑↓ PgUp/PgDn", "scroll"), ("a", "About stix"), ("Esc", "back")])
-        }
-        Screen::About => ("About stix".into(), about_lines(inner), &[("↑↓", "scroll"), ("Esc", "back to help")]),
-        Screen::Dashboard => (String::new(), Vec::new(), &[]),
+        Screen::Log => ("Problem log", log_lines(app)),
+        Screen::Help => ("Help", help_lines()),
+        Screen::About => ("About stix", about_lines(inner)),
+        Screen::Dashboard => ("", Vec::new()),
     }
 }
 
 /// How far the open page can scroll in `area` (the run loop keeps `scroll` within it).
 pub fn max_scroll(app: &App, area: Rect) -> usize {
     let inner = page_inner(area);
-    let (_, lines, _) = page(app, inner);
+    let (_, lines) = page(app, inner);
     lines.len().saturating_sub(usize::from(inner.height))
 }
 
 /// Where a page's text goes in `area`: the same rectangle [`draw_page`] uses, so End
 /// leaves no dead line (audit A-M13).
 fn page_inner(area: Rect) -> Rect {
-    let [body, _] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let [_, body, _] = frame::areas(area);
     pane("", true, Depth::Exact).inner(body)
 }
 
-/// Draws the open page over the whole screen.
+/// Draws the open page between the header and the foot line.
 pub fn draw_page(f: &mut Frame, app: &App, area: Rect) {
-    let [body, hint] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    let [_, body, _] = frame::areas(area);
     let inner = page_inner(area);
-    let (title, lines, keys) = page(app, inner);
-    let block = pane(&title, true, app.depth);
-    f.render_widget(block, body);
+    let (title, lines) = page(app, inner);
+    f.render_widget(pane(title, !app.window_open(), app.depth), body);
     let rows = usize::from(inner.height);
     let top = app.scroll.min(lines.len().saturating_sub(rows));
     let shown: Vec<Line> = cut_lines(lines.into_iter().skip(top).take(rows), usize::from(inner.width));
     f.render_widget(Paragraph::new(shown), inner);
-    let mut line = keys_line(keys);
-    if let Some((mark, text)) = &app.message {
-        line.spans.push(Span::raw("   "));
-        line.spans.push(mark.with(text));
-    }
-    f.render_widget(Paragraph::new(cut_line(line, usize::from(hint.width))), hint);
 }
 
 /// The ping overlay and the clear question, over whatever screen is open.
@@ -107,7 +84,7 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
             centered(area, 90, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX))
         };
         f.render_widget(Clear, r);
-        f.render_widget(Paragraph::new(lines).block(pane(&format!("Ping · {}", p.target), true, app.depth)), r);
+        f.render_widget(Paragraph::new(lines).block(pane(&format!("Ping {}", p.target), true, app.depth)), r);
     }
     if app.confirm_clear {
         let lines = vec![

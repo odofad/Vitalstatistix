@@ -177,9 +177,17 @@ fn sample_log() -> Vec<Entry> {
     ]
 }
 
+/// One whole check, as the loop runs it.
+pub(super) fn checked(a: &mut App, c: &Check) {
+    a.check_started();
+    a.set_check(c);
+    a.refreshing = false;
+}
+
 pub(super) fn sample_app() -> App {
     let mut a = App::new("10.8.0.1", Local { offset: 7200 }, NOW);
-    a.set_check(&sample());
+    a.machine = "laptop-1".into();
+    checked(&mut a, &sample());
     a
 }
 
@@ -247,7 +255,7 @@ pub(super) fn screens() -> Vec<Drawing> {
     c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), Since::parse("2026-12-17T15:31:00Z").unwrap());
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
-    a.set_check(&c);
+    checked(&mut a, &c);
     out.push(("Hub unreachable, 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.depth = Depth::NoColour;
@@ -272,7 +280,12 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ## Layout
 
-- **Top row:** the local time, and the program name and version.
+- **Header**, on every page: the page and what is open on it, on the dashboard with how many
+  problems are serious (✖) and how many are warnings (!); then this computer's name, whether the
+  hub can be reached, and when stix last checked and checks next. After a check that failed it
+  shows the time of the last good one.
+- **Foot line**, on every page: the keys that do something right now, the likeliest first. A
+  message takes its place until the next key or check.
 - **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the

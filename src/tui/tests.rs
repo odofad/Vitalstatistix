@@ -108,7 +108,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
 
 fn app(c: &Check) -> App {
     let mut a = App::new("10.77.0.1", Local { offset: 7200 }, NOW);
-    a.set_check(c);
+    super::mockups::checked(&mut a, c);
     a
 }
 
@@ -140,19 +140,19 @@ fn dashboard_at_both_mockup_sizes() {
     for (w, h) in [(150, 42), (120, 36)] {
         let s = screen(&a, w, h);
         for want in [
-            "╭ Time ─",
-            "19 Dec 2026  15:46",
-            "Vitalstatistix  ·  stix ",
+            " stix   Servers ! 2   ",
+            "   ● hub reachable   ✓ checked 15:46   next 15:56",
+            "╭ Hub ─",
             "✓ reachable   sillyhub file: ✓ fresh 2m ago",
             "Hub problems: ✓ none",
-            "╭ Problems (2) ",
+            "╭ Problems 2 ─",
             "│▶ ! STALE     sillyserver2  no vitals for 20 min",
             "│  ! UNIT      sillyserver1  stix-fail.service failed",
             "stix-fail.service failed",
             "STALE",
             "no vitals for 20 min",
             "Current problems only. Resolved ones are logged.",
-            "╭ Servers (3) ─",
+            "╭ Servers 3 ─",
             "│▶ sillyserver1   ✓ fresh   15:45 · 1m ago",
             "10.77.0.2  192.168.122.11",
             "up 0d 0h   last login: ubuntu  19 Dec 2026 15:40",
@@ -160,8 +160,7 @@ fn dashboard_at_both_mockup_sizes() {
             "sillyserver2   ! stale   15:26 · 20m ago",
             " =====",
             "fresh → stale → offline",
-            "←→ / Tab pane · ↑↓ move",
-            "checked 15:46 · next 15:56",
+            "\n Enter details   Tab servers   l log   r check now   F1 all keys   q quit",
         ] {
             assert!(s.contains(want), "{w}x{h} lacks {want:?}:\n{s}");
         }
@@ -203,7 +202,7 @@ fn before_the_first_check() {
     let a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
     let s = screen(&a, 120, 36);
     assert!(s.contains("● checking 10.77.0.1"), "{s}");
-    assert!(s.contains("Problems (0)"), "{s}");
+    assert!(s.contains("Problems 0"), "{s}");
 }
 
 /// A first check that was lost isn't running any more.
@@ -324,7 +323,7 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
     press(&mut a, &[KeyCode::F(1)]);
     assert_eq!(a.screen, Screen::Help);
     let s = screen(&a, 150, 42);
-    for want in ["Help · stix", "stix in a nutshell", "a About stix", "Esc back"] {
+    for want in ["Servers > Help", "╭ Help ─", "stix in a nutshell", "a about stix", "Esc back"] {
         assert!(s.contains(want), "help lacks {want:?}:\n{s}");
     }
     press(&mut a, &[KeyCode::Char('a')]);
@@ -350,15 +349,14 @@ fn about_is_one_centred_block() {
         let mut a = app(&testbed(None));
         press(&mut a, &[KeyCode::F(1), KeyCode::Char('a')]);
         let s = screen(&a, w, h);
-        // Inside the border, above the hint line.
-        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 3);
+        // Inside the border, between the header and the foot line.
+        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 5);
         let (left, top) = ((inner_w - block) / 2, (inner_h - text.len()) / 2);
-        let rows: Vec<String> = s.lines().skip(1).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
+        let rows: Vec<String> = s.lines().skip(3).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
         assert!(rows[..top].iter().all(|r| r.trim().is_empty()), "{w}x{h}:\n{s}");
         for (row, line) in rows[top..].iter().zip(&text) {
             assert_eq!(row.trim_end(), format!("{}{line}", " ".repeat(left)).trim_end(), "{w}x{h}");
         }
-        assert!(s.ends_with("Esc back to help"), "{s}");
     }
 }
 
@@ -390,7 +388,7 @@ fn detail_shows_the_selected_server() {
     for (w, h) in [(150, 42), (120, 36)] {
         let s = screen(&a, w, h);
         for want in [
-            "Detail · sillyserver1",
+            "Servers > sillyserver1 ",
             "hostname       test-a",
             "state          ✓ fresh",
             "load           0.74  (1 core)",
@@ -567,7 +565,7 @@ fn detail_says_when_smart_is_not_checked() {
 fn l_opens_the_log_from_the_dashboard_only() {
     for l in ['l', 'L'] {
         let mut a = app(&testbed(None));
-        assert!(screen(&a, 120, 36).contains(" · l log · "), "the key line names it");
+        assert!(screen(&a, 120, 36).contains("   l log   "), "the foot line names it");
         assert_eq!(press(&mut a, &[KeyCode::Char(l)]), [Action::LoadLog], "{l}");
         assert_eq!(a.screen, Screen::Log);
         for other in [Screen::Log, Screen::Detail, Screen::Help, Screen::About] {
@@ -607,7 +605,7 @@ fn ping_only_a_real_address() {
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty(), "p works in the Servers pane");
     a.focus = Pane::Servers;
     assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.77.0.2".parse().unwrap())]);
-    assert!(screen(&a, 150, 42).contains("Ping · sillyserver1 10.77.0.2"));
+    assert!(screen(&a, 150, 42).contains("╭ Ping sillyserver1 10.77.0.2"));
     press(&mut a, &[KeyCode::Char('x')]);
     assert!(a.ping.is_none(), "any key closes");
     a.servers[0].ips = vec!["-oProxyCommand=x".into()];
@@ -619,7 +617,7 @@ fn ping_only_a_real_address() {
 fn hub_box(a: &App, w: u16, h: u16) -> Vec<String> {
     let s = screen(a, w, h);
     let inner = |l: &str| l.split('│').nth(1).unwrap_or_default().trim().to_string();
-    s.lines().skip(4).take(3).map(inner).collect()
+    s.lines().skip(3).take(3).map(inner).collect()
 }
 
 /// The problems of the hub's machine and what a HUB line says each have a line, and what doesn't
@@ -691,7 +689,7 @@ fn a_missing_server_has_a_row_after_the_others() {
     let a = app(&with_missing(&["web03", "backup09"]));
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        assert!(s.contains("Servers (3)"), "only those with a file count: {s}");
+        assert!(s.contains("Servers 3 ─"), "only those with a file count: {s}");
         let rows = ["sillyserver2 ", "backup09       ! no file on the hub", "web03          ! no file on the hub"];
         let pane = usize::from(w) * 53 / 100;
         let lines: Vec<String> = s.lines().map(|l| l.chars().skip(pane).collect()).collect();
@@ -705,7 +703,7 @@ fn a_missing_server_has_a_row_after_the_others() {
     let none =
         app(&Check { fetched: Fetched { servers: Vec::new(), ..testbed(None).fetched }, ..with_missing(&["web03"]) });
     let s = screen(&none, 150, 42);
-    assert!(s.contains("Servers (0)") && s.contains("web03") && !s.contains("No server files"), "{s}");
+    assert!(s.contains("Servers 0 ─") && s.contains("web03") && !s.contains("No server files"), "{s}");
 }
 
 #[test]
@@ -742,19 +740,19 @@ fn a_missing_server_opens_nothing_and_says_why() {
     assert_eq!((a.screen, said(&a)), (Screen::Dashboard, why), "its line in Problems");
 }
 
-/// Another stix is checking: the bottom line says that this check waits, and the keys work.
+/// Another stix is checking: the header says that this check waits, and the keys work.
 #[test]
 fn a_check_that_waits_says_so_and_takes_keys() {
     let mut a = app(&testbed(None));
     a.check_started();
-    assert!(screen(&a, 120, 36).contains("refreshing …"));
+    assert!(screen(&a, 120, 36).contains("   ● checking\n"));
     a.waits_for_other.store(true, std::sync::atomic::Ordering::Relaxed);
     let s = screen(&a, 120, 36);
-    assert!(s.contains("q quit") && s.contains("waiting for another stix …") && !s.contains("refreshing"), "{s}");
+    assert!(s.contains("q quit") && s.contains("   ● waiting for another stix\n") && !s.contains("checking"), "{s}");
     press(&mut a, &[KeyCode::F(1), KeyCode::Esc]);
     assert_eq!(press(&mut a, &[KeyCode::Char('q')]), [Action::Quit]);
     a.check_started();
-    assert!(screen(&a, 120, 36).contains("refreshing …"), "the next check begins afresh");
+    assert!(screen(&a, 120, 36).contains("   ● checking\n"), "the next check begins afresh");
 }
 
 /// A check can end between the key and the next frame: what the key said must still be drawn.
@@ -769,11 +767,11 @@ fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {
     a.set_check(&missing);
     assert!(screen(&a, 120, 36).contains("web03 has no file on the hub"));
     a.check_started();
-    assert!(a.refreshing && a.message.is_none(), "so the times of the checks come back by themselves");
+    assert!(a.refreshing && a.message.is_none(), "so the keys come back by themselves");
     a.open(Screen::Log);
     a.message = Some((Mark::Good, "exported to ~/a.txt".into()));
     a.check_started();
-    assert!(a.message.is_some(), "a page has no other use for that line");
+    assert!(a.message.is_none(), "on a page too");
 }
 
 #[test]

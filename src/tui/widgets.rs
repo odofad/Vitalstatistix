@@ -17,19 +17,6 @@ pub fn pane(title: &str, in_use: bool, depth: Depth) -> Block<'static> {
         .title(Span::styled(format!(" {title} "), name))
 }
 
-/// Keys and what they do, for the last line of a screen.
-pub type Keys = &'static [(&'static str, &'static str)];
-
-pub fn keys_line(keys: Keys) -> Line<'static> {
-    let mut spans = Vec::new();
-    for (i, (key, does)) in keys.iter().enumerate() {
-        spans.push(Span::styled(if i == 0 { " " } else { " · " }, look::quiet()));
-        spans.push(Span::styled(*key, look::strong()));
-        spans.push(Span::styled(format!(" {does}"), look::quiet()));
-    }
-    Line::from(spans)
-}
-
 /// How many columns `s` takes.
 pub fn width(s: &str) -> usize {
     Span::raw(s).width()

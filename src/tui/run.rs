@@ -21,7 +21,7 @@ use crate::check::{self, Check};
 use crate::clock::{self, Local};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
-use crate::{cmd, problemlog, vitals};
+use crate::{cmd, problemlog, setup, vitals};
 
 /// `stix`: the dashboard, until `q`.
 ///
@@ -32,6 +32,8 @@ pub fn run() -> Result<()> {
     let cfg = fetch::load_config(&paths)?;
     let mut app = App::new(&cfg.hub, Local { offset: clock::local_offset() }, clock::epoch(SystemTime::now()));
     app.depth = Depth::from_env();
+    // Without a usable name the header leaves it out.
+    app.machine = setup::short_hostname().unwrap_or_default();
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err(Error::new(

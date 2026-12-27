@@ -82,9 +82,12 @@ itself, and setup refuses. To watch from the hub, run `stix setup client` there.
 
 ## The dashboard
 
-The screen has four parts.
+The top line is on every page. On the left is where you are, such as "Servers > gw02"; on the
+dashboard it counts the problems instead, the serious ones (✖) and the warnings (!). On the
+right are this computer's name, whether the hub can be reached, when stix last checked and when
+it checks next. When a check fails, the time stays that of the last good one.
 
-  Time       the local date and time.
+Below it are three panes.
 
   Hub        whether the hub can be reached, and how old the hub's own file is.
              Problems on the hub machine itself, and what a HUB line says, are listed here too.
@@ -106,11 +109,12 @@ The screen has four parts.
              the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
 
-The bottom line lists the keys, when stix last checked, and when it checks next.
+The bottom line lists the keys that do something right now, the likeliest first; F1 shows them
+all. A message takes its place until you press a key or the next check starts.
 
 Marks, each in front of the word it belongs to:
   ✓  green    fine, or done
-  ●  blue     happening now
+  ●  blue     happening now (green in "hub reachable")
   ○  grey     not yet
   !  yellow   needs a look: stale, a failed service, high load
   ✖  red      failed or refused: offline, hardware, hub unreachable
@@ -148,8 +152,8 @@ instead; make the window bigger.
 ## How checking works
 
 stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
-The check runs in the background, so the screen never freezes; the bottom line says
-"refreshing" while it runs, or "waiting for another stix" while another one checks. The "ago"
+The check runs in the background, so the screen never freezes; the top line says
+"checking" while it runs, or "waiting for another stix" while another one checks. The "ago"
 times count up every second in between.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to

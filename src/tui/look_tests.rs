@@ -12,6 +12,7 @@ use super::app::{App, Pane};
 use super::look::tests::{allowed, DEPTHS};
 use super::look::Depth;
 use super::marks::tests::ALL as MARKS;
+use super::marks::Mark;
 use super::mockups::{sample_app, screens};
 use super::tests::{cached, drawn, key, screen, vitals};
 use super::words;
@@ -83,16 +84,18 @@ fn colour_never_says_it_alone() {
         }
     }
     // A cell in the colour of a state belongs to a text that starts with its mark.
-    let states =
-        MARKS.map(|m| (m.symbol(), m.style().fg.unwrap())).into_iter().filter(|(m, _)| ["✓", "!", "✖"].contains(m));
-    let states: Vec<(&str, Color)> = states.collect();
+    let marks = |colour: Color| -> Vec<&str> {
+        let of_a_state = [Mark::Good, Mark::Look, Mark::Stop].map(|m| m.style().fg.unwrap()).contains(&colour);
+        MARKS.iter().filter(|m| of_a_state && m.style().fg == Some(colour)).map(|m| m.symbol()).collect()
+    };
     for (title, _, buf) in every_drawing().filter(|d| d.1 == Depth::Exact) {
         for y in 0..buf.area.height {
             let mut before = Color::Reset;
             for x in 0..buf.area.width {
                 let cell = &buf[(x, y)];
-                if let Some((mark, _)) = states.iter().find(|(_, colour)| *colour == cell.fg && before != cell.fg) {
-                    assert_eq!(cell.symbol(), *mark, "{title}: a text at {x}, {y} without its mark");
+                let marks = marks(cell.fg);
+                if before != cell.fg && !marks.is_empty() {
+                    assert!(marks.contains(&cell.symbol()), "{title}: a text at {x}, {y} without its mark");
                 }
                 before = cell.fg;
             }
@@ -118,13 +121,22 @@ fn every_state_reads_with_few_colours_or_none() {
                 format!("{} {:<8}  {}", words::kind(r.problem.kind).symbol(), r.problem.label(), r.problem.server);
             assert!(s.contains(&row), "{depth:?} lacks {row:?}: {s}");
         }
-        let states =
-            ["✓ fresh", "! stale", "✖ offline", "! no file on the hub", "! updates waiting", "✓ reachable", "✓ none"];
+        let states = [
+            "✓ fresh",
+            "! stale",
+            "✖ offline",
+            "! no file on the hub",
+            "! updates waiting",
+            "✓ reachable",
+            "✓ none",
+            "● hub reachable",
+        ];
         assert!(states.iter().all(|t| s.contains(t)), "{depth:?}: {s}");
         app.check_started();
-        assert!(screen(&app, w, h).contains("● refreshing"), "{depth:?}");
+        assert!(screen(&app, w, h).contains("● checking"), "{depth:?}");
         app.hub_error = Some(HubError::Unreachable("No route to host".into()));
-        assert!(screen(&app, w, h).contains("✖ unreachable"), "{depth:?}");
+        let s = screen(&app, w, h);
+        assert!(s.contains("✖ unreachable") && s.contains("✖ hub unreachable"), "{depth:?}");
         let mut app = App { depth, ..App::new("10.8.0.1", app.local, app.now) };
         assert!(screen(&app, w, h).contains("● checking"), "{depth:?}");
         app.error = Some("could not check: x".into());
