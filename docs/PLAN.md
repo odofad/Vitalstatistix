@@ -265,8 +265,8 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 | --- | --- |
 | Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `iproute2` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
+| Depends | `openssh-client`, `cron`, `iproute2`, `procps` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo`, `procps` (resolute's default toolchain) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
@@ -275,10 +275,10 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 **Each release**
 
-1. Update `debian/changelog` (for example `0.1.3-1~resolute1`) and `STIX_COMMIT` in `debian/rules`, and commit them.
+1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
 2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
-3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
-   proving ground, not an experimental PPA.
+3. `dput ppa:odofad/stable`, by hand. `dev` is also built every night, into the experimental
+   PPA (Wilhelm, 27 Dec 2026), so all that goes into `dev` must build as a package.
 4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.

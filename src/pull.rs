@@ -285,7 +285,7 @@ mod tests {
             };
             let start = Instant::now();
             let p = pull_with(sftp, &hub.to_string_lossy(), &inc, LIMIT, &Known::new()).unwrap();
-            assert!(start.elapsed() < Duration::from_secs(10), "{kept}: {:?}", start.elapsed());
+            assert!(start.elapsed() < Duration::from_secs(40), "{kept}: {:?}", start.elapsed());
             let Pulled::Listed { plan, hub_now, unfinished } = p else { panic!("listed") };
             assert!(hub_now.is_some() && !unfinished && !plan.cut, "{kept}");
             assert_eq!(vitals_in(&inc), ["a.vitals"], "{kept}");

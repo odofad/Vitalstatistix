@@ -154,6 +154,7 @@ mod tests {
         let full = full().join("\n");
         assert!(full.contains("V I T A L S T A T I S T I X"));
         assert!(full.contains(&format!("Version    {}", env!("CARGO_PKG_VERSION"))));
+        assert!(version().starts_with(&format!("{} (", env!("CARGO_PKG_VERSION"))), "stix --version");
         assert!(full.contains("Apache License 2.0"));
         let crates = crates();
         assert!(crates.iter().any(|c| c.name == "ratatui"), "ratatui is in share/third-party.txt");
