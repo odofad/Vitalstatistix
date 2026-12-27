@@ -12,7 +12,8 @@ use std::{fs, thread};
 use super::app::App;
 use super::run;
 use crate::clock::Local;
-use crate::fetch::{Config, Paths};
+use crate::cmd;
+use crate::fetch::{self, Config, Paths};
 
 const ROLE: &str = "STIX_TERMINAL_TEST";
 /// In place of the 10 minutes between two checks.
@@ -149,8 +150,21 @@ impl Sitting {
         assert_eq!(file("before"), file("after"), "the terminal's settings");
         let code = file("code").trim().to_string();
         self.script.wait().unwrap();
-        fs::remove_dir_all(&self.dir).unwrap();
         code
+    }
+}
+
+/// A test that fails leaves nothing behind either.
+impl Drop for Sitting {
+    fn drop(&mut self) {
+        // The dashboard's own process, should it live on without its terminal.
+        let id = fs::read_to_string(self.dir.join("pid")).unwrap_or_default();
+        if !id.is_empty() && !self.dir.join("code").exists() {
+            let _ = Command::new("kill").args(["-KILL", &id]).stderr(Stdio::null()).status();
+        }
+        let _ = self.script.kill();
+        let _ = self.script.wait();
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -159,13 +173,17 @@ impl Sitting {
 fn the_dashboard_itself() {
     let Ok(role) = std::env::var(ROLE) else { return };
     let dir = PathBuf::from(std::env::var_os("STIX_TEST_DIR").unwrap());
-    // Should a test fail, nothing of it stays for long.
+    fs::write(dir.join("pid"), std::process::id().to_string()).unwrap();
+    // Should even the one that runs the test be killed, this doesn't stay for long.
     thread::spawn(|| {
         thread::sleep(Duration::from_secs(60));
         std::process::exit(9);
     });
     let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: ["web03".to_string()].into() };
     let mut app = App::new(&cfg.hub, Local { offset: 0 }, 0);
+    let paths = Paths::under(&dir, None, None);
+    // Stands in for another stix that is checking.
+    let _other = (role == "waits").then(|| fetch::lock(&paths, &fetch::LIMITS, &|_| ()).unwrap());
     let ended = run::in_terminal(|terminal| {
         if role == "crash" {
             let _keys = run::read_keys();
@@ -174,8 +192,9 @@ fn the_dashboard_itself() {
             thread::sleep(Duration::from_millis(300));
             panic!("on purpose");
         }
-        run::event_loop(terminal, &mut app, &cfg, &Paths::under(&dir, None, None), EVERY)
+        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY)
     });
+    cmd::stop_all();
     if let Err(e) = ended {
         fs::write(dir.join("error"), e.to_string()).unwrap();
         std::process::exit(3);
@@ -184,7 +203,9 @@ fn the_dashboard_itself() {
 }
 
 fn wait_for(file: &Path) {
+    let from = Instant::now();
     while !file.exists() {
+        assert!(from.elapsed() < Duration::from_secs(20), "{}: not within 20 s", file.display());
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -229,7 +250,7 @@ fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
 fn no_key_is_lost() {
     let mut s = Sitting::down("many", "dashboard", "");
     s.until("the dashboard", |s| s.screen().contains("checked "));
-    // Help, 600 down and 590 up again, and what shows there is what 10 down show.
+    // Help, 60 down and 50 up again, and what shows there is what 10 down show.
     s.press(b"?");
     s.press(&[&b"\x1b[B"[..]; 10].concat());
     let top = |s: &Sitting| s.screen().lines().skip(1).take(20).collect::<Vec<_>>().join("\n");
@@ -246,6 +267,22 @@ fn no_key_is_lost() {
     assert_eq!(s.end(), "0");
 }
 
+/// Another stix is checking, and this one waits for it: the keys work, and `q` ends it at once.
+#[test]
+fn a_dashboard_that_waits_for_another_stix_can_be_left() {
+    let mut s = Sitting::down("waits", "waits", "");
+    s.until("the wait", |s| s.screen().contains("waiting for another stix"));
+    s.press(b"?");
+    s.until("the help", |s| !s.screen().contains("waiting for another stix"));
+    s.press(b"\x1b");
+    s.until("the wait again", |s| s.screen().contains("waiting for another stix"));
+    assert_eq!(s.checks(), 0, "nothing is copied meanwhile");
+    let from = Instant::now();
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+    assert!(from.elapsed() < Duration::from_secs(5), "{:?}", from.elapsed());
+}
+
 /// The terminal's window was closed, and nothing told stix (`nohup`).
 #[test]
 fn it_ends_when_the_terminal_is_gone() {
@@ -257,5 +294,4 @@ fn it_ends_when_the_terminal_is_gone() {
     assert_eq!(fs::read_to_string(s.dir.join("code")).unwrap(), "3\n", "with an error, and no panic");
     let why = fs::read_to_string(s.dir.join("error")).unwrap();
     assert!(why.starts_with("terminal: ") || why.contains("terminal"), "{why}");
-    fs::remove_dir_all(&s.dir).unwrap();
 }

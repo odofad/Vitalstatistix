@@ -98,9 +98,9 @@ check.
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
-- `.waits`: `<checks> <cut|refused|waiting|over> <first> <last> <server>` per server the last fetch
-  didn't copy: how many checks in a row, why (the time ran out during its copy; it was refused
-  or grew too large; its turn never came; it was past the 500 limit), and when the first and the latest of those checks were, in
+- `.waits`: `<checks> <cut|refused|waiting|over|blocked> <first> <last> <server>` per server the last fetch
+  didn't copy, or whose good copy has a folder in its place: how many checks in a row, why (the time ran out during its copy; it was refused
+  or grew too large; its turn never came; it was past the 500 limit; the folder), and when the first and the latest of those checks were, in
   epoch seconds by this client's clock. No file when all were copied. It sets the copy order
   and ends "not judged" after 30 minutes. A missing or damaged file, or a time that makes no
   sense, starts both afresh.
@@ -109,7 +109,7 @@ check.
   seconds, the second by this client's clock. The line stays until a file with another date is
   copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
   same date. A missing or damaged line, or a first sight in the future, starts that afresh.
-- `.incoming/`: the fetch in progress.
+- `.incoming.<pid>/`: the fetch in progress, by the process that does it.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
 ## Clock probe — `/files/.clock-<host>-<user>` (hub)
@@ -121,7 +121,10 @@ check.
 ## Check lock — `~/.cache/stix/.lock`
 
 - Held by `stix status`, the dashboard's check and the log's Clear, so only one runs at a
-  time per user. Empty; not a contract.
+  time per user. Not a contract.
+- 32 bytes, one line: the process id of the check that last took the lock, and when it did, in
+  nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
+- Never written through a link: a symbolic or hard link in its place is removed first.
 
 ## App health — health file and registration
 

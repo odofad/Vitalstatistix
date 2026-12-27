@@ -12,7 +12,7 @@ use crate::vitals;
 /// Everything for group and others.
 const OTHERS: u32 = 0o077;
 /// The most that [`TextFile::read`] takes in, in bytes: far more than any config holds.
-const TEXT_MAX: u64 = 1024 * 1024;
+pub const TEXT_MAX: u64 = 1024 * 1024;
 
 /// Linux's `O_NONBLOCK`: opening a pipe with it doesn't wait for the other end. The standard
 /// library has no name for it. The kernel gives it this value on every architecture but these
@@ -25,7 +25,7 @@ const TEXT_MAX: u64 = 1024 * 1024;
     target_arch = "sparc",
     target_arch = "sparc64"
 )))]
-const O_NONBLOCK: i32 = 0o4000;
+pub const O_NONBLOCK: i32 = 0o4000;
 
 /// Creates the folder `path` with mode 700, or takes group and others off an existing one.
 /// Folders above it are created with the usual mode: they are not only stix's.

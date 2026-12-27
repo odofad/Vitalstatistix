@@ -1,5 +1,7 @@
 //! Drawing the dashboard (docs/mockups/stix.md). Pure: it reads the [`App`] only.
 
+use std::sync::atomic::Ordering;
+
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -319,7 +321,8 @@ fn draw_hint(f: &mut Frame, app: &App, area: Rect) {
     let status = if let Some(m) = &app.message {
         format!("{m} ")
     } else if app.refreshing {
-        "refreshing … ".to_string()
+        let waits = app.waits_for_other.load(Ordering::Relaxed);
+        if waits { "waiting for another stix … " } else { "refreshing … " }.to_string()
     } else if let Some(t) = app.checked {
         let next = t + i64::try_from(REFRESH.as_secs()).unwrap_or(600);
         format!("checked {} · next {} ", app.local.time(t), app.local.time(next))

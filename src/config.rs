@@ -76,7 +76,9 @@ pub fn look(config: &Path, purpose: Purpose) -> Result<Found> {
             fs::metadata(&path).map_or(Ok(()), |m| may(&m))?;
             Err(unreadable(config, &e))
         }
-        Err(_) if there.is_symlink() => Err(private::refused(config)),
+        // Only a folder that was there from the start is one. While a link is being replaced, ext4
+        // may open the folder that the link is in.
+        Err(_) if !there.is_dir() => Err(private::refused(config)),
         Err(_) if private::full_folder(config) => {
             let msg = format!("{} is a folder, not a file, and it isn't empty; move it away first", shown(config));
             Err(Error::new(ErrorKind::BadInput, msg))

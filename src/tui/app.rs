@@ -3,6 +3,8 @@
 //! I/O here; keys are in `keys`.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use crate::check::Check;
 use crate::clock::{self, Local};
@@ -110,6 +112,8 @@ pub struct App {
     /// When the last check ran; `None` before the first one finishes.
     pub checked: Option<i64>,
     pub refreshing: bool,
+    /// Set by the running check: another stix is checking, and this check waits for it.
+    pub waits_for_other: Arc<AtomicBool>,
     /// A local error from the last check (the cache or log could not be used).
     pub error: Option<String>,
     pub focus: Pane,
@@ -145,6 +149,7 @@ impl App {
             hub_error: None,
             checked: None,
             refreshing: false,
+            waits_for_other: Arc::default(),
             error: None,
             focus: Pane::Problems,
             prob_sel: 0,
@@ -181,6 +186,7 @@ impl App {
     /// before the message was ever drawn.
     pub fn check_started(&mut self) {
         self.refreshing = true;
+        self.waits_for_other = Arc::default();
         if self.screen == Screen::Dashboard {
             self.message = None;
         }

@@ -73,12 +73,18 @@ fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
 /// Fetches, judges and records.
 ///
 /// # Errors
-/// Local file problems; an unreachable hub is a HUB problem, not an error.
+/// Local file problems, or another stix that hangs; an unreachable hub is a HUB problem, not an error.
 pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
+    run_within(cfg, paths, &fetch::LIMITS, &|_| ())
+}
+
+/// [`run`] within these limits; `waiting` is told when this check begins to wait for another
+/// stix, and when it no longer does.
+pub fn run_within(cfg: &Config, paths: &Paths, limits: &fetch::Limits, waiting: &dyn Fn(bool)) -> Result<Check> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log.
-    let _lock = fetch::lock(paths)?;
+    let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let fetched = fetch::refresh(cfg, paths, now)?;
+    let fetched = fetch::refresh(cfg, paths, now, limits.copying)?;
     let problems = problems(cfg, paths, &fetched)?;
     problemlog::record(&paths.log, &problems, &starts(&fetched, &problems), now)?;
     let since = problemlog::open_since(&paths.log)?;
@@ -309,6 +315,52 @@ mod tests {
         }
         assert_eq!(check(&[("a", &good)]).unwrap(), (vec!["a".to_string()], vec![]));
         assert!(check(&[("a", "junk")]).is_ok() && check(&[("a", "junk")]).unwrap().1[0].starts_with("UNREADABLE"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder came in the place of a server's good copy. Nothing can be known of it then, so its
+    /// open problem isn't resolved, for half an hour; then it is UNREADABLE.
+    #[test]
+    fn a_folder_in_place_of_the_good_copy_resolves_nothing() {
+        let dir = std::env::temp_dir().join(format!("stix-check-blocked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let from = SystemTime::now();
+        let check = |minute: u64, vitals: &str| {
+            let now = from + std::time::Duration::from_secs(minute * 60);
+            let inc = dir.join("in");
+            std::fs::create_dir_all(&inc).unwrap();
+            let file = inc.join("a.vitals");
+            std::fs::write(&file, vitals).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(now).unwrap();
+            let text = "-rw-r----- 1 999 988 900 Dec 27 10:00 /files/a.vitals\n";
+            let plan = crate::listing::Plan::new(text, "/files", false, &crate::listing::Known::new());
+            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false };
+            let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
+            let found = problems(&config(""), &paths, &fetched).unwrap();
+            let logged = problemlog::record(&paths.log, &found, &Starts::new(), now).unwrap();
+            // The fixture's time is not this test's: CLOCK is no part of it.
+            let of_a = found.iter().filter(|p| p.server == "a").map(|p| p.kind);
+            let of_a: Vec<_> = of_a.filter(|k| *k != ProblemKind::Clock).collect();
+            (of_a, logged.iter().filter(|e| e.kind == ProblemKind::Unit).count(), fetched.servers.len())
+        };
+        let failed = include_str!("../tests/fixtures/failed-unit.vitals");
+        let (unit, unreadable) = (vec![ProblemKind::Unit], vec![ProblemKind::Unreadable]);
+        assert_eq!(check(0, failed), (unit.clone(), 1, 1));
+        let copy = paths.cache.join("a.vitals");
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::create_dir_all(copy.join("mine")).unwrap();
+        for minute in [10, 20, 30] {
+            assert_eq!(check(minute, failed), (unit.clone(), 0, 1), "minute {minute}: still open, and it has its row");
+        }
+        assert_eq!(check(40, failed).0, unreadable, "after half an hour");
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert_eq!(check(50, failed).0, unit, "the folder is gone");
+        // It was already so when a file that is no good arrives.
+        std::fs::remove_file(&copy).unwrap();
+        std::fs::create_dir_all(copy.join("mine")).unwrap();
+        assert_eq!(check(60, "junk").0, unit, "one bad fetch says nothing");
+        assert_eq!(check(70, "junk").0, unreadable);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

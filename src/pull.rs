@@ -34,7 +34,7 @@ pub enum Pulled {
     Failed(HubError),
 }
 
-/// Two `sftp` sessions within one [`cmd::NETWORK`] limit, so a file's size is known before
+/// Two `sftp` sessions within one `limit`, [`cmd::NETWORK`] at most, so a file's size is known before
 /// it is copied: any key holder can make a file of any size.
 /// 1. list the folder with sizes, write the clock probe and read its time back (the hub's clock);
 /// 2. copy, by name, only the files [`Plan`] wants.
@@ -47,7 +47,7 @@ pub enum Pulled {
 ///
 /// # Errors
 /// Local file problems, or sftp not installed; a hub that can't be read is [`Pulled::Failed`].
-pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Result<Pulled> {
+pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limit: Duration, known: &Known) -> Result<Pulled> {
     let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
     let batch_file = incoming.join(".batch");
     let sftp = |run: Run, batch: &str, limit: Duration| {
@@ -58,7 +58,7 @@ pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Resu
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         cmd::capture("sftp", &args, None, limit)
     };
-    pull_with(sftp, REMOTE_DIR, incoming, cmd::NETWORK, known)
+    pull_with(sftp, REMOTE_DIR, incoming, limit, known)
 }
 
 /// sftp's own options for one run. No -q: it would also hide ssh's reason for a failed
@@ -262,6 +262,35 @@ mod tests {
             ]
         );
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// An sftp that ends and leaves something behind that has its stdout or its stderr open, as a
+    /// `ProxyCommand` in the user's own ssh config can.
+    #[test]
+    fn an_sftp_that_leaves_something_behind_holds_nothing_up() {
+        if !Path::new(SFTP_SERVER).exists() {
+            return;
+        }
+        for kept in ["2>/dev/null", ">/dev/null"] {
+            let (d, hub, inc) = folders("left-behind");
+            fs::write(hub.join("a.vitals"), healthy()).unwrap();
+            let tool = format!("sftp \"$@\"; rc=$?; setsid sleep 60 {kept} & exit $rc");
+            let sftp = |run: Run, batch: &str, limit: Duration| {
+                let file = d.join("batch");
+                fs::write(&file, batch).unwrap();
+                let mut args = vec!["-c".to_string(), tool.clone(), "sftp".to_string()];
+                args.extend(run_options(run, &file));
+                args.extend(["-D".to_string(), SFTP_SERVER.to_string()]);
+                cmd::capture("sh", &args.iter().map(String::as_str).collect::<Vec<_>>(), None, limit)
+            };
+            let start = Instant::now();
+            let p = pull_with(sftp, &hub.to_string_lossy(), &inc, LIMIT, &Known::new()).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(10), "{kept}: {:?}", start.elapsed());
+            let Pulled::Listed { plan, hub_now, unfinished } = p else { panic!("listed") };
+            assert!(hub_now.is_some() && !unfinished && !plan.cut, "{kept}");
+            assert_eq!(vitals_in(&inc), ["a.vitals"], "{kept}");
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     /// Any key holder can take the mode off this client's probe file on the hub, so that its
