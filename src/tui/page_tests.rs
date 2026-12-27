@@ -1,6 +1,9 @@
 //! The pages: a server's page with nothing, little and far too much on it, the log's table, the
 //! keys in the help, and the windows.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -368,4 +371,83 @@ fn the_windows_hold_their_text() {
     a.on_key(key(KeyCode::Char('c')));
     assert!(screen(&a, 120, 36).contains("  y clear   any other key keep it "));
     assert_eq!(bold(&a, 120, 36), ["Clear the problem log?", "y|any other key"]);
+}
+
+/// Every page and every window, with nothing in it and with far too much.
+fn every_page() -> Vec<App> {
+    let nothing = Check { problems: Vec::new(), ..sample() };
+    let mut empty = sample_app();
+    checked(
+        &mut empty,
+        &Check { fetched: crate::fetch::Fetched { servers: Vec::new(), ..nothing.fetched }, ..nothing },
+    );
+    let name = "日本語-a-server-with-a-very-long-name.of.a.deep.domain.example.org";
+    let long = "日本語 text without an end ".repeat(12);
+    let lots =
+        [("ips", long.trim()), ("failed_units", long.trim()), ("app_web", "problem"), ("app_web_problems", &long)];
+    let server = cached(name, vitals("healthy-resolute.vitals", &lots), 1);
+    let mut problems = status::content_problems(name, server.vitals.as_ref().unwrap());
+    problems.push(Problem::new(ProblemKind::Hub, "hub", "", long.clone()));
+    let mut full = page_of(server, problems);
+    full.detail = Some(name.into());
+    let entry = |event| Entry {
+        at: Since::parse("<=2025-12-16T20:30:00Z").unwrap(),
+        event,
+        kind: ProblemKind::App,
+        server: name.into(),
+        subject: long.clone(),
+        detail: long.clone(),
+    };
+    full.log = vec![entry(Event::Appeared), entry(Event::Resolved)];
+    let mut unread = full.clone();
+    unread.vitals.clear();
+    let mut away = full.clone();
+    away.error = Some(long.clone());
+    let fresh = App::new("10.8.0.1", crate::clock::Local { offset: 0 }, 0);
+    let ping = |lines: Vec<String>, done| Some(Ping { target: format!("{name} 10.8.0.1"), lines, done });
+    let mut all = vec![
+        App { ping: ping(Vec::new(), false), screen: Screen::Dashboard, ..full.clone() },
+        App { ping: ping(vec![long.clone(); 9], true), screen: Screen::Detail, ..full.clone() },
+        App { confirm_clear: true, screen: Screen::Log, ..full.clone() },
+        App { screen: Screen::Dashboard, ..away },
+        unread,
+    ];
+    // These two say the same whatever the data.
+    all.extend([Screen::Help, Screen::About].map(|screen| App { screen, ..full.clone() }));
+    for data in [fresh, empty, full] {
+        all.extend([Screen::Dashboard, Screen::Detail, Screen::Log].map(|screen| App { screen, ..data.clone() }));
+    }
+    all
+}
+
+/// The run loop measures a page before anything looks at the size of the window, and a window can
+/// have any size: none may end the program.
+fn takes_sizes(sizes: &[(u16, u16)]) {
+    let pages = every_page();
+    let next = AtomicUsize::new(0);
+    // One size for all the pages: ratatui then divides the window once and not for each of them.
+    let work = || {
+        while let Some(&(w, h)) = sizes.get(next.fetch_add(1, Ordering::Relaxed)) {
+            for app in &pages {
+                let last = max_scroll(app, Rect::new(0, 0, w, h));
+                drawn(&App { scroll: last, ..app.clone() }, w, h);
+            }
+        }
+    };
+    thread::scope(|s| (0..4).for_each(|_| drop(s.spawn(work))));
+}
+
+/// Every width, every height, and all the small windows.
+#[test]
+fn every_page_takes_every_width_and_height() {
+    let small = (1..=30).flat_map(|w| (1..=6).map(move |h| (w, h)));
+    let sizes: Vec<_> = small.chain((1..=160).map(|w| (w, 36))).chain((1..=50).map(|h| (120, h))).collect();
+    takes_sizes(&sizes);
+}
+
+/// All 8000 sizes: `cargo test --release every_page_takes_every_size -- --ignored`.
+#[test]
+#[ignore = "takes minutes"]
+fn every_page_takes_every_size() {
+    takes_sizes(&(1..=160).flat_map(|w| (1..=50).map(move |h| (w, h))).collect::<Vec<_>>());
 }

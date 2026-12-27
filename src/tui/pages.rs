@@ -145,7 +145,9 @@ fn log_page(app: &App, w: usize, rows: usize) -> Page {
     // Only a "before" makes a time longer than usual.
     let when_w = app.log.iter().filter(|e| e.at.or_earlier).map(|e| width(&when(e))).max().unwrap_or(0).max(TIME_W);
     let kind_w = app.log.iter().map(|e| width(&label(e))).max().unwrap_or(0).clamp("KIND".len(), KIND_MAX);
-    let server_w = app.log.iter().map(|e| width(&e.server)).max().unwrap_or(0).clamp("SERVER".len(), w / 4);
+    // A page is measured before anything looks at the size of the window, which can be of any size.
+    let server_max = (w / 4).max("SERVER".len());
+    let server_w = app.log.iter().map(|e| width(&e.server)).max().unwrap_or(0).clamp("SERVER".len(), server_max);
     let what_w = w.saturating_sub(1 + when_w + kind_w + server_w + EVENT_W + 4 * GAP.len() + 1);
     let what = heads(&[("WHEN", when_w), ("KIND", kind_w), ("SERVER", server_w), ("WHAT", EVENT_W + what_w)]);
     let cell = |s: &str, w: usize| wrap(s, w, usize::MAX).iter().map(|s| plain(s)).collect::<Vec<_>>();
