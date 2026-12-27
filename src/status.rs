@@ -334,7 +334,7 @@ fn three_over<'a>(v: &'a Vitals, k: &str, limit: f64) -> Option<&'a str> {
 pub fn report(problems: &[Problem], servers: Option<usize>) -> String {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     match servers {
-        Some(n) if problems.is_empty() => format!("no problems ({n} servers)\n"),
+        Some(n) if problems.is_empty() => format!("no problems ({})\n", count(n, "server")),
         Some(n) => {
             format!("{}{} ({})\n", format_problems(problems), count(problems.len(), "problem"), count(n, "server"))
         }
@@ -635,7 +635,9 @@ mod tests {
         );
         assert_eq!(report(std::slice::from_ref(&unit), Some(1)), "UNIT  a  x.service failed\n1 problem (1 server)\n");
         assert_eq!(report(&[hub, unit], None), "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n");
-        assert_eq!(report(&[], Some(3)), "no problems (3 servers)\n");
+        for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
+            assert_eq!(report(&[], Some(n)), format!("no problems ({want})\n"));
+        }
     }
 
     #[test]
