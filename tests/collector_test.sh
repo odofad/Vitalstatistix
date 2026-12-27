@@ -274,8 +274,9 @@ rm -rf "$T"
 # A tool that prints something believable and then hangs: the answer is `unknown`, never
 # the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
 # from this machine.
-hang=$(mktemp -d)
-stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# Open to others: as root, a health file and the tools that read it are opened as nobody.
+hang=$(mktemp -d); chmod 755 "$hang"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
 # probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
 # never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
 # and another answers, or leaves a trace first.
@@ -304,9 +305,9 @@ running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo
 app_hangs() (
   PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
   rm -rf "$hang/slow"
-  mkdir -p "$hang/slow"
-  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
-  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  mkdir -m 755 "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod 755 "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg" "$hang/health"
   judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 60'
