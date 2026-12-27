@@ -57,6 +57,7 @@ impl App {
     }
 
     fn dashboard_key(&mut self, k: KeyEvent) -> Option<Action> {
+        self.message = None;
         match k.code {
             KeyCode::Char('q') => Some(Action::Quit),
             KeyCode::Char('r') => Some(Action::Refresh),
@@ -70,7 +71,7 @@ impl App {
                 None
             }
             KeyCode::Down => {
-                let len = if self.focus == Pane::Problems { self.problems.len() } else { self.servers.len() };
+                let len = if self.focus == Pane::Problems { self.problems.len() } else { self.row_count() };
                 let s = self.sel_mut();
                 *s = (*s + 1).min(len.saturating_sub(1));
                 None
@@ -113,11 +114,15 @@ impl App {
     }
 
     /// The server under the cursor: the selected server, or the selected problem's server.
-    fn selected_server(&self) -> Option<String> {
+    /// For one without a file there is nothing to open or ping, and the bottom line says so.
+    fn selected_server(&mut self) -> Option<String> {
         let name = match self.focus {
-            Pane::Servers => self.servers.get(self.srv_sel)?.name.clone(),
+            Pane::Servers => self.row_name(self.srv_sel)?.to_string(),
             Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
         };
+        if self.no_file.contains(&name) {
+            self.message = Some(format!("{name} has no file on the hub"));
+        }
         self.servers.iter().any(|s| s.name == name).then_some(name)
     }
 

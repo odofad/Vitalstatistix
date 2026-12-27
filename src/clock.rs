@@ -84,16 +84,6 @@ impl Local {
         format!("{hh:02}:{mm:02}")
     }
 
-    /// `HH:MM` when `t` is on the same local day as `now`, else `MM-DD`.
-    pub fn short(self, t: i64, now: i64) -> String {
-        let day = |x: i64| (x + self.offset).div_euclid(86_400);
-        if day(t) == day(now) {
-            self.time(t)
-        } else {
-            self.month_day(t)
-        }
-    }
-
     /// `MM-DD`.
     pub fn month_day(self, t: i64) -> String {
         let (_, m, d, ..) = parts(t + self.offset);
@@ -167,8 +157,7 @@ mod tests {
         assert_eq!(l.date_time(t), "2026-12-18 00:30");
         assert_eq!(l.date(t), "2026-12-18");
         assert_eq!(l.time(t), "00:30");
-        assert_eq!(l.short(t, t + 3600), "00:30");
-        assert_eq!(l.short(t, t + 86_400), "12-18");
+        assert_eq!(l.month_day(t), "12-18");
         assert_eq!(parse_offset("+0200"), Some(7200));
         assert_eq!(parse_offset("-0530"), Some(-19_800));
         assert_eq!(parse_offset("0200"), None);

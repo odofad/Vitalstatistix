@@ -102,7 +102,8 @@ fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> R
     rx
 }
 
-fn start(cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
+fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
+    app.check_started();
     let (cfg, paths) = (cfg.clone(), paths.clone());
     background(move || check::run(&cfg, &paths))
 }
@@ -221,22 +222,22 @@ fn take_ping(app: &mut App, ping: &mut Option<Receiver<Answer<Vec<String>>>>) {
 
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Config, paths: &Paths) -> Result<()> {
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
-    let mut pending = Some(start(cfg, paths));
-    app.refreshing = true;
+    let mut pending = Some(start(app, cfg, paths));
     let mut last_start = Instant::now();
     loop {
         take_check(app, paths, &mut pending);
-        if pending.is_none() && last_start.elapsed() >= REFRESH {
-            pending = Some(start(cfg, paths));
-            app.refreshing = true;
-            last_start = Instant::now();
-        }
         take_ping(app, &mut ping);
         app.now = clock::epoch(SystemTime::now());
         let size = terminal.size().map_err(|e| term_err(&e))?;
         app.scroll = app.scroll.min(pages::max_scroll(app, ratatui::layout::Rect::new(0, 0, size.width, size.height)));
         terminal.draw(|f| draw(f, app)).map_err(|e| term_err(&e))?;
-        if !event::poll(Duration::from_millis(250)).map_err(|e| term_err(&e))? {
+        let input = event::poll(Duration::from_millis(250)).map_err(|e| term_err(&e))?;
+        // Here, so that it can't take away a message that a key set and nobody saw yet.
+        if pending.is_none() && last_start.elapsed() >= REFRESH {
+            pending = Some(start(app, cfg, paths));
+            last_start = Instant::now();
+        }
+        if !input {
             continue;
         }
         let Event::Key(k) = event::read().map_err(|e| term_err(&e))? else { continue };
@@ -247,8 +248,7 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
             Some(Action::Quit) => return Ok(()),
             Some(Action::Refresh) => {
                 if pending.is_none() {
-                    pending = Some(start(cfg, paths));
-                    app.refreshing = true;
+                    pending = Some(start(app, cfg, paths));
                     last_start = Instant::now();
                 }
             }
