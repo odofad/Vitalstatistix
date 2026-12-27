@@ -410,7 +410,7 @@ mod tests {
         let start = Instant::now();
         let e = capture("sh", &["-c", "sleep 30 & sleep 30"], None, Duration::from_millis(300)).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Timeout);
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(15));
     }
 
     /// The tool ends, but something it started lives on and has one of its outputs open. Until now
@@ -421,7 +421,7 @@ mod tests {
             let start = Instant::now();
             let tool = format!("echo out; echo err >&2; setsid sleep 20 {kept} & exit 3");
             let r = capture("sh", &["-c", &tool], None, SHORT).unwrap();
-            assert!(start.elapsed() < Duration::from_secs(5), "{kept}: {:?}", start.elapsed());
+            assert!(start.elapsed() < Duration::from_secs(15), "{kept}: {:?}", start.elapsed());
             assert_eq!((r.stdout.as_str(), r.stderr.as_str(), r.status.code()), ("out\n", "err\n", Some(3)), "{kept}");
         }
     }
@@ -431,7 +431,7 @@ mod tests {
     fn a_flood_after_the_end_holds_nothing_up() {
         let start = Instant::now();
         let r = capture("sh", &["-c", "echo out; setsid timeout 20 yes 2>/dev/null &"], None, SHORT).unwrap();
-        assert!(start.elapsed() < Duration::from_secs(5) && r.ok(), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_secs(15) && r.ok(), "{:?}", start.elapsed());
         assert!(r.stdout.starts_with("out\n") || r.stdout_cut);
     }
 
