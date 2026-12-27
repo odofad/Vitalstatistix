@@ -1,6 +1,7 @@
 //! The look of every screen in the mockups: only the known colours, marks and words, every box
 //! closed, and nothing that only a colour says.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -45,32 +46,105 @@ fn every_cell_has_a_colour_of_ours() {
 const THIN: [&str; 6] = ["╭", "╮", "╰", "╯", "─", "│"];
 const DOUBLE: [&str; 6] = ["╔", "╗", "╚", "╝", "═", "║"];
 
-/// Walks around the box whose upper left corner is at `x`, `y`.
-fn is_closed(buf: &Buffer, x: u16, y: u16, [_, right, low, end, flat, upright]: [&str; 6]) -> bool {
+/// The names of all panes and windows; a number can follow, and in a ping window the server.
+const TITLES: [&str; 13] = [
+    "Hub",
+    "Problems",
+    "Servers",
+    "State",
+    "Resources",
+    "Health",
+    "Apps",
+    "Logins",
+    "Recent sudo",
+    "Problem log",
+    "Help",
+    "About stix",
+    "Clear log",
+];
+
+/// Whether the rest of an upper border, from the column after its corner, is one: closed all along,
+/// or with a title that we know after its first column.
+fn is_top(cells: &[&str], flat: &str) -> bool {
+    let closed = |cells: &[&str]| cells.iter().all(|c| *c == flat);
+    let [first, " ", rest @ ..] = cells else { return closed(cells) };
+    let (title, after) = rest.split_at(rest.iter().position(|c| *c == flat).unwrap_or(rest.len()));
+    let title = title.concat();
+    let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+    let known = |title: &str| {
+        TITLES.contains(&title) || title.rsplit_once(' ').is_some_and(|(name, n)| TITLES.contains(&name) && number(n))
+    };
+    *first == flat && closed(after) && title.strip_suffix(' ').is_some_and(|t| known(t) || t.starts_with("Ping "))
+}
+
+/// How many boxes are on the screen, thin and double. Every sign that belongs to the border of a
+/// box has to be in a whole one: a corner that is gone leaves the others without their box, and
+/// whatever covers a part of an edge leaves the rest of it.
+fn boxes(buf: &Buffer) -> Result<[usize; 2], String> {
+    let (w, h) = (buf.area.width, buf.area.height);
     let at = |x, y| buf.cell((x, y)).map_or("", |c| c.symbol());
-    let Some(x2) = (x + 1..buf.area.width).find(|&x| at(x, y) == right) else { return false };
-    let Some(y2) = (y + 1..buf.area.height).find(|&y| at(x, y) == low) else { return false };
-    at(x2, y2) == end
-        && (x + 1..x2).all(|x| at(x, y2) == flat)
-        && (y + 1..y2).all(|y| at(x, y) == upright && at(x2, y) == upright)
+    let mut of_a_box = BTreeSet::new();
+    let mut count = [0; 2];
+    let all = || (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+    for ([start, right, low, end, flat, upright], n) in [THIN, DOUBLE].into_iter().zip(&mut count) {
+        for (x, y) in all().filter(|&(x, y)| at(x, y) == start) {
+            let broken = |what: &str| format!("the box at {x}, {y}: {what}");
+            let x2 = (x + 1..w).find(|&x| at(x, y) == right).ok_or_else(|| broken("no right corner"))?;
+            let y2 = (y + 1..h).find(|&y| at(x, y) != upright).filter(|&y| at(x, y) == low);
+            let y2 = y2.ok_or_else(|| broken("its left side"))?;
+            if !is_top(&(x + 1..x2).map(|x| at(x, y)).collect::<Vec<_>>(), flat) {
+                return Err(broken("its top"));
+            }
+            if at(x2, y2) != end || (x + 1..x2).any(|x| at(x, y2) != flat) {
+                return Err(broken("its bottom"));
+            }
+            if (y + 1..y2).any(|y| at(x2, y) != upright) {
+                return Err(broken("its right side"));
+            }
+            of_a_box.extend((x..=x2).flat_map(|x| [(x, y), (x, y2)]));
+            of_a_box.extend((y..=y2).flat_map(|y| [(x, y), (x2, y)]));
+            *n += 1;
+        }
+    }
+    let signs = [THIN, DOUBLE].concat();
+    match all().find(|&(x, y)| signs.contains(&at(x, y)) && !of_a_box.contains(&(x, y))) {
+        Some((x, y)) => Err(format!("a border without a box at {x}, {y}")),
+        None => Ok(count),
+    }
 }
 
 #[test]
 fn every_box_is_closed() {
     for (title, depth, buf) in every_drawing() {
-        let (mut thin, mut double) = (0, 0);
-        for (x, y) in (0..buf.area.height).flat_map(|y| (0..buf.area.width).map(move |x| (x, y))) {
-            let symbol = buf[(x, y)].symbol();
-            for (sides, n) in [(THIN, &mut thin), (DOUBLE, &mut double)] {
-                if symbol == sides[0] {
-                    assert!(is_closed(&buf, x, y, sides), "{title}: the box at {x}, {y}");
-                    *n += 1;
-                }
-            }
-        }
+        let [thin, double] = boxes(&buf).unwrap_or_else(|why| panic!("{title}: {why}"));
         assert!(thin + double > 0, "{title}");
         let in_use = !title.starts_with("Server detail");
         assert_eq!(double > 0, in_use && depth == Depth::NoColour, "{title}: double only without colours");
+    }
+}
+
+/// The test above sees every fault: whatever else stands in any place of any border. In the upper
+/// one a title may stand, and there only what is no title is a fault.
+#[test]
+fn a_fault_in_any_border_is_seen() {
+    for depth in [Depth::Exact, Depth::NoColour] {
+        let whole = drawn(&App { depth, ..sample_app() }, 120, 36);
+        assert_eq!(boxes(&whole).unwrap().iter().sum::<usize>(), 3);
+        let signs = [THIN, DOUBLE].concat();
+        let places = (0..36).flat_map(|y| (0..120).map(move |x| (x, y)));
+        for place in places.filter(|p| signs.contains(&whole[*p].symbol())) {
+            for other in [" ", "x", "─", "│", "╭", "╯"].into_iter().filter(|o| *o != whole[place].symbol()) {
+                let mut buf = whole.clone();
+                buf[place].set_symbol(other);
+                assert!(boxes(&buf).is_err(), "{other:?} at {place:?} with {depth:?}");
+            }
+        }
+        // A text over the upper border of the Hub box: in it, after its title, over its corner.
+        for (x, text) in [(30, "text"), (30, " text "), (7, "more "), (60, "text over it")] {
+            let mut buf = whole.clone();
+            buf.set_string(x, 2, text, ratatui::style::Style::new());
+            assert!(boxes(&buf).is_err(), "{text:?} at {x}");
+        }
     }
 }
 
@@ -195,39 +269,136 @@ fn no_stored_word_reaches_a_screen() {
     }
 }
 
+/// The names that give a text a colour or a look by themselves, each also with `on_` or `not_`.
+const SHORTHANDS: [&str; 18] = [
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "gray",
+    "white",
+    "bold",
+    "dim",
+    "italic",
+    "underlined",
+    "slow_blink",
+    "rapid_blink",
+    "reversed",
+    "hidden",
+    "crossed_out",
+];
+
+/// `code` with the character for each `\u{2713}` in it.
+fn unescaped(code: &str) -> String {
+    let mut parts = code.split("\\u{");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (number, rest) = part.split_once('}').unwrap_or((part, ""));
+        let c = u32::from_str_radix(&number.replace('_', ""), 16).ok().and_then(char::from_u32);
+        out.extend(c);
+        out += rest;
+    }
+    out
+}
+
+/// The colour that this line of code gives something, past `look`.
+fn colour_in(line: &str) -> Option<&str> {
+    let word = |c: char| !c.is_alphanumeric() && c != '_';
+    // Also what brings them in under a name that doesn't show: `use ratatui::prelude::*`.
+    let types = ["Color", "Modifier", "Stylize", "prelude", "palette", "anstyle"];
+    if let Some(name) = line.split(word).find(|w| types.contains(w)) {
+        return Some(name);
+    }
+    if let Some(way) =
+        ["Style::", "Style { ", "style::*", "crossterm::style", ".fg(", ".bg("].into_iter().find(|w| line.contains(w))
+    {
+        return Some(way);
+    }
+    // `.red()`, `.on_light_red()`, `.not_bold()`.
+    line.split('.').skip(1).filter_map(|s| Some(s.split_once("()")?.0)).find(|name| {
+        let before = ["on_", "not_", "light_", "dark_"];
+        let bare = before.iter().fold(*name, |name, before| name.strip_prefix(before).unwrap_or(name));
+        SHORTHANDS.contains(&bare)
+    })
+}
+
+/// The mark that this line of code writes, past `marks`.
+fn mark_in(line: &str) -> Option<&'static str> {
+    let line = unescaped(line);
+    MARKS.iter().map(|m| m.symbol()).find(|&symbol| {
+        // "!" is also a word of the language: as a mark it starts a text.
+        if symbol == "!" {
+            line.contains("\"! ") || line.contains(" ! ") || line.contains("\"!\"") || line.contains("'!'")
+        } else {
+            line.contains(symbol)
+        }
+    })
+}
+
+/// The program's code in a file: without its tests, which compare with what they expect to see,
+/// and without comments.
+fn code_of(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let tests = ["\n#[cfg(test)]\nmod tests {", "\n#[cfg(test)]\npub(super) mod tests {"];
+    let end = tests.iter().filter_map(|t| text.find(t)).min().unwrap_or(text.len());
+    text[..end].lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//"))
+}
+
 /// Colours are in `look`, marks in `marks`: a colour or a mark anywhere else would escape them.
 #[test]
 fn colours_and_marks_are_written_in_one_place() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tui");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut folders = vec![src.clone()];
     let mut seen = 0;
-    for file in fs::read_dir(&dir).unwrap().map(|f| f.unwrap().path()) {
-        let name = file.file_name().unwrap().to_str().unwrap().to_string();
-        if name.ends_with("tests.rs") || name == "mockups.rs" {
-            continue;
-        }
-        seen += 1;
-        let text = fs::read_to_string(&file).unwrap();
-        // The tests at the end of a file compare with what they expect to see.
-        let code = text.split("#[cfg(test)]").next().unwrap();
-        for (n, line) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
-            let place = format!("{name}:{}: {line}", n + 1);
-            if name != "look.rs" {
-                let colour = ["Color", "Style::", "Modifier", "Stylize", ".fg(", ".bg("];
-                assert!(colour.iter().all(|c| !line.contains(c)) || name == "marks.rs", "a colour in {place}");
+    while let Some(folder) = folders.pop() {
+        for file in fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()) {
+            if file.is_dir() {
+                folders.push(file);
+                continue;
             }
-            if name != "marks.rs" {
-                let mark = MARKS.iter().any(|m| {
-                    let symbol = m.symbol();
-                    // "!" is also a word of the language: as a mark it starts a text.
-                    if symbol == "!" {
-                        line.contains("\"! ") || line.contains(" ! ")
-                    } else {
-                        line.contains(symbol)
-                    }
-                });
-                assert!(!mark, "a mark in {place}");
+            let name = file.strip_prefix(&src).unwrap().to_str().unwrap().to_string();
+            if name.ends_with("tests.rs") || name == "tui/mockups.rs" {
+                continue;
+            }
+            seen += 1;
+            let text = fs::read_to_string(&file).unwrap();
+            for (n, line) in code_of(&text) {
+                let place = format!("{name}:{}: {line}", n + 1);
+                let (colour, mark) = (colour_in(line), mark_in(line));
+                assert!(colour.is_none() || name == "tui/look.rs", "the colour {colour:?} in {place}");
+                assert!(mark.is_none() || name == "tui/marks.rs", "the mark {mark:?} in {place}");
             }
         }
     }
-    assert!(seen >= 9, "{seen} files in {}", dir.display());
+    assert!(seen >= 30, "{seen} files in {}", src.display());
+}
+
+/// The test above sees every way to write one, and nothing else.
+#[test]
+fn every_way_to_write_a_colour_or_a_mark_is_seen() {
+    for line in [
+        "use ratatui::prelude::*;",
+        "    Line::from(text).red()",
+        "    s.on_light_blue().not_bold();",
+        "    look::text().dark_gray()",
+        "    Stylize::red(s)",
+        "    span.fg(shade)",
+        "use ratatui::style::{Color as C, Style};",
+        "use ratatui::style::*;",
+        "    Style::default()",
+        "use ratatui::crossterm::style::SetForegroundColor;",
+    ] {
+        assert!(colour_in(line).is_some(), "{line}");
+    }
+    for line in [r#""✓ ok""#, r#""\u{2713} ok""#, r"'\u{27_16}'", r#"format!("! {text}")"#, r#""\u{21} a""#, r"'!'"] {
+        assert!(mark_in(line).is_some(), "{line}");
+    }
+    for line in ["    if !hidden(c) { vitals::hidden(c) }", "use ratatui::style::Style;", r#"println!("a!")"#, "a != b"]
+    {
+        assert_eq!((colour_in(line), mark_in(line)), (None, None), "{line}");
+    }
+    let text = "#[cfg(test)]\nmod x;\nlet a = 1;\n// b\n#[cfg(test)]\nmod tests {\nlet c = 1;";
+    assert_eq!(code_of(text).map(|(n, _)| n).collect::<Vec<_>>(), [0, 1, 2], "up to its tests");
 }
