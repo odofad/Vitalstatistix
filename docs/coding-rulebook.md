@@ -34,6 +34,7 @@ src/
   fetch.rs         # client config and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
+  future.rs        # how long each file date in the future has been seen
   waits.rs         # how long each server has gone without a copy
   private.rs       # files and folders only this user may read
   problemlog.rs    # appeared/resolved log, stix-problems/1

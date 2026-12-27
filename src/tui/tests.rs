@@ -42,6 +42,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         vitals: Some(v),
         age: Duration::from_secs(age_min * MIN),
         ahead: Duration::ZERO,
+        future: None,
         unreadable: None,
         duplicate: None,
         left_out: false,
@@ -76,7 +77,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
-            ahead: c.ahead,
+            future: c.future,
             unreadable: None,
             skew: None,
             duplicate: None,
@@ -250,6 +251,7 @@ fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_er
     let mut c = testbed(hub_error);
     let s = &mut c.fetched.servers[1];
     (s.age, s.ahead, s.left_out) = (Duration::ZERO, Duration::from_secs(ahead_min * MIN), left_out);
+    s.future = (ahead_min > 0).then_some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
     if clock_open {
         c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "worded in any way"));
     }
@@ -271,6 +273,7 @@ fn a_server_with_a_future_file_is_not_fresh() {
     let mut c = testbed(None);
     let s = &mut c.fetched.servers[1];
     (s.age, s.ahead) = (Duration::ZERO, Duration::from_secs(12 * MIN));
+    s.future = Some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
     c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "x"));
     let s = screen(&app(&c), 150, 42);
     assert!(s.contains("sillyserver1  stale    15:58 · 0s ago"), "its own time, not now: {s}");

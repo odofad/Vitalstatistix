@@ -109,7 +109,7 @@ fn sample() -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
-            ahead: c.ahead,
+            future: c.future,
             unreadable: None,
             // build01's clock runs 7 minutes fast.
             skew: (c.name == "build01").then_some(7 * 60 + 12),
