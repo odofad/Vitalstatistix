@@ -528,7 +528,9 @@ stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; *) exit 1 ;; esac'
 check "last_login: the journal fails half-way" unknown "$(probe last_login)"
 stub journalctl 'exit 1'
 check "last_login: the journal can't be read" unknown "$(probe last_login)"
-stub journalctl "cat '$hang/accepted'; sleep 60"
+# Much more follows: mawk looks at its input only when it has a large block of it, or all.
+{ yes "$(older)" || true; } 2>/dev/null | head -n 3000 > "$hang/rest"
+stub journalctl "cat '$hang/accepted' '$hang/rest'; sleep 60"
 check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
 check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
   t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
