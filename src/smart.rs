@@ -7,7 +7,7 @@ use crate::cmd;
 const SERVICE: &str = "smartmontools.service";
 
 /// The line for setup to print.
-const HINT: &str = "smartmontools.service failed, as expected on a machine without SMART disks; to switch it off: \
+const HINT: &str = "smartmontools.service failed, and smartctl finds no disk with SMART; to switch it off: \
                     sudo systemctl disable --now smartmontools && sudo systemctl reset-failed smartmontools";
 
 /// How a tool ended and what it wrote; `None` when it isn't installed, hung or was killed.

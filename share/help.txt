@@ -241,8 +241,9 @@ DISK - the root disk, or the home disk, is 90 % full or more
 
 UNIT - a service failed (one line per service)
   On the server: `systemctl status NAME` shows why. The problem clears when the service runs
-  again, or after `sudo systemctl reset-failed NAME`. smartmontools fails on a real machine without
-  SMART disks; stix doesn't use that service: `sudo systemctl disable --now smartmontools`.
+  again, or after `sudo systemctl reset-failed NAME`. smartmontools fails on a real machine where
+  smartctl finds no disk with SMART; stix doesn't use that service, so it can be switched off:
+  `sudo systemctl disable --now smartmontools`.
 
 CHECK - a check on the server hung (one line per tool)
   The tool named did not answer within 20 seconds, so what it checks is not known; the rest
