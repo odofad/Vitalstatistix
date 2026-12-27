@@ -15,6 +15,9 @@ use crate::setup;
 use crate::status::{self, Problem, ProblemKind};
 use crate::vitals::key;
 
+/// The subject of the line about this client's own clock, apart from a server's CLOCK.
+const CLIENT: &str = "client";
+
 /// The result of one check.
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -58,7 +61,7 @@ fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
         let way = if off > 0 { "behind" } else { "ahead of" };
         let me = setup::short_hostname().unwrap_or_else(|_| "this client".into());
         let detail = format!("this client's clock is {} min {way} the hub's", off.abs() / 60);
-        out.push(Problem::new(ProblemKind::Clock, &me, "client", detail));
+        out.push(Problem::new(ProblemKind::Clock, &me, CLIENT, detail));
     }
     for w in &fetched.warnings {
         out.push(Problem::new(ProblemKind::Hub, &cfg.hub, w.subject(), w.detail()));
@@ -105,11 +108,14 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
         problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log)?);
     } else {
         problems.extend(client_problems(cfg, fetched));
-        // Not copied this time, so nothing new is known about them.
-        let left_out = |p: &Problem| fetched.servers.iter().any(|c| c.left_out && c.name == p.server);
-        problems.extend(
-            problemlog::last_shown(&paths.log)?.into_iter().filter(|p| p.kind != ProblemKind::Hub && left_out(p)),
-        );
+        // Not copied this time, so nothing new is known about them. This client's own CLOCK
+        // line can carry the name of one of them, but this check's probe settled it.
+        let keep = |p: &Problem| {
+            p.kind != ProblemKind::Hub
+                && !(p.kind == ProblemKind::Clock && p.subject == CLIENT)
+                && fetched.servers.iter().any(|c| c.left_out && c.name == p.server)
+        };
+        problems.extend(problemlog::last_shown(&paths.log)?.into_iter().filter(keep));
         status::sort_stable(&mut problems);
     }
     Ok(problems)
@@ -137,6 +143,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
+            listed: Some(1),
             warnings: vec![Warning::LeftOut(1), Warning::Unfinished],
         };
         let problems = problems(&cfg, &paths, &fetched).unwrap();
@@ -144,7 +151,7 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "HUB  10.77.0.1  more than 500 vitals files; 1 left out, new servers first",
+                "HUB  10.77.0.1  1 not copied (over 500 files; servers already known go first)",
                 "HUB  10.77.0.1  fetch did not finish; servers not copied keep their last good file",
             ]
         );
@@ -174,11 +181,56 @@ mod tests {
             duplicate: None,
             left_out: true,
         };
-        let fetched =
-            Fetched { servers: vec![a], hub_error: None, clock_offset: Some(0), hub_now: now, warnings: Vec::new() };
+        let fetched = Fetched {
+            servers: vec![a],
+            hub_error: None,
+            clock_offset: Some(0),
+            hub_now: now,
+            listed: Some(1),
+            warnings: Vec::new(),
+        };
         let problems = problems(&cfg, &paths, &fetched).unwrap();
         assert_eq!(problems, [open]);
         assert!(problemlog::record(&paths.log, &problems, now).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The client's own CLOCK line comes from this check's probe alone, also when a left-out
+    /// server has the client's name; that server's own CLOCK problem stays.
+    #[test]
+    fn a_left_out_server_does_not_bring_back_the_clients_clock_line() {
+        let dir = std::env::temp_dir().join(format!("stix-check-clock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let now = SystemTime::now();
+        let me = setup::short_hostname().unwrap();
+        let own = Problem::new(ProblemKind::Clock, &me, "", "clock is 7 min ahead of the hub's");
+        let client = Problem::new(ProblemKind::Clock, &me, "client", "this client's clock is 9 min behind the hub's");
+        problemlog::record(&paths.log, &[own.clone(), client], now).unwrap();
+        let mut fetched = Fetched {
+            servers: vec![Cached {
+                name: me,
+                vitals: None,
+                age: std::time::Duration::ZERO,
+                ahead: std::time::Duration::ZERO,
+                unreadable: None,
+                duplicate: None,
+                left_out: true,
+            }],
+            hub_error: None,
+            clock_offset: Some(0),
+            hub_now: now,
+            listed: Some(1),
+            warnings: Vec::new(),
+        };
+        assert_eq!(problems(&cfg, &paths, &fetched).unwrap(), std::slice::from_ref(&own));
+        fetched.clock_offset = Some(20 * 60);
+        let details: Vec<_> = problems(&cfg, &paths, &fetched).unwrap().into_iter().map(|p| p.detail).collect();
+        assert_eq!(details.len(), 2, "{details:?}");
+        assert!(
+            details.contains(&own.detail) && details.contains(&"this client's clock is 20 min behind the hub's".into())
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

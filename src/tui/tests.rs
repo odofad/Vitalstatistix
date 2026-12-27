@@ -95,6 +95,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
         hub_error: hub_failure,
         clock_offset: Some(0),
         hub_now: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        listed: None,
         warnings: Vec::new(),
     };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()) }

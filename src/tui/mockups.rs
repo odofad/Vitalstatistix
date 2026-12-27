@@ -133,7 +133,9 @@ fn sample() -> Check {
             ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
         })
         .collect();
-    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), warnings: Vec::new() };
+    let listed = Some(servers.len());
+    let fetched =
+        Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), listed, warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
 }
 
