@@ -115,7 +115,7 @@ instead; make the window bigger.
     Up, Down, Home       move in the pane
     Enter or d           details of the selected server (from either pane)
     p                    ping the selected server (Servers pane)
-    L                    the problem log
+    l or L               the problem log
     r                    check the hub now
     F1 or ?              this help
     q                    quit
@@ -169,6 +169,13 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
+  Two HUB lines appear while the hub does work:
+    fetch did not finish                     the copy took over 90 seconds: a slow
+                                             connection, or a file on the hub that keeps
+                                             growing. Servers not copied show their last
+                                             good file
+    more than 500 vitals files               only 500 are copied, servers you already see
+                                             first. Remove files that don't belong there
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -181,7 +188,8 @@ STALE - no report for 15 to 35 minutes
 
 UNREADABLE - the server's file arrived broken twice in a row
   stix keeps showing the last good copy. A full disk or an interrupted copy are the usual
-  causes. Run the collector by hand on the server to see.
+  causes. Run the collector by hand on the server to see. "file larger than 65536 bytes" is
+  not a stix report: something else wrote that file on the hub.
 
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give
@@ -265,7 +273,7 @@ Get told about problems without the dashboard open
   machine needs a working mail setup for cron).
 
 Look back at what happened
-  Press L for the log: every problem that appeared or was resolved, newest first, in local
+  Press l for the log: every problem that appeared or was resolved, newest first, in local
   time. e saves a copy as ~/stix-log-DATE-TIME.txt.
 
 ## Troubleshooting
@@ -318,7 +326,7 @@ be reached. Then it exits with:
 
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
-one line per event, times in UTC. The log page (L) shows it newest first, in local time.
+one line per event, times in UTC. The log page (l) shows it newest first, in local time.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.

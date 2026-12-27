@@ -43,6 +43,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         age: Duration::from_secs(age_min * MIN),
         unreadable: None,
         duplicate: None,
+        left_out: false,
     }
 }
 
@@ -240,6 +241,18 @@ fn ages_tick_between_checks() {
     assert_eq!(clock::ago(18 * 60), "18m");
 }
 
+#[test]
+fn a_left_out_server_keeps_its_last_state() {
+    let mut c = testbed(None);
+    let i = c.fetched.servers.iter().position(|s| s.name == "sillyserver2").unwrap();
+    c.fetched.servers[i].age = Duration::from_secs(24 * 3600);
+    c.fetched.servers[i].left_out = true;
+    // testbed() judged it stale, and that problem is still in the list.
+    let a = app(&c);
+    let row = a.servers.iter().find(|s| s.name == "sillyserver2").unwrap();
+    assert_eq!(a.state(row), crate::status::State::Stale, "a day old, but not offline");
+}
+
 fn press(a: &mut App, keys: &[KeyCode]) -> Vec<Action> {
     keys.iter().filter_map(|k| a.on_key(key(*k))).collect()
 }
@@ -266,6 +279,37 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
     press(&mut a, &[KeyCode::Char('?')]);
     assert_eq!(a.screen, Screen::Help);
     assert!(press(&mut a, &[KeyCode::Char('q')]).is_empty(), "q quits only on the dashboard");
+}
+
+#[test]
+fn about_is_one_centred_block() {
+    let text = crate::about::short();
+    let block = text.iter().map(|l| ratatui::text::Line::raw(l.as_str()).width()).max().unwrap();
+    for (w, h) in [(120, 36), (150, 42)] {
+        let mut a = app(&testbed(None));
+        press(&mut a, &[KeyCode::F(1), KeyCode::Char('a')]);
+        let s = screen(&a, w, h);
+        // Inside the border, above the hint line.
+        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 3);
+        let (left, top) = ((inner_w - block) / 2, (inner_h - text.len()) / 2);
+        let rows: Vec<String> = s.lines().skip(1).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
+        assert!(rows[..top].iter().all(|r| r.trim().is_empty()), "{w}x{h}:\n{s}");
+        for (row, line) in rows[top..].iter().zip(&text) {
+            assert_eq!(row.trim_end(), format!("{}{line}", " ".repeat(left)).trim_end(), "{w}x{h}");
+        }
+        assert!(s.ends_with("Esc back to help"), "{s}");
+    }
+}
+
+#[test]
+fn about_that_does_not_fit_starts_at_the_edge_and_scrolls() {
+    let lines = |n: usize, w: usize| (0..n).map(|i| ratatui::text::Line::raw(format!("{i:<w$}"))).collect::<Vec<_>>();
+    let text = |l: &ratatui::text::Line| l.to_string();
+    let wide = super::pages::centred_block(lines(2, 90), 80, 10);
+    assert_eq!(text(&wide[4]).len(), 90, "no left pad when the block is wider");
+    let tall = super::pages::centred_block(lines(30, 10), 80, 10);
+    assert_eq!((tall.len(), text(&tall[0]).trim()), (30, "0"), "no top pad and no dead line when it is taller");
+    assert!(text(&tall[0]).starts_with(&" ".repeat(35)));
 }
 
 #[test]
@@ -305,6 +349,43 @@ fn detail_shows_the_selected_server() {
     a.prob_sel = 0;
     press(&mut a, &[KeyCode::Char('d')]);
     assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
+}
+
+/// A machine whose drives nobody checks must not read as one without a problem.
+#[test]
+fn detail_says_when_smart_is_not_checked() {
+    let units: Vec<String> = (0..12).map(|i| format!("u{i}.service")).collect();
+    let v = vitals("healthy-resolute.vitals", &[("smart", "not_present")]);
+    let mut c = testbed(None);
+    c.fetched.servers = vec![cached("a", v, 1)];
+    c.problems = units.iter().map(|u| status::Problem::new(status::ProblemKind::Unit, "a", u, "x failed")).collect();
+    let mut a = app(&c);
+    a.focus = Pane::Servers;
+    press(&mut a, &[KeyCode::Enter]);
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&a, w, h);
+        let row = s.lines().find(|l| l.contains("SMART (daily)")).unwrap();
+        assert!(row.contains("SMART (daily)  not checked (no smartctl or SMART disk) "), "{w}x{h}: {row}");
+        // The right column holds a problem on this row and stays in line with the one above.
+        let above = s.lines().find(|l| l.contains("  ZFS  ")).unwrap();
+        let column = |l: &str| l.chars().collect::<String>().rfind("UNIT").map(|i| l[..i].chars().count());
+        assert!(column(row).is_some() && column(row) == column(above), "{w}x{h}:\n{s}");
+    }
+}
+
+#[test]
+fn l_opens_the_log_from_the_dashboard_only() {
+    for l in ['l', 'L'] {
+        let mut a = app(&testbed(None));
+        assert!(screen(&a, 120, 36).contains(" · l log · "), "the key line names it");
+        assert_eq!(press(&mut a, &[KeyCode::Char(l)]), [Action::LoadLog], "{l}");
+        assert_eq!(a.screen, Screen::Log);
+        for other in [Screen::Log, Screen::Detail, Screen::Help, Screen::About] {
+            a.open(other);
+            assert!(press(&mut a, &[KeyCode::Char(l)]).is_empty(), "{l} on {other:?}");
+            assert_eq!(a.screen, other);
+        }
+    }
 }
 
 #[test]
