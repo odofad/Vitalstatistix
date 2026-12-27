@@ -3,7 +3,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -11,6 +11,8 @@ use crate::vitals;
 
 /// Everything for group and others.
 const OTHERS: u32 = 0o077;
+/// The most that [`TextFile::read`] takes in, in bytes: far more than any config holds.
+const TEXT_MAX: u64 = 1024 * 1024;
 
 /// Linux's `O_NONBLOCK`: opening a pipe with it doesn't wait for the other end. The standard
 /// library has no name for it. The kernel gives it this value on every architecture but these
@@ -56,27 +58,44 @@ pub fn full_folder(path: &Path) -> bool {
     fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
 }
 
-/// The text of the file `path` and its owner; `None` when something else is there, such as a pipe. The file is
-/// opened once and what was opened is asked for its kind, so nothing can take its place in
-/// between. [`not_a_file`] comes first all the same: opening some devices does something.
+/// A text file that was opened, and what the system says about the opened file.
+pub struct TextFile {
+    file: File,
+    pub about: fs::Metadata,
+}
+
+/// Opens the text file `path`; `None` when something else is there, such as a pipe. What was
+/// opened is asked for its kind, so nothing can take its place in between. [`not_a_file`] comes
+/// first all the same: opening some devices does something.
 ///
 /// # Errors
-/// There is nothing, a folder (`IsADirectory`), or it can't be read.
-pub fn read_text(path: &Path) -> io::Result<Option<(String, u32)>> {
+/// There is nothing, a folder (`IsADirectory`), or it can't be opened.
+pub fn open_text(path: &Path) -> io::Result<Option<TextFile>> {
     if not_a_file(path) && !path.is_dir() {
         return Ok(None);
     }
-    let mut f = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
-    let meta = f.metadata()?;
-    if meta.is_dir() {
+    let file = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
+    let about = file.metadata()?;
+    if about.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    if !meta.is_file() {
-        return Ok(None);
+    Ok(about.is_file().then_some(TextFile { file, about }))
+}
+
+impl TextFile {
+    /// The whole text.
+    ///
+    /// # Errors
+    /// It can't be read, is no UTF-8 (`InvalidData`) or is larger than [`TEXT_MAX`]
+    /// (`FileTooLarge`), of which no more is read.
+    pub fn read(self) -> io::Result<String> {
+        let mut bytes = Vec::new();
+        self.file.take(TEXT_MAX + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > TEXT_MAX {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
-    let mut text = String::new();
-    f.read_to_string(&mut text)?;
-    Ok(Some((text, meta.uid())))
 }
 
 /// A path as a message shows it: what would disturb the screen or start a new line is escaped.

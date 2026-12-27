@@ -35,12 +35,20 @@ pub enum Purpose {
 
 /// Looks at the client's config. It can be a link to a file elsewhere, see [`refusal`].
 ///
+/// What stands there is asked once, and everything after goes by that answer: whoever can swap it
+/// meanwhile must not get a file past the rule.
+///
 /// # Errors
 /// It is a folder with something in it, a pipe or a device, or a link to nothing or to a file
 /// that won't do for `purpose`; or it can't be read.
 pub fn look(config: &Path, purpose: Purpose) -> Result<Found> {
+    let there = match fs::symlink_metadata(config) {
+        Ok(there) => there,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Found::Nothing),
+        Err(e) => return Err(unreadable(config, &e)),
+    };
     let mut path = config.to_path_buf();
-    if config.is_symlink() {
+    if there.is_symlink() {
         path = config.canonicalize().map_err(|e| {
             let why = match e.kind() {
                 io::ErrorKind::NotFound => "isn't there".to_string(),
@@ -50,21 +58,25 @@ pub fn look(config: &Path, purpose: Purpose) -> Result<Found> {
         })?;
     }
     let me = setup::euid()?;
-    let may = |owner: u32| match refusal(owner, me, purpose).filter(|_| config.is_symlink()) {
-        Some(why) => Err(bad_link(config, &path, &why)),
-        None => Ok(()),
+    // The rule is for links. A plain file that was swapped since is no longer the one seen.
+    let may = |m: &fs::Metadata| {
+        let seen = (m.dev(), m.ino()) == (there.dev(), there.ino());
+        refusal(m.uid(), me, purpose).filter(|_| !seen).map_or(Ok(()), |why| Err(bad_link(config, &path, &why)))
     };
-    match private::read_text(config) {
-        // The owner of what was opened, whatever is behind the link by now.
-        Ok(Some((text, owner))) => may(owner).map(|()| Found::File(path, text)),
+    match private::open_text(&path) {
+        Ok(Some(file)) => {
+            may(&file.about)?;
+            let text = file.read().map_err(|e| unreadable(config, &e))?;
+            Ok(Found::File(path, text))
+        }
         Ok(None) => Err(private::refused(config)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Found::Nothing),
         Err(e) if e.kind() != io::ErrorKind::IsADirectory => {
             // Whose it is says more than "Permission denied".
-            fs::metadata(config).map_or(Ok(()), |m| may(m.uid()))?;
+            fs::metadata(&path).map_or(Ok(()), |m| may(&m))?;
             Err(unreadable(config, &e))
         }
-        Err(_) if config.is_symlink() => Err(private::refused(config)),
+        Err(_) if there.is_symlink() => Err(private::refused(config)),
         Err(_) if private::full_folder(config) => {
             let msg = format!("{} is a folder, not a file, and it isn't empty; move it away first", shown(config));
             Err(Error::new(ErrorKind::BadInput, msg))
@@ -97,6 +109,7 @@ fn bad_link(config: &Path, to: &Path, why: &str) -> Error {
 pub fn unreadable(path: &Path, e: &io::Error) -> Error {
     let why = match e.kind() {
         io::ErrorKind::InvalidData => "it is not plain UTF-8 text".to_string(),
+        io::ErrorKind::FileTooLarge => "it is larger than 1 MB".to_string(),
         _ => e.to_string(),
     };
     Error::new(ErrorKind::Io, format!("{} can't be read ({why}); correct it by hand, or move it away", shown(path)))

@@ -533,11 +533,11 @@ fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
         let comment = format!("stix:{label}");
         let p = path.to_string_lossy();
         run_ok("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-C", &comment, "-f", &p])?;
-        say(&format!("created key {p}"));
+        say(&format!("created key {}", shown(path)));
     }
     let pub_path = path.with_extension("pub");
-    let line = fs::read_to_string(&pub_path).ctx(|| format!("reading {}", pub_path.display()))?;
-    PublicKey::parse(&line).ctx(|| pub_path.display().to_string())
+    let line = fs::read_to_string(&pub_path).ctx(|| format!("reading {}", shown(&pub_path)))?;
+    PublicKey::parse(&line).ctx(|| shown(&pub_path))
 }
 
 /// The hub a node reports to, when `default_file` says this machine is a node.
@@ -607,7 +607,7 @@ fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()
         }
     }
     write_atomic(known_hosts, &lines, 0o644)?;
-    say(&format!("saved the hub's host key to {}", known_hosts.display()));
+    say(&format!("saved the hub's host key to {}", shown(known_hosts)));
     Ok(())
 }
 
@@ -742,8 +742,8 @@ fn old_config(config: &Path) -> Result<(PathBuf, String)> {
         return Ok((config.to_path_buf(), String::new()));
     };
     let kept = kept_lines(&text).ctx(|| shown(config))?;
-    if config.is_symlink() {
-        // Setup sees to its own folder, not to this one: find out now, not after the key is made.
+    if path != config {
+        // A link. Setup sees to its own folder, not to this one: find out now, not after the key is made.
         let (_, tmp) = temp_beside(&path, 0o600).map_err(|e| {
             let what = format!("{} is a link to {path:?}, which can't be replaced", shown(config));
             Error::new(e.kind(), format!("{what} ({e}); make its folder writable, or remove the link"))
@@ -775,8 +775,8 @@ fn kept_lines(text: &str) -> Result<String> {
 /// # Errors
 /// It is there but can't be read, or is no file: that must never pass for an empty file.
 fn read_if_there(path: &Path) -> Result<Option<String>> {
-    match private::read_text(path) {
-        Ok(Some((text, _))) => Ok(Some(text)),
+    match private::open_text(path) {
+        Ok(Some(file)) => file.read().map(Some).map_err(|e| config::unreadable(path, &e)),
         Ok(None) => Err(private::refused(path)),
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => Ok(None),
         Err(e) => Err(config::unreadable(path, &e)),
@@ -901,7 +901,8 @@ fn run_ok(prog: &str, args: &[&str]) -> Result<()> {
     if r.ok() {
         Ok(())
     } else {
-        Err(Error::new(ErrorKind::Command, format!("{prog} {} failed: {}", args.join(" "), r.stderr_line())))
+        let args = args.join(" "); // One can be a path.
+        Err(Error::new(ErrorKind::Command, format!("{prog} {} failed: {}", shown(Path::new(&args)), r.stderr_line())))
     }
 }
 
@@ -1134,6 +1135,14 @@ mod tests {
         ] {
             assert!(SSHD_CONF_TEXT.lines().any(|l| l == line), "missing {line:?}");
         }
+    }
+
+    /// A home folder's name can hold anything; what setup says about it is one clean line.
+    #[test]
+    fn paths_are_shown_clean() {
+        let dir = std::env::temp_dir().join(format!("stix-\u{1b}[31m\n{}", std::process::id()));
+        let why = ensure_key(&dir.join("key"), &Label::parse("client-a").unwrap()).unwrap_err().to_string();
+        assert!(why.contains("\\u{1b}[31m\\u{a}") && !why.contains(['\u{1b}', '\n']), "{why:?}");
     }
 
     #[test]

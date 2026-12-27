@@ -956,6 +956,56 @@ pub mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    #[test]
+    fn a_config_of_any_size_is_not_read_whole() {
+        let (d, paths) = new_home("config-size");
+        let text = |bytes: usize| format!("hub=a\n#{}", "x".repeat(bytes - 7));
+        fs::write(&paths.config, text(1024 * 1024)).unwrap();
+        assert_eq!(load_config(&paths).unwrap().hub, "a");
+        fs::write(&paths.config, text(1024 * 1024 + 1)).unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("it is larger than 1 MB") && why.contains("move it away"), "{why}");
+        // Of no real length, and whose it is counts first: nothing of it is read.
+        fs::File::create(&paths.config).unwrap().set_len(1 << 40).unwrap();
+        assert!(load_config(&paths).unwrap_err().to_string().contains("larger than 1 MB"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A link to someone else's file that comes and goes while setup and the checks look.
+    #[test]
+    fn a_config_that_turns_into_a_link_never_slips_through() {
+        use crate::config::{look, Found, Purpose};
+        use std::os::unix::fs::MetadataExt;
+        const ROOTS: &str = "/etc/passwd";
+        let (d, paths) = new_home("config-link-swap");
+        let mine = d.join("mine");
+        fs::write(&mine, "hub=a\n").unwrap();
+        if fs::metadata(ROOTS).unwrap().uid() == fs::metadata(&mine).unwrap().uid() {
+            return; // run by root, whose file that is
+        }
+        fs::hard_link(&mine, &paths.config).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, config, tmp) = (done.clone(), paths.config.clone(), d.join("tmp"));
+        let swap = std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                std::os::unix::fs::symlink(ROOTS, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+                fs::hard_link(&mine, &tmp).unwrap();
+                fs::rename(&tmp, &config).unwrap();
+            }
+        });
+        let config = paths.config.clone();
+        let own = Found::File(config.clone(), "hub=a\n".to_string());
+        let found = soon("a config that changes", move || {
+            (0..50_000).filter_map(|_| look(&config, Purpose::Write).ok()).collect::<Vec<_>>()
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        swap.join().unwrap();
+        let wrong = found.iter().filter(|f| **f != own).count();
+        assert!(wrong == 0 && !found.is_empty(), "{wrong} of {} wrong", found.len());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Runs `work`; it must end soon, whatever is in its way.
     pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
