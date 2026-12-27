@@ -149,7 +149,7 @@ fn disks(v: &Vitals) -> String {
 
 fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
     let Some(row_) = app.servers.iter().find(|s| s.name == name) else {
-        return vec![Line::raw(""), Line::styled("  This server is no longer on the hub.", dim())];
+        return vec![Line::raw(""), Line::styled("  The hub has no file for this server.", dim())];
     };
     let st = app.state(row_);
     let st_style = match st {

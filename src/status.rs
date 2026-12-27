@@ -4,6 +4,7 @@
 //! Pure functions over parsed files and their ages, so every rule is tested
 //! without a hub or a terminal.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
@@ -111,6 +112,7 @@ macro_rules! problem_kinds {
 problem_kinds! {
     Hub => "HUB",
     Offline => "OFFLINE",
+    Missing => "MISSING",
     Stale => "STALE",
     Unreadable => "UNREADABLE",
     Duplicate => "DUPLICATE",
@@ -245,6 +247,11 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     }
     sort_stable(&mut out);
     out
+}
+
+/// The servers in `expect` that have no file on the hub, by the hub's own `listing`.
+pub fn missing(expect: &BTreeSet<String>, listing: &BTreeSet<String>) -> Vec<Problem> {
+    expect.difference(listing).map(|n| Problem::new(ProblemKind::Missing, n, "", "no file on the hub")).collect()
 }
 
 /// The list for an unreachable hub: the HUB line from [`judge`] plus the

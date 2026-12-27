@@ -2,7 +2,7 @@
 //! servers, at 150×42 and 120×36. The test fails when the drawing and the file differ;
 //! `STIX_WRITE_MOCKUPS=1 cargo test mockups` writes the file again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -116,7 +116,10 @@ fn sample() -> Check {
             duplicate: None,
         })
         .collect();
-    let problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
+    let mut problems = status::judge(HubView { address: "10.8.0.1", error: None }, &views);
+    let listed: BTreeSet<_> = servers.iter().map(|c| c.name.clone()).collect();
+    problems.extend(status::missing(&["web03".to_string()].into(), &listed));
+    status::sort_stable(&mut problems);
     let since: BTreeMap<_, _> = problems
         .iter()
         .map(|p| {
@@ -124,7 +127,7 @@ fn sample() -> Check {
             ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
         })
         .collect();
-    let listed = Some(servers.len());
+    let listed = Some(listed);
     let fetched =
         Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), listed, warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }

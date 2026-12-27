@@ -77,6 +77,7 @@ hung_in() {
   if pgrep -g "$pid" >/dev/null; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
   for _ in $(seq 50); do flock -n "$T/lock" true && break; sleep 0.1; done
   flock -n "$T/lock" true && echo "lock free" || echo "lock held"
+  for _ in $(seq 50); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { echo "run goes on"; kill -KILL -- "-$run"; }
   wait "$run" 2>/dev/null
 }
