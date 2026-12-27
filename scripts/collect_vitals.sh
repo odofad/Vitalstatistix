@@ -44,7 +44,8 @@ APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
-# if it ignores that. A tool that hangs would otherwise hold up this run and every later one.
+# if it ignores that. The client's text names the seconds: PROBE_SECONDS in src/status.rs, to
+# be changed together. A tool that hangs would otherwise hold up this run and every later one.
 PROBE_SECONDS=20
 PROBE_GRACE=2
 # The most a tool may write, in bytes. Far more than any of them has to say.
@@ -132,22 +133,40 @@ survivor() {
 # the same id, the boot id one from before a reboot.
 
 # is_stuck NAME SUBJECT: whether that tool is still there from an earlier run. Lines of
-# processes that are gone, or that make no sense, are dropped.
+# processes that are gone, or that make no sense, are dropped; STUCK gets the others.
+STUCK=""
 is_stuck() {
-  local file="$STATE_DIR/stuck.$1" now boot pid start subject keep="" rc=1
-  [ -f "$file" ] || return 1
+  local file="$STATE_DIR/stuck.$1" text="" now boot pid start subject rc=1
+  STUCK=""
+  if [ -L "$file" ] || [ ! -f "$file" ]; then
+    # No plain file is not ours, and reading it could hang. A folder stays, and is no record.
+    if [ -L "$file" ] || [ -e "$file" ]; then rm -f "$file" 2>/dev/null || true; fi
+    return 1
+  fi
+  # Room for dozens of lines. One cut off at the end is dropped: its subject isn't whole.
+  { IFS= read -r -N 4096 text < "$file" || true; } 2>/dev/null
+  [ "${#text}" -lt 4096 ] || text="${text%$'\n'*}"
   now=$(boot_id)
-  while read -r boot pid start subject || [ -n "$boot" ]; do
+  while read -r boot pid start subject; do
     case "$pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$boot" = "$now" ] || continue
     read_process "$pid"
-    if [ "$boot" != "$now" ] || [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
-    keep+="$boot $pid $start $subject"$'\n'
+    if [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
+    STUCK+="$boot $pid $start $subject"$'\n'
     [ "$subject" != "$2" ] || rc=0
-  done < "$file"
-  if [ -z "$keep" ]; then rm -f "$file"
-  else { printf '%s' "$keep" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+  done <<<"$text"
+  if [ -z "$STUCK" ]; then rm -f "$file" 2>/dev/null || true
+  elif [ "$STUCK" != "$text" ]; then write_stuck "$1"
   fi
   return "$rc"
+}
+
+# Writes STUCK as the record of tool $1, through a new file and a rename: never through a link.
+# That it can't be written is no reason to stop.
+write_stuck() {
+  local tmp
+  tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
+  { printf '%s' "$STUCK" > "$tmp" && mv -fT "$tmp" "$STATE_DIR/stuck.$1"; } 2>/dev/null || rm -f "$tmp"
 }
 
 boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
@@ -165,7 +184,7 @@ guarded() {
   shift 2
   if is_stuck "$name" "$subject"; then OUTCOME="hung"; return 124; fi
   limited "$@" || rc=$?
-  [ -z "$SURVIVOR" ] || { echo "$(boot_id) $SURVIVOR $subject" >> "$STATE_DIR/stuck.$name"; } 2>/dev/null || true
+  if [ -n "$SURVIVOR" ]; then STUCK+="$(boot_id) $SURVIVOR $subject"$'\n'; write_stuck "$name"; fi
   return "$rc"
 }
 
@@ -243,7 +262,8 @@ interrupted() {
 run() {
   local rc=0 name="${TOOL_NAME:-${1##*/}}"
   guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
-  [ "$OUTCOME" != hung ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
+  # Not when the file is gone: this can be a tool that nobody waited for, after the run.
+  [ "$OUTCOME" != hung ] || [ ! -e "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE" || true
   [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
 }
 
@@ -669,8 +689,13 @@ judge_app() {
     bad\ *) printf 'unknown\tbad registration: %s\n' "${verdict#bad }"; return ;;
   esac
   read -r _ max path <<<"$verdict"
-  [ -e "$path" ] || { printf 'problem\tnot updating\n'; return; }
-  out=$(read_health "$path"); rc=$?
+  # As root: to `nobody`, a file in a folder closed to others would look missing. Not the
+  # shell's own test: that one could hang on a dead network folder and take the run with it.
+  guarded health "$path" "$APP_READ_SECONDS" test -e "$path"; rc=$?
+  case "$rc" in
+    0) out=$(read_health "$path"); rc=$? ;;
+    1) printf 'problem\tnot updating\n'; return ;;
+  esac
   case "$rc" in
     0) ;;
     4) printf 'unknown\thealth file not readable by others\n'; return ;;
@@ -795,10 +820,10 @@ main() {
   flock -n 9 || exit 0
 
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
-  HUNG_FILE="$STATE_DIR/hung"
-  rm -f "$HUNG_FILE"
   # Left by a run that was killed; the lock says that none is busy now.
-  rm -f "$STATE_DIR"/out.??????
+  # A folder with such a name is no reason to stop.
+  rm -f "$STATE_DIR"/out.?????? 2>/dev/null || true
+  HUNG_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || HUNG_FILE=""
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
   case "$host" in ''|*[!A-Za-z0-9._-]*|.*) die "unusable hostname '$host'" ;; esac

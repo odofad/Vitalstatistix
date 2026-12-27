@@ -143,7 +143,7 @@ pub struct AppHealth {
 pub const MAX_APPS: usize = 16;
 /// The most problem records per app.
 pub const MAX_RECORDS: usize = 5;
-/// The most hung tools taken from one file; the collector knows 12.
+/// The most hung tools taken from one file; more than the collector's `PROBE_TOOLS`.
 pub const MAX_HUNG: usize = 16;
 /// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;

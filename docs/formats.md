@@ -26,7 +26,8 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
-- `hung`: during a run only, the tools that ran out of time, one per line (`probes_hung`).
+- `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
+  one per line (`probes_hung`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
   started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
   time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, a health file for

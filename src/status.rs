@@ -28,7 +28,8 @@ pub const DISK_PCT_AT: f64 = 90.0;
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
 /// Failed units shown one per line; more fold into one line.
 pub const MAX_UNITS: usize = 20;
-/// How long the collector gives a tool (its `PROBE_SECONDS`), for CHECK.
+/// How long the collector gives a tool (`PROBE_SECONDS` in `collect_vitals.sh`: change them
+/// together), for CHECK.
 const PROBE_SECONDS: u32 = 20;
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
