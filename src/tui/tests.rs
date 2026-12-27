@@ -424,7 +424,6 @@ fn detail_shows_a_home_disk_of_its_own() {
     }
 }
 
-/// A machine whose drives nobody checks must not read as one without a problem.
 /// A log line's columns stay apart, also when a name fills its own.
 #[test]
 fn a_long_name_in_the_log_keeps_its_distance() {
@@ -469,6 +468,7 @@ fn an_apps_name_never_runs_into_its_state() {
     }
 }
 
+/// A machine whose drives nobody checks must not read as one without a problem.
 #[test]
 fn detail_says_when_smart_is_not_checked() {
     let units: Vec<String> = (0..12).map(|i| format!("u{i}.service")).collect();
