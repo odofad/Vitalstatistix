@@ -11,6 +11,7 @@ mod error;
 mod fetch;
 mod future;
 mod listing;
+mod private;
 mod problemlog;
 mod pull;
 mod setup;
