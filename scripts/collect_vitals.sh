@@ -612,8 +612,13 @@ judge_app() {
     bad\ *) printf 'unknown\tbad registration: %s\n' "${verdict#bad }"; return ;;
   esac
   read -r _ max path <<<"$verdict"
-  [ -e "$path" ] || { printf 'problem\tnot updating\n'; return; }
-  out=$(read_health "$path"); rc=$?
+  # As root: to `nobody`, a file in a folder closed to others would look missing. Not the
+  # shell's own test: that one could hang on a dead network folder and take the run with it.
+  guarded health "$path" "$APP_READ_SECONDS" test -e "$path"; rc=$?
+  case "$rc" in
+    0) out=$(read_health "$path"); rc=$? ;;
+    1) printf 'problem\tnot updating\n'; return ;;
+  esac
   case "$rc" in
     0) ;;
     4) printf 'unknown\thealth file not readable by others\n'; return ;;

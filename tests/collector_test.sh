@@ -292,13 +292,15 @@ stuck_files() { (cd "$hang" && ls -d stuck.* 2>/dev/null) | paste -sd' '; }
 started() { read_process "$1"; echo "$PROC_START"; }
 lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
 running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
-# app_hangs: judge_app for a health file whose reader leaves a child that hangs.
+# app_hangs TOOL: judge_app for a health file while TOOL (`test` looks for it, `head` reads
+# it) hangs, with a child that hangs too.
 # shellcheck disable=SC2031
 app_hangs() (
-  PATH="$hang/slow:$PATH" APP_READ_SECONDS=0.3 PROBE_GRACE=0.3
+  PATH="$hang/slow:$PATH" APP_READ_SECONDS=0.3 PROBE_GRACE=0.3 STATE_DIR="$hang"
+  rm -rf "$hang/slow"
   mkdir -p "$hang/slow"
-  printf '#!/bin/bash\ntrap "" TERM\nsleep 6\n' > "$hang/slow/head"; chmod +x "$hang/slow/head"
-  echo 'format: app-health/1' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 6\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
   judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 5'
@@ -371,7 +373,14 @@ rm "$hang/df"
 stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
 check "a long answer is read whole" 4000 "$(probe failed_logins)"
 # An app's health file on a file system that hangs.
-check "hung health file" "unknown	health file read timed out" "$(quick app_hangs)"
+check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
+check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"
+echo "$(boot_id) $$ $(started $$) $hang/health" > "$hang/stuck.health"
+check "stuck health file: left alone" "unknown	health file read timed out, kept" \
+  "$(quick app_hangs none), $([ -f "$hang/stuck.health" ] && echo kept)"
+echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
+check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
+rm "$hang/stuck.health"
 # last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
 accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
 stub last 'sleep 5'; stub journalctl "echo '$accepted'"
