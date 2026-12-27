@@ -41,6 +41,13 @@ pub fn open(path: &Path, how: &mut OpenOptions) -> Result<File> {
     Ok(f)
 }
 
+/// Takes group and others off the file `path`, if it is there. Nothing is written to it.
+pub fn tighten(path: &Path) {
+    if let Ok(f) = File::open(path) {
+        close(f.metadata(), |p| f.set_permissions(p));
+    }
+}
+
 /// Takes group and others off. Where that can't be done (a file system without modes), stix
 /// goes on as before: watching the servers matters more.
 fn close(meta: io::Result<fs::Metadata>, set: impl Fn(Permissions) -> io::Result<()>) {
@@ -112,6 +119,27 @@ mod tests {
         problemlog::clear_keep_open(&paths.log).unwrap();
         assert_eq!(mode(&paths.log), 0o600, "cleared");
         assert!(!fs::read_to_string(&paths.log).unwrap().contains("left behind"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Also when nothing changed, which is most checks, and only stix's own folder.
+    #[test]
+    fn every_check_closes_the_log_and_its_folder() {
+        let (d, _) = home("logdir");
+        let state = d.join("elsewhere");
+        let paths = Paths::under(&d, Some(state.clone()), None);
+        let now = SystemTime::now();
+        let folder = paths.log.parent().unwrap();
+        problemlog::record(&paths.log, &[], now).unwrap();
+        assert_eq!((mode(folder), mode(&paths.log)), (0o700, 0o600), "new");
+        set(folder, 0o755);
+        set(&paths.log, 0o664);
+        set(&state, 0o755);
+        let before = fs::read(&paths.log).unwrap();
+        assert!(problemlog::record(&paths.log, &[], now).unwrap().is_empty());
+        assert_eq!((mode(folder), mode(&paths.log)), (0o700, 0o600), "nothing to write");
+        assert_eq!(fs::read(&paths.log).unwrap(), before);
+        assert_eq!(mode(&state), 0o755, "not only stix's");
         fs::remove_dir_all(&d).unwrap();
     }
 

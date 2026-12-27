@@ -138,26 +138,30 @@ mod tests {
         let now = SystemTime::now();
         let old = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         problemlog::record(&paths.log, &[old], now).unwrap();
-        let fetched = Fetched {
+        let mut fetched = Fetched {
             servers: Vec::new(),
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
             listed: Some(1),
-            warnings: vec![Warning::LeftOut(1), Warning::Unfinished],
+            warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
-        let problems = problems(&cfg, &paths, &fetched).unwrap();
-        let shown: Vec<_> = problems.iter().map(ToString::to_string).collect();
+        let found = problems(&cfg, &paths, &fetched).unwrap();
+        let shown: Vec<_> = found.iter().map(ToString::to_string).collect();
         assert_eq!(
             shown,
             [
                 "HUB  10.77.0.1  1 not copied (over 500 files; servers already known go first)",
-                "HUB  10.77.0.1  fetch did not finish; servers not copied keep their last good file",
+                "HUB  10.77.0.1  fetch did not finish: 11 of 12 servers not copied",
             ]
         );
-        let logged = problemlog::record(&paths.log, &problems, now).unwrap();
+        let logged = problemlog::record(&paths.log, &found, now).unwrap();
         let count = |ev| logged.iter().filter(|e| e.event == ev).count();
         assert_eq!((count(Event::Appeared), count(Event::Resolved)), (2, 1), "the old unit problem resolves");
+        fetched.warnings = vec![Warning::LeftOut(2), Warning::Unfinished { missing: 3, of: 12 }];
+        let found = problems(&cfg, &paths, &fetched).unwrap();
+        assert!(found[1].to_string().ends_with("3 of 12 servers not copied"), "{found:?}");
+        assert!(problemlog::record(&paths.log, &found, now).unwrap().is_empty(), "other numbers, the same problem");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
