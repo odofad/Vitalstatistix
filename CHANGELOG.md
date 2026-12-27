@@ -6,7 +6,8 @@ What changed in each release, for people running stix. The package's own history
 ## Unreleased
 
 Updating
-- Update the clients first, then the servers and the hub. Machines with the old and the new
+- Update the clients first, then the servers and the hub. What is new in a report, such as CHECK
+  and the `/home` disk, comes only from updated servers. Machines with the old and the new
   version work together, but an older client doesn't show what is new in a report. Most of all,
   it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
   to show that server as OFFLINE.
@@ -23,12 +24,12 @@ Watching
 - New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
   example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
   makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
-  stopped, for example because of a dead disk, isn't started again until it is gone.
+  stopped, for example because of a dead disk, isn't started again until the old one is gone.
 - An app's health file on a dead network folder can no longer hold up the report either.
 - DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
 - LOGINS also counts attempts that only tried a key, and every password tried for a user who
   doesn't exist, not only the first. The number can be higher than before on the same server.
-  Only where sshd logs at `LogLevel VERBOSE` can it be lower: keys refused before one that fits
+  Where sshd logs at `LogLevel VERBOSE` it can also be lower: keys refused before one that fits
   no longer count.
 - A server removed with `stix hub forget` that still runs its collector adds six failed logins
   an hour on the hub, so the hub shows LOGINS. It stops when that server's cron job is stopped
