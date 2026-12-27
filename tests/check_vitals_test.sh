@@ -38,6 +38,10 @@ sed 's/^history_count=/probes_hung=zpool smartctl\nhistory_count=/; s/^ips=.*/ip
 sed 's/^history_count=/probes_hung=\nhistory_count=/' "$base" > "$tmp/hung-bad.vitals"
 out=$(bash "$here/check_vitals.sh" "$tmp/hung-good.vitals") || { echo "FAIL probes_hung: good file rejected: $out"; fail=1; }
 grep -q "probes_hung: " <<<"$(bash "$here/check_vitals.sh" "$tmp/hung-bad.vitals")" || { echo "FAIL probes_hung: empty list accepted"; fail=1; }
+# root_pct: a number, or unknown when df gave no answer in time.
+for v in unknown x; do sed "s/^root_pct=.*/root_pct=$v/" "$base" > "$tmp/root-$v.vitals"; done
+if ! bash "$here/check_vitals.sh" "$tmp/root-unknown.vitals" >/dev/null; then echo "FAIL root_pct: unknown rejected"; fail=1; fi
+grep -q "root_pct: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/root-x.vitals")" || { echo "FAIL root_pct: x accepted"; fail=1; }
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"

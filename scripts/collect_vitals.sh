@@ -43,19 +43,19 @@ APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
-# timeout's options for every probe: stopped after 20 s, killed 5 s later if that is ignored.
-# A tool that hangs would otherwise hold the lock, and with it every later run.
+# Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
+# if it ignores that. A tool that hangs would otherwise hold up this run and every later one.
 PROBE_SECONDS=20
-PROBE_LIMIT=(-k 5 "$PROBE_SECONDS")
+PROBE_GRACE=5
 # Every tool the probes run, by the name probes_hung uses for it.
-readonly PROBE_TOOLS="ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
+readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
 # The tools that ran out of time in this run, one name per line. A file, because the probes
 # run in subshells.
 HUNG_FILE=""
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
-readonly SERVICE_ACCOUNTS="vitals stix syncstix"
+SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
 
@@ -87,22 +87,56 @@ on_exit() {
   fi
 }
 
-# Run a tool (never a shell function) under PROBE_LIMIT. Fails only when it ran out of time,
-# so `out=$(run tool | parser) || out=unknown` never takes half an answer for a whole one;
-# that needs pipefail, and a parser that doesn't fail itself. 137: it had to be killed.
-limited() {
-  local rc=0 began=$SECONDS
-  timeout "${PROBE_LIMIT[@]}" "$@" || rc=$?
-  case "$rc" in 124|137) ;; *) return 0 ;; esac
-  # Killed before the limit: by something else, such as a lack of memory. No answer, no hang.
-  if [ "$rc" -eq 124 ] || [ $((SECONDS - began)) -ge "$PROBE_SECONDS" ]; then
-    [ -z "$HUNG_FILE" ] || printf '%s\n' "${1##*/}" >> "$HUNG_FILE"
-  fi
-  return 124
+# Wait at most $2 seconds for process $1: its exit status, or 124 when it still runs.
+ended() {
+  local pid="$1" timer first="" rc=0
+  sleep "$2" >/dev/null 3>&- 9>&- & timer=$!
+  wait -n -p first "$pid" "$timer" || rc=$?
+  kill "$timer" || true
+  wait "$timer" || true
+  [ "$first" != "$timer" ] || rc=124
+  return "$rc"
 }
 
-# The same, stdout only.
-run() { limited "$@" 2>/dev/null; }
+# limited SECONDS TOOL...: run a tool (never a shell function) for at most that long, stdout
+# only. Gives its exit status, or 124 when it ran out of time.
+# `timeout` is not enough: Ubuntu's kills only the tool, whose children go on holding its
+# output, and it waits for ever for a tool that is stuck in the kernel (a dead disk or pool).
+# So the tool gets a session, and with it a process group, of its own, and the group is
+# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind.
+# It then holds neither the lock (9), nor cron's mail (3), nor the caller's pipe: only `cat`
+# writes to that, and cat can be stopped.
+limited() {
+  local limit="$1" rc=0 rest="$PROBE_GRACE" out relay pid
+  shift
+  {
+    exec {out}> >(exec cat 3>&- 9>&-); relay=$!
+    setsid "$@" >&"$out" {out}>&- 3>&- 9>&- & pid=$!
+    exec {out}>&-
+    ended "$pid" "$limit" || rc=$?
+    if [ "$rc" -eq 124 ]; then
+      kill -TERM -- "-$pid" || true
+      ended "$pid" "$PROBE_GRACE" || true
+      rest=1
+    fi
+    kill -KILL -- "-$pid" || true
+    # What the tool wrote is still on its way; if it doesn't end, the answer isn't whole.
+    ended "$relay" "$rest" || { [ "$?" -ne 124 ] || { kill "$relay" || true; rc=124; }; }
+  } 2>/dev/null
+  return "$rc"
+}
+
+# A probe's tool under PROBE_SECONDS. Fails only when it ran out of time or was killed, so
+# `out=$(run tool | parser) || out=unknown` never takes half an answer for a whole one; that
+# needs pipefail, and a parser that doesn't fail itself. One that ran out of time is noted in
+# HUNG_FILE, as TOOL_NAME when that is set; one that something else killed (137, such as a
+# lack of memory) gave no answer either, but didn't hang.
+run() {
+  local rc=0
+  limited "$PROBE_SECONDS" "$@" || rc=$?
+  [ "$rc" -ne 124 ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "${TOOL_NAME:-${1##*/}}" >> "$HUNG_FILE"
+  case "$rc" in 124|137) return 124 ;; esac
+}
 
 # Print key=value with the value made safe for the format.
 kv() {
@@ -279,11 +313,13 @@ probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
-    line=$(run last -w --time-format iso | parse_last_login) || [ -n "$line" ] || { echo unknown; return; }
+    # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
+    IFS= read -r line < <(exec 3>&- 9>&-; run last -w --time-format iso | parse_last_login) \
+      || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login) \
-      || [ -n "$line" ] || { echo unknown; return; }
+    IFS= read -r line < <(exec 3>&- 9>&-; run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session \
+      | parse_ssh_login) || wait "$!" || { echo unknown; return; }
   fi
   [ -n "$line" ] || { echo none; return; }
   user="${line%% *}"
@@ -306,7 +342,8 @@ probe_updates() {
   local counts n
   if [ -x "$APT_CHECK" ]; then
     # apt-check prints "upgrades;security" on stderr.
-    counts=$(limited "$APT_CHECK" 2>&1 >/dev/null) || counts=""
+    # shellcheck disable=SC2016  # "$1" is for the inner sh
+    counts=$(TOOL_NAME=apt-check run sh -c 'exec "$1" 2>&1 >/dev/null' sh "$APT_CHECK") || counts=""
     n="${counts%%;*}"
   elif command -v apt-get >/dev/null 2>&1; then
     n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | { grep -c '^Inst ' || true; }) || n=""
@@ -348,6 +385,12 @@ probe_zfs() {
   command -v zpool >/dev/null 2>&1 || { echo not_present; return; }
   out=$(run zpool status -x | parse_zfs) || out=unknown
   echo "$out"
+}
+
+probe_root_pct() {
+  local pct
+  pct=$(run df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  echo "$pct"
 }
 
 probe_ips() {
@@ -497,9 +540,9 @@ read_health() {
   # shellcheck disable=SC2016
   local script='test -r "$1" || exit 4; test -f "$1" || exit 5; stat -c %Y -- "$1" && head -c 4096 -- "$1"'
   if is_root; then
-    timeout "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path" 2>/dev/null
+    limited "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path"
   else
-    timeout "$APP_READ_SECONDS" sh -c "$script" sh "$path" 2>/dev/null
+    limited "$APP_READ_SECONDS" sh -c "$script" sh "$path"
   fi
 }
 
@@ -655,7 +698,7 @@ main() {
   mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
   mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
-  root_pct=$(df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
+  root_pct=$(probe_root_pct)
   up_s=$(awk '{ print int($1) }' /proc/uptime)
   uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
   ips=$(probe_ips)
