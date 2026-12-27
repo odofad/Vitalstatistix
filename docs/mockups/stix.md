@@ -18,6 +18,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   app's own order. "since" (from the problem log) shows in the wide layout only; "before" a time
   when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+  After them, in yellow and not counted, the expected servers without one, by name.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
 - **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
@@ -83,7 +84,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                                              ║│ ================================================================== │
 ║                                                                              ║│                                                                    │
 ║                                                                              ║│                                                                    │
-║ Current problems only. Resolved ones are logged.                             ║│ ↓ 2 more · fresh → stale → offline                                 │
+║ Current problems only. Resolved ones are logged.                             ║│ ↓ 3 more · fresh → stale → offline                                 │
 ╚══════════════════════════════════════════════════════════════════════════════╝└────────────────────────────────────────────────────────────────────┘
  ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit                                  checked 17:32 · next 17:42
 ```
@@ -265,7 +266,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                              ║│   last upgrade: 2026-12-14                           │
 ║                                                              ║│ ==================================================== │
 ║                                                              ║│                                                      │
-║ Current problems only. Resolved ones are logged.             ║│ ↓ 3 more · fresh → stale → offline                   │
+║ Current problems only. Resolved ones are logged.             ║│ ↓ 4 more · fresh → stale → offline                   │
 ╚══════════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────┘
  ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
 ```
@@ -481,6 +482,47 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  ↑↓ scroll · Esc back to help
 ```
 
+## Enter on an expected server without a file, 120x36
+
+```text
+┌ Time ────────────────┐┌ Vitalstatistix ──────────────────────┐╔ Servers (9) ═════════════════════════════════════════╗
+│ 2026-12-17  17:32    ││     Vitalstatistix  ·  stix 0.1.4    │║ ==================================================== ║
+└──────────────────────┘└──────────────────────────────────────┘║   media01       fresh    17:29 · 3m ago              ║
+┌ Hub ─────────────────────────────────────────────────────────┐║   10.8.0.40  192.168.1.60                            ║
+│ ● reachable   hub01 file: fresh 1m ago                       │║   up 41d 2h   last login: admin  2026-12-16 21:48    ║
+│ Hub problems: none                                           │║   last upgrade: 2026-12-14                           ║
+│                                                              │║ ==================================================== ║
+└──────────────────────────────────────────────────────────────┘║   ai01          fresh    17:28 · 4m ago              ║
+┌ Problems (15) ───────────────────────────────────────────────┐║   10.8.0.55                                          ║
+│   OFFLINE   backup02  no vitals for 15 h                     │║   up 3d 20h   last login: admin  2026-12-17 13:40    ║
+│   OFFLINE   nas01     no vitals for 47 min                   │║   last upgrade: 2026-12-14                           ║
+│   MISSING   web03     no file on the hub                     │║ ==================================================== ║
+│   STALE     pve02     no vitals for 26 min                   │║   pve02         stale    17:06 · 26m ago             ║
+│   ZFS       dl385     a ZFS pool is not healthy              │║   10.8.0.14  192.168.1.51                            ║
+│   SMART     dl385     a drive reports a SMART failure        │║   up 41d 2h   last login: admin  2026-12-09 20:11    ║
+│   DISK      media01   root disk 93% full                     │║   last upgrade: 2026-12-14  ·  updates waiting       ║
+│   UNIT      media01   jellyfin.service failed                │║ ==================================================== ║
+│   MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing     │║   nas01         offline  16:45 · 47m ago             ║
+│   LOGINS    gw02      14 failed SSH logins in the last hour  │║   10.8.0.16                                          ║
+│   FAIL2BAN  gw02      3 addresses banned                     │║   up 41d 2h   last login: admin  2026-12-15 10:00    ║
+│   CLOCK     build01   clock 7 min ahead of the hub's         │║   last upgrade: 2026-12-14                           ║
+│   CPU       build01   load 19.5 on 8 cores for 30 min        │║ ==================================================== ║
+│   MEM       build01   memory 93% used for 30 min             │║   backup02      offline  02:32 · 15h 0m ago          ║
+│   GPU       ai01      GPU 91% busy for 30 min                │║   10.8.0.18                                          ║
+│                                                              │║   up 41d 2h   last login: none                       ║
+│                                                              │║   last upgrade: 2026-12-14                           ║
+│                                                              │║ ==================================================== ║
+│                                                              │║ ▶ web03         no file on the hub                   ║
+│                                                              │║   –                                                  ║
+│                                                              │║   up –   last login: –                               ║
+│                                                              │║   last upgrade: –                                    ║
+│                                                              │║ ==================================================== ║
+│                                                              │║                                                      ║
+│ Current problems only. Resolved ones are logged.             │║ fresh → stale → offline                              ║
+└──────────────────────────────────────────────────────────────┘╚══════════════════════════════════════════════════════╝
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit  web03 has no file on the hub
+```
+
 ## Hub unreachable, 120x36
 
 ```text
@@ -517,7 +559,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║                                                              ║│   last upgrade: 2026-12-14                           │
 ║                                                              ║│ ==================================================== │
 ║                                                              ║│                                                      │
-║ Current problems only. Resolved ones are logged.             ║│ ↓ 3 more · fresh → stale → offline                   │
+║ Current problems only. Resolved ones are logged.             ║│ ↓ 4 more · fresh → stale → offline                   │
 ╚══════════════════════════════════════════════════════════════╝└──────────────────────────────────────────────────────┘
  ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit    checked 17:32 · next 17:42
 ```

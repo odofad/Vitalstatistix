@@ -101,6 +101,9 @@ The screen has four parts.
                line 2  its addresses, WireGuard first
                line 3  how long it has been up, and the last person who logged in
                line 4  when it was last upgraded, and "updates waiting" in red when there are
+             A server you expect that has no file on the hub (see MISSING below) comes after
+             the others, in yellow, with dashes. The number at the top doesn't count it, and it
+             has nothing to open or ping.
 
 The bottom line lists the keys, when stix last checked, and when it checks next.
 
