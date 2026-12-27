@@ -438,6 +438,7 @@ check "home: a ZFS dataset" "93, -P /home" \
 for remote in "nfs4 nas:/home" "cifs //nas/home" "fuse.sshfs nas:/home" "fuse.x /dev/fuse" "autofs systemd-1" "tmpfs tmpfs"; do
   check "home: ${remote%% *} is not asked" ", " "$(home_is "$root_mount"$'\n'"30 26 0:50 / /home rw - $remote rw")"
 done
+check "home: a FUSE file system on a disk (ntfs)" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:3 / /home rw - fuseblk /dev/sda3 rw')"
 check "home: automounted, and mounted now" "93, -P /home" \
   "$(home_is "$root_mount"$'\n''29 26 0:50 / /home rw - autofs systemd-1 rw'$'\n''30 29 8:3 / /home rw - ext4 /dev/sda3 rw')"
 check "home: covered by a later network mount" ", " "$(home_is "$own"$'\n''31 30 0:51 / /home rw - nfs4 nas:/home rw')"
@@ -452,11 +453,11 @@ for source in "# UUID=1-2 /home ext4 defaults" "UUID=1-2 /home ext4 noauto,user"
 done
 stub df 'echo Filesystem; echo "- 0 0 0 - /home"'
 check "home: no number" "unknown, " "$(home_is "$own")"
-stub df 'case "$*" in */home) sleep 6 ;; *) echo x; echo "/dev/a 1 1 1 42% /" ;; esac'
-check "home: hung, beside the root" "unknown, 42" "$(home_is "$own" | cut -d, -f1), $(probe root_pct)"
-# A stuck df for /home leaves the root's value alone.
-echo "$(boot_id) $$ $(started $$) /home" > "$hang/stuck.df"
-check "home: stuck, beside the root" "unknown, 42" "$(home_is "$own" | cut -d, -f1), $(probe root_pct)"
+stub df "echo \"\$*\" >> '$hang/calls'; case \"\$*\" in */home) sleep 60 ;; *) echo x; echo '/dev/a 1 1 1 42% /' ;; esac"
+check "home: hung, beside the root" "unknown, -P /home; 42" "$(LIMIT=4 home_is "$own"); $(probe root_pct)"
+# A stuck df for /home leaves the root's value alone, and isn't started again.
+echo "$boot $$ $start home" > "$hang/stuck.df"
+check "home: stuck, beside the root" "unknown, ; 42" "$(home_is "$own"); $(probe root_pct)"
 rm "$hang/stuck.df"
 rm "$hang/df"
 # More than a pipe holds, read to the end.
