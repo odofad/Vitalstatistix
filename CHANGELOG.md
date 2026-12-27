@@ -11,6 +11,9 @@ Updating
   version work together, but an older client doesn't show what is new in a report. Most of all,
   it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
   to show that server as OFFLINE.
+- `sudo apt-get upgrade` holds this version back, because it never adds a new package, and
+  `smartmontools` comes along now (see Package below). `sudo apt upgrade`,
+  `sudo apt-get dist-upgrade` and `sudo apt install stix` install both.
 - MISSING, CHECK and the home disk are new problems, so `stix status` can exit with 1, and cron
   can send mail, where 0.1.4 was silent.
 - Before you remove a server, see the line about `stix hub forget` under Watching.
@@ -86,9 +89,13 @@ Security
   that server can't add false ones.
 
 Package
-- `smartmontools` stays a suggested package, so apt doesn't install it with stix. Drives are
-  checked only on servers that have it: `sudo apt install smartmontools`. A server without it
-  says "not checked" in its details.
+- `smartmontools` is now a recommended package, so apt installs it with stix and drives are
+  checked. To do without: `sudo apt install --no-install-recommends stix`; the server's details
+  then say "not checked".
+- It brings a service of its own, which stix doesn't use. On a real machine without SMART disks
+  that service fails, and stix shows it as UNIT. Switch it off there:
+  `sudo systemctl disable --now smartmontools`, then
+  `sudo systemctl reset-failed smartmontools`.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 

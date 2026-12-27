@@ -265,7 +265,7 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 | --- | --- |
 | Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
-| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`). The collector also uses `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
+| Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
