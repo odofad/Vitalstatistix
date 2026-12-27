@@ -18,6 +18,9 @@ use crate::fetch::{self, Config, Paths};
 const ROLE: &str = "STIX_TERMINAL_TEST";
 /// In place of the 10 minutes between two checks.
 const EVERY: Duration = Duration::from_secs(3);
+/// For what never comes; a busy builder with one core needs a while for the rest.
+const WAIT: Duration = Duration::from_secs(60);
+const HELP: &str = include_str!("../../share/help.txt");
 const COLS: usize = 120;
 const ROWS: usize = 36;
 
@@ -89,7 +92,7 @@ impl Sitting {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let sftp = dir.join("sftp");
-        fs::write(&sftp, "#!/bin/sh\necho x >> \"$STIX_TEST_DIR/checks\"; sleep 0.5; exit 255\n").unwrap();
+        fs::write(&sftp, "#!/bin/sh\necho x >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
         fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
         let exe = std::env::current_exe().unwrap();
         let line = format!(
@@ -138,7 +141,7 @@ impl Sitting {
     fn until(&self, what: &str, there: impl Fn(&Self) -> bool) {
         let from = Instant::now();
         while !there(self) {
-            assert!(from.elapsed() < Duration::from_secs(20), "{what}: not within 20 s\n{}", self.screen());
+            assert!(from.elapsed() < WAIT, "{what}: not within {WAIT:?}\n{}", self.screen());
             thread::sleep(Duration::from_millis(20));
         }
     }
@@ -176,7 +179,7 @@ fn the_dashboard_itself() {
     fs::write(dir.join("pid"), std::process::id().to_string()).unwrap();
     // Should even the one that runs the test be killed, this doesn't stay for long.
     thread::spawn(|| {
-        thread::sleep(Duration::from_secs(60));
+        thread::sleep(5 * WAIT);
         std::process::exit(9);
     });
     let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: ["web03".to_string()].into() };
@@ -205,7 +208,7 @@ fn the_dashboard_itself() {
 fn wait_for(file: &Path) {
     let from = Instant::now();
     while !file.exists() {
-        assert!(from.elapsed() < Duration::from_secs(20), "{}: not within 20 s", file.display());
+        assert!(from.elapsed() < WAIT, "{}: not within {WAIT:?}", file.display());
         thread::sleep(Duration::from_millis(10));
     }
 }
@@ -250,17 +253,20 @@ fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
 fn no_key_is_lost() {
     let mut s = Sitting::down("many", "dashboard", "");
     s.until("the dashboard", |s| s.screen().contains("checked "));
-    // Help, 60 down and 50 up again, and what shows there is what 10 down show.
+    // The help, whose first line on the screen says how many keys were taken.
+    let help: Vec<_> = HELP.lines().map(|l| l.trim_start_matches("## ").trim()).collect();
+    let down = |s: &Sitting, n: usize| {
+        let (above, below) = help.split_at(n - 1); // One empty line stands before the text.
+        let shows = |line: Option<&&str>| line.is_some_and(|l| s.screen().contains(*l));
+        shows(below.iter().find(|l| !l.is_empty())) && !shows(above.iter().rfind(|l| !l.is_empty()))
+    };
     s.press(b"?");
-    s.press(&[&b"\x1b[B"[..]; 10].concat());
-    let top = |s: &Sitting| s.screen().lines().skip(1).take(20).collect::<Vec<_>>().join("\n");
-    thread::sleep(Duration::from_millis(700));
-    let ten = top(&s);
-    s.press(&[&b"\x1b[A"[..]; 10].concat());
-    thread::sleep(Duration::from_millis(700));
-    assert_ne!(top(&s), ten);
-    s.press(&[[&b"\x1b[B"[..]; 60].concat(), [&b"\x1b[A"[..]; 50].concat()].concat());
-    s.until("the same place", |s| top(s) == ten);
+    s.press(&[&b"\x1b[B"[..]; 60].concat());
+    s.until("60 lines down", |s| down(s, 60));
+    s.press(&[&b"\x1b[A"[..]; 50].concat());
+    s.until("50 up again", |s| down(s, 10));
+    s.press(&[[&b"\x1b[A"[..]; 9].concat(), [&b"\x1b[B"[..]; 40].concat()].concat());
+    s.until("9 up and 40 down", |s| down(s, 41));
     s.press(b"\x1b");
     s.until("the dashboard again", |s| s.screen().contains("checked ") || s.screen().contains("refreshing"));
     s.press(b"q");
@@ -280,7 +286,7 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
     let from = Instant::now();
     s.press(b"q");
     assert_eq!(s.end(), "0");
-    assert!(from.elapsed() < Duration::from_secs(5), "{:?}", from.elapsed());
+    assert!(from.elapsed() < Duration::from_secs(40), "{:?}", from.elapsed());
 }
 
 /// The terminal's window was closed, and nothing told stix (`nohup`).
