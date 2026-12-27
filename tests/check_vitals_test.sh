@@ -50,6 +50,17 @@ done
 for v in unknown x; do sed "s/^root_pct=.*/root_pct=$v/" "$base" > "$tmp/root-$v.vitals"; done
 if ! bash "$here/check_vitals.sh" "$tmp/root-unknown.vitals" >/dev/null; then echo "FAIL root_pct: unknown rejected"; fail=1; fi
 grep -q "root_pct: x" <<<"$(bash "$here/check_vitals.sh" "$tmp/root-x.vitals")" || { echo "FAIL root_pct: x accepted"; fail=1; }
+# A percentage is a whole number from 0 to 100, in history too; load_pct can be more.
+for k in {,history_1_}{root_pct,mem_used_pct,gpu_util,home_pct}; do for v in 0 100 101 007x -1 5.5 1000; do
+  sed "/^$k=/d; s/^nproc=.*/&\n$k=$v/" "$base" > "$tmp/pct.vitals"
+  out=$(bash "$here/check_vitals.sh" "$tmp/pct.vitals"); rc=$?
+  case "$v" in
+    0|100) [ "$rc" -eq 0 ] || { echo "FAIL $k=$v rejected: $out"; fail=1; } ;;
+    *) grep -q "$k: $v" <<<"$out" || { echo "FAIL $k=$v accepted"; fail=1; } ;;
+  esac
+done; done
+sed 's/^load_pct=.*/load_pct=250/' "$base" > "$tmp/load.vitals"
+bash "$here/check_vitals.sh" "$tmp/load.vitals" >/dev/null || { echo "FAIL load_pct=250 rejected"; fail=1; }
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "check_vitals_test: all fixtures as expected"

@@ -11,7 +11,7 @@ use crate::status::{self, Future};
 
 /// One `<file date> <first seen> <name>` line per such server, in epoch seconds, the second by
 /// this client's clock.
-const FUTURE: &str = ".future";
+pub const FUTURE: &str = ".future";
 
 /// Sets [`Cached::future`]. `hub_now` is the time the servers' ages were measured against and
 /// `now` this client's clock. A date counts from the first check that copied it, and goes on

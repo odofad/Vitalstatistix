@@ -36,6 +36,17 @@ pub fn not_a_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| !m.is_file())
 }
 
+/// Whether a folder with something in it is at `path`. Such a one is someone's data: only an
+/// empty one is ever removed to make room for a file.
+pub fn full_folder(path: &Path) -> bool {
+    fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
+}
+
+/// The error for something [`not_a_file`] at `path`.
+pub fn refused(path: &Path) -> Error {
+    Error::new(ErrorKind::Io, format!("{} is not a regular file; move it away", path.display()))
+}
+
 /// Opens the file `path` for writing as `how` says, creating it with mode 600, or taking group
 /// and others off an existing one before anything is written.
 ///
@@ -43,7 +54,7 @@ pub fn not_a_file(path: &Path) -> bool {
 /// The file can't be opened, or is something else than a file.
 pub fn open(path: &Path, how: &mut OpenOptions) -> Result<File> {
     if not_a_file(path) {
-        return Err(Error::new(ErrorKind::Io, format!("{} is not a regular file; move it away", path.display())));
+        return Err(refused(path));
     }
     let f = how.create(true).mode(0o600).open(path).ctx(|| format!("opening {}", path.display()))?;
     close(f.metadata(), |p| f.set_permissions(p));

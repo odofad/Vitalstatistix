@@ -145,6 +145,8 @@ pub enum Warning {
     Unfinished { missing: usize, of: usize },
     /// This client's probe file could not be written or read back.
     ClockUnknown,
+    /// The cache's record of this name can't be kept, because a folder is in its place.
+    NoTimes(&'static str),
 }
 
 impl Warning {
@@ -155,6 +157,7 @@ impl Warning {
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
             Self::ClockUnknown => "clock",
+            Self::NoTimes(_) => "times",
         }
     }
 
@@ -168,6 +171,9 @@ impl Warning {
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
+            Self::NoTimes(name) => {
+                format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+            }
         }
     }
 }
@@ -196,26 +202,51 @@ pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
     let mut expect = BTreeSet::new();
-    let lines = text.lines().map(str::trim).enumerate();
-    for (n, line) in lines.filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
-        match line.split_once('=') {
-            Some(("hub", v)) => hub = Some(setup::validate_host(v)?.to_string()),
-            Some(("user", v)) => user = setup::validate_user(v)?.to_string(),
-            Some((key, v)) if key.trim() == EXPECT => {
-                expect.insert(expected_server(key, v).ctx(|| format!("line {}", n + 1))?.to_string());
-            }
-            _ => return Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
+    config_lines(text, |_, line| {
+        match line {
+            ConfigLine::Hub(v) => hub = Some(setup::validate_host(v)?.to_string()),
+            ConfigLine::User(v) => user = setup::validate_user(v)?.to_string(),
+            ConfigLine::Expect(name) => _ = expect.insert(name.to_string()),
+            ConfigLine::Comment => {}
         }
-    }
+        Ok(())
+    })?;
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
     Ok(Config { hub, user, expect })
+}
+
+/// One line of the config; an address or a user not checked yet.
+pub enum ConfigLine<'a> {
+    Hub(&'a str),
+    User(&'a str),
+    Expect(&'a str),
+    Comment,
+}
+
+/// Hands each line of a config that isn't blank to `take`, without the spaces around it, and as
+/// what it is. Setup and the checks read a config through this, so that they agree about it.
+///
+/// # Errors
+/// A line that is none of these, or an error of `take`; both with the line's number.
+pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<'a>) -> Result<()>) -> Result<()> {
+    for (n, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty()) {
+        let known = match line.split_once('=') {
+            _ if line.starts_with('#') => Ok(ConfigLine::Comment),
+            Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
+            Some(("user", v)) => Ok(ConfigLine::User(v)),
+            Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
+            _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {line:?}"))),
+        };
+        known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
+    }
+    Ok(())
 }
 
 /// The name in an `expect=NAME` line, given both sides of the `=`.
 ///
 /// # Errors
 /// It can't be a server's name, or there are spaces before the `=`.
-pub fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
     let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
     if key != EXPECT {
         return bad(format!("write {EXPECT}=NAME without spaces"));
@@ -242,6 +273,10 @@ pub fn unreadable(path: &Path, e: &io::Error) -> Error {
 /// # Errors
 /// A missing file says to run `stix setup client`; a bad one says what is wrong.
 pub fn load_config(paths: &Paths) -> Result<Config> {
+    // An empty folder is what setup can put right; anything else that is no file stays.
+    if private::full_folder(&paths.config) || (private::not_a_file(&paths.config) && !paths.config.is_dir()) {
+        return Err(private::refused(&paths.config));
+    }
     let text = fs::read_to_string(&paths.config).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             Error::new(ErrorKind::Io, format!("{} not found; run `stix setup client` first", paths.config.display()))
@@ -316,6 +351,11 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
+    if listed.is_some() {
+        // Both are written in silence, and the 30- and 35-minute rules live on them.
+        let blocked = |name: &&str| private::full_folder(&paths.cache.join(name));
+        warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
+    }
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }
@@ -716,7 +756,7 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::listing::Entry;
     use std::cmp::Reverse;
@@ -762,7 +802,13 @@ mod tests {
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
-        assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+        // Every message says which line.
+        let why = |text: &str| parse_config(text).unwrap_err().to_string();
+        assert_eq!(why("hub=a\n\nrm -rf /\n"), "line 3: unexpected line in config: \"rm -rf /\"");
+        assert_eq!(why("hub=a\nExpect=x\n"), "line 2: unexpected line in config: \"Expect=x\"");
+        for (line, text) in [(2, "# c\nhub=-oProxyCommand=x\n"), (1, "hub=\n"), (3, "hub=a\n\nuser=-l root\n")] {
+            assert!(why(text).starts_with(&format!("line {line}: ")), "{}", why(text));
+        }
         // Setup would stop at such a file too, so it isn't sent there.
         let d = tmp("config");
         let paths = Paths::under(&d, None, None);
@@ -783,8 +829,33 @@ mod tests {
         }
     }
 
+    /// What isn't a file is not opened: a pipe would hold `stix status` up for ever.
+    #[test]
+    fn a_config_that_is_no_file_is_refused() {
+        let d = tmp("config-kind");
+        let paths = Paths::under(&d, None, None);
+        fs::create_dir_all(paths.config.parent().unwrap()).unwrap();
+        let why = |what: &str| {
+            let p = paths.clone();
+            let why = soon(what, move || load_config(&p)).unwrap_err().to_string();
+            fs::remove_file(&paths.config).unwrap();
+            assert!(why.contains(paths.config.to_str().unwrap()) && why.contains("move it away"), "{what}: {why}");
+        };
+        assert!(std::process::Command::new("mkfifo").arg(&paths.config).status().unwrap().success());
+        why("a pipe");
+        std::os::unix::fs::symlink("/dev/zero", &paths.config).unwrap();
+        why("a link to a device");
+        // A folder: setup replaces an empty one, and refuses one with something in it.
+        fs::create_dir(&paths.config).unwrap();
+        assert!(load_config(&paths).unwrap_err().to_string().contains("`stix setup client` puts it right"));
+        fs::write(paths.config.join("mine"), "").unwrap();
+        let why = load_config(&paths).unwrap_err().to_string();
+        assert!(why.contains("move it away") && !why.contains("setup"), "{why}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Runs `work`; it must end soon, whatever is in its way.
-    fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(work()));
         rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))

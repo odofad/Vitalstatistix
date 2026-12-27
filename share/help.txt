@@ -170,7 +170,7 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
-  Three HUB lines appear while the hub does work:
+  Four HUB lines appear while the hub does work:
     fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied go first next
@@ -183,6 +183,9 @@ HUB - the hub can't be reached
                                              machine's small clock file on the hub can't be
                                              written. Ages are right only as far as this
                                              machine's own clock is right
+    old reports may look new: ...            stix can't note how long it has missed a server,
+                                             because a folder has the name of its record in
+                                             ~/.cache/stix. Move that folder away
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -319,7 +322,9 @@ A server is missing from the list
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
   `stix setup client` run again keeps these lines and your comments (lines starting with #).
-  If it can't read the file, or one of the lines is no good, it says so and changes nothing.
+  It puts `hub=` and `user=` at the top and leaves out blank lines and indents. If it can't
+  read the file, or there is a line it doesn't know or that is no good, it says so, with the
+  line's number, and changes nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its

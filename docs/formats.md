@@ -48,14 +48,18 @@ version line can only change by changing that line, together with its readers an
 ## Client config — `~/.config/stix/config`
 
 - **Writer:** `stix setup client`. **Reader:** `src/fetch.rs`. Mode 600.
+- A regular file. It may be a link to one of the user's own: setup writes that file and keeps the
+  link. A pipe or a device is refused without being opened; so is, by setup, a link to nothing or
+  to another user's file, and a folder with something in it.
 - `hub=<address>` (required) and `user=<user>` (default `vitals`). Blank lines and `#` comments
   are allowed; any other line is an error.
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
   (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
   `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
-  `stix setup client` keeps these lines and the `#` comments, in their order. It changes nothing
-  when the file can't be read (its mode, or not UTF-8) or one of these lines is no good, and names
-  the file and the line. stix up to 0.1.4 refuses a config that has them.
+  `stix setup client` keeps these lines and the `#` comments, in their order; `hub=` and `user=`
+  go to the top, and blank lines and indents are dropped. It changes nothing when the file can't
+  be read (its mode, or not UTF-8) or has a line that is no good or not known, and names the file
+  and the line. stix up to 0.1.4 refuses a config that has them.
 
 ## Key list — `/etc/stix/authorized_keys/vitals` (hub)
 
