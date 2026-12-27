@@ -28,6 +28,13 @@ pub struct Entry {
     pub turn: Turn,
 }
 
+impl Entry {
+    /// The time ran out while it was being copied: the link's fault, not a bad fetch.
+    pub fn is_cut_off(&self) -> bool {
+        self.refused.as_deref() == Some(CUT_OFF)
+    }
+}
+
 /// The order files are copied in. Those whose turn never came go first, the longest without a
 /// copy ahead, so on a link too slow for all of them every server still gets its turn; one
 /// that ran out the time goes last, so it can't hold up the same servers twice. One that was
@@ -68,9 +75,7 @@ pub const CUT_OFF: &str = "still being copied at the time limit";
 impl Turn {
     /// The turn after a bad fetch with the recorded reason `why`.
     pub fn after(why: &str) -> Self {
-        if why == CUT_OFF {
-            Self::CutOff
-        } else if why == ParseError::TooLarge.to_string() {
+        if why == ParseError::TooLarge.to_string() {
             Self::TooLarge
         } else {
             Self::Bad
@@ -125,9 +130,10 @@ impl Plan {
     }
 
     /// Whether `name` was not copied for a reason that says nothing about the server: over
-    /// the limit, or out of time.
+    /// the limit, or out of time, before its turn or while it was being copied.
     pub fn is_passed_over(&self, name: &str) -> bool {
         self.left_out.iter().chain(&self.not_reached).any(|n| n == name)
+            || self.take.iter().any(|e| e.name == name && e.is_cut_off())
     }
 
     /// Whether the hub no longer has `name`'s file.
@@ -305,14 +311,14 @@ mod tests {
             ["a", "b", "c", "d", "e"].map(|n| line("-rw-r-----", 10, &format!("{n}.vitals"))).concat();
         let turn = |why: &str| Turn::after(why);
         let known = Known::from([
-            ("a".into(), good(turn(CUT_OFF))),
+            ("a".into(), good(Turn::CutOff)),
             ("b".into(), good(turn("last line is not end=1 (incomplete upload)"))),
             ("c".into(), good(Turn::NotReached(Reverse(1)))),
             ("d".into(), good(Turn::Usual)),
         ]);
         let p = Plan::new(&listing, "/files", false, &known);
         assert_eq!(p.wanted(), ["c", "d", "e", "b", "a"]);
-        assert!(turn("file larger than 65536 bytes") > turn(CUT_OFF), "after an honest one");
+        assert!(turn("file larger than 65536 bytes") > Turn::CutOff, "after an honest one");
     }
 
     #[test]

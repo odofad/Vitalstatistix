@@ -7,7 +7,6 @@
 //! hub's clock; a second one copies only the files that are small enough, by name, with
 //! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -356,8 +355,8 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 /// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
 /// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
 /// leaves the last good copy; a cached server the hub no longer lists is dropped. Those the
-/// time ran out for are noted, to go first next time. Gives the servers that have been missed
-/// for so long that they are judged by age again.
+/// time ran out for are noted, for the order next time, and are no bad fetch. Gives the
+/// servers that have been missed for so long that they are judged by age again.
 ///
 /// # Errors
 /// File-system failures only.
@@ -365,7 +364,7 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
     let bad_dir = cache.join(BAD);
     fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
     let arrived = vitals_names(incoming)?;
-    for entry in &plan.take {
+    for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
         let name = &entry.name;
         let file = incoming.join(format!("{name}{SUFFIX}"));
         let parsed = if let Some(why) = &entry.refused {
@@ -438,10 +437,10 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
             Ok((name, Past { turn, good, cached: true }))
         })
         .collect::<Result<_>>()?;
-    for (name, wait) in waits::read(cache).into_iter().filter(|(_, w)| w.waiting) {
+    for (name, turn) in waits::read(cache).into_iter().filter_map(|(n, w)| Some((n, w.turn?))) {
         let past = known.entry(name).or_default();
         if past.turn != Turn::TooLarge {
-            past.turn = Turn::NotReached(Reverse(wait.checks));
+            past.turn = turn;
         }
     }
     Ok(known)
@@ -639,6 +638,7 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::listing::Entry;
+    use std::cmp::Reverse;
     use std::fs::File;
 
     fn healthy() -> String {

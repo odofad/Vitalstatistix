@@ -2,18 +2,21 @@
 //! file within one check or the hub has too many. It decides the order of the next check
 //! ([`crate::listing::Turn`]) and when an old copy is judged by its age again.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::fetch::{cached_names, read_small, remove_if_there, safe_name, write_small};
-use crate::listing::Plan;
+use crate::listing::{Plan, Turn};
 
 /// Servers the last fetch didn't copy, one
-/// `<checks> <reached|waiting|over> <first> <last> <name>` line each: how many checks in a row
+/// `<checks> <cut|refused|waiting|over> <first> <last> <name>` line each: how many checks in a row
 /// it wasn't copied, why not, and the times of the first and the latest of those checks.
 const WAITS: &str = ".waits";
-/// Its turn came, but the time ran out while it was being copied, or it was refused.
-const REACHED: &str = "reached";
+/// The time ran out while it was being copied.
+const CUT: &str = "cut";
+/// It was not to be copied, or grew past the size limit meanwhile.
+const REFUSED: &str = "refused";
 /// The time ran out before its turn.
 const WAITING: &str = "waiting";
 /// It is past the limit of servers per check, or missing from a cut listing.
@@ -32,7 +35,8 @@ const BREAK_AFTER: i64 = 20 * 60;
 /// A failure to read or write only starts the order and the times afresh, so it is ignored.
 pub fn note(cache: &Path, plan: &Plan, now: i64) -> BTreeSet<String> {
     let old = read(cache);
-    let refused = plan.take.iter().filter(|e| e.refused.is_some()).map(|e| (&e.name, REACHED));
+    let refused = plan.take.iter().filter(|e| e.refused.is_some());
+    let refused = refused.map(|e| (&e.name, if e.is_cut_off() { CUT } else { REFUSED }));
     let waiting = plan.not_reached.iter().map(|n| (n, WAITING));
     // Of a server it has nothing of, the client shows nothing that could grow old.
     let cached: BTreeSet<String> = cached_names(cache).unwrap_or_default().into_iter().collect();
@@ -57,8 +61,8 @@ pub fn note(cache: &Path, plan: &Plan, now: i64) -> BTreeSet<String> {
 pub struct Wait {
     /// Checks in a row it wasn't copied.
     pub checks: u32,
-    /// The time ran out before its turn, so it goes first next time.
-    pub waiting: bool,
+    /// When to copy it next, if the time ran out for it.
+    pub turn: Option<Turn>,
     /// When the first check of the row was, in epoch seconds.
     first: i64,
     /// When the latest one was.
@@ -73,7 +77,13 @@ pub fn read(cache: &Path) -> BTreeMap<String, Wait> {
         let &[checks, how, first, last, name] = f.as_slice() else { return None };
         safe_name(name).then_some(())?;
         let (first, last) = (first.parse().ok()?, last.parse().ok()?);
-        Some((name.to_string(), Wait { checks: checks.parse().ok()?, waiting: how == WAITING, first, last }))
+        let checks = checks.parse().ok()?;
+        let turn = match how {
+            WAITING => Some(Turn::NotReached(Reverse(checks))),
+            CUT => Some(Turn::CutOff),
+            _ => None,
+        };
+        Some((name.to_string(), Wait { checks, turn, first, last }))
     };
     read_small(&cache.join(WAITS)).unwrap_or_default().lines().filter_map(line).collect()
 }
@@ -82,7 +92,7 @@ pub fn read(cache: &Path) -> BTreeMap<String, Wait> {
 mod tests {
     use super::*;
     use crate::fetch::{take_in, Paths, Warning};
-    use crate::listing::{Entry, Turn, CUT_OFF};
+    use crate::listing::{Entry, CUT_OFF};
     use crate::pull::Pulled;
     use crate::status::{self, State};
     use std::fs;
@@ -167,6 +177,7 @@ mod tests {
         let pulled = Pulled::Listed { plan, hub_now: Some(at(minute)), unfinished: true };
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
         assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
+        assert_eq!(f.servers[0].unreadable, None, "the link's fault is no bad fetch");
         (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].ahead))
     }
 
@@ -192,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_server_missed_for_30_minutes_is_judged_by_age_again() {
-        for how in ["waiting", "over"] {
+        for how in ["waiting", "over", "cut"] {
             assert_eq!(after(how, &[0, 10, 20, 29]), None, "{how}");
             assert_eq!(after(how, &[0, 10, 20, 30]), Some(State::Offline), "{how}");
             assert_eq!(after(how, &[0, 10, 20, 30, 40]), Some(State::Offline), "{how}: and stays so");
@@ -202,7 +213,7 @@ mod tests {
     /// Time in which nobody checked is not time the server was missed.
     #[test]
     fn a_break_between_checks_starts_the_30_minutes_afresh() {
-        for how in ["waiting", "over"] {
+        for how in ["waiting", "over", "cut"] {
             assert_eq!(after(how, &[0, 720]), None, "{how}: evening, then the first check of the morning");
             assert_eq!(after(how, &[0, 10, 720, 721, 722]), None, "{how}: three quick checks after a night off");
             assert_eq!(after(how, &[0, 10, 720, 730, 740, 750]), Some(State::Offline), "{how}");

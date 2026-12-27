@@ -69,9 +69,9 @@ version line can only change by changing that line, together with its readers an
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
-- `.waits`: `<checks> <reached|waiting|over> <first> <last> <server>` per server the last fetch
-  didn't copy: how many checks in a row, why (its copy was started or refused; its turn never
-  came; it was past the 500 limit), and when the first and the latest of those checks were, in
+- `.waits`: `<checks> <cut|refused|waiting|over> <first> <last> <server>` per server the last fetch
+  didn't copy: how many checks in a row, why (the time ran out during its copy; it was refused
+  or grew too large; its turn never came; it was past the 500 limit), and when the first and the latest of those checks were, in
   epoch seconds by this client's clock. No file when all were copied. It sets the copy order
   and ends "not judged" after 30 minutes. A missing or damaged file, or a time that makes no
   sense, starts both afresh.
