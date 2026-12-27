@@ -46,11 +46,41 @@ check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$h
 check "no probes_hung key when all answered" "" "$(grep '^probes_hung=' "$file")"
 mkdir "$T/bin"; printf '#!/bin/sh\nsleep 30\n' > "$T/bin/zpool"; chmod +x "$T/bin/zpool"
 # shellcheck disable=SC2016  # expanded by the inner shell
-PATH="$T/bin:$PATH" bash -c '. "$1"; PROBE_SECONDS=2 PROBE_LIMIT=(-k 1 2); main' _ "$here/../scripts/collect_vitals.sh"
+PATH="$T/bin:$PATH" bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
 check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 check "hung tool: the value" "zfs=unknown" "$(grep '^zfs=' "$file")"
 check "hung tool: named" yes "$(grep -qE '^probes_hung=([a-z0-9-]+ )*zpool( |$)' "$file" && echo yes || echo no)"
 check "no list left behind" "" "$(find "$T/state" -name 'hung*')"
+# Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
+# second journalctl.
+hung_in() {
+  local tool="$1" when="${2:-*}" pid run
+  rm -f "$T/bin"/* "$T/pid"
+  printf '#!/bin/bash\ncase "$*" in %s) echo $$ > "%s"; trap "" TERM; sleep 60 & wait; sleep 60 ;; esac\n' "$when" "$T/pid" > "$T/bin/$tool"
+  chmod +x "$T/bin/$tool"
+  # Job control, so that the run is a group of its own that heeds INT, as in a terminal.
+  set -m
+  PATH="$T/bin:$PATH" bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!
+  set +m
+  for _ in $(seq 100); do [ -s "$T/pid" ] && break; sleep 0.1; done
+  pid=$(cat "$T/pid") || { echo "never ran"; kill -KILL -- "-$run"; return; }
+  sleep 0.3
+  kill -INT -- "-$run"
+  for _ in $(seq 50); do pgrep -g "$pid" >/dev/null || break; sleep 0.1; done
+  if pgrep -g "$pid" >/dev/null; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
+  for _ in $(seq 50); do flock -n "$T/lock" true && break; sleep 0.1; done
+  flock -n "$T/lock" true && echo "lock free" || echo "lock held"
+  kill -0 "$run" 2>/dev/null && { echo "run goes on"; kill -KILL -- "-$run"; }
+  wait "$run" 2>/dev/null
+}
+for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last"; do
+  read -r tool when <<<"$place"
+  check "Ctrl-C in $place" $'tool gone\nlock free' "$(hung_in "$tool" "$when" 2>/dev/null)"
+done
+# A run killed while it writes leaves its file; the next one clears it.
+touch "$T/state/out.abc123"
+bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1
+check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
 
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.

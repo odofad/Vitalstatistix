@@ -46,7 +46,9 @@ SMART_MAX_AGE_MIN=1440
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
 # if it ignores that. A tool that hangs would otherwise hold up this run and every later one.
 PROBE_SECONDS=20
-PROBE_GRACE=5
+PROBE_GRACE=2
+# The most a tool may write, in bytes. Far more than any of them has to say.
+OUTPUT_MAX=1000000
 # Every tool the probes run, by the name probes_hung uses for it.
 readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
 # The tools that ran out of time in this run, one name per line. A file, because the probes
@@ -87,15 +89,19 @@ on_exit() {
   fi
 }
 
-# Wait at most $2 seconds for process $1: its exit status, or 124 when it still runs.
+# Wait at most $2 seconds for process $1: its exit status in ENDED, or fails when it still runs.
+# The timer is killed, not asked to stop: a child that bash has just started can lose a TERM
+# while this script has a trap set, and the run would then wait for the whole timer.
+ENDED=""
 ended() {
   local pid="$1" timer first="" rc=0
   sleep "$2" >/dev/null 3>&- 9>&- & timer=$!
   wait -n -p first "$pid" "$timer" || rc=$?
-  kill "$timer" || true
+  # The timer ended first, and wait has collected it: its id may be another process by now.
+  [ "$first" != "$timer" ] || return 1
+  kill -KILL "$timer" || true
   wait "$timer" || true
-  [ "$first" != "$timer" ] || rc=124
-  return "$rc"
+  ENDED="$rc"
 }
 
 # Sets PROC_GROUP and PROC_START, the process group and the start time in ticks since boot, for
@@ -146,66 +152,99 @@ is_stuck() {
 
 boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 
-# "PID START" of what the last `limited` could not kill.
+# What the last `limited` found: OUTCOME is empty when the tool ended, else `hung` or `cut`
+# (it wrote more than OUTPUT_MAX). SURVIVOR is "PID START" of what could not be killed. Not
+# the exit status: smartctl's can be any number, 124 included.
+OUTCOME=""
 SURVIVOR=""
 
-# guarded NAME SUBJECT SECONDS TOOL...: `limited`, but 124 at once when is_stuck. NAME is ours,
-# never a tool's output: it becomes a file name.
+# guarded NAME SUBJECT SECONDS TOOL...: `limited`, but hung at once when is_stuck. NAME is
+# ours, never a tool's output: it becomes a file name.
 guarded() {
   local name="$1" subject="$2" rc=0
   shift 2
-  ! is_stuck "$name" "$subject" || return 124
-  SURVIVOR=""
+  if is_stuck "$name" "$subject"; then OUTCOME="hung"; return 124; fi
   limited "$@" || rc=$?
   [ -z "$SURVIVOR" ] || { echo "$(boot_id) $SURVIVOR $subject" >> "$STATE_DIR/stuck.$name"; } 2>/dev/null || true
   return "$rc"
 }
 
+# Copies stdin to stdout. More than OUTPUT_MAX bytes make it fail, but not with ENDLESS_OK.
+# One process, whichever way: a child of it would outlive its kill and hold the caller's pipe.
+relay() {
+  local part="" size=0
+  [ -z "${ENDLESS_OK:-}" ] || exec cat
+  while IFS= read -r -N 65536 part || [ -n "$part" ]; do
+    size=$((size + ${#part}))
+    [ "$size" -le "$OUTPUT_MAX" ] || exit 1
+    printf '%s' "$part"
+  done
+}
+
 # limited SECONDS TOOL...: run a tool (never a shell function) for at most that long, stdout
-# only. Gives its exit status, or 124 when it ran out of time.
+# only. Gives its exit status, or 124 when it hung or was cut: see OUTCOME.
 # `timeout` is not enough: Ubuntu's kills only the tool, whose children go on holding its
 # output, and it waits for ever for a tool that is stuck in the kernel (a dead disk or pool).
 # So the tool gets a session, and with it a process group, of its own, and the group is
-# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind,
-# in SURVIVOR.
-# It then holds neither the lock (9), nor cron's mail (3), nor the caller's pipe: only `cat`
-# writes to that, and cat can be stopped.
+# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind.
+# It then holds neither the lock (9), nor cron's mail (3), nor the caller's pipe: only `relay`
+# writes to that, and it can be stopped. Being on its own, the tool doesn't see Ctrl-C, so the
+# traps pass it on. (Under `set -m` setsid would fork, and none of this would work.)
 limited() {
-  local limit="$1" rc=0 rest="$PROBE_GRACE" out relay pid
+  local limit="$1" rc=0 out copier pid timer="" sig
   shift
+  OUTCOME="" SURVIVOR=""
   {
-    exec {out}> >(exec cat 3>&- 9>&-); relay=$!
+    exec {out}> >(exec 3>&- 9>&-; relay); copier=$!
     setsid "$@" >&"$out" {out}>&- 3>&- 9>&- & pid=$!
+    # shellcheck disable=SC2064  # these ids, now
+    for sig in INT TERM HUP; do trap "interrupted $sig $pid $copier" "$sig"; done
     exec {out}>&-
-    ended "$pid" "$limit" || rc=$?
-    if [ "$rc" -eq 124 ]; then
+    if ended "$pid" "$limit"; then
+      rc="$ENDED"
+      kill -KILL -- "-$pid" || true
+      # What the tool wrote is still on its way; if that doesn't end, the answer isn't whole.
+      if ! ended "$copier" "$PROBE_GRACE"; then OUTCOME="hung"
+      elif [ "$ENDED" -eq 1 ]; then OUTCOME="cut"
+      fi
+    else
+      OUTCOME=hung
       kill -TERM -- "-$pid" || true
       ended "$pid" "$PROBE_GRACE" || true
-      rest=1
-    fi
-    kill -KILL -- "-$pid" || true
-    # What the tool wrote is still on its way; if it doesn't end, the answer isn't whole.
-    ended "$relay" "$rest" || { [ "$?" -ne 124 ] || { kill "$relay" || true; rc=124; }; }
-    if [ "$rest" -eq 1 ]; then
+      kill -KILL -- "-$pid" || true
+      ended "$copier" 1 || true
       SURVIVOR=$(survivor "$pid")
       # It may only be on its way out: look again before calling it stuck.
       [ -z "$SURVIVOR" ] || { sleep 1; SURVIVOR=$(survivor "$pid"); }
     fi
+    kill -KILL "$copier" || true
+    trap - INT TERM HUP
   } 2>/dev/null
+  [ -z "$OUTCOME" ] || rc=124
   return "$rc"
 }
 
-# A probe's tool under PROBE_SECONDS. Fails only when it ran out of time or was killed, so
-# `out=$(run tool | parser) || out=unknown` never takes half an answer for a whole one; that
-# needs pipefail, and a parser that doesn't fail itself. TOOL_NAME: its name when that isn't
-# the first word. TOOL_SUBJECT: what it is asked about, when it can hang for one and not another.
-# One that ran out of time, or is still stuck from an earlier run, is noted in HUNG_FILE; one
-# that something else killed (137, such as a lack of memory) gave no answer, but didn't hang.
+# A signal while a tool runs: stop the tool too, then go the way the signal wants.
+interrupted() {
+  kill -KILL -- "-$2" || true
+  # Itself too, in case it has no group yet.
+  kill -KILL "$2" "$3" ${timer:+"$timer"} || true
+  trap - "$1"
+  kill -s "$1" "$BASHPID"
+}
+
+# A probe's tool under PROBE_SECONDS. Fails only when there is no whole answer: it ran out of
+# time, wrote too much or was killed (137). So `out=$(run tool | parser) || out=unknown` never
+# takes half an answer for a whole one; that needs pipefail, and a parser that doesn't fail
+# itself. TOOL_NAME: its name when that isn't the first word. TOOL_SUBJECT: what it is asked
+# about, when it can hang for one and not another. ENDLESS_OK: any amount of output is fine,
+# because the parser keeps only a line or a number of it. One that ran out of time, or is
+# still stuck from an earlier run, is noted in HUNG_FILE.
 run() {
   local rc=0 name="${TOOL_NAME:-${1##*/}}"
   guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
-  [ "$rc" -ne 124 ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
-  case "$rc" in 124|137) return 124 ;; esac
+  [ "$OUTCOME" != hung ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
+  [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
 }
 
 # Print key=value with the value made safe for the format.
@@ -350,7 +389,7 @@ probe_failed_units() {
 probe_failed_logins() {
   local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  n=$(run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins) || n=unknown
+  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins) || n=unknown
   echo "$n"
 }
 
@@ -371,7 +410,7 @@ probe_machine_id() {
 probe_sudo() {
   local out
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  out=$(run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
+  out=$(ENDLESS_OK=1 run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
   echo "${out:-none}"
 }
 
@@ -384,11 +423,11 @@ probe_last_login() {
   if command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
     # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
-    IFS= read -r line < <(exec 3>&- 9>&-; run last -w --time-format iso | parse_last_login) \
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login) \
       || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    IFS= read -r line < <(exec 3>&- 9>&-; run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session \
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session \
       | parse_ssh_login) || wait "$!" || { echo unknown; return; }
   fi
   [ -n "$line" ] || { echo none; return; }
@@ -402,7 +441,7 @@ probe_last_upgrade() {
   local raw="" when
   [ -f "$APT_HISTORY" ] && raw=$(parse_last_upgrade 2>/dev/null < "$APT_HISTORY")
   if [ -z "$raw" ] && [ -f "$APT_HISTORY.1.gz" ]; then
-    raw=$(run zcat "$APT_HISTORY.1.gz" | parse_last_upgrade) || raw=""
+    raw=$(ENDLESS_OK=1 run zcat "$APT_HISTORY.1.gz" | parse_last_upgrade) || raw=""
   fi
   when=$(utc_iso "$raw")
   echo "${when:-unknown}"
@@ -758,6 +797,8 @@ main() {
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
   HUNG_FILE="$STATE_DIR/hung"
   rm -f "$HUNG_FILE"
+  # Left by a run that was killed; the lock says that none is busy now.
+  rm -f "$STATE_DIR"/out.??????
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
   case "$host" in ''|*[!A-Za-z0-9._-]*|.*) die "unusable hostname '$host'" ;; esac
