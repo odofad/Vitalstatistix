@@ -130,6 +130,9 @@ Using it
   message takes its place until the next key or check, on every page.
 - The first start after you log in opens with the name of stix and what it is doing, for about 3
   seconds. The first check runs meanwhile. Any key skips it and does nothing else.
+- Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on
+  the log page it asked whether to clear the log. In a window that is too small `q` now quits
+  whatever is open, as the message there says.
 - The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
   Family line.
 

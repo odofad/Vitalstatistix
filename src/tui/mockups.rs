@@ -321,6 +321,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Key | Meaning |
 |-----|---------|
 | Esc | Back (detail, log, help, about); any key closes the ping overlay |
+| Ctrl-C | Quit, from every page and window |
 | q | Quit (dashboard only) |
 | Up / Down / Home | Move in the focused pane; scroll a page (also PgUp / PgDn / End) |
 | Tab / Left / Right | Switch panes |

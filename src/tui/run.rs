@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{io, panic};
 
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 
 use super::app::{Action, App};
@@ -26,7 +26,7 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
 use crate::{cmd, problemlog, setup, vitals};
 
-/// `stix`: the dashboard, until `q`.
+/// `stix`: the dashboard, until `q` or Ctrl-C.
 ///
 /// # Errors
 /// No config (run `stix setup client` first), or the terminal failing.
@@ -283,8 +283,18 @@ fn next_event(keys: &Receiver<io::Result<Event>>, wait: Duration) -> Result<Opti
     }
 }
 
-/// Draws, takes keys and starts a check `every` so often, until `q`. Before the dashboard comes
-/// the splash, if there is one: which drawing, and for how long.
+/// Whether `k` ends stix whatever is open: Ctrl-C does, and `q` where only the message about the
+/// window's size shows, which says so.
+fn quits(k: KeyEvent, area: Rect) -> bool {
+    match k.code {
+        KeyCode::Char('c') => k.modifiers.contains(KeyModifiers::CONTROL),
+        KeyCode::Char('q') => !fits(area),
+        _ => false,
+    }
+}
+
+/// Draws, takes keys and starts a check `every` so often, until `q` or Ctrl-C. Before the
+/// dashboard comes the splash, if there is one: which drawing, and for how long.
 pub(super) fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
@@ -322,8 +332,11 @@ pub(super) fn event_loop(
         if k.kind != KeyEventKind::Press {
             continue;
         }
+        if quits(k, area) {
+            return Ok(());
+        }
         // The key that skips the splash does nothing else. In a window too small for it, the
-        // message about that shows instead, and `q` quits as it says.
+        // message about that shows instead.
         if splash.take().is_some() && fits(area) {
             continue;
         }
@@ -345,6 +358,18 @@ pub(super) fn event_loop(
 mod tests {
     use super::super::app::Ping;
     use super::*;
+
+    #[test]
+    fn what_quits_from_everywhere() {
+        let (whole, small) = (Rect::new(0, 0, 120, 36), Rect::new(0, 0, 119, 36));
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        for area in [whole, small] {
+            assert!(quits(ctrl('c'), area));
+            assert!([ctrl('d'), key(KeyCode::Char('c')), key(KeyCode::Esc)].into_iter().all(|k| !quits(k, area)));
+        }
+        assert!(quits(key(KeyCode::Char('q')), small) && !quits(key(KeyCode::Char('q')), whole));
+    }
 
     fn dashboard() -> (App, Paths) {
         let paths = Paths::under(&std::env::temp_dir().join("stix-run-none"), None, None);

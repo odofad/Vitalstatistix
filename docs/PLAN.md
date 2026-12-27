@@ -359,7 +359,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 ### Phase 5 · TUI
 
 - [x] Dashboard: header, hub block, Problems, Servers (`src/tui/`; checks run in a background thread; below 120×36 it says so)
-- [x] Splash: the first screen, 3 seconds over the real start, once per login of the user; any key skips it and does nothing else (`src/tui/splash.rs`)
+- [x] Splash: the first screen, 3 seconds over the real start, once per login of the user; any key skips it and does nothing else, but Ctrl-C quits (`src/tui/splash.rs`)
 - [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`, which has the logo)
 - [x] Auto-refresh every 10 minutes (and `r`; checks run in the background)
 - [x] Mockups drawn by the code (`src/tui/mockups.rs`); a test fails when `docs/mockups/stix.md` and the screens differ

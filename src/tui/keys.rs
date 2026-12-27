@@ -1,5 +1,5 @@
 //! Keys, one handler per screen (README "Keys", the same as Magvault's: Esc back,
-//! q quit on the main screen only, F1 or ? help).
+//! q quit on the main screen only, F1 or ? help). Ctrl-C quits from everywhere; `run` sees to that.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 

@@ -93,11 +93,11 @@ impl Sitting {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let sftp = dir.join("sftp");
-        fs::write(&sftp, "#!/bin/sh\necho x >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
+        fs::write(&sftp, "#!/bin/sh\necho $$ >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
         fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
         let exe = std::env::current_exe().unwrap();
         let line = format!(
-            "{before} stty rows {ROWS} cols {COLS}; stty -g > before; '{}' --exact {} --nocapture; \
+            "stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
              echo $? > code; stty -g > after",
             exe.display(),
             "tui::terminal_tests::the_dashboard_itself",
@@ -136,6 +136,11 @@ impl Sitting {
 
     fn checks(&self) -> usize {
         fs::read_to_string(self.dir.join("checks")).map_or(0, |t| t.lines().count())
+    }
+
+    /// The process of the last copying that began.
+    fn copying(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join("checks")).ok()?.lines().last().map(str::to_string)
     }
 
     /// Waits until `there`; the screen is shown when that takes too long.
@@ -299,7 +304,7 @@ fn any_key_skips_the_splash_and_does_nothing_else() {
         s.press(b"q");
         assert_eq!(s.end(), "0", "{tag}");
     };
-    let keys: [(&str, &[u8]); 3] = [("skip-q", b"q"), ("skip-f1", b"\x1bOP"), ("skip-ctrl-c", b"\x03")];
+    let keys: [(&str, &[u8]); 3] = [("skip-q", b"q"), ("skip-f1", b"\x1bOP"), ("skip-r", b"r")];
     let all: Vec<_> = keys.into_iter().map(|k| thread::spawn(move || sit(k))).collect();
     for one in all {
         one.join().unwrap();
@@ -311,6 +316,54 @@ fn any_key_skips_the_splash_and_does_nothing_else() {
 fn the_splash_makes_way_for_the_running_check() {
     let mut s = Sitting::down("brief", "brief", "");
     s.until("the dashboard, checking", |s| s.screen().contains("╭─ Servers ") && s.screen().contains("● checking"));
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+}
+
+/// Ctrl-C ends stix from everywhere, as `q` does on the dashboard: the terminal is as it was, and
+/// the copying that runs is stopped.
+#[test]
+fn ctrl_c_quits_from_everywhere() {
+    // How stix is started, the keys before it, and what shows then.
+    let sit = |(tag, role, keys, shows): (&str, &str, &'static [u8], &str)| {
+        let mut s = Sitting::down(tag, role, "");
+        let waits = role == "waits";
+        s.until("the start", |s| {
+            let begun = if waits { s.screen().contains("waiting for another stix") } else { s.checks() == 1 };
+            begun && s.screen().contains(if role == "splash" { "asking the hub" } else { "╭─ Servers " })
+        });
+        s.press(keys);
+        s.until(shows, |s| s.screen().contains(shows));
+        s.press(b"\x03");
+        let copying = s.copying();
+        assert_eq!(s.end(), "0", "{tag}");
+        assert_eq!(copying.is_none(), waits, "{tag}");
+        assert!(copying.is_none_or(|id| !Path::new(&format!("/proc/{id}")).exists()), "{tag}: sftp goes on");
+    };
+    let all: [(&str, &str, &[u8], &str); 6] = [
+        ("c-splash", "splash", b"", "asking the hub"),
+        ("c-dashboard", "dashboard", b"", "╭─ Servers "),
+        ("c-page", "dashboard", b"?", "Servers > Help"),
+        ("c-log", "dashboard", b"l", "Servers > Problem log"),
+        ("c-window", "dashboard", b"lc", "Clear the problem log?"),
+        ("c-waits", "waits", b"", "waiting for another stix"),
+    ];
+    let all: Vec<_> = all.into_iter().map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// In a window that is too small only the message about it shows, and `q` does what it says, also
+/// with a page or a window of stix open behind it.
+#[test]
+fn q_quits_where_the_window_is_too_small() {
+    let mut s = Sitting::down("small", "dashboard", "stty rows 10;");
+    let says = |s: &Sitting| s.screen().contains("press q to quit");
+    s.until("the message", says);
+    s.press(b"lc");
+    thread::sleep(Duration::from_millis(300));
+    assert!(says(&s), "{}", s.screen());
     s.press(b"q");
     assert_eq!(s.end(), "0");
 }

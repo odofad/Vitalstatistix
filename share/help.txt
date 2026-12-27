@@ -129,7 +129,7 @@ many colours as the terminal has. With NO_COLOR set, or in a terminal without co
 none, and the pane you are in has a double border.
 
 The first time you start stix after logging in, it shows its name for about 3 seconds while it
-reads its settings and saved copies and asks the hub. Any key skips that and does nothing else.
+reads its settings and saved copies and asks the hub. Any key skips that and does nothing else (Ctrl-C quits).
 
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
 instead; make the window bigger.
@@ -145,6 +145,7 @@ instead; make the window bigger.
     r                    check the hub now
     F1 or ?              this help
     q                    quit
+    Ctrl-C               quit, from every page and window too
 
   On the details, log, help and About pages
     Up, Down, PgUp, PgDn, Home, End   scroll
