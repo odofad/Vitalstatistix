@@ -224,7 +224,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 ## 22. Collector Scripts (Stix-only)
 
 - `#!/usr/bin/env bash` with `set -euo pipefail` and `export LC_ALL=C`.
-- Every probe runs its tools through `run` or `limited`: one that fails never stops the report, and one that runs past `PROBE_LIMIT` gives `unknown`.
+- Every probe runs its tools through `run` or `limited`: one that fails never stops the report, and one that runs past `PROBE_SECONDS`, or writes more than `OUTPUT_MAX`, gives `unknown`.
 - A check that cannot run writes `unknown`; an absent optional tool writes `not_present`.
 - Every value goes through `kv()`, which strips `=`, newlines and control characters.
 - Network steps use `ConnectTimeout`, `BatchMode=yes`, the node's own key and `/etc/stix/known_hosts`; the whole delivery runs under `timeout`.

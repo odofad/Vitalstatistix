@@ -322,6 +322,31 @@ stub apt-get 'sleep 5'
 check "hung tool: updates from apt-get" unknown "$(probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(probe zfs)"
+# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
+# would cost the whole limit; an answer takes some milliseconds.
+slow_answers() (
+  PROBE_SECONDS=5 STATE_DIR="$hang" slow=0
+  trap on_exit EXIT
+  exec 3>&2
+  for _ in $(seq 150); do
+    t=$SECONDS
+    out=$(run printf hi)
+    [ "$out" = hi ] || slow="$slow, a wrong answer"
+    [ $((SECONDS - t)) -lt 3 ] || { slow=1; break; }
+  done
+  echo "$slow"
+)
+check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+# A tool that writes without end: no value from the part that was read, and no hang.
+stub zpool 'echo "all pools are healthy"; exec yes'
+check "endless output: zfs" "unknown" "$(LIMIT=3 quick probe zfs)"
+stub systemctl 'exec yes'
+check "endless output: failed_units" "unknown" "$(LIMIT=3 quick probe failed_units)"
+stub systemctl 'echo a.service failed; sleep 5'
+# smartctl's exit status is a sum of flags: 124 is a failing drive, not a time-out.
+stub smartctl 'case "$*" in --scan) echo "/dev/a -d sat"; exit ;; esac; echo "result: FAILED!"; exit 124'
+check "a failing drive's exit status is no time-out" "warning" "$(probe smart)"
+rm -f "$hang/smart"; stub smartctl 'sleep 5'
 # The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
 stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 6 & echo \$! > '$hang/child.pid'; wait; sleep 6"
 check "children that ignore TERM" "unknown, lock free, child gone" \
