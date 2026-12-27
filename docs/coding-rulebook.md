@@ -15,7 +15,8 @@ Sections 1–21 use the same numbers and titles as the Magvault rulebook, so a r
 - `clippy.toml`: `too-many-lines-threshold = 100`, `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`.
 - `[lints.clippy]` in `Cargo.toml`: `too_many_lines`, `unwrap_used`, `fn_params_excessive_bools` set to `warn`.
 - Edition 2021 and `rust-version = "1.89"`, the same as Magvault (ratatui 0.30 needs 1.88). Document both in the README.
-- Stix targets Ubuntu 26.04 (resolute) only. Launchpad builds with resolute's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
+- The hub and servers run Ubuntu 26.04 (resolute) only. Desktops may run 26.04 or the newest interim release, 26.10 (stonking) today. So the package must build and pass its tests on both, and every collector reading must be right on both.
+- The build uses each release's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
 
 ## 2. Project Structure
 
