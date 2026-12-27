@@ -14,6 +14,7 @@ use crate::check::Check;
 use crate::clock::Local;
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
+use crate::since::Since;
 use crate::status::{self, HubView, ProblemKind, ServerView};
 
 /// 2026-12-17 15:32 UTC; the placeholder screens run at UTC+2 (17:32).
@@ -124,7 +125,7 @@ fn sample() -> Check {
         .iter()
         .map(|p| {
             let (k, s, sub) = p.identity();
-            ((k, s.to_string(), sub.to_string()), appeared(s).to_string())
+            ((k, s.to_string(), sub.to_string()), appeared(k, s))
         })
         .collect();
     let listed = Some(listed);
@@ -134,16 +135,19 @@ fn sample() -> Check {
 }
 
 /// When each server's problems appeared.
-fn appeared(server: &str) -> &'static str {
-    match server {
+fn appeared(kind: ProblemKind, server: &str) -> Since {
+    let at = match server {
+        // The samples say nothing about an app's records: the check's time.
+        "dl385" if kind == ProblemKind::App => "2026-12-17T15:10:00Z",
         "backup02" => "2026-12-16T10:31:00Z",
         "nas01" => "2026-12-17T14:58:00Z",
         "pve02" => "2026-12-17T15:22:00Z",
-        "dl385" => "2026-12-17T15:10:00Z",
-        "media01" => "2026-12-17T14:40:00Z",
+        "dl385" => "2026-12-17T14:50:00Z",
+        "media01" => "<=2026-12-17T14:40:00Z",
         "gw02" => "2026-12-17T15:05:00Z",
         _ => "2026-12-17T15:00:00Z",
-    }
+    };
+    Since::parse(at).unwrap()
 }
 
 fn now() -> std::time::SystemTime {
@@ -151,7 +155,8 @@ fn now() -> std::time::SystemTime {
 }
 
 fn entry(at: &str, ev: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
-    Entry { at: at.into(), event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+    let at = Since::parse(at).unwrap();
+    Entry { at, event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
 }
 
 fn sample_log() -> Vec<Entry> {
@@ -164,10 +169,10 @@ fn sample_log() -> Vec<Entry> {
         entry("2026-12-17T09:48:00Z", R, Stale, "pve02", "", "no vitals for 16 min"),
         entry("2026-12-17T12:02:00Z", A, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
         entry("2026-12-17T13:20:00Z", R, Gpu, "ai01", "", "GPU 91% busy for 30 min"),
-        entry("2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
+        entry("<=2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
         entry("2026-12-17T14:58:00Z", A, Offline, "nas01", "", "no vitals for 36 min"),
-        entry("2026-12-17T15:10:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
-        entry("2026-12-17T15:10:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
+        entry("2026-12-17T14:50:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
+        entry("2026-12-17T14:50:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
     ]
 }
 
@@ -230,7 +235,7 @@ fn screens() -> Vec<(String, String)> {
         HubError::Unreachable("ssh: connect to host 10.8.0.1 port 22: No route to host; Connection closed".into());
     let hub = status::judge(HubView { address: "10.8.0.1", error: Some(&failure.detail()) }, &[]);
     c.problems = status::with_last_shown(hub, c.problems.clone());
-    c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), "2026-12-17T15:31:00Z".into());
+    c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), Since::parse("2026-12-17T15:31:00Z").unwrap());
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
     a.set_check(&c);
@@ -257,12 +262,14 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. \"since\" (from the problem log) shows in the wide layout only.
+  app's own order. \"since\" (from the problem log) shows in the wide layout only; \"since before\"
+  when the oldest sample already had the problem.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
-- **Log** (l or L): newest first in local time; c clears but keeps open problems (asks first),
-  e exports to `~/stix-log-<date>-<time>.txt`.
+- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  earlier time than the line below it, or \"since before\" one. c clears but keeps open
+  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help), as in Magvault.
 - Below 120x36 the screen says so instead of drawing.

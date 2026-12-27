@@ -16,6 +16,7 @@ use super::widgets::cut;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, Fetched, HubError};
+use crate::since::Since;
 use crate::status::{self, HubView, Problem, ProblemKind, ServerView, State};
 use crate::vitals::Vitals;
 
@@ -90,7 +91,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
     let mut since = BTreeMap::new();
     for p in &problems {
         let (k, s, sub) = p.identity();
-        since.insert((k, s.to_string(), sub.to_string()), "2026-12-19T13:45:43Z".to_string());
+        since.insert((k, s.to_string(), sub.to_string()), Since::parse("2026-12-19T13:45:43Z").unwrap());
     }
     let fetched = Fetched {
         servers,
@@ -429,7 +430,7 @@ fn detail_shows_a_home_disk_of_its_own() {
 fn a_long_name_in_the_log_keeps_its_distance() {
     let mut a = app(&testbed(None));
     a.log = vec![crate::problemlog::Entry {
-        at: "2026-12-19T13:46:00Z".into(),
+        at: Since::parse("2026-12-19T13:46:00Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
         kind: ProblemKind::App,
         server: "s".repeat(20),
@@ -439,6 +440,46 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     a.screen = Screen::Log;
     let s = screen(&a, 120, 36);
     assert!(s.contains(&format!("RESOLVE-S… {}… down", "s".repeat(14))), "{s}");
+}
+
+/// A problem that was there in the oldest sample: "since before", in the column, the log and
+/// its export, with every column in line and nothing past the edge.
+#[test]
+fn since_before_a_time() {
+    let mut c = testbed(None);
+    let unit = Problem::new(ProblemKind::Unit, "sillyserver1", "u.service", "u".repeat(40));
+    c.problems.push(unit.clone());
+    let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
+    for (time, short) in [("<=2026-12-19T13:45:43Z", "15:45"), ("<=2026-12-18T13:45:43Z", "12-18")] {
+        c.since.insert(key(&unit), Since::parse(time).unwrap());
+        let a = app(&c);
+        let s = screen(&a, 150, 42);
+        assert!(s.contains(&format!("…  since before {short} ║")), "{s}");
+        assert!(s.contains("       since 15:45 ║"), "{s}");
+        assert!(!screen(&a, 120, 36).contains("since before"), "only in the wide layout");
+    }
+    let mut a = app(&c);
+    a.log = [("2026-12-19T13:40:00Z", "exact"), ("<=2026-12-19T11:45:43Z", "earlier")]
+        .map(|(time, detail)| crate::problemlog::Entry {
+            at: Since::parse(time).unwrap(),
+            event: crate::problemlog::Event::Appeared,
+            kind: ProblemKind::Unit,
+            server: "sillyserver1".into(),
+            subject: "u.service".into(),
+            detail: detail.into(),
+        })
+        .to_vec();
+    a.screen = Screen::Log;
+    let want = [
+        "  date and time                  event     kind       server          detail",
+        "  since before 2026-12-19 13:45  APPEARED  UNIT       sillyserver1    earlier",
+        "  2026-12-19 15:40               APPEARED  UNIT       sillyserver1    exact",
+    ];
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&a, w, h);
+        assert!(want.iter().all(|l| s.contains(l)), "{s}");
+    }
+    assert!(super::pages::log_text(&a).ends_with(&format!("{}\n", want.join("\n"))));
 }
 
 /// The tester saw `syncstix healthok`: a name of eight letters filled its column.
@@ -511,7 +552,7 @@ fn log_screen_clear_asks_first() {
     assert_eq!(press(&mut a, &[KeyCode::Char('L')]), [Action::LoadLog]);
     assert_eq!(a.screen, Screen::Log);
     a.log = vec![crate::problemlog::Entry {
-        at: "2026-12-19T13:45:43Z".into(),
+        at: Since::parse("2026-12-19T13:45:43Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
         kind: crate::status::ProblemKind::Unit,
         server: "sillyserver1".into(),

@@ -30,6 +30,7 @@ src/
   setup.rs         # stix setup hub|node|client, stix hub add-key|forget
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
+  since.rs         # when a problem began, from the samples (§17)
   status.rs        # fresh/stale/offline, problem rules
   fetch.rs         # client config and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name

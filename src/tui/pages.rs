@@ -11,7 +11,7 @@ use super::app::{state_word, App, Screen};
 use super::widgets::{bad, centered, dim, fit, good, pane, warn};
 use crate::about;
 use crate::clock;
-use crate::problemlog::Event;
+use crate::problemlog::{Entry, Event};
 use crate::status::{Problem, State};
 use crate::vitals::{key, value, AppHealth, AppState, Vitals};
 
@@ -309,19 +309,28 @@ fn merge(left: Vec<Line<'static>>, right: Vec<Line<'static>>, width: usize) -> V
 }
 
 fn log_lines(app: &App) -> Vec<Line<'static>> {
-    let mut l = vec![Line::styled("  date and time     event     kind       server          detail", dim())];
+    let when = |e: &Entry| {
+        let time = app.local.date_time(e.at.at);
+        if e.at.or_earlier {
+            e.at.words(&time)
+        } else {
+            time
+        }
+    };
+    let w = app.log.iter().map(|e| when(e).len()).max().unwrap_or(0).max("YYYY-MM-DD HH:MM".len());
+    let head = format!("  {}  event     kind       server          detail", fit("date and time", w));
+    let mut l = vec![Line::styled(head, dim())];
     if app.log.is_empty() {
         l.push(Line::styled("  The log is empty.", dim()));
     }
     for e in app.log.iter().rev() {
         let p = Problem::new(e.kind, &e.server, e.subject.clone(), e.detail.clone());
-        let when = clock::parse_utc_iso(&e.at).map_or_else(|| e.at.clone(), |t| app.local.date_time(t));
         let (ev, style) = match e.event {
             Event::Appeared => ("APPEARED", bad()),
             Event::Resolved => ("RESOLVED", good()),
         };
         l.push(Line::from(vec![
-            Span::raw(format!("  {when}  ")),
+            Span::raw(format!("  {}  ", fit(&when(e), w))),
             Span::styled(fit(ev, 10), style),
             Span::raw(format!("{} {} {}", fit(&p.label(), 10), fit(&e.server, 15), e.detail)),
         ]));
