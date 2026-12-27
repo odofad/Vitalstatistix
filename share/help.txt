@@ -313,7 +313,9 @@ A server is missing from the list
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
   `stix setup client` run again keeps these lines and your comments (lines starting with #).
-  If it can't read the file, or one of the lines is no good, it says so and changes nothing.
+  It puts `hub=` and `user=` at the top and leaves out blank lines and indents. If it can't
+  read the file, or there is a line it doesn't know or that is no good, it says so, with the
+  line's number, and changes nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its

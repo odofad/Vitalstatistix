@@ -7,12 +7,13 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
-use crate::fetch;
+use crate::fetch::{self, ConfigLine};
+use crate::private;
 use crate::sshkey::{self, Label, PublicKey};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
@@ -476,7 +477,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     }
     if role == Role::Client {
         // Before anything is asked or changed.
-        kept_lines(&client_config()?).ctx(|| "nothing was changed".to_string())?;
+        old_config(&client_config()?).ctx(|| "nothing was changed".to_string())?;
     }
     let hub = match &opts.hub {
         Some(h) => h.clone(),
@@ -620,9 +621,8 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
             say(&format!("{DEFAULT_FILE}: STIX_ROLE=node, STIX_HUB_HOST={hub}"));
         }
         Role::Client => {
-            let path = client_config()?;
-            // Read again: the questions in between may have taken a while.
-            let kept = kept_lines(&path)?;
+            // Looked at again: the questions in between may have taken a while.
+            let (path, kept) = old_config(&client_config()?)?;
             write_atomic(&path, &(render_client_config(hub) + &kept), 0o600)?;
             say(&format!("{}: hub={hub}", path.display()));
             if !kept.is_empty() {
@@ -730,22 +730,48 @@ pub fn render_client_config(hub: &str) -> String {
     format!("hub={hub}\nuser={VITALS_USER}\n")
 }
 
+/// What setup makes of the client's config at `config` before it does anything: the file to
+/// write, and the lines to keep. Behind a link that is the user's own file, and the link stays.
+///
+/// # Errors
+/// The config is a folder with something in it, a pipe or a device, or a link to anything but
+/// the user's own file; or [`kept_lines`] refuses its text.
+fn old_config(config: &Path) -> Result<(PathBuf, String)> {
+    if !config.is_symlink() {
+        if private::full_folder(config) {
+            return Err(full_folder(config, "it isn't empty"));
+        }
+        return Ok((config.to_path_buf(), kept_lines(config)?));
+    }
+    let bad = |what: &str| Err(Error::new(ErrorKind::BadInput, format!("{} is a link to {what}", config.display())));
+    let (Ok(target), Ok(meta)) = (config.canonicalize(), fs::metadata(config)) else {
+        return bad("a file that isn't there; put the file back or remove the link");
+    };
+    if !meta.is_file() {
+        return Err(private::refused(config));
+    }
+    if meta.uid() != euid()? {
+        return bad("a file that isn't yours; replace the link with a file of your own");
+    }
+    let kept = kept_lines(config)?;
+    Ok((target, kept))
+}
+
 /// The lines of a client's config that setup keeps, in their order: comments and `expect=`.
 ///
 /// # Errors
-/// The file is there but can't be read, or an `expect=` line is no good. Setup stops then: a new
-/// config would lose what the operator wrote.
+/// The file is there but can't be read, or has a line that stix doesn't know or that is no good.
+/// Setup stops then: a new config would lose what the operator wrote.
 fn kept_lines(config: &Path) -> Result<String> {
+    let text = read_if_there(config)?.unwrap_or_default();
     let mut kept = String::new();
-    for (n, line) in read_if_there(config)?.unwrap_or_default().lines().map(str::trim).enumerate() {
-        let expect = line.split_once('=').filter(|(key, _)| key.trim() == fetch::EXPECT);
-        if let Some((key, name)) = expect {
-            fetch::expected_server(key, name).ctx(|| format!("{}: line {}", config.display(), n + 1))?;
-        }
-        if expect.is_some() || line.starts_with('#') {
+    fetch::config_lines(&text, |line, what| {
+        if matches!(what, ConfigLine::Comment | ConfigLine::Expect(_)) {
             kept += &format!("{line}\n");
         }
-    }
+        Ok(())
+    })
+    .ctx(|| config.display().to_string())?;
     Ok(kept)
 }
 
@@ -753,8 +779,11 @@ fn kept_lines(config: &Path) -> Result<String> {
 /// its place, which [`write_atomic`] deals with.
 ///
 /// # Errors
-/// It is there but can't be read: that must never pass for an empty file.
+/// It is there but can't be read, or is no file: that must never pass for an empty file.
 fn read_if_there(path: &Path) -> Result<Option<String>> {
+    if private::not_a_file(path) && !path.is_dir() {
+        return Err(private::refused(path));
+    }
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => Ok(None),
@@ -784,9 +813,14 @@ pub fn euid_from_status(status: &str) -> Option<u32> {
 
 // --- small effects ------------------------------------------------------------
 
-fn require_root(want_root: bool, what: &str) -> Result<()> {
+/// The user this process acts as.
+fn euid() -> Result<u32> {
     let status = fs::read_to_string("/proc/self/status").ctx(|| "reading /proc/self/status".to_string())?;
-    let is_root = euid_from_status(&status) == Some(0);
+    euid_from_status(&status).ok_or_else(|| Error::new(ErrorKind::Io, "no Uid line in /proc/self/status"))
+}
+
+fn require_root(want_root: bool, what: &str) -> Result<()> {
+    let is_root = euid()? == 0;
     match (want_root, is_root) {
         (true, false) => Err(Error::new(ErrorKind::Privilege, format!("{what} needs root; run it with sudo"))),
         (false, true) => Err(Error::new(ErrorKind::Privilege, format!("{what} runs as your normal user, not root"))),
@@ -823,6 +857,11 @@ fn ensure_dir(path: &Path, mode: u32) -> Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", path.display()))
 }
 
+fn full_folder(path: &Path, why: &str) -> Error {
+    let msg = format!("{} is a folder, not a file, and can't be replaced ({why}); move it away first", path.display());
+    Error::new(ErrorKind::BadInput, msg)
+}
+
 /// Writes `content` to a temp file beside `path`, sets `mode`, renames it into place.
 /// Writes `path` through a temp file and a rename. The temp name is unlinked
 /// first and then created new, so a file or symlink planted there is never
@@ -832,12 +871,7 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     if path.is_dir() {
         // A folder where the file belongs (MU-08, MU-09). An empty one is removed, which is
         // all `remove_dir` can do; anything in it is someone's data and stays.
-        fs::remove_dir(path).map_err(|e| {
-            Error::new(
-                ErrorKind::BadInput,
-                format!("{} is a folder, not a file, and can't be replaced ({e}); move it away first", path.display()),
-            )
-        })?;
+        fs::remove_dir(path).map_err(|e| full_folder(path, &e.to_string()))?;
         say(&format!("note: {} was an empty folder; replaced it with the file", path.display()));
     }
     let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
@@ -1002,12 +1036,13 @@ mod tests {
         };
         assert_eq!(kept_lines(&path).unwrap(), "", "no file yet");
         assert_eq!(kept(b"").unwrap(), "");
-        let old =
-            "# mine\nhub=10.77.0.9\nuser=x\n\n# the web servers\nexpect=web02\n  expect=web01.lan \nxpect=c\n#end";
+        let old = "# mine\nhub=10.77.0.9\nuser=x\n\n# the web servers\nexpect=web02\n  expect=web01.lan \n#end";
         assert_eq!(kept(old.as_bytes()).unwrap(), "# mine\n# the web servers\nexpect=web02\nexpect=web01.lan\n#end\n");
         for (bad, says) in [
             ("hub=a\n\nexpect=../x\n", "line 3: \"../x\" after expect= is not a server name"),
             ("expect = web01\n", "line 1: "),
+            ("hub=a\n\nExpect=web01\n", "line 3: unexpected line in config: \"Expect=web01\""),
+            ("web01\n", "line 1: unexpected line in config: \"web01\""),
             ("#\nexpect=web01.vitals\n", "line 2: \"web01.vitals\" after expect=: leave out the ending .vitals"),
         ] {
             let why = kept(bad.as_bytes()).unwrap_err();
@@ -1023,10 +1058,61 @@ mod tests {
             let why = kept_lines(&path).unwrap_err().to_string();
             assert!(why.contains(path.to_str().unwrap()) && why.contains("by hand"), "{why}");
         }
-        // A folder in its place holds no lines; writing the file deals with it.
+        // Setup writes a new hub address, so a bad old one is no reason to stop.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(kept(b"hub=-x\nexpect=web01\n").unwrap(), "expect=web01\n");
+        // An empty folder in its place holds no lines; writing the file deals with it.
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert_eq!(kept_lines(&path).unwrap(), "");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What stands where the config belongs, and what setup makes of it before it does anything.
+    #[test]
+    fn setup_looks_at_what_the_config_is_first() {
+        let dir = std::env::temp_dir().join(format!("stix-what-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("dotfiles")).unwrap();
+        let path = dir.join("config");
+        let check = |what: &str| {
+            let p = path.clone();
+            fetch::tests::soon(what, move || old_config(&p)).map_err(|e| e.to_string())
+        };
+        let refused = |what: &str, says: &str| {
+            let why = check(what).unwrap_err();
+            assert!(why.contains(says) && why.contains(path.to_str().unwrap()), "{what}: {why}");
+            fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path)).unwrap();
+        };
+        assert_eq!(check("nothing").unwrap(), (path.clone(), String::new()));
+        fs::create_dir(&path).unwrap();
+        assert_eq!(check("an empty folder").unwrap(), (path.clone(), String::new()));
+        fs::write(path.join("mine"), "").unwrap();
+        refused("a folder with something in it", "is a folder, not a file");
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        refused("a pipe", "not a regular file");
+        let link = |to: &Path| std::os::unix::fs::symlink(to, &path).unwrap();
+        link(Path::new("/dev/zero"));
+        refused("a link to a device", "not a regular file");
+        link(&dir.join("dotfiles"));
+        refused("a link to a folder", "not a regular file");
+        link(&dir.join("gone"));
+        refused("a link to nothing", "is a link to a file that isn't there");
+        // The user's own file behind a link is the one that is written; the link stays.
+        let real = dir.join("dotfiles/stix");
+        fs::write(&real, "hub=a\nexpect=web01\n").unwrap();
+        link(Path::new("dotfiles/stix"));
+        let (target, kept) = check("a link to one's own file").unwrap();
+        assert_eq!((target.canonicalize().unwrap(), kept.as_str()), (real.canonicalize().unwrap(), "expect=web01\n"));
+        write_atomic(&target, "hub=b\n", 0o600).unwrap();
+        assert!(path.is_symlink() && !real.is_symlink());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hub=b\n");
+        fs::remove_file(&path).unwrap();
+        // Someone else's: here root's, unless the tests run as root.
+        link(Path::new("/etc/hostname"));
+        if euid().unwrap() != 0 {
+            refused("a link to another user's file", "is a link to a file that isn't yours");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
