@@ -28,6 +28,14 @@ ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
 
 The `ubuntu` user has passwordless sudo on every VM.
 
+A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node or a client, never as the hub. Reach it from claude-vm, not with the key above:
+
+```bash
+ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
+```
+
+It doesn't start by itself with its host. It has no clean backup and is not part of the reset below: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
+
 ## Before every run
 
 **1. Reset the VMs (on elever).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
