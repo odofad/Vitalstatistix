@@ -27,7 +27,13 @@ Updating
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
   `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
-  nothing changes. `stix setup client` run again keeps these lines and your comments.
+  nothing changes. `stix setup client` run again keeps these lines and your comments. In the
+  Servers pane such a server has a row of its own after the others, in yellow; it isn't counted.
+- The time beside a problem is when it began, not when stix first looked: it comes from the
+  server's own reports of the last two hours, so a client that was off all night no longer says
+  "since" this morning. "before 15:46" means that it was there at 15:46 already, and stix can't
+  tell how long. This goes for ZFS, SMART, DISK, UNIT, LOGINS, CPU, MEM and GPU. In the log, a
+  line can now have an earlier time than the one above it.
 - New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
   example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
   makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
@@ -54,7 +60,9 @@ Watching
   were not copied. Those go first next time, and keep the state last shown for up to half an
   hour. With over 500 files on the hub, servers already known go first.
 - When a folder in the client's cache keeps stix from noting how long it has missed a server, a
-  HUB line says so (`old reports may look new`) and which folder to move away.
+  HUB line says so (`old reports may look new`) and which folder to move away. The same goes for
+  what it keeps about one server (`problems of web01 may not show`); that no longer stops the
+  check for all the others.
 - A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
   reason for a failed write has the same 20-second limit, so it can't hold up the reports.
 - A disk, memory or GPU percentage that isn't a whole number from 0 to 100 is shown as unknown.
@@ -73,11 +81,15 @@ Using it
 - `stix setup client` stops at a line in the config that it doesn't know, says which line, and
   changes nothing. Before, it dropped the line.
 - The client's config can be a link to a file of your own: setup writes that file and keeps the
-  link. A link to nothing or to another user's file is refused, and the message names the
-  target. A pipe, a device or a folder with files in it is refused at once, by `stix status`
-  too.
+  link. `stix status` and the dashboard also take a link to a file of root's, for a config that is
+  managed centrally; setup leaves such a file alone. A link to nothing or to any other user's
+  file is refused, and the message names the target. A pipe, a device, a folder with files in it
+  or a config over 1 MB is refused at once, by `stix status` too.
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
+- The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
+  "+2 more" counts what doesn't fit.
+- A message in the dashboard's bottom line goes away at the next key or check.
 - The About screen is centred, and it and `stix about` no longer have a Family line.
 
 Security
@@ -92,8 +104,9 @@ Package
 - `smartmontools` is now a recommended package, so apt installs it with stix and drives are
   checked. To do without: `sudo apt install --no-install-recommends stix`; the server's details
   then say "not checked".
-- It brings a service of its own, which stix doesn't use. On a real machine without SMART disks
-  that service fails, and stix shows it as UNIT. Switch it off there:
+- It brings a service of its own, which stix doesn't use. On a server with real drives its
+  service also runs by itself and can mail root about a failing drive. On a real machine
+  without SMART disks that service fails, and stix shows it as UNIT. Switch it off there:
   `sudo systemctl disable --now smartmontools`, then
   `sudo systemctl reset-failed smartmontools`.
 
