@@ -16,7 +16,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
   app's own order. "since" (from the problem log) shows in the wide layout only; "before" a time
-  when the oldest sample already had the problem.
+  when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
@@ -139,17 +139,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╔ Log · history ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║  date and time            event     kind       server          detail                                                                              ║
-║  2026-12-17 16:50         APPEARED  SMART      dl385           a drive reports a SMART failure                                                     ║
-║  2026-12-17 16:50         APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                           ║
-║  2026-12-17 16:58         APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                ║
-║  before 2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                                                             ║
-║  2026-12-17 15:20         RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                             ║
-║  2026-12-17 14:02         APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                             ║
-║  2026-12-17 11:48         RESOLVED  STALE      pve02           no vitals for 16 min                                                                ║
-║  2026-12-17 11:22         APPEARED  STALE      pve02           no vitals for 16 min                                                                ║
-║  2026-12-16 23:40         RESOLVED  UNIT       media01         plex.service failed                                                                 ║
-║  2026-12-16 23:10         APPEARED  UNIT       media01         plex.service failed                                                                 ║
+║  date and time     event     kind       server          detail                                                                                     ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
+║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                       ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
+║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
+║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
+║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                                                       ║
+║  2026-12-17 11:22  APPEARED  STALE      pve02           no vitals for 16 min                                                                       ║
+║  2026-12-16 23:40  RESOLVED  UNIT       media01         plex.service failed                                                                        ║
+║  2026-12-16 23:10  APPEARED  UNIT       media01         plex.service failed                                                                        ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
@@ -186,17 +186,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╔ Log · history ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║  date and time            event     kind       server          detail                                                                              ║
-║  2026-12-17 16:50         APPEARED  SMART      dl385           a drive reports a SMART failure                                                     ║
-║  2026-12-17 16:50         APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                           ║
-║  2026-12-17 16:58         APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                ║
-║  before 2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                                                             ║
-║  2026-12-17 15:20         RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                             ║
-║  2026-12-17 14:02         APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                             ║
-║  2026-12-17 11:48         RESOLVED  STALE      pve02           no vitals for 16 min                                                                ║
-║  2026-12-17 11:22         APPEARED  STALE      pve02           no vitals for 16 min                                                                ║
-║  2026-12-16 23:40         RESOLVED  UNIT       media01         plex.service failed                                                                 ║
-║  2026-12-16 23:10         APPEARED  UNIT       media01         plex.service failed                                                                 ║
+║  date and time     event     kind       server          detail                                                                                     ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
+║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                       ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
+║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
+║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
+║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                                                       ║
+║  2026-12-17 11:22  APPEARED  STALE      pve02           no vitals for 16 min                                                                       ║
+║  2026-12-16 23:40  RESOLVED  UNIT       media01         plex.service failed                                                                        ║
+║  2026-12-16 23:10  APPEARED  UNIT       media01         plex.service failed                                                                        ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
 ║                                                                                                                                                    ║
@@ -315,17 +315,17 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╔ Log · history ═══════════════════════════════════════════════════════════════════════════════════════════════════════╗
-║  date and time            event     kind       server          detail                                                ║
-║  2026-12-17 16:50         APPEARED  SMART      dl385           a drive reports a SMART failure                       ║
-║  2026-12-17 16:50         APPEARED  ZFS        dl385           a ZFS pool is not healthy                             ║
-║  2026-12-17 16:58         APPEARED  OFFLINE    nas01           no vitals for 36 min                                  ║
-║  before 2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                               ║
-║  2026-12-17 15:20         RESOLVED  GPU        ai01            GPU 91% busy for 30 min                               ║
-║  2026-12-17 14:02         APPEARED  GPU        ai01            GPU 91% busy for 30 min                               ║
-║  2026-12-17 11:48         RESOLVED  STALE      pve02           no vitals for 16 min                                  ║
-║  2026-12-17 11:22         APPEARED  STALE      pve02           no vitals for 16 min                                  ║
-║  2026-12-16 23:40         RESOLVED  UNIT       media01         plex.service failed                                   ║
-║  2026-12-16 23:10         APPEARED  UNIT       media01         plex.service failed                                   ║
+║  date and time     event     kind       server          detail                                                       ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                              ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                    ║
+║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                         ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                      ║
+║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                      ║
+║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                      ║
+║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                         ║
+║  2026-12-17 11:22  APPEARED  STALE      pve02           no vitals for 16 min                                         ║
+║  2026-12-16 23:40  RESOLVED  UNIT       media01         plex.service failed                                          ║
+║  2026-12-16 23:10  APPEARED  UNIT       media01         plex.service failed                                          ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║
 ║                                                                                                                      ║

@@ -450,11 +450,11 @@ fn before_a_time() {
     let unit = Problem::new(ProblemKind::Unit, "sillyserver1", "u.service", "u".repeat(40));
     c.problems.push(unit.clone());
     let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
-    for (time, short) in [("<=2026-12-19T13:45:43Z", "15:45"), ("<=2026-12-18T13:45:43Z", "12-18")] {
+    for (time, says) in [("<=2026-12-19T13:45:43Z", "before 15:45"), ("<=2026-12-18T13:45:43Z", "by 12-18")] {
         c.since.insert(key(&unit), Since::parse(time).unwrap());
         let a = app(&c);
         let s = screen(&a, 150, 42);
-        assert!(s.contains(&format!("…  before {short} ║")), "{s}");
+        assert!(s.contains(&format!("… {says:>13} ║")), "{s}");
         assert!(s.contains("       since 15:45 ║"), "{s}");
         assert!(!screen(&a, 120, 36).contains("before"), "only in the wide layout");
     }
@@ -468,27 +468,35 @@ fn before_a_time() {
         assert!(s.contains(logins), "{s}");
     }
     let mut a = app(&c);
-    a.log = [("2026-12-19T13:40:00Z", "exact"), ("<=2026-12-19T11:45:43Z", "earlier")]
-        .map(|(time, detail)| crate::problemlog::Entry {
-            at: Since::parse(time).unwrap(),
-            event: crate::problemlog::Event::Appeared,
-            kind: ProblemKind::Unit,
-            server: "sillyserver1".into(),
-            subject: "u.service".into(),
-            detail: detail.into(),
-        })
-        .to_vec();
+    a.log = [
+        ("2026-12-19T13:40:00Z", "exact"),
+        ("<=2026-12-19T11:45:43Z", "today"),
+        ("<=2026-12-18T20:30:00Z", "last night"),
+    ]
+    .map(|(time, detail)| crate::problemlog::Entry {
+        at: Since::parse(time).unwrap(),
+        event: crate::problemlog::Event::Appeared,
+        kind: ProblemKind::Unit,
+        server: "sillyserver1".into(),
+        subject: "u.service".into(),
+        detail: detail.into(),
+    })
+    .to_vec();
     a.screen = Screen::Log;
-    let want = [
-        "  date and time            event     kind       server          detail",
-        "  before 2026-12-19 13:45  APPEARED  UNIT       sillyserver1    earlier",
-        "  2026-12-19 15:40         APPEARED  UNIT       sillyserver1    exact",
-    ];
+    let line = |time: &str, detail: &str| format!("  {time:<23}  APPEARED  UNIT       sillyserver1    {detail}");
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        assert!(want.iter().all(|l| s.contains(l)), "{s}");
+        for l in [
+            "  date and time            event     kind       server          detail".to_string(),
+            line("before 2026-12-18 22:30", "last night"),
+            line("before 13:45", "today"),
+            line("2026-12-19 15:40", "exact"),
+        ] {
+            assert!(s.contains(&l), "{l}: {s}");
+        }
     }
-    assert!(super::pages::log_text(&a).ends_with(&format!("{}\n", want.join("\n"))));
+    // An exported log is read on another day.
+    assert!(super::pages::log_text(&a).contains(&line("before 2026-12-19 13:45", "today")));
 }
 
 /// The tester saw `syncstix healthok`: a name of eight letters filled its column.

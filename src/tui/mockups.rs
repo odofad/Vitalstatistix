@@ -263,7 +263,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
   app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
-  when the oldest sample already had the problem.
+  when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.

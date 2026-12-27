@@ -281,23 +281,25 @@ fn span(minutes: u64) -> String {
 }
 
 /// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history
-/// tells about; false for every other kind, and where the sample doesn't have the value.
+/// tells about; `None` for every other kind, and where the sample doesn't have the value.
 ///
 /// The one place for these rules: [`content_problems`] asks it about now, and `since::start`
 /// about each earlier sample.
-pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> bool {
-    let reads = |k: &str, bad: &str| v.sample(n, k) == Some(bad);
+pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<bool> {
+    let reads = |k: &str, bad: &str| v.sample(n, k).filter(|s| *s != value::UNKNOWN).map(|s| s == bad);
     match kind {
         ProblemKind::Zfs => reads(key::ZFS, value::NOT_HEALTHY),
         ProblemKind::Smart => reads(key::SMART, value::WARNING),
-        ProblemKind::Disk => number(v, n, disk_key(subject)).is_some_and(|x| x >= DISK_PCT_AT),
-        ProblemKind::Unit if subject == MORE_UNITS => failed_units(v, n).count() > MAX_UNITS,
-        ProblemKind::Unit => failed_units(v, n).any(|u| u == subject),
-        ProblemKind::Logins => failed_logins(v, n).is_some_and(|x| x >= LOGINS_AT),
+        ProblemKind::Disk => number(v, n, disk_key(subject)).map(|x| x >= DISK_PCT_AT),
+        ProblemKind::Unit => failed_units(v, n).map(|mut units| match subject {
+            MORE_UNITS => units.count() > MAX_UNITS,
+            _ => units.any(|u| u == subject),
+        }),
+        ProblemKind::Logins => failed_logins(v, n).map(|x| x >= LOGINS_AT),
         ProblemKind::Cpu | ProblemKind::Mem | ProblemKind::Gpu => {
-            limit(v, kind).is_some_and(|(k, limit)| number(v, n, k).is_some_and(|x| x > limit))
+            limit(v, kind).and_then(|(k, limit)| number(v, n, k).map(|x| x > limit))
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -313,9 +315,10 @@ fn disk_key(subject: &str) -> &'static str {
     }
 }
 
-fn failed_units(v: &Vitals, n: u32) -> impl Iterator<Item = &str> {
-    let units = v.sample(n, key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN));
-    units.unwrap_or_default().split_whitespace()
+/// The failed units of a sample; `None` when it can't tell.
+fn failed_units(v: &Vitals, n: u32) -> Option<impl Iterator<Item = &str>> {
+    let units = v.sample(n, key::FAILED_UNITS).filter(|u| *u != value::UNKNOWN)?;
+    Some(if units == value::NONE { "" } else { units }.split_whitespace())
 }
 
 fn failed_logins(v: &Vitals, n: u32) -> Option<u64> {
@@ -340,7 +343,7 @@ fn cores(v: &Vitals) -> Option<f64> {
 /// Problems read from one server's file.
 pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
     let mut out = Vec::new();
-    let now = |kind, subject: &str| shows(v, 0, kind, subject);
+    let now = |kind, subject: &str| shows(v, 0, kind, subject) == Some(true);
     if now(ProblemKind::Zfs, "") {
         out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
     }
@@ -353,11 +356,11 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
         }
     }
     // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
-    for unit in failed_units(v, 0).take(MAX_UNITS) {
+    for unit in failed_units(v, 0).into_iter().flatten().take(MAX_UNITS) {
         out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
     }
     if now(ProblemKind::Unit, MORE_UNITS) {
-        let more = failed_units(v, 0).count() - MAX_UNITS;
+        let more = failed_units(v, 0).into_iter().flatten().count() - MAX_UNITS;
         out.push(Problem::new(ProblemKind::Unit, server, MORE_UNITS, format!("and {more} more failed units")));
     }
     for tool in v.probes_hung() {
@@ -414,12 +417,12 @@ fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
 /// history doesn't reach that far, or has a time that can't be read, raises nothing.
 fn three_over(v: &Vitals, kind: ProblemKind) -> Option<&str> {
     let now = v.get(limit(v, kind)?.0)?;
-    if !shows(v, 0, kind, "") {
+    if shows(v, 0, kind, "") != Some(true) {
         return None;
     }
     let taken = crate::clock::parse_utc_iso(v.get(key::TIMESTAMP)?)?;
     for n in 1..=v.history_count() {
-        if !shows(v, n, kind, "") {
+        if shows(v, n, kind, "") != Some(true) {
             return None;
         }
         let then = crate::clock::parse_utc_iso(v.history(n, key::TIMESTAMP)?)?;

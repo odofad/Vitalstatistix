@@ -90,9 +90,14 @@ impl Local {
         if day(t) == day(now) {
             self.time(t)
         } else {
-            let (_, m, d, ..) = parts(t + self.offset);
-            format!("{m:02}-{d:02}")
+            self.month_day(t)
         }
+    }
+
+    /// `MM-DD`.
+    pub fn month_day(self, t: i64) -> String {
+        let (_, m, d, ..) = parts(t + self.offset);
+        format!("{m:02}-{d:02}")
     }
 }
 

@@ -91,8 +91,9 @@ The screen has four parts.
              If the hub can't be reached, the reason is shown in red.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,
-             what is wrong, and (in a wide window) since when. "before 15:46" means that the
-             oldest report stix has, from 15:46, already showed it.
+             what is wrong, and (in a wide window) since when. "before 15:46" means that it
+             was there at 15:46 already, and stix can't tell how long; after a day it says
+             "by 12-26".
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
@@ -379,8 +380,9 @@ noticed last at the top.
 
 stix writes a problem down when a check finds it, but with the time it began, if the server's
 own reports of the last two hours tell it. So after a time away a line can have an earlier time
-than the line below it. "before" a time (`<=` in the file) means it was already there in
-the oldest report. A resolved line has the time of the check that found it gone.
+than the line below it. "before" a time (`<=` in the file) means it was already there
+then: there is no older report, or it doesn't tell. A resolved line has the time of the check
+that found it gone.
 
 Only you can read it, and an exported log too.
 

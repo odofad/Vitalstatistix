@@ -152,14 +152,7 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let top = top_for(app.prob_sel, rows);
     for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
         let on = i == app.prob_sel;
-        let since = r.since.map_or_else(String::new, |s| {
-            let time = s.words(&app.local.short(s.at, app.now));
-            if s.or_earlier {
-                time
-            } else {
-                format!("since {time}")
-            }
-        });
+        let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
         let dw = room.saturating_sub(if wide { 2 + SINCE_W } else { 0 });
         let mut row_style = Style::default();
         if on && focused {
