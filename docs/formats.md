@@ -77,10 +77,15 @@ version line can only change by changing that line, together with its readers an
   (a newer version: "upgrade stix"; anything else: "move it away"), never read as empty.
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
   then the newest lines.
-- One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
-  `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
+- One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`; `<=2026-12-19T13:46:00Z`
+  means then or earlier, on `appeared` lines only), `appeared` or `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
   APP always has one, so there `-` is its name), detail. Open problems are found by replaying the file,
   so there is no second state file.
+- The lines are in the order things were noticed. An `appeared` time comes from the samples in the
+  server's file where they tell it (docs/PLAN.md), so it can be earlier than the line before it.
+  A line whose time can't be read is skipped, like any other foreign line.
+- stix 0.1.4 and older read a `<=` line as an open problem too, but show no "since" for it, and
+  its time as written in the log page.
 - **Export** (`e` on the log page): `~/stix-log-<date>-<time>.txt`, the log as the screen shows
   it, for people; not read back.
 

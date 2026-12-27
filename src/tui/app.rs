@@ -8,6 +8,7 @@ use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, HubError};
 use crate::problemlog::Entry;
+use crate::since::Since;
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
 
@@ -87,8 +88,8 @@ pub enum Login {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemRow {
     pub problem: Problem,
-    /// When it appeared (epoch seconds), from the problem log.
-    pub since: Option<i64>,
+    /// When it appeared, from the problem log.
+    pub since: Option<Since>,
 }
 
 /// The dashboard.
@@ -185,8 +186,7 @@ impl App {
             .iter()
             .map(|p| {
                 let (kind, server, subject) = p.identity();
-                let since =
-                    c.since.get(&(kind, server.to_string(), subject.to_string())).and_then(|s| clock::parse_utc_iso(s));
+                let since = c.since.get(&(kind, server.to_string(), subject.to_string())).copied();
                 ProblemRow { problem: p.clone(), since }
             })
             .collect();

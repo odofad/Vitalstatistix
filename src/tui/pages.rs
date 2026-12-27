@@ -11,7 +11,7 @@ use super::app::{state_word, App, Screen};
 use super::widgets::{bad, centered, dim, fit, good, pane, warn};
 use crate::about;
 use crate::clock;
-use crate::problemlog::Event;
+use crate::problemlog::{Entry, Event};
 use crate::status::{Problem, State};
 use crate::vitals::{key, value, AppHealth, AppState, Vitals};
 
@@ -33,7 +33,7 @@ fn page(app: &App, inner: Rect) -> (String, Vec<Line<'static>>, &'static str) {
         }
         Screen::Log => (
             "Log · history".into(),
-            log_lines(app),
+            log_lines(app, Some(app.now)),
             " ↑↓ scroll · PgUp/PgDn page · c clear · e export · Esc back · F1 help",
         ),
         Screen::Help => ("Help · stix".into(), help_lines(), " ↑↓ PgUp/PgDn scroll · a About stix · Esc back"),
@@ -308,20 +308,23 @@ fn merge(left: Vec<Line<'static>>, right: Vec<Line<'static>>, width: usize) -> V
         .collect()
 }
 
-fn log_lines(app: &App) -> Vec<Line<'static>> {
-    let mut l = vec![Line::styled("  date and time     event     kind       server          detail", dim())];
+/// The log, newest first. `today` is the time to call today; an export is read on other days.
+fn log_lines(app: &App, today: Option<i64>) -> Vec<Line<'static>> {
+    let when = |e: &Entry| e.at.full(app.local, today);
+    let w = app.log.iter().map(|e| when(e).len()).max().unwrap_or(0).max("YYYY-MM-DD HH:MM".len());
+    let head = format!("  {}  event     kind       server          detail", fit("date and time", w));
+    let mut l = vec![Line::styled(head, dim())];
     if app.log.is_empty() {
         l.push(Line::styled("  The log is empty.", dim()));
     }
     for e in app.log.iter().rev() {
         let p = Problem::new(e.kind, &e.server, e.subject.clone(), e.detail.clone());
-        let when = clock::parse_utc_iso(&e.at).map_or_else(|| e.at.clone(), |t| app.local.date_time(t));
         let (ev, style) = match e.event {
             Event::Appeared => ("APPEARED", bad()),
             Event::Resolved => ("RESOLVED", good()),
         };
         l.push(Line::from(vec![
-            Span::raw(format!("  {when}  ")),
+            Span::raw(format!("  {}  ", fit(&when(e), w))),
             Span::styled(fit(ev, 10), style),
             Span::raw(format!("{} {} {}", fit(&p.label(), 10), fit(&e.server, 15), e.detail)),
         ]));
@@ -329,10 +332,10 @@ fn log_lines(app: &App) -> Vec<Line<'static>> {
     l
 }
 
-/// The log as text for Export: the same lines as the screen, newest first.
+/// The log as text for Export: the same lines as the screen, newest first, all with their date.
 pub fn log_text(app: &App) -> String {
     let mut out = String::from("stix problem log, exported (local time, newest first)\n\n");
-    for line in log_lines(app) {
+    for line in log_lines(app, None) {
         out.push_str(line.to_string().trim_end());
         out.push('\n');
     }

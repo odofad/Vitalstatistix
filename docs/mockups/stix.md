@@ -15,13 +15,15 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
   server whose IPs include the hub address), and problems on the hub machine itself.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. "since" (from the problem log) shows in the wide layout only.
+  app's own order. "since" (from the problem log) shows in the wide layout only; "before" a time
+  when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
   After them, in yellow and not counted, the expected servers without one, by name.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
-- **Log** (l or L): newest first in local time; c clears but keeps open problems (asks first),
-  e exports to `~/stix-log-<date>-<time>.txt`.
+- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  earlier time than the line below it, or "before" one. c clears but keeps open
+  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help), as in Magvault.
 - Below 120x36 the screen says so instead of drawing.
@@ -56,10 +58,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║   OFFLINE   nas01     no vitals for 47 min                       since 16:58 ║│   last upgrade: 2026-12-14  ·  updates waiting                     │
 ║   MISSING   web03     no file on the hub                         since 17:00 ║│ ================================================================== │
 ║   STALE     pve02     no vitals for 26 min                       since 17:22 ║│   gw02          fresh    17:30 · 2m ago                            │
-║   ZFS       dl385     a ZFS pool is not healthy                  since 17:10 ║│   10.8.0.20  203.0.113.7                                           │
-║ ▶ SMART     dl385     a drive reports a SMART failure            since 17:10 ║│   up 62d 9h   last login: admin  2026-12-17 16:10                  │
-║   DISK      media01   root disk 93% full                         since 16:40 ║│   last upgrade: 2026-12-14                                         │
-║   UNIT      media01   jellyfin.service failed                    since 16:40 ║│ ================================================================== │
+║   ZFS       dl385     a ZFS pool is not healthy                  since 16:50 ║│   10.8.0.20  203.0.113.7                                           │
+║ ▶ SMART     dl385     a drive reports a SMART failure            since 16:50 ║│   up 62d 9h   last login: admin  2026-12-17 16:10                  │
+║   DISK      media01   root disk 93% full                        before 16:40 ║│   last upgrade: 2026-12-14                                         │
+║   UNIT      media01   jellyfin.service failed                   before 16:40 ║│ ================================================================== │
 ║   MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing         since 17:10 ║│   build01       fresh    17:29 · 3m ago                            │
 ║   LOGINS    gw02      14 failed SSH logins in the last hour      since 17:05 ║│   10.8.0.31                                                        │
 ║   FAIL2BAN  gw02      3 addresses banned                         since 17:05 ║│   up 5d 1h   last login: ci  2026-12-17 17:02                      │
@@ -139,10 +141,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ Log · history ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║  date and time     event     kind       server          detail                                                                                     ║
-║  2026-12-17 17:10  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
-║  2026-12-17 17:10  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
 ║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                       ║
-║  2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
 ║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
 ║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
 ║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                                                       ║
@@ -186,10 +188,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ Log · history ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║  date and time     event     kind       server          detail                                                                                     ║
-║  2026-12-17 17:10  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
-║  2026-12-17 17:10  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                                                            ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                                  ║
 ║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                                                       ║
-║  2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                                                    ║
 ║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
 ║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                                                    ║
 ║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                                                       ║
@@ -315,10 +317,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
 ╔ Log · history ═══════════════════════════════════════════════════════════════════════════════════════════════════════╗
 ║  date and time     event     kind       server          detail                                                       ║
-║  2026-12-17 17:10  APPEARED  SMART      dl385           a drive reports a SMART failure                              ║
-║  2026-12-17 17:10  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                    ║
+║  2026-12-17 16:50  APPEARED  SMART      dl385           a drive reports a SMART failure                              ║
+║  2026-12-17 16:50  APPEARED  ZFS        dl385           a ZFS pool is not healthy                                    ║
 ║  2026-12-17 16:58  APPEARED  OFFLINE    nas01           no vitals for 36 min                                         ║
-║  2026-12-17 16:40  APPEARED  UNIT       media01         jellyfin.service failed                                      ║
+║  before 16:40      APPEARED  UNIT       media01         jellyfin.service failed                                      ║
 ║  2026-12-17 15:20  RESOLVED  GPU        ai01            GPU 91% busy for 30 min                                      ║
 ║  2026-12-17 14:02  APPEARED  GPU        ai01            GPU 91% busy for 30 min                                      ║
 ║  2026-12-17 11:48  RESOLVED  STALE      pve02           no vitals for 16 min                                         ║
@@ -367,10 +369,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   OFFLINE   nas01     no vitals for 47 min                       since 16:58 │║  any key closes                                                    ║
 │   MISSING   web03     no file on the hub                         since 17:00 │║                                                                    ║
 │   STALE     pve02     no vitals for 26 min                       since 17:22 │║                                                                    ║
-│   ZFS       dl385     a ZFS pool is not healthy                  since 17:10 │║                                                                    ║
-│   SMART     dl385     a drive reports a SMART failure            since 17:10 │║                                                                    ║
-│   DISK      media01   root disk 93% full                         since 16:40 │║                                                                    ║
-│   UNIT      media01   jellyfin.service failed                    since 16:40 │║                                                                    ║
+│   ZFS       dl385     a ZFS pool is not healthy                  since 16:50 │║                                                                    ║
+│   SMART     dl385     a drive reports a SMART failure            since 16:50 │║                                                                    ║
+│   DISK      media01   root disk 93% full                        before 16:40 │║                                                                    ║
+│   UNIT      media01   jellyfin.service failed                   before 16:40 │║                                                                    ║
 │   MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing         since 17:10 │║                                                                    ║
 │   LOGINS    gw02      14 failed SSH logins in the last hour      since 17:05 │║                                                                    ║
 │   FAIL2BAN  gw02      3 addresses banned                         since 17:05 │║                                                                    ║
