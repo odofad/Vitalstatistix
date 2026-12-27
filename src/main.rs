@@ -79,7 +79,12 @@ fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     match words.as_slice() {
-        [] => tui::run(),
+        [] => {
+            let done = tui::run();
+            // A check or a ping may still be at work.
+            cmd::stop_all();
+            done
+        }
         ["--help" | "-h" | "help"] => {
             cmd::out(USAGE)?;
             Ok(())

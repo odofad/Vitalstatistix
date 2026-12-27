@@ -28,7 +28,7 @@ last line end=1              vitals                                       dashbo
 | `main.rs` | reads the command line and dispatches; nothing else |
 | `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
 | `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
-| `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming`, within one time limit |
+| `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming.<pid>`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
 | `future.rs` | how long each file date in the future has been seen (`.future`); the same one for 35 minutes is offline |
 | `waits.rs` | how many checks and how long each server has gone without a copy (`.waits`); sets the copy order, and when an old copy is judged by age again |
@@ -51,10 +51,12 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 
 ## One check, step by step
 
-0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user.
+0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user. It waits
+   for another check for as long as one can take that is all right (`fetch::Limits`: 124
+   seconds). One that holds the lock longer hangs: this check names it and ends.
 1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
    writes and reads back this client's probe file (its time is the hub's clock). The second
-   copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
+   copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming.<pid>/`, at
    about 1 MB/s: at most 500, servers with a good copy in the cache before the rest. Those the
    time ran out for last time are copied first, the longest without a copy ahead
    (`~/.cache/stix/.waits`); then the one that was being copied, and any too large last. If
@@ -66,7 +68,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 2. Each listed file is parsed. A good one replaces the cached copy and its machine id is
    noted; a bad one, one that is too large, or one that couldn't be copied, is counted, and
    two bad fetches in a row make that server UNREADABLE.
-   Nothing over 64 KB or unfinished is taken in, and `.incoming/` is emptied.
+   Nothing over 64 KB or unfinished is taken in, and `.incoming.<pid>/` is removed.
 3. Servers the hub no longer lists are dropped from the cache. One that was listed but not
    copied (too large, over the 500, out of time) keeps its last good copy. One that was only
    passed over (over the 500, or its turn never came) is not judged either, and keeps the

@@ -149,7 +149,8 @@ instead; make the window bigger.
 
 stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
 The check runs in the background, so the screen never freezes; the bottom line says
-"refreshing" while it runs. The "ago" times count up every second in between.
+"refreshing" while it runs, or "waiting for another stix" while another one checks. The "ago"
+times count up every second in between.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
@@ -202,7 +203,9 @@ HUB - the hub can't be reached
                                              ~/.cache/stix. Move that folder away
     problems of web01 may not show: ...      the same for one server: stix can't keep its file,
                                              or note that it is broken or that two machines
-                                             share the name. Everything else is checked as usual
+                                             share the name. Everything else is checked as usual.
+                                             Its file: its problems stay as shown last for half
+                                             an hour, and then it is UNREADABLE
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -365,6 +368,9 @@ The whole list is stale or offline at once
 `stix status` says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
+  "another stix hangs": a second dashboard, or a `stix status` run by cron, has been in one
+  check for longer than any check can take, also on a slow connection. Nothing was judged. End
+  the process with the number in that line; the next check then works.
 
 The Hub box says "the check stopped"
   A fault in stix itself; the line says where, and what went wrong. The next check starts as
@@ -386,7 +392,8 @@ number of servers is too low, one has never reported. There is no count while th
 be reached. Then it exits with:
   0   no problems
   1   one or more problems (an unreachable hub counts as one)
-  3   could not check (the machine is not set up as a client, or its files can't be read)
+  3   could not check (the machine is not set up as a client, its files can't be read, or another
+      stix hangs)
 
 ## The problem log
 

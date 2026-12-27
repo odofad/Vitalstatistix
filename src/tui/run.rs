@@ -3,6 +3,7 @@
 //! fetch's timeout) freezes the screen.
 
 use std::cell::Cell;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -118,8 +119,8 @@ fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> R
 
 fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
     app.check_started();
-    let (cfg, paths) = (cfg.clone(), paths.clone());
-    background(move || check::run(&cfg, &paths))
+    let (cfg, paths, waits) = (cfg.clone(), paths.clone(), app.waits_for_other.clone());
+    background(move || check::run_within(&cfg, &paths, &fetch::LIMITS, &|now| waits.store(now, Ordering::Relaxed)))
 }
 
 /// `ping` in the background: 4 packets, 2 s each at most; its output, or why it failed.

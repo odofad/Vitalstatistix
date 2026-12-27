@@ -9,11 +9,14 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::clock;
+use crate::cmd;
 use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
@@ -29,6 +32,7 @@ use crate::waits;
 /// The vitals folder as the hub's `vitals` account sees it: the account is
 /// chrooted to `/var/server-status`, so this is `/var/server-status/files`.
 pub const REMOTE_DIR: &str = "/files";
+/// How the names of the download folders begin.
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 /// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
@@ -102,8 +106,8 @@ pub struct Cached {
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
-    /// Not copied by this fetch (see [`Plan::is_passed_over`]): its copy is old for that reason
-    /// alone, so it is not judged and keeps the state and problems shown last time. Not set
+    /// Not copied by this fetch (see [`Plan::is_passed_over`]), so that its copy is old for that
+    /// reason alone, or [`copy_blocked`]: it is not judged and keeps the state and problems shown last time. Not set
     /// once that has gone on for long (see [`waits::note`]).
     pub left_out: bool,
 }
@@ -292,15 +296,12 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache.
-pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
+pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
     private::dir(&paths.cache)?;
-    let incoming = paths.cache.join(INCOMING);
-    // A check that was killed may have left files behind.
-    clear_folder(&incoming)?;
-    fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
+    let incoming = download_folder(&paths.cache)?;
     let known = known_servers(&paths.cache)?;
-    let taken = pull(cfg, paths, &incoming, &known).and_then(|p| take_in(p, paths, &incoming, now));
+    let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
     let fetched = taken?;
@@ -349,8 +350,14 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
     }
     warnings.extend(listed.as_ref().and_then(|names| no_record(&paths.cache, names)));
+    let known: BTreeSet<String> = servers.iter().map(|s| s.name.clone()).collect();
+    let blocked = |n: &&String| copy_blocked(&paths.cache, n) && !known.contains(*n);
+    let blocked: BTreeSet<&String> = listed.iter().flatten().filter(blocked).collect();
+    servers.extend(blocked.iter().map(|name| without_copy(name)));
+    servers.sort_by(|a, b| a.name.cmp(&b.name));
     for s in &mut servers {
-        s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
+        let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
+        s.left_out = not_judged && !overdue.contains(&s.name);
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
@@ -363,6 +370,25 @@ fn records(name: &str) -> [String; 4] {
         format!("{BAD}/{name}{SUFFIX}"),
         format!("{IDS}/{name}"),
     ]
+}
+
+/// Whether a folder with something in it is in the place of this server's good copy.
+pub fn copy_blocked(cache: &Path, name: &str) -> bool {
+    private::full_folder(&cache.join(format!("{name}{SUFFIX}")))
+}
+
+/// A server that [`copy_blocked`] keeps stix from knowing.
+fn without_copy(name: &str) -> Cached {
+    Cached {
+        name: name.to_string(),
+        vitals: None,
+        age: Duration::ZERO,
+        ahead: Duration::ZERO,
+        future: None,
+        unreadable: Some(format!("{name}{SUFFIX} in this computer's stix cache is a folder; move it away")),
+        duplicate: None,
+        left_out: false,
+    }
 }
 
 /// The warning for records of these servers that can't be kept (see [`unless_blocked`]).
@@ -382,6 +408,22 @@ fn unless_blocked(path: &Path, done: Result<()>) -> Result<()> {
     }
 }
 
+/// A new, empty folder for this check's files. Its name has this process's id: when a stix was
+/// killed, its sftp may still be copying for a moment, into the folder of that one.
+fn download_folder(cache: &Path) -> Result<PathBuf> {
+    // What such a check left behind. One that is still being written to may not go: the next check
+    // tries again.
+    for entry in fs::read_dir(cache).into_iter().flatten().filter_map(io::Result::ok) {
+        if entry.file_name().to_string_lossy().starts_with(INCOMING) {
+            let _ = clear_folder(&entry.path());
+        }
+    }
+    let folder = cache.join(format!("{INCOMING}.{}", std::process::id()));
+    clear_folder(&folder)?;
+    fs::create_dir_all(&folder).ctx(|| format!("creating {}", folder.display()))?;
+    Ok(folder)
+}
+
 /// Removes a folder and what is in it; one that isn't there is fine.
 fn clear_folder(dir: &Path) -> Result<()> {
     match fs::remove_dir_all(dir) {
@@ -391,14 +433,114 @@ fn clear_folder(dir: &Path) -> Result<()> {
     }
 }
 
+/// The time limits of a check.
+pub struct Limits {
+    /// For the copying, from the moment that the check has the lock.
+    pub copying: Duration,
+    /// What a check may take beside its tools: this computer's own disk can be slow.
+    pub margin: Duration,
+}
+
+/// Those of every check but in tests.
+pub const LIMITS: Limits = Limits { copying: cmd::NETWORK, margin: Duration::from_secs(30) };
+
+impl Limits {
+    /// The longest that the tools of a check that is all right can take. Each of its two sftp runs
+    /// can take, after its limit, a [`cmd::GRACE`] for what it left behind and one for the kill.
+    pub const fn longest_hold(&self) -> Duration {
+        self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
+    }
+
+    /// How long one check may hold the lock before the others say that it hangs. A slow link must
+    /// never lead to that.
+    pub const fn hangs_after(&self) -> Duration {
+        self.longest_hold().saturating_add(self.margin)
+    }
+}
+
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+/// `waiting` is told when another stix has it, and when that is over. As long as others take
+/// turns, this one waits for its own; the lock has no queue.
+///
+/// Every check writes a line of its own into the file, and the wait for it is counted from there.
+/// Nothing else begins it again. So a check that hangs before it wrote its line is waited for as
+/// long as any other, and one that begins late costs one more wait at most.
 ///
 /// # Errors
-/// The lock file can't be created or locked.
-pub fn lock(paths: &Paths) -> Result<fs::File> {
-    let (f, path) = lock_file(paths)?;
-    f.lock().ctx(|| format!("locking {}", path.display()))?;
-    Ok(f)
+/// The lock file can't be created or locked, or one check of another stix holds it for
+/// [`Limits::hangs_after`].
+pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+    let mut held: Option<(Vec<u8>, Instant)> = None;
+    loop {
+        if let Some(lock) = try_lock(paths)? {
+            if held.is_some() {
+                waiting(false);
+            }
+            note_check(&lock);
+            return Ok(lock);
+        }
+        let file = paths.cache.join(LOCK);
+        let line = checks_line(&file);
+        if held.is_none() {
+            waiting(true);
+        }
+        match &held {
+            Some((same, since)) if *same == line => {
+                if since.elapsed() >= limits.hangs_after() {
+                    return Err(hangs(holder_of(&file), limits.hangs_after()));
+                }
+            }
+            _ => held = Some((line, Instant::now())),
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The length of a check's line in the lock file, in bytes.
+const LINE: usize = 32;
+
+/// Writes this check's line into the lock file: its process and its start, which tell it from
+/// every other check. All lines are of one length, and one takes the place of another in a single
+/// write, so that no half of one is ever seen, and so that it works on a full disk too. Only the
+/// first line of a new file can't be written there; checks that take turns then look like one.
+fn note_check(lock: &fs::File) {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let line = format!("{:<10} {since:<20}\n", std::process::id());
+    let _ = lock.write_all_at(line.as_bytes(), 0).and_then(|()| lock.set_len(LINE as u64));
+}
+
+/// The line of the check that has the lock; nothing when it can't be read.
+fn checks_line(file: &Path) -> Vec<u8> {
+    let mut line = Vec::new();
+    let _ = fs::File::open(file).and_then(|f| f.take(LINE as u64).read_to_end(&mut line));
+    line
+}
+
+/// The process that holds the lock, by the kernel's list: an older stix writes no line. The kernel
+/// hands a long list out in pieces, and one that changes meanwhile can lack an entry.
+fn holder_of(file: &Path) -> Option<u32> {
+    let about = fs::metadata(file).ok()?;
+    (0..20).find_map(|n| {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        lock_holder(&fs::read_to_string("/proc/locks").unwrap_or_default(), about.dev(), about.ino())
+    })
+}
+
+fn hangs(process: Option<u32>, after: Duration) -> Error {
+    let who = process.map_or("its check".to_string(), |id| format!("the check of process {id}"));
+    Error::new(ErrorKind::Timeout, format!("another stix hangs: {who} has not ended in {} s", after.as_secs()))
+}
+
+/// The process that holds a lock on the file `inode` of the device `dev`, from the text of
+/// `/proc/locks`: `1: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF`, the device in hex.
+fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
+    let major = (dev >> 8) & 0xfff | (dev >> 32) & !0xfff;
+    let minor = dev & 0xff | (dev >> 12) & 0xffff_ff00;
+    let file = format!("{major:02x}:{minor:02x}:{inode}");
+    locks.lines().find_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
+        [_, "FLOCK", _, _, id, on, ..] if on == file => id.parse().ok().filter(|id| *id > 0),
+        _ => None,
+    })
 }
 
 /// The check lock if it is free now, `None` if a check holds it: for the dashboard's
@@ -407,29 +549,102 @@ pub fn lock(paths: &Paths) -> Result<fs::File> {
 /// # Errors
 /// The lock file can't be created or locked for another reason.
 pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
-    let (f, path) = lock_file(paths)?;
-    match f.try_lock() {
-        Ok(()) => Ok(Some(f)),
-        Err(fs::TryLockError::WouldBlock) => Ok(None),
-        Err(fs::TryLockError::Error(e)) => Err(Error::from(e)).ctx(|| format!("locking {}", path.display())),
+    private::dir(&paths.cache)?;
+    let path = paths.cache.join(LOCK);
+    // Things come and go between two looks when many stix start at once, but not for a second.
+    for n in 0..100 {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        match look_at_lock(&path).ctx(|| format!("locking {}", path.display()))? {
+            Look::Ours(file) => return Ok(Some(file)),
+            Look::Theirs => return Ok(None),
+            Look::Again => {}
+        }
+    }
+    Err(Error::new(ErrorKind::Io, format!("locking {}: it is replaced all the time", path.display())))
+}
+
+/// The check lock's file in the cache.
+const LOCK: &str = ".lock";
+
+/// What one look at the lock file gives.
+enum Look {
+    Ours(fs::File),
+    Theirs,
+    /// Something changed meanwhile, or was put right.
+    Again,
+}
+
+/// Takes the lock `<cache>/.lock` if it is free, and creates the file if there is none. Never
+/// through a link of either kind: a line is written into it, and what a link leads to is someone's
+/// file. Until the lock is known to be ours, nothing is written.
+///
+/// Two stix must never hold it on two files. So the lock counts only on the file that is there
+/// after it was taken, and a file that can be a check's lock is removed only by who has its lock.
+fn look_at_lock(path: &Path) -> io::Result<Look> {
+    let mut how = fs::OpenOptions::new();
+    how.write(true).custom_flags(private::O_NONBLOCK);
+    let opened = match fs::symlink_metadata(path) {
+        // This never follows a link.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => how.create_new(true).open(path),
+        Err(e) => return Err(e),
+        Ok(there) if can_be_lock(&there) => how.open(path),
+        Ok(_) => return clear_lock_place(path),
+    };
+    let file = match opened {
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => return Ok(Look::Again),
+        file => file?,
+    };
+    let ours = locked(file.try_lock())?;
+    // A link that came since the look leads to another file, and another stix can have put a new
+    // file there.
+    if !is_at(path, &file) {
+        return Ok(Look::Again);
+    }
+    if !ours {
+        return Ok(Look::Theirs);
+    }
+    if file.metadata()?.nlink() > 1 {
+        // A hard link: the file has another name, and someone may need what is in it.
+        gone(fs::remove_file(path))?;
+        return Ok(Look::Again);
+    }
+    Ok(Look::Ours(file))
+}
+
+/// Whether this can be the lock file. A folder can't, but it stays, and opening it says so.
+fn can_be_lock(there: &fs::Metadata) -> bool {
+    there.is_file() || there.is_dir()
+}
+
+/// Removes what can't be the lock file, such as a link or a pipe. One stix at a time, under a lock
+/// on the folder, and after another look: what was a link a moment ago can be the file that
+/// another stix made and holds.
+fn clear_lock_place(path: &Path) -> io::Result<Look> {
+    let folder = fs::File::open(path.parent().unwrap_or(path))?;
+    if locked(folder.try_lock())? && fs::symlink_metadata(path).is_ok_and(|there| !can_be_lock(&there)) {
+        gone(fs::remove_file(path))?;
+    }
+    Ok(Look::Again)
+}
+
+/// Whether the lock was free.
+fn locked(tried: std::result::Result<(), fs::TryLockError>) -> io::Result<bool> {
+    match tried {
+        Ok(()) => Ok(true),
+        Err(fs::TryLockError::WouldBlock) => Ok(false),
+        Err(fs::TryLockError::Error(e)) => Err(e),
     }
 }
 
-/// The lock file `<cache>/.lock`, created if needed, and its path.
-fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    private::dir(&paths.cache)?;
-    let path = paths.cache.join(".lock");
-    if private::not_a_file(&path) {
-        // Nobody can hold a lock on it. A folder stays, and opening it says so.
-        let _ = fs::remove_file(&path);
-    }
-    let f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ctx(|| format!("opening {}", path.display()))?;
-    Ok((f, path))
+/// A removal, where it is fine that the file had gone already.
+fn gone(removed: io::Result<()>) -> io::Result<()> {
+    removed.or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
+}
+
+/// Whether `file` itself is what is at `path`, and not what a link there leads to.
+fn is_at(path: &Path, file: &fs::File) -> bool {
+    let same = |a: fs::Metadata, b: fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    fs::symlink_metadata(path).is_ok_and(|there| file.metadata().is_ok_and(|open| same(there, open)))
 }
 
 /// `t` moved by `secs` seconds.
@@ -474,7 +689,7 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 /// File-system failures only.
 fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
-    fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
+    record_folder(&bad_dir)?;
     let arrived = vitals_names(incoming)?;
     for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
         let name = &entry.name;
@@ -589,6 +804,15 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
     Ok(out)
 }
 
+/// Creates a folder for records in the cache. A link in its place goes: the records are named after
+/// servers, and would take the place of files with those names wherever it leads.
+fn record_folder(dir: &Path) -> Result<()> {
+    if dir.is_symlink() {
+        remove_if_there(dir)?;
+    }
+    fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))
+}
+
 /// A machine id as systemd writes it: 32 lowercase hex digits.
 pub fn valid_machine_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -601,7 +825,7 @@ pub fn valid_machine_id(id: &str) -> bool {
 /// File-system failures.
 pub fn note_machine_id(cache: &Path, name: &str, id: &str, now: i64) -> Result<()> {
     let dir = cache.join(IDS);
-    fs::create_dir_all(&dir).ctx(|| format!("creating {}", dir.display()))?;
+    record_folder(&dir)?;
     let path = dir.join(name);
     let mut changes = read_ids(&path)?;
     if changes.last().is_some_and(|(_, last)| last == id) {
@@ -779,6 +1003,8 @@ pub mod tests {
     use crate::listing::Entry;
     use std::cmp::Reverse;
     use std::fs::File;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Barrier;
 
     fn healthy() -> String {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/healthy-resolute.vitals");
@@ -1001,21 +1227,277 @@ pub mod tests {
         });
         let config = paths.config.clone();
         let own = Found::File(config.clone(), "hub=a\n".to_string());
-        let found = soon("a config that changes", move || {
+        // The fault shows in one of some 300,000 looks, so none fewer, however slow the disk is.
+        let found = within(Duration::from_secs(120), "a config that changes", move || {
             (0..50_000).filter_map(|_| look(&config, Purpose::Write).ok()).collect::<Vec<_>>()
         });
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         swap.join().unwrap();
-        let wrong = found.iter().filter(|f| **f != own).count();
-        assert!(wrong == 0 && !found.is_empty(), "{wrong} of {} wrong", found.len());
+        let wrong: Vec<_> = found.iter().filter(|f| **f != own).collect();
+        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong: {wrong:?}", wrong.len(), found.len());
         fs::remove_dir_all(&d).unwrap();
     }
 
     /// Runs `work`; it must end soon, whatever is in its way.
     pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        within(Duration::from_secs(20), what, work)
+    }
+
+    fn within<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(work()));
-        rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
+        rx.recv_timeout(limit).unwrap_or_else(|_| panic!("{what} hangs"))
+    }
+
+    /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
+    const SHORT: Limits = Limits { copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
+
+    #[test]
+    fn no_healthy_check_is_said_to_hang() {
+        for limits in [LIMITS, SHORT] {
+            // Both runs of sftp share one limit; each has its leftovers and its kill after that.
+            let healthy = limits.copying + 2 * (cmd::GRACE + cmd::GRACE);
+            assert_eq!(limits.longest_hold(), healthy);
+            assert!(limits.hangs_after() > healthy);
+        }
+        assert_eq!(LIMITS.copying, cmd::NETWORK);
+        assert_eq!(LIMITS.hangs_after(), Duration::from_secs(124));
+    }
+
+    fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {
+        let d = tmp(tag);
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let held = lock(&paths, &SHORT, &|_| panic!("free")).unwrap();
+        (d, paths, held)
+    }
+
+    /// Another check needs nearly all that a check may need: this one waits, and is then made whole.
+    #[test]
+    fn a_long_check_is_waited_for() {
+        let (d, paths, held) = with_lock("lock-long");
+        let ends = thread::spawn(move || {
+            thread::sleep(SHORT.longest_hold().saturating_sub(Duration::from_millis(200)));
+            drop(held);
+        });
+        let told = std::cell::RefCell::new(Vec::new());
+        let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let start = Instant::now();
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now));
+        assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
+        assert_eq!(told.take(), [true, false]);
+        match check {
+            Ok(c) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
+            Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
+        }
+        ends.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_hangs_is_named() {
+        let (d, paths, held) = with_lock("lock-hangs");
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        assert!(
+            start.elapsed() >= SHORT.hangs_after() && start.elapsed() < SHORT.hangs_after() + Duration::from_secs(3)
+        );
+        assert_eq!(e.kind(), ErrorKind::Timeout);
+        let me = std::process::id();
+        assert_eq!(e.to_string(), format!("another stix hangs: the check of process {me} has not ended in 7 s"));
+        let unknown = hangs(None, LIMITS.hangs_after()).to_string();
+        assert_eq!(unknown, "another stix hangs: its check has not ended in 124 s");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Two others check in turns, each within its time, and together for longer than one may.
+    #[test]
+    fn others_that_take_turns_dont_hang() {
+        let (d, paths, held) = with_lock("lock-turns");
+        let turns = {
+            thread::spawn(move || {
+                for _ in 0..2 {
+                    thread::sleep(Duration::from_secs(4));
+                    // The next check, with no moment at which the lock is free.
+                    note_check(&held);
+                }
+                thread::sleep(Duration::from_secs(1));
+                drop(held);
+            })
+        };
+        let start = Instant::now();
+        lock(&paths, &SHORT, &|_| ()).unwrap();
+        assert!(start.elapsed() > SHORT.hangs_after());
+        turns.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The kernel hands a long list of locks out in pieces: while others lock files, an entry can
+    /// be missing. The wait goes on all the same, and doesn't begin again.
+    #[test]
+    fn other_locks_dont_prolong_the_wait() {
+        let (d, paths, held) = with_lock("lock-busy");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let others: Vec<_> = (0..10)
+            .map(|n| {
+                let (done, d) = (done.clone(), d.clone());
+                thread::spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        let file = |i| fs::File::create(d.join(format!("other{n}_{i}"))).unwrap();
+                        let many: Vec<_> = (0..40).map(file).collect();
+                        many.iter().for_each(|f| f.lock().unwrap());
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                })
+            })
+            .collect();
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        let took = start.elapsed();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        others.into_iter().for_each(|o| o.join().unwrap());
+        assert!(took < SHORT.hangs_after() + Duration::from_secs(1), "{took:?}");
+        assert!(e.to_string().contains(&format!("process {}", std::process::id())), "{e}");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A holder that never wrote its text, or that is late with it: neither is waited for longer
+    /// than one check, or one check after the text.
+    #[test]
+    fn a_holder_that_writes_late_or_nothing_doesnt_prolong_the_wait() {
+        for late in [None, Some(Duration::from_secs(2))] {
+            let (d, paths, held) = with_lock(&format!("lock-late-{}", late.is_some()));
+            fs::write(paths.cache.join(LOCK), "of the check before").unwrap();
+            let start = Instant::now();
+            let writes = late.map(|after| {
+                let file = paths.cache.join(LOCK);
+                thread::spawn(move || {
+                    thread::sleep(after);
+                    fs::write(file, "its own").unwrap();
+                })
+            });
+            assert_eq!(lock(&paths, &SHORT, &|_| ()).unwrap_err().kind(), ErrorKind::Timeout);
+            assert!(start.elapsed() < late.unwrap_or_default() + SHORT.hangs_after() + Duration::from_secs(1));
+            writes.map(thread::JoinHandle::join);
+            drop(held);
+            fs::remove_dir_all(&d).unwrap();
+        }
+    }
+
+    /// Links in the places that stix writes to. What they lead to is someone's, and stays.
+    #[test]
+    fn nothing_is_written_through_a_link_in_the_cache() {
+        let d = tmp("links");
+        let cache = d.join("cache");
+        let paths = Paths { cache: cache.clone(), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&cache).unwrap();
+        let (mine, folder) = (d.join("mine"), d.join("folder"));
+        fs::write(&mine, "precious").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a"), "precious").unwrap();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, cache.join(name)).unwrap();
+        // The lock, on a file and on nothing.
+        for to in [mine.clone(), d.join("gone")] {
+            link(&to, LOCK);
+            drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+            assert!(!cache.join(LOCK).is_symlink());
+            fs::remove_file(cache.join(LOCK)).unwrap();
+        }
+        assert!(!d.join("gone").exists());
+        // The records, and the files they are written through.
+        for name in [".waits", ".waits.stix-tmp", "b.vitals"] {
+            link(&mine, name);
+        }
+        write_small(&cache.join(".waits"), "x\n").unwrap();
+        // The folders of the records, where the file of a server `a` would take the place of `a`.
+        link(&folder, IDS);
+        link(&folder, BAD);
+        let inc = d.join("in");
+        fs::create_dir(&inc).unwrap();
+        let text = healthy().replace("end=1\n", "machine_id=0123456789abcdef0123456789abcdef\nend=1\n");
+        for name in ["a", "b"] {
+            drop_file(&inc, name, &text, MIN);
+        }
+        let plan = Plan { take: vec![listed("a"), listed("b")], ..Plan::default() };
+        integrate(&inc, &cache, &plan, 0).unwrap();
+        assert!(cache.join(IDS).join("a").is_file() && !cache.join("b.vitals").is_symlink());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "precious");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The other name of a hard link is someone's file too, and it keeps all that it holds.
+    #[test]
+    fn a_hard_link_in_the_locks_place_costs_no_file() {
+        let d = tmp("hard");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        let text = "precious\n".repeat(150);
+        fs::write(&mine, &text).unwrap();
+        fs::hard_link(&mine, &at).unwrap();
+        drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), text);
+        assert_eq!(fs::read(&at).unwrap().len(), LINE);
+        // A lock that is held stays held when its file gets a second name, as in a backup.
+        let held = try_lock(&paths).unwrap().unwrap();
+        fs::hard_link(&at, d.join("backup")).unwrap();
+        assert!(try_lock(&paths).unwrap().is_none());
+        drop(held);
+        assert!(try_lock(&paths).unwrap().is_some());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Many stix start at once where a link is: each gets its turn, and never two of them one.
+    #[test]
+    fn many_starts_on_a_link_take_turns() {
+        const STARTS: usize = 12;
+        let d = tmp("starts");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&paths.cache).unwrap();
+        let (mine, at) = (d.join("mine"), paths.cache.join(LOCK));
+        fs::write(&mine, "precious").unwrap();
+        for round in 0..300 {
+            let _ = fs::remove_file(&at);
+            if round % 3 == 0 {
+                fs::hard_link(&mine, &at).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&mine, &at).unwrap();
+            }
+            let (inside, together) = (AtomicUsize::new(0), Barrier::new(STARTS));
+            thread::scope(|s| {
+                for _ in 0..STARTS {
+                    s.spawn(|| {
+                        together.wait();
+                        let lock = loop {
+                            if let Some(lock) = try_lock(&paths).unwrap() {
+                                break lock;
+                            }
+                            thread::sleep(Duration::from_millis(1));
+                        };
+                        assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0, "two have the lock, round {round}");
+                        thread::sleep(Duration::from_micros(300));
+                        inside.fetch_sub(1, Ordering::SeqCst);
+                        drop(lock);
+                    });
+                }
+            });
+        }
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_kernels_list_names_the_locks_holder() {
+        let locks = "1: POSIX  ADVISORY  WRITE 7 fd:10:5678 0 EOF\n2: FLOCK  ADVISORY  WRITE 8 fd:01:5678 0 EOF\n\
+                     3: FLOCK  ADVISORY  WRITE 1234 fd:10:5678 0 EOF\n4: FLOCK  ADVISORY  WRITE -1 00:23:9 0 EOF\n?\n";
+        assert_eq!(lock_holder(locks, 0xfd10, 5678), Some(1234));
+        assert_eq!(lock_holder(locks, 0xfd10, 5679), None);
+        assert_eq!(lock_holder(locks, 0x23, 9), None, "a process that isn't in sight");
+        // A minor number past 255 has its upper part elsewhere in the number.
+        assert_eq!(lock_holder("1: FLOCK  ADVISORY  WRITE 5 103:1a2:3 0 EOF", 0x0011_03a2, 3), Some(5));
     }
 
     /// Opening a pipe waits for its other end, for ever.
@@ -1161,8 +1643,38 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(refresh(&cfg, &paths, SystemTime::now()).map_or(true, |f| f.hub_error.is_some()));
-        assert!(!d.join(INCOMING).exists());
+        assert!(
+            refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
+        );
+        assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The sftp of a stix that was killed still copies into that one's folder.
+    #[test]
+    fn a_copy_that_still_runs_stops_no_new_check() {
+        let d = tmp("still");
+        let old = d.join(format!("{INCOMING}.1"));
+        fs::create_dir(&old).unwrap();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (stop, into) = (done.clone(), old.clone());
+        let copies = thread::spawn(move || {
+            for i in 0_u64.. {
+                if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                let _ = fs::create_dir(&into); // Like a folder that couldn't be removed.
+                let _ = fs::write(into.join(format!("s{}.vitals", i % 500)), "x");
+            }
+        });
+        for _ in 0..300 {
+            let new = download_folder(&d).unwrap();
+            assert!(new != old && fs::read_dir(&new).unwrap().next().is_none());
+        }
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        copies.join().unwrap();
+        download_folder(&d).unwrap();
+        assert!(!old.exists() && !d.join(INCOMING).exists(), "gone at the next check");
         fs::remove_dir_all(&d).unwrap();
     }
 

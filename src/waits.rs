@@ -6,11 +6,11 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use crate::fetch::{cached_names, keep_record, read_small, safe_name};
+use crate::fetch::{cached_names, copy_blocked, keep_record, read_small, safe_name};
 use crate::listing::{Plan, Turn};
 
 /// Servers the last fetch didn't copy, one
-/// `<checks> <cut|refused|waiting|over> <first> <last> <name>` line each: how many checks in a row
+/// `<checks> <cut|refused|waiting|over|blocked> <first> <last> <name>` line each: how many checks in a row
 /// it wasn't copied, why not, and the times of the first and the latest of those checks.
 pub const WAITS: &str = ".waits";
 /// The time ran out while it was being copied.
@@ -21,6 +21,8 @@ const REFUSED: &str = "refused";
 const WAITING: &str = "waiting";
 /// It is past the limit of servers per check, or missing from a cut listing.
 const OVER: &str = "over";
+/// A folder is in the place of its good copy.
+const BLOCKED: &str = "blocked";
 
 /// Seconds without a copy after which a server is judged by its copy's age again: a slow link
 /// or a hub held up by one key holder must not hide a dead server for ever.
@@ -41,8 +43,13 @@ pub fn note(cache: &Path, plan: &Plan, now: i64) -> BTreeSet<String> {
     // Of a server it has nothing of, the client shows nothing that could grow old.
     let cached: BTreeSet<String> = cached_names(cache).unwrap_or_default().into_iter().collect();
     let over = plan.left_out.iter().filter(|n| cached.contains(*n)).map(|n| (n, OVER));
+    let mut missed: BTreeMap<&String, &str> = refused.chain(waiting).chain(over).collect();
+    let listed = plan.listed();
+    for name in listed.iter().filter(|n| copy_blocked(cache, n)) {
+        missed.entry(name).or_insert(BLOCKED);
+    }
     let (mut text, mut overdue) = (String::new(), BTreeSet::new());
-    for (name, how) in refused.chain(waiting).chain(over) {
+    for (name, how) in missed {
         let before = old.get(name);
         let checks = before.map_or(0, |w| w.checks).saturating_add(1);
         let in_row = |w: &&Wait| 0 <= w.first && w.first <= w.last && w.last <= now && now - w.last <= BREAK_AFTER;
