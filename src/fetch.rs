@@ -145,6 +145,8 @@ pub enum Warning {
     Unfinished { missing: usize, of: usize },
     /// This client's probe file could not be written or read back.
     ClockUnknown,
+    /// The cache's record of this name can't be kept, because a folder is in its place.
+    NoTimes(&'static str),
 }
 
 impl Warning {
@@ -155,6 +157,7 @@ impl Warning {
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
             Self::ClockUnknown => "clock",
+            Self::NoTimes(_) => "times",
         }
     }
 
@@ -168,6 +171,9 @@ impl Warning {
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
+            Self::NoTimes(name) => {
+                format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+            }
         }
     }
 }
@@ -345,6 +351,11 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
+    if listed.is_some() {
+        // Both are written in silence, and the 30- and 35-minute rules live on them.
+        let blocked = |name: &&str| private::full_folder(&paths.cache.join(name));
+        warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
+    }
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }

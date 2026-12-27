@@ -12,7 +12,7 @@ use crate::listing::{Plan, Turn};
 /// Servers the last fetch didn't copy, one
 /// `<checks> <cut|refused|waiting|over> <first> <last> <name>` line each: how many checks in a row
 /// it wasn't copied, why not, and the times of the first and the latest of those checks.
-const WAITS: &str = ".waits";
+pub const WAITS: &str = ".waits";
 /// The time ran out while it was being copied.
 const CUT: &str = "cut";
 /// It was not to be copied, or grew past the size limit meanwhile.
@@ -135,6 +135,19 @@ mod tests {
         note(&d, &Plan::default(), 0);
         assert!(read(&d).is_empty());
         assert!(crate::fetch::known_servers(&d).unwrap().is_empty(), "the check goes on");
+        // But not in silence: without the times, nothing is judged by them.
+        let warnings = |plan: Plan| {
+            let pulled = Pulled::Listed { plan, hub_now: Some(at(0)), unfinished: false };
+            let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+            fs::create_dir_all(d.join("in")).unwrap();
+            take_in(pulled, &paths, &d.join("in"), at(0)).unwrap().warnings
+        };
+        assert_eq!(warnings(Plan::default()), [Warning::NoTimes(WAITS)]);
+        assert!(Warning::NoTimes(WAITS).detail().contains(".waits"));
+        fs::remove_dir(d.join(WAITS).join("x")).unwrap();
+        assert_eq!(warnings(Plan::default()), [], "an empty folder is in nobody's way");
+        fs::create_dir_all(d.join(crate::future::FUTURE).join("x")).unwrap();
+        assert_eq!(warnings(Plan::default()), [Warning::NoTimes(crate::future::FUTURE)]);
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -132,7 +132,7 @@ The three are judged by the samples’ own times, never their count: the collect
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |
-| HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`) | a fetch works; that no longer holds |
+| HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`), or a folder in the cache takes the place of the record of how long a server was missed or dated ahead (`old reports may look new: …`) | a fetch works; that no longer holds |
 
 Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only; when one comes from a tool that hung, CHECK says so.
 
