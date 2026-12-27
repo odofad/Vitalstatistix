@@ -305,14 +305,15 @@ interrupted() {
 # takes half an answer for a whole one; that needs pipefail, and a parser that doesn't fail
 # itself. TOOL_NAME: its name when that isn't the first word. TOOL_SUBJECT: what it is asked
 # about, when it can hang for one and not another. ENDLESS_OK: any amount of output is fine,
-# because the parser keeps only a line or a number of it. One that ran out of time, or is
-# still stuck from an earlier run, is noted in HUNG_FILE.
+# because the parser keeps only a line or a number of it. MUST_SUCCEED: an exit status other
+# than 0 is no answer either, for a tool whose silence means something. One that ran out of
+# time, or is still stuck from an earlier run, is noted in HUNG_FILE.
 run() {
   local rc=0 name="${TOOL_NAME:-${1##*/}}"
   guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
   # Not when the file is gone: this can be a tool that nobody waited for, after the run.
   [ "$OUTCOME" != hung ] || [ ! -e "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE" || true
-  [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
+  [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ] && { [ -z "${MUST_SUCCEED:-}" ] || [ "$rc" -eq 0 ]; }
 }
 
 # Print key=value with the value made safe for the format.
@@ -372,13 +373,33 @@ parse_last_login() {
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
 }
 
-# sshd journal, newest first (`journalctl -r -o short-iso`): "user <time>" for
-# the newest accepted login that is not a service account's, or nothing.
-parse_ssh_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
-         for (i = 1; i <= NF; i++) if ($i == "for") { u = $(i + 1); break }
-         if (index(service, " " u " ")) next
-         print u, $1; exit }'
+# What says that someone logged in, for journalctl: logind's record of a new session, whatever
+# way it was opened (console, desktop, SSH), and the SSH server's lines, for a system whose
+# logins get no session (no libpam-systemd). Any user can log under any SYSLOG_IDENTIFIER, so
+# sshd's lines must come from a process of root's too: the fields that start with _ are
+# journald's own.
+LOGIN_RECORDS=(_SYSTEMD_UNIT=systemd-logind.service MESSAGE_ID=8d45620c1a4348dbb17410da57c60c66
+  + SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0)
+
+# Those records, newest first (`journalctl -r -o json`, one object per line): "user @EPOCH" for
+# the newest login of a person, or nothing. Of the sessions only class `user` (`user-early` for
+# root): not a display manager's `greeter`, nor what a login starts for itself (`manager`).
+# A quote inside a text is written \", so a text can't look like a field: "NAME":" is one. Of
+# the escapes only \\ is read (DOM\user from winbind); a value with another one is no name.
+# TYPE is `tty` over SSH as well as on the console, and the seat isn't recorded. LEADER is the
+# process that logged the user in; over SSH, sshd's "Accepted" line has that number as its _PID.
+parse_session_login() {
+  awk -v service=" $SERVICE_ACCOUNTS " '
+       function field(name) {
+         if (!match($0, "\"" name "\" ?: ?\"([^\"\\\\]|\\\\\\\\)*\"")) return ""
+         name = substr($0, RSTART, RLENGTH - 1); sub(/^"[^"]*" ?: ?"/, "", name)
+         gsub(/\\\\/, "\\", name); return name
+       }
+       { user = field("USER_ID"); class = field("CLASS"); at = substr(field("__REALTIME_TIMESTAMP"), 1, 10)
+         if (user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
+             word[2] ~ /^(publickey|password|keyboard-interactive.*)$/) { user = word[4]; class = "user" }
+         if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) { print user, "@" at; exit }
+       }'
 }
 
 # apt history log(s), oldest first: local "YYYY-MM-DD HH:MM:SS" of the newest
@@ -508,10 +529,11 @@ probe_sudo() {
   echo "${out:-none}"
 }
 
-# `last` first (wtmp, includes console logins); where it is not installed, as on
-# stock 26.04 cloud images, the newest accepted SSH login from the journal. Both list the
-# newest first, so a login found before the time ran out stands; none found is then
-# `unknown`, not `none`, and the journal can't settle it for `last`.
+# `last` first (wtmp); where it is not installed, as on stock 26.04 and 26.10, the journal.
+# Both list the newest first and hold every kind of login, so one found before the time ran
+# out stands; none found is then `unknown`, not `none`, and the journal can't settle it for
+# `last`. journalctl also ends well when there is no journal, so an empty answer counts only
+# when it has anything at all to show.
 probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
@@ -521,8 +543,11 @@ probe_last_login() {
       || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session \
-      | parse_ssh_login) || wait "$!" || { echo unknown; return; }
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
+      --output-fields=MESSAGE,USER_ID,CLASS "${LOGIN_RECORDS[@]}" | parse_session_login) || wait "$!" || { echo unknown; return; }
+    [ -n "$line" ] || [ -n "$(run journalctl -q -n 1 --no-pager -o cat)" ] || { echo unknown; return; }
+  elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
+    echo unknown; return
   fi
   [ -n "$line" ] || { echo none; return; }
   user="${line%% *}"
