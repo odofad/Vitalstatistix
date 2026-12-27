@@ -1188,7 +1188,8 @@ pub mod tests {
         });
         let config = paths.config.clone();
         let own = Found::File(config.clone(), "hub=a\n".to_string());
-        let found = soon("a config that changes", move || {
+        // The fault shows in one of some 300,000 looks, so none fewer, however slow the disk is.
+        let found = within(Duration::from_secs(120), "a config that changes", move || {
             (0..50_000).filter_map(|_| look(&config, Purpose::Write).ok()).collect::<Vec<_>>()
         });
         done.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1200,9 +1201,13 @@ pub mod tests {
 
     /// Runs `work`; it must end soon, whatever is in its way.
     pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        within(Duration::from_secs(20), what, work)
+    }
+
+    fn within<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || tx.send(work()));
-        rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
+        rx.recv_timeout(limit).unwrap_or_else(|_| panic!("{what} hangs"))
     }
 
     /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
