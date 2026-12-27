@@ -50,7 +50,8 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
   keep them (they must be in the orig tarball). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
   (`tests/collector_test.sh`, `tests/check_vitals_test.sh`) need only bash, awk and coreutils,
-  and may run too.
+  and may run too. `collector_test.sh` stops with exit 2 where SIGHUP or SIGINT is ignored, as
+  under `nohup`.
 - **Third-party list.** `bash tests/third-party.sh` must pass before a release (it checks
   `share/third-party.txt` against `Cargo.lock`). Use that list for `debian/copyright`.
   stix itself: Apache-2.0, Copyright 2026 Painted Dog TV (Pty) Ltd.
