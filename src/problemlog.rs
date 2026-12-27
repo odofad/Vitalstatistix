@@ -167,7 +167,9 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
 /// Replaces the log through a temp file and a rename.
 fn replace(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("log.stix-tmp");
-    let mut f = private::open(&tmp, OpenOptions::new().write(true).truncate(true))?;
+    // A leftover, or a link: what that leads to is someone's file, and must not be emptied.
+    crate::fetch::remove_if_there(&tmp)?;
+    let mut f = private::open(&tmp, OpenOptions::new().write(true).create_new(true))?;
     f.write_all(text.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
     drop(f);
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
@@ -321,6 +323,19 @@ mod tests {
 
     fn p(kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Problem {
         Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+    }
+
+    /// A link in the place of the temp file: what it leads to is someone's, and stays.
+    #[test]
+    fn a_link_in_the_temp_files_place_costs_no_file() {
+        let path = temp_log("link");
+        let mine = path.with_file_name("mine");
+        fs::write(&mine, "precious").unwrap();
+        std::os::unix::fs::symlink(&mine, path.with_extension("log.stix-tmp")).unwrap();
+        record(&path, &[p(ProblemKind::Zfs, "a", "", "x")], UNIX_EPOCH).unwrap();
+        assert_eq!(clear_keep_open(&path).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        assert!(!path.is_symlink());
     }
 
     /// Records without knowing when anything began.

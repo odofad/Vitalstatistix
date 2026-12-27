@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::{FileExt, MetadataExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -551,7 +551,8 @@ fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
 pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
     let (f, path) = lock_file(paths)?;
     match f.try_lock() {
-        Ok(()) => Ok(Some(f)),
+        // Another stix can have put a new file there meanwhile, in place of a link.
+        Ok(()) => Ok(is_at(&path, &f).then_some(f)),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(fs::TryLockError::Error(e)) => Err(Error::from(e)).ctx(|| format!("locking {}", path.display())),
     }
@@ -560,21 +561,53 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 /// The check lock's file in the cache.
 const LOCK: &str = ".lock";
 
-/// The lock file `<cache>/.lock`, created if needed, and its path.
+/// The lock file `<cache>/.lock`, created if needed, and its path. Never through a link: a line is
+/// written into it, and what a link leads to is someone's file.
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
     private::dir(&paths.cache)?;
     let path = paths.cache.join(LOCK);
-    if private::not_a_file(&path) {
-        // Nobody can hold a lock on it. A folder stays, and opening it says so.
-        let _ = fs::remove_file(&path);
+    let mut file = open_lock(&path);
+    // Something can come or go between two looks.
+    for _ in 0..10 {
+        if !matches!(file, Ok(None)) {
+            break;
+        }
+        file = open_lock(&path);
     }
-    let f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ctx(|| format!("opening {}", path.display()))?;
-    Ok((f, path))
+    let file = file.and_then(|f| f.ok_or_else(|| io::Error::other("it is replaced all the time")));
+    Ok((file.ctx(|| format!("opening {}", path.display()))?, path))
+}
+
+/// Opens or creates the lock file; `None` when another look is needed. Something else in its place
+/// goes, as nobody can hold a check's lock on it. A folder stays, and opening it says so.
+fn open_lock(path: &Path) -> io::Result<Option<fs::File>> {
+    let mut how = fs::OpenOptions::new();
+    how.write(true).custom_flags(private::O_NONBLOCK);
+    let there = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // This never follows a link.
+            return match how.create_new(true).open(path) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+                made => made.map(Some),
+            };
+        }
+        there => there?,
+    };
+    if !there.is_file() && !there.is_dir() {
+        return fs::remove_file(path).map(|()| None);
+    }
+    let file = match how.open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        file => file?,
+    };
+    // Opening alone changes nothing. A link that came since the look leads to another file.
+    Ok(is_at(path, &file).then_some(file))
+}
+
+/// Whether `file` itself is what is at `path`, and not what a link there leads to.
+fn is_at(path: &Path, file: &fs::File) -> bool {
+    let same = |a: fs::Metadata, b: fs::Metadata| (a.dev(), a.ino()) == (b.dev(), b.ino());
+    fs::symlink_metadata(path).is_ok_and(|there| file.metadata().is_ok_and(|open| same(there, open)))
 }
 
 /// `t` moved by `secs` seconds.
@@ -619,7 +652,7 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 /// File-system failures only.
 fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
-    fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
+    record_folder(&bad_dir)?;
     let arrived = vitals_names(incoming)?;
     for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
         let name = &entry.name;
@@ -734,6 +767,15 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
     Ok(out)
 }
 
+/// Creates a folder for records in the cache. A link in its place goes: the records are named after
+/// servers, and would take the place of files with those names wherever it leads.
+fn record_folder(dir: &Path) -> Result<()> {
+    if dir.is_symlink() {
+        remove_if_there(dir)?;
+    }
+    fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))
+}
+
 /// A machine id as systemd writes it: 32 lowercase hex digits.
 pub fn valid_machine_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -746,7 +788,7 @@ pub fn valid_machine_id(id: &str) -> bool {
 /// File-system failures.
 pub fn note_machine_id(cache: &Path, name: &str, id: &str, now: i64) -> Result<()> {
     let dir = cache.join(IDS);
-    fs::create_dir_all(&dir).ctx(|| format!("creating {}", dir.display()))?;
+    record_folder(&dir)?;
     let path = dir.join(name);
     let mut changes = read_ids(&path)?;
     if changes.last().is_some_and(|(_, last)| last == id) {
@@ -1297,6 +1339,49 @@ pub mod tests {
             drop(held);
             fs::remove_dir_all(&d).unwrap();
         }
+    }
+
+    /// Links in the places that stix writes to. What they lead to is someone's, and stays.
+    #[test]
+    fn nothing_is_written_through_a_link_in_the_cache() {
+        let d = tmp("links");
+        let cache = d.join("cache");
+        let paths = Paths { cache: cache.clone(), ..Paths::under(&d, None, None) };
+        fs::create_dir_all(&cache).unwrap();
+        let (mine, folder) = (d.join("mine"), d.join("folder"));
+        fs::write(&mine, "precious").unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a"), "precious").unwrap();
+        let link = |to: &Path, name: &str| std::os::unix::fs::symlink(to, cache.join(name)).unwrap();
+        // The lock, on a file and on nothing.
+        for to in [mine.clone(), d.join("gone")] {
+            link(&to, LOCK);
+            drop(lock(&paths, &SHORT, &|_| ()).unwrap());
+            assert!(!cache.join(LOCK).is_symlink());
+            fs::remove_file(cache.join(LOCK)).unwrap();
+        }
+        assert!(!d.join("gone").exists());
+        // The records, and the files they are written through.
+        for name in [".waits", ".waits.stix-tmp", "b.vitals"] {
+            link(&mine, name);
+        }
+        write_small(&cache.join(".waits"), "x\n").unwrap();
+        // The folders of the records, where the file of a server `a` would take the place of `a`.
+        link(&folder, IDS);
+        link(&folder, BAD);
+        let inc = d.join("in");
+        fs::create_dir(&inc).unwrap();
+        let text = healthy().replace("end=1\n", "machine_id=0123456789abcdef0123456789abcdef\nend=1\n");
+        for name in ["a", "b"] {
+            drop_file(&inc, name, &text, MIN);
+        }
+        let plan = Plan { take: vec![listed("a"), listed("b")], ..Plan::default() };
+        integrate(&inc, &cache, &plan, 0).unwrap();
+        assert!(cache.join(IDS).join("a").is_file() && !cache.join("b.vitals").is_symlink());
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "precious");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
