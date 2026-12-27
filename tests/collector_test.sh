@@ -267,5 +267,71 @@ out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DI
 check "unsafe apps.d" "apps_dir=unsafe" "$out"
 rm -rf "$T"
 
+# --- probe time limit ---
+# A tool that prints something believable and then hangs: the answer is `unknown`, never
+# the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
+# from this machine.
+hang=$(mktemp -d)
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# probe NAME: its value with the stubs, as root, under a short limit.
+# shellcheck disable=SC2317,SC2329  # is_root is called by the probes
+probe() (
+  set -euo pipefail
+  PATH="$hang:$PATH" PROBE_LIMIT=(-k 0.3 0.3) STATE_DIR="$hang" APT_CHECK="$hang/apt-check"
+  APT_HISTORY="$hang/history.log"
+  is_root() { true; }
+  "probe_$1"
+)
+stub systemctl 'echo a.service failed; sleep 5'
+stub journalctl 'echo "2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x"; sleep 5'
+stub last 'sleep 5'
+stub zpool 'echo "all pools are healthy"; sleep 5'
+stub nvidia-smi 'echo 12; sleep 5'
+stub ip 'echo "2: e    inet 10.0.0.1/24"; sleep 5'
+stub fail2ban-client 'echo "Jail list: sshd"; sleep 5'
+stub apt-check 'echo "0;0" >&2; sleep 5'
+stub zcat 'echo "Start-Date: 2026-12-01  08:00:00"; echo "Upgrade: a"; sleep 5'
+touch "$hang/history.log.1.gz"
+stub smartctl 'sleep 5'
+began=$SECONDS
+for name in failed_units failed_logins sudo last_login zfs gpu ips fail2ban updates last_upgrade smart; do
+  check "hung tool: $name" unknown "$(probe "$name")"
+done
+check "hung tools are stopped at the limit" yes "$([ $((SECONDS - began)) -lt 15 ] && echo yes || echo no)"
+rm "$hang/apt-check"
+stub apt-get 'sleep 5'
+check "hung tool: updates from apt-get" unknown "$(probe updates)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "tool that ignores TERM" unknown "$(probe zfs)"
+# last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
+accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
+stub last 'sleep 5'; stub journalctl "echo '$accepted'"
+check "last_login: last hangs, the journal doesn't settle it" unknown "$(probe last_login)"
+stub last 'exit 0'; stub journalctl 'sleep 5'
+check "last_login: the journal hangs" unknown "$(probe last_login)"
+stub journalctl 'exit 0'
+check "last_login: nobody ever logged in" none "$(probe last_login)"
+stub journalctl "echo '$accepted'; sleep 5"
+check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(probe last_login)"
+# One jail or drive that hangs after the others answered.
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 5; echo "Currently banned: 3"'
+check "one hung jail: no half count" unknown "$(probe fail2ban)"
+stub smartctl 'case "$*" in --scan) echo "/dev/sda -d sat"; echo "/dev/sdb -d sat" ;; *sda*) echo PASSED ;; *) sleep 5 ;; esac'
+check "one hung drive: not healthy" unknown "$(probe smart)"
+check "a hung drive's result is not kept for a day" no "$([ -e "$hang/smart" ] && echo yes || echo no)"
+stub smartctl 'case "$*" in --scan) echo "/dev/sda -d sat"; echo "/dev/sdb -d sat" ;; *sda*) echo FAILED ;; *) sleep 5 ;; esac'
+check "a failed drive found before the hung one" warning "$(probe smart)"
+# Tools that answer, or fail, are read as before.
+stub zpool 'echo "all pools are healthy"'
+check "tool in time" healthy "$(probe zfs)"
+stub systemctl 'exit 1'
+check "failing tool" none "$(probe failed_units)"
+stub apt-get 'echo done'
+check "no updates from apt-get" no "$(probe updates)"
+printf 'Start-Date: 2026-12-14  08:00:00\nUpgrade: b\n' > "$hang/history.log"
+check "the newer log is enough" "$(utc_iso '2026-12-14 08:00:00')" "$(probe last_upgrade)"
+rm -rf "$hang"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

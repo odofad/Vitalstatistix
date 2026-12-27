@@ -42,6 +42,11 @@ APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
+# timeout's options for every probe: stopped after 20 s, killed 5 s later if that is ignored.
+# A tool that hangs would otherwise hold the lock, and with it every later run.
+PROBE_LIMIT=(-k 5 20)
+APT_CHECK=/usr/lib/update-notifier/apt-check
+APT_HISTORY=/var/log/apt/history.log
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
 readonly SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
@@ -75,8 +80,17 @@ on_exit() {
   fi
 }
 
-# Run a command, never fail, stdout only.
-run() { "$@" 2>/dev/null || true; }
+# Run a tool (never a shell function) under PROBE_LIMIT. Fails only when it ran out of time,
+# so `out=$(run tool | parser) || out=unknown` never takes half an answer for a whole one;
+# that needs pipefail, and a parser that doesn't fail itself. 137: it had to be killed.
+limited() {
+  local rc=0
+  timeout "${PROBE_LIMIT[@]}" "$@" || rc=$?
+  case "$rc" in 124|137) return 124 ;; esac
+}
+
+# The same, stdout only.
+run() { limited "$@" 2>/dev/null; }
 
 # Print key=value with the value made safe for the format.
 kv() {
@@ -213,13 +227,15 @@ count_history() {
 
 probe_failed_units() {
   local out
-  out=$(run systemctl --failed --no-legend --plain | awk '{ print $1 }' | paste -sd ' ' -)
+  out=$(run systemctl --failed --no-legend --plain | awk '{ print $1 }' | paste -sd ' ' -) || out=unknown
   echo "${out:-none}"
 }
 
 probe_failed_logins() {
+  local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins
+  n=$(run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins) || n=unknown
+  echo "$n"
 }
 
 # /etc/machine-id: 32 lowercase hex digits, or unknown.
@@ -239,20 +255,23 @@ probe_machine_id() {
 probe_sudo() {
   local out
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  out=$(run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo)
+  out=$(run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
   echo "${out:-none}"
 }
 
 # `last` first (wtmp, includes console logins); where it is not installed, as on
-# stock 26.04 cloud images, the newest accepted SSH login from the journal.
+# stock 26.04 cloud images, the newest accepted SSH login from the journal. Both list the
+# newest first, so a login found before the time ran out stands; none found is then
+# `unknown`, not `none`, and the journal can't settle it for `last`.
 probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
-    line=$(run last -w --time-format iso | parse_last_login)
+    line=$(run last -w --time-format iso | parse_last_login) || [ -n "$line" ] || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login)
+    line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login) \
+      || [ -n "$line" ] || { echo unknown; return; }
   fi
   [ -n "$line" ] || { echo none; return; }
   user="${line%% *}"
@@ -260,22 +279,25 @@ probe_last_login() {
   echo "$user ${when:-unknown}"
 }
 
+# The older log only when the newer one has no upgrade.
 probe_last_upgrade() {
-  local raw when
-  raw=$( { [ -f /var/log/apt/history.log.1.gz ] && run zcat /var/log/apt/history.log.1.gz
-           [ -f /var/log/apt/history.log ] && cat /var/log/apt/history.log; } 2>/dev/null | parse_last_upgrade || true)
+  local raw="" when
+  [ -f "$APT_HISTORY" ] && raw=$(parse_last_upgrade 2>/dev/null < "$APT_HISTORY")
+  if [ -z "$raw" ] && [ -f "$APT_HISTORY.1.gz" ]; then
+    raw=$(run zcat "$APT_HISTORY.1.gz" | parse_last_upgrade) || raw=""
+  fi
   when=$(utc_iso "$raw")
   echo "${when:-unknown}"
 }
 
 probe_updates() {
   local counts n
-  if [ -x /usr/lib/update-notifier/apt-check ]; then
+  if [ -x "$APT_CHECK" ]; then
     # apt-check prints "upgrades;security" on stderr.
-    counts=$(/usr/lib/update-notifier/apt-check 2>&1 >/dev/null || true)
+    counts=$(limited "$APT_CHECK" 2>&1 >/dev/null) || counts=""
     n="${counts%%;*}"
   elif command -v apt-get >/dev/null 2>&1; then
-    n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | grep -c '^Inst ' || true)
+    n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | { grep -c '^Inst ' || true; }) || n=""
   fi
   case "${n:-}" in
     ''|*[!0-9]*) echo unknown ;;
@@ -287,9 +309,9 @@ probe_updates() {
 probe_gpu() {
   local out=""
   if command -v nvidia-smi >/dev/null 2>&1; then
-    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu)
+    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu) || out=""
   elif command -v rocm-smi >/dev/null 2>&1; then
-    out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu)
+    out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
   else
     echo not_present; return
   fi
@@ -300,39 +322,53 @@ probe_fail2ban() {
   local status jail n banned=0
   command -v fail2ban-client >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  status=$(run fail2ban-client status)
+  status=$(run fail2ban-client status) || status=""
   [ -n "$status" ] || { echo unknown; return; }
   while read -r jail; do
-    n=$(run fail2ban-client status "$jail" | parse_banned)
+    n=$(run fail2ban-client status "$jail" | parse_banned) || { echo unknown; return; }
     banned=$((banned + ${n:-0}))
   done < <(printf '%s\n' "$status" | parse_jail_list)
   echo "banned $banned"
 }
 
 probe_zfs() {
+  local out
   command -v zpool >/dev/null 2>&1 || { echo not_present; return; }
-  run zpool status -x | parse_zfs
+  out=$(run zpool status -x | parse_zfs) || out=unknown
+  echo "$out"
 }
 
-# SMART once a day; the result is kept in STATE_DIR between runs.
+probe_ips() {
+  local ips
+  ips=$(run ip -4 -o addr show | parse_ips) || ips=unknown
+  echo "$ips"
+}
+
+# SMART once a day; the result is kept in STATE_DIR between runs. When a drive doesn't
+# answer in time the rest are not asked, so a hung controller costs one limit and not one
+# per drive; the result is `unknown`, unless a drive had already failed, and is not kept.
 probe_smart() {
-  local result="$STATE_DIR/smart" line verdict checked=0 failed=0
+  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0
   local -a args
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
   if [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
     cat "$result"; return
   fi
+  drives=$(run smartctl --scan) || { echo unknown; return; }
   while read -r line; do
     line="${line%%#*}"
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
-    verdict=$(run smartctl -H "${args[@]}" | parse_smart_health)
+    verdict=$(run smartctl -H "${args[@]}" | parse_smart_health) || {
+      [ "$failed" -eq 1 ] && echo warning || echo unknown
+      return
+    }
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
       failed) checked=$((checked + 1)); failed=1 ;;
     esac
-  done < <(run smartctl --scan)
+  done <<<"$drives"
   if [ "$failed" -eq 1 ]; then verdict=warning
   elif [ "$checked" -gt 0 ]; then verdict=healthy
   else verdict=not_present
@@ -596,7 +632,7 @@ main() {
   root_pct=$(df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
   up_s=$(awk '{ print int($1) }' /proc/uptime)
   uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
-  ips=$(run ip -4 -o addr show | parse_ips)
+  ips=$(probe_ips)
 
   current=$(
     kv timestamp "$ts"
