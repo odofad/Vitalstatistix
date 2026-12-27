@@ -33,6 +33,8 @@ pub mod key {
     pub const HISTORY_COUNT: &str = "history_count";
     pub const END: &str = "end";
     pub const APPS_DIR: &str = "apps_dir";
+    /// Optional: how full `/home` is, when it is a local file system of its own.
+    pub const HOME_PCT: &str = "home_pct";
     /// Optional: `/etc/machine-id`, to tell two machines with one hostname apart.
     pub const MACHINE_ID: &str = "machine_id";
     /// Optional: the tools that didn't answer the collector in time.

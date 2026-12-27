@@ -48,6 +48,7 @@ The file is the only interface between the collector and the client, so it is fr
 | load, nproc | 1-min load average, core count | `0.42`, `4` |
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
+| home\_pct | integer %, or `unknown`; only when `/home` is a local file system of its own (see below), in the history too; optional | `48` |
 | uptime | `Nd Nh` | `14d 3h` |
 | ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
@@ -65,6 +66,18 @@ The file is the only interface between the collector and the client, so it is fr
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
 | probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
+
+**When there is a `home_pct`.** The collector reads the kernel's list of mounts, so it never touches a network folder that could hang, and never wakes an automounted one.
+
+| `/home` is | `home_pct` |
+| --- | --- |
+| a file system on a local disk of its own, or a ZFS dataset | its `Use%`, from `df -P /home` under the same 20-second limit as the root's |
+| on the root file system: a plain folder, a bind mount from it, a btrfs subvolume beside it | no key: it fills up with the root disk |
+| a bind mount from another local disk | that disk's `Use%` |
+| on the network, a FUSE or memory file system, or an automount that isn't mounted now | no key: not this server's disk, or not to be woken |
+| in `/etc/fstab` as a local file system, but not mounted | `unknown`; no key if it says `noauto`, `bind` or `x-systemd.automount` |
+
+A `df` that hangs on `/home` gives `unknown` and leaves `root_pct` alone. A ZFS dataset's `Use%` counts its own data against what the pool has left, so two datasets of one full pool can both show a DISK line. File systems for single users (`/home/<name>`) are not looked at, nor is a `/home` that is a link to another place.
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
@@ -101,7 +114,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | OFFLINE / STALE | state as above | file is fresh |
 | ZFS | `zfs=not_healthy` | `healthy` |
 | SMART | `smart=warning` | `healthy` |
-| DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
+| DISK | `root_pct` or `home_pct` ≥ 90, one line each (`root disk 93% full`, `home disk 93% full`; no three-sample rule: disks fill, they don't spike) | that one is under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
 | CHECK | `probes_hung` names a tool; one line per tool | the key is gone, or no longer names it |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |

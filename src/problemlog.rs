@@ -497,7 +497,10 @@ mod tests {
         }
         OpenOptions::new().append(true).open(&path).unwrap().write_all(text.as_bytes()).unwrap();
         let last = p(ProblemKind::Disk, "c", "", "root disk 95% full");
-        record(&path, &[keep.clone(), last.clone()], t).unwrap();
+        // The root disk's line has no subject, so /home's is another problem.
+        let home = p(ProblemKind::Disk, "c", "home", "home disk 95% full");
+        assert_eq!(record(&path, &[keep.clone(), last.clone(), home], t).unwrap().len(), 2);
+        assert_eq!(record(&path, &[keep.clone(), last.clone()], t).unwrap().len(), 1, "only /home is resolved");
         let size = fs::metadata(&path).unwrap().len();
         assert!(size < MAX_LOG as u64, "shortened to {size}");
         let open: Vec<Problem> = last_shown(&path).unwrap();

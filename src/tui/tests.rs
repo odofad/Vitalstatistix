@@ -386,6 +386,29 @@ fn detail_shows_the_selected_server() {
     assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
 }
 
+#[test]
+fn detail_shows_a_home_disk_of_its_own() {
+    for (home, want) in
+        [(None, "16 %"), (Some("100"), "16 %  ·  home disk 100 %"), (Some("unknown"), "16 %  ·  home disk unknown")]
+    {
+        let file = if home.is_some() { "separate-home.vitals" } else { "hung-zpool.vitals" };
+        let v =
+            vitals(file, &[("root_pct", "16"), ("home_pct", home.unwrap_or("0"))][..1 + usize::from(home.is_some())]);
+        let mut c = testbed(None);
+        c.fetched.servers = vec![cached("a", v, 1)];
+        c.problems.clear();
+        let mut a = app(&c);
+        a.focus = Pane::Servers;
+        press(&mut a, &[KeyCode::Enter]);
+        for (w, h) in [(120, 36), (150, 42)] {
+            let s = screen(&a, w, h);
+            let row = s.lines().find(|l| l.contains("root disk")).unwrap();
+            assert!(row.contains(want), "{w}x{h}: {row}");
+            assert_eq!(row.contains("home disk"), home.is_some());
+        }
+    }
+}
+
 /// A machine whose drives nobody checks must not read as one without a problem.
 #[test]
 fn detail_says_when_smart_is_not_checked() {
