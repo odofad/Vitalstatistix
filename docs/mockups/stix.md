@@ -48,7 +48,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────────────────────╮╭ Servers (9) ───────────────────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││             Vitalstatistix  ·  stix 0.1.4            ││ ================================================================== │
+│ 17 Dec 2026  17:32   ││             Vitalstatistix  ·  stix X.Y.Z            ││ ================================================================== │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯│▶ hub01          ✓ fresh   17:31 · 1m ago                           │
 ╭ Hub ─────────────────────────────────────────────────────────────────────────╮│  10.8.0.1                                                          │
 │ ✓ reachable   hub01 file: ✓ fresh 1m ago                                     ││  up 41d 2h   last login: admin  17 Dec 2026 09:05                  │
@@ -236,7 +236,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────╮╭ Servers (9) ─────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix 0.1.4    ││ ==================================================== │
+│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix X.Y.Z    ││ ==================================================== │
 ╰──────────────────────╯╰──────────────────────────────────────╯│▶ hub01          ✓ fresh   17:31 · 1m ago             │
 ╭ Hub ─────────────────────────────────────────────────────────╮│  10.8.0.1                                            │
 │ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
@@ -359,7 +359,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────────────────────╮╭ Ping · gw02 10.8.0.20 ─────────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││             Vitalstatistix  ·  stix 0.1.4            ││                                                                    │
+│ 17 Dec 2026  17:32   ││             Vitalstatistix  ·  stix X.Y.Z            ││                                                                    │
 ╰──────────────────────╯╰──────────────────────────────────────────────────────╯│  PING 10.8.0.20 (10.8.0.20) 56(84) bytes of data.                  │
 ╭ Hub ─────────────────────────────────────────────────────────────────────────╮│  64 bytes from 10.8.0.20: icmp_seq=1 ttl=64 time=0.412 ms          │
 │ ✓ reachable   hub01 file: ✓ fresh 1m ago                                     ││  64 bytes from 10.8.0.20: icmp_seq=2 ttl=64 time=0.388 ms          │
@@ -460,7 +460,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                      │
 │           V I T A L S T A T I S T I X      exception-only server monitor                                             │
 │                                                                                                                      │
-│        Version    0.1.4, built from commit abc1234 of 19 Dec 2026                                                    │
+│        Version    0.1.5-rc.1, built from commit abc1234 of 19 Dec 2026                                               │
 │        Copyright  © 2026 Painted Dog TV (Pty) Ltd                                                                    │
 │        Licence    Apache License 2.0, the LICENSE file in the source                                                 │
 │        Source     https://github.com/odofad/Vitalstatistix                                                           │
@@ -488,7 +488,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────╮╭ Servers (9) ─────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix 0.1.4    ││ ==================================================== │
+│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix X.Y.Z    ││ ==================================================== │
 ╰──────────────────────╯╰──────────────────────────────────────╯│  media01        ✓ fresh   17:29 · 3m ago             │
 ╭ Hub ─────────────────────────────────────────────────────────╮│  10.8.0.40  192.168.1.60                             │
 │ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││  up 41d 2h   last login: admin  16 Dec 2026 21:48    │
@@ -529,7 +529,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────╮╭ Servers (9) ─────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix 0.1.4    ││ ==================================================== │
+│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix X.Y.Z    ││ ==================================================== │
 ╰──────────────────────╯╰──────────────────────────────────────╯│▶ hub01          ✓ fresh   17:31 · 1m ago             │
 ╭ Hub ─────────────────────────────────────────────────────────╮│  10.8.0.1                                            │
 │ ✖ unreachable   10.8.0.1                                     ││  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
@@ -570,7 +570,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 ╭ Time ────────────────╮╭ Vitalstatistix ──────────────────────╮╭ Servers (9) ─────────────────────────────────────────╮
-│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix 0.1.4    ││ ==================================================== │
+│ 17 Dec 2026  17:32   ││     Vitalstatistix  ·  stix X.Y.Z    ││ ==================================================== │
 ╰──────────────────────╯╰──────────────────────────────────────╯│▶ hub01          ✓ fresh   17:31 · 1m ago             │
 ╭ Hub ─────────────────────────────────────────────────────────╮│  10.8.0.1                                            │
 │ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
