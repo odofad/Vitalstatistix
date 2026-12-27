@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
+use ratatui::layout::Rect;
+use ratatui::widgets::{Paragraph, Widget};
 
 use super::app::{App, Pane};
 use super::tests::{cached, key, screen, vitals};
@@ -298,17 +301,30 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 /// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
 const VERSION: &str = "X.Y.Z";
 
-/// `line` with [`VERSION`] where the drawing has the real one, as much of it as fits there.
+/// `line` as it is with [`VERSION`]. Only a line that is drawn as it should be with the real one
+/// changes, so that a header off centre still differs from the file.
 fn without_version(line: &str) -> String {
-    let mut line = line.to_string();
-    for before in ["·  stix ", "Version    "] {
-        let Some((start, rest)) = line.split_once(before) else { continue };
-        let after = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || ".-+…".contains(c));
-        if rest.starts_with(|c: char| c.is_ascii_digit()) {
-            line = format!("{start}{before}{VERSION:<w$}{after}", w = rest.len() - after.len());
+    let real = env!("CARGO_PKG_VERSION");
+    let header = |part: &str| {
+        let drawn = |version: &str| {
+            let area = Rect::new(0, 0, part.chars().count() as u16, 1);
+            let mut buf = Buffer::empty(area);
+            Paragraph::new(format!("Vitalstatistix  ·  stix {version}")).centered().render(area, &mut buf);
+            buf.content.iter().map(|c| c.symbol().to_string()).collect::<String>()
+        };
+        if part == drawn(real) {
+            drawn(VERSION)
+        } else {
+            part.to_string()
         }
-    }
-    line
+    };
+    let line = line.split('│').map(header).collect::<Vec<_>>().join("│");
+    let about = |version: &str| format!("Version    {version}, built from commit ");
+    let Some((start, end)) = line.split_once(&about(real)) else { return line };
+    // The frame stays where it is.
+    let Some(end) = end.strip_suffix('║') else { return line.clone() };
+    let text = format!("{start}{}{}", about(VERSION), end.trim_end());
+    format!("{text:<w$}║", w = line.chars().count() - 1)
 }
 
 fn document() -> String {
@@ -320,13 +336,6 @@ fn document() -> String {
     doc
 }
 
-/// Whether two lines of the drawings are the same. A longer version moves the text beside it, so
-/// there the spaces don't count.
-fn same(a: &str, b: &str) -> bool {
-    let text = |l: &str| l.split_whitespace().collect::<String>();
-    a == b || (a.contains(VERSION) && text(a) == text(b))
-}
-
 #[test]
 fn mockups() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/mockups/stix.md");
@@ -336,9 +345,8 @@ fn mockups() {
         return;
     }
     let have = std::fs::read_to_string(&path).unwrap_or_default();
-    let differs = have.lines().zip(want.lines()).position(|(a, b)| !same(a, b));
-    if differs.is_some() || have.lines().count() != want.lines().count() {
-        let at = differs.unwrap_or(0);
+    if have != want {
+        let at = have.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
         panic!(
             "docs/mockups/stix.md differs from the drawing at line {}:\n file: {:?}\n code: {:?}\n\
              If the change is meant, run: STIX_WRITE_MOCKUPS=1 cargo test mockups",

@@ -1248,7 +1248,8 @@ pub mod tests {
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         swap.join().unwrap();
         let wrong: Vec<_> = found.iter().filter(|f| **f != own).collect();
-        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong: {wrong:?}", wrong.len(), found.len());
+        // Without what was read: this goes into build logs.
+        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong", wrong.len(), found.len());
         fs::remove_dir_all(&d).unwrap();
     }
 
