@@ -123,7 +123,7 @@ Package
   service also runs by itself and can mail root about a failing drive. On a real machine
   without SMART disks that service fails, and stix shows it as UNIT. Switch it off there:
   `sudo systemctl disable --now smartmontools`, then
-  `sudo systemctl reset-failed smartmontools`.
+  `sudo systemctl reset-failed smartmontools`. `stix setup node` says so where it is certain.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 

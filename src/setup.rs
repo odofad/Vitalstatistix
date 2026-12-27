@@ -15,6 +15,7 @@ use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, ConfigLine};
 use crate::private::{self, shown};
+use crate::smart;
 use crate::sshkey::{self, Label, PublicKey};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
@@ -497,6 +498,9 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     let key = ensure_key(&paths.key, &label)?;
     trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
     write_role_config(role, &hub)?;
+    if let Some(hint) = (role == Role::Node).then(smart::hint).flatten() {
+        say(hint);
+    }
     let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
     if opts.no_ssh {
         say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
