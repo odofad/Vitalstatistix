@@ -22,7 +22,8 @@ Updating
   then don't start. Update a client before you add such lines, and take them out before you go
   back to an older version.
 - Going back to 0.1.4 is safe for the problem log.
-- If a script reads the output of `stix status`: it has a new last line (see "Using it").
+- If a script reads the output of `stix status`: it has a new last line, and the problems have a
+  new order (see "Using it").
 
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
@@ -102,6 +103,9 @@ Using it
   such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
   server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
   The exit codes are the same.
+- Serious problems (✖) come before those that need a look (!), on every screen, in `stix status`
+  and so in a mail from cron. Before, MISSING and STALE stood above ZFS, for example. The problem
+  log is written in the same order as before.
 - A server's details say "not checked" when nothing watches its drives (before: "not present"),
   and keep long app names apart from their state.
 - `stix setup client` stops at a line in the config that it doesn't know, says which line, and

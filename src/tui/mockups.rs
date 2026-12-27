@@ -124,6 +124,7 @@ pub(super) fn sample() -> Check {
     let listed: BTreeSet<_> = servers.iter().map(|c| c.name.clone()).collect();
     problems.extend(status::missing(&["web03".to_string()].into(), &listed));
     status::sort_stable(&mut problems);
+    status::serious_first(&mut problems);
     let since: BTreeMap<_, _> = problems
         .iter()
         .map(|p| {
@@ -201,7 +202,7 @@ pub(super) fn screens() -> Vec<Drawing> {
     let mut out = Vec::new();
     for (w, h) in [(150, 42), (120, 36)] {
         let mut a = sample_app();
-        a.prob_sel = 5;
+        a.prob_sel = 3;
         out.push((format!("Dashboard, {w}x{h}"), a.clone(), w, h));
         a.focus = Pane::Servers;
         a.srv_sel = 2;
@@ -259,6 +260,7 @@ pub(super) fn screens() -> Vec<Drawing> {
         HubError::Unreachable("ssh: connect to host 10.8.0.1 port 22: No route to host; Connection closed".into());
     let hub = status::judge(HubView { address: "10.8.0.1", error: Some(&failure.detail()) }, &[]);
     c.problems = status::with_last_shown(hub, c.problems.clone());
+    status::serious_first(&mut c.problems);
     c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), Since::parse("2026-12-17T15:31:00Z").unwrap());
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
@@ -296,9 +298,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
   problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
   or the check failed: why, that the last reports are still shown, and what to do.
-- **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. SINCE is a time, or a date after 24 hours; \"<16:45\" and \"by 16 Dec\" when no
-  older sample says that it wasn't there yet. Without a problem: how many servers reported.
+- **Problems:** current problems only, the serious ones (✖) first, each group by kind, then
+  server; an app's lines in the app's own order. SINCE is a time, or a date after 24 hours;
+  \"<16:45\" and \"by 16 Dec\" when no older sample says that it wasn't there yet. Without a
+  problem: how many servers reported.
 - **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.

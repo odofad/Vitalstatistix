@@ -77,15 +77,10 @@ pub fn event(e: Event) -> &'static str {
 
 /// How bad a problem of this kind is.
 pub fn kind(k: ProblemKind) -> Mark {
-    match k {
-        ProblemKind::Hub
-        | ProblemKind::Offline
-        | ProblemKind::Unreadable
-        | ProblemKind::Duplicate
-        | ProblemKind::Zfs
-        | ProblemKind::Smart
-        | ProblemKind::Disk => Mark::Stop,
-        _ => Mark::Look,
+    if k.is_serious() {
+        Mark::Stop
+    } else {
+        Mark::Look
     }
 }
 

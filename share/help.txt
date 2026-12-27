@@ -97,6 +97,7 @@ Below it are three panes.
   Problems   what is wrong right now, one line each: the kind of problem, the server, what is
              wrong, and since when. "<15:46" means that it was there at 15:46 already, and stix
              can't tell how long. After a day it gives the date, "26 Dec" or "by 26 Dec".
+             The serious ones (✖) come first, then what needs a look (!); so in `stix status`.
              A line that ends in "…" can be read whole in the details (Enter).
              A fixed problem disappears here and is written to the log as resolved.
 

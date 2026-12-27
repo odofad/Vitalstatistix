@@ -83,7 +83,8 @@ pub fn in_future(ahead: Duration) -> bool {
 /// left out of reading the log back (audit A-M12).
 macro_rules! problem_kinds {
     ($($kind:ident => $name:literal),+ $(,)?) => {
-        /// Kinds of problem, in the order the Problems list shows them.
+        /// Kinds of problem. A list has the serious ones first, each group in this order (see
+        /// [`serious_first`]).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum ProblemKind {
             $($kind),+
@@ -135,6 +136,12 @@ problem_kinds! {
 }
 
 impl ProblemKind {
+    /// Whether it is serious; the others are warnings. On the screens, ✖ and !.
+    pub fn is_serious(self) -> bool {
+        use ProblemKind::{Disk, Duplicate, Hub, Offline, Smart, Unreadable, Zfs};
+        matches!(self, Hub | Offline | Unreadable | Duplicate | Zfs | Smart | Disk)
+    }
+
     /// Whether every problem of this kind is about something named: a unit, a tool, an app's
     /// record. In the log a subject `-` then is that name, not "none".
     pub fn always_has_subject(self) -> bool {
@@ -208,7 +215,7 @@ pub struct HubView<'a> {
     pub error: Option<&'a str>,
 }
 
-/// Every current problem, sorted for display.
+/// Every current problem, by kind and server.
 pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     if let Some(err) = hub.error {
         // Nothing new is known while the hub is unreachable; the caller adds
@@ -280,6 +287,12 @@ pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Pr
 /// keep the order the app wrote them in (most serious first, docs/app-health.md).
 pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
+}
+
+/// Puts the serious problems first; within each group the order stays. The one order for people,
+/// on every screen and in `stix status`. The log is written before this, as it always was.
+pub fn serious_first(p: &mut [Problem]) {
+    p.sort_by_key(|p| !p.kind.is_serious());
 }
 
 /// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history

@@ -22,9 +22,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
   problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
   or the check failed: why, that the last reports are still shown, and what to do.
-- **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. SINCE is a time, or a date after 24 hours; "<16:45" and "by 16 Dec" when no
-  older sample says that it wasn't there yet. Without a problem: how many servers reported.
+- **Problems:** current problems only, the serious ones (✖) first, each group by kind, then
+  server; an app's lines in the app's own order. SINCE is a time, or a date after 24 hours;
+  "<16:45" and "by 16 Dec" when no older sample says that it wasn't there yet. Without a
+  problem: how many servers reported.
 - **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
@@ -70,11 +71,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │     KIND      SERVER    PROBLEM                                        SINCE ││                                                                    │
 │   ✖ OFFLINE   backup02  no vitals for 15 h                            16 Dec ││   dl385        ✓ fresh    17:30   2 min ago                        │
 │   ✖ OFFLINE   nas01     no vitals for 47 min                           16:58 ││   Address      10.8.0.12  192.168.1.50                             │
-│   ! MISSING   web03     no file on the hub                             17:00 ││   Up           14d 3h    Login  admin  17 Dec 14:22                │
-│   ! STALE     pve02     no vitals for 26 min                           17:22 ││   Upgraded     14 Dec 2026   ! updates waiting                     │
-│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││                                                                    │
-│ ▶ ✖ SMART     dl385     a drive reports a SMART failure                16:50 ││   gw02         ✓ fresh    17:30   2 min ago                        │
-│   ✖ DISK      media01   root disk 93% full                            <16:40 ││   Address      10.8.0.20  203.0.113.7                              │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││   Up           14d 3h    Login  admin  17 Dec 14:22                │
+│ ▶ ✖ SMART     dl385     a drive reports a SMART failure                16:50 ││   Upgraded     14 Dec 2026   ! updates waiting                     │
+│   ✖ DISK      media01   root disk 93% full                            <16:40 ││                                                                    │
+│   ! MISSING   web03     no file on the hub                             17:00 ││   gw02         ✓ fresh    17:30   2 min ago                        │
+│   ! STALE     pve02     no vitals for 26 min                           17:22 ││   Address      10.8.0.20  203.0.113.7                              │
 │   ! UNIT      media01   jellyfin.service failed                       <16:40 ││   Up           62d 9h    Login  admin  17 Dec 16:10                │
 │   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing              17:10 ││   Upgraded     14 Dec 2026                                         │
 │   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
@@ -258,11 +259,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
 │   ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   dl385        ✓ fresh    17:30   2 min ago          │
 │   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.12  192.168.1.50               │
-│   ! MISSING   web03     no file on the hub             17:00 ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
-│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Upgraded     14 Dec 2026   ! updates waiting       │
-│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││                                                      │
-│ ▶ ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   gw02         ✓ fresh    17:30   2 min ago          │
-│   ✖ DISK      media01   root disk 93% full            <16:40 ││   Address      10.8.0.20  203.0.113.7                │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│ ▶ ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││                                                      │
+│   ! MISSING   web03     no file on the hub             17:00 ││   gw02         ✓ fresh    17:30   2 min ago          │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Address      10.8.0.20  203.0.113.7                │
 │   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
 │   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026                           │
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
@@ -422,11 +423,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │     KIND      SERVER    PROBLEM                                        SINCE ││  64 bytes from 10.8.0.20: icmp_seq=3 ttl=64 time=0.401 ms          │
 │ ▶ ✖ OFFLINE   backup02  no vitals for 15 h                            16 Dec ││  64 bytes from 10.8.0.20: icmp_seq=4 ttl=64 time=0.395 ms          │
 │   ✖ OFFLINE   nas01     no vitals for 47 min                           16:58 ││  --- 10.8.0.20 ping statistics ---                                 │
-│   ! MISSING   web03     no file on the hub                             17:00 ││  4 packets transmitted, 4 received, 0% packet loss, time 3004ms    │
-│   ! STALE     pve02     no vitals for 26 min                           17:22 ││                                                                    │
-│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││  any key closes                                                    │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││  4 packets transmitted, 4 received, 0% packet loss, time 3004ms    │
 │   ✖ SMART     dl385     a drive reports a SMART failure                16:50 ││                                                                    │
-│   ✖ DISK      media01   root disk 93% full                            <16:40 ││                                                                    │
+│   ✖ DISK      media01   root disk 93% full                            <16:40 ││  any key closes                                                    │
+│   ! MISSING   web03     no file on the hub                             17:00 ││                                                                    │
+│   ! STALE     pve02     no vitals for 26 min                           17:22 ││                                                                    │
 │   ! UNIT      media01   jellyfin.service failed                       <16:40 ││                                                                    │
 │   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing              17:10 ││                                                                    │
 │   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
@@ -551,11 +552,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
 │ ▶ ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   ai01         ✓ fresh    17:28   4 min ago          │
 │   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.55                             │
-│   ! MISSING   web03     no file on the hub             17:00 ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
-│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Upgraded     14 Dec 2026                           │
-│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││                                                      │
-│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   pve02        ! stale    17:06   26 min ago         │
-│   ✖ DISK      media01   root disk 93% full            <16:40 ││   Address      10.8.0.14  192.168.1.51               │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   Upgraded     14 Dec 2026                           │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││                                                      │
+│   ! MISSING   web03     no file on the hub             17:00 ││   pve02        ! stale    17:06   26 min ago         │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Address      10.8.0.14  192.168.1.51               │
 │   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           41d 2h    Login  admin   9 Dec 20:11  │
 │   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026   ! updates waiting       │
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
@@ -596,11 +597,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ ▶ ✖ HUB       10.8.0.1  unreachable: ssh: connect to … 17:31 ││   Upgraded     14 Dec 2026   ! updates waiting       │
 │   ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││                                                      │
 │   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   gw02         ✓ fresh    17:30   2 min ago          │
-│   ! MISSING   web03     no file on the hub             17:00 ││   Address      10.8.0.20  203.0.113.7                │
-│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
-│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Upgraded     14 Dec 2026                           │
-│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││                                                      │
-│   ✖ DISK      media01   root disk 93% full            <16:40 ││   build01      ✓ fresh    17:29   3 min ago          │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Address      10.8.0.20  203.0.113.7                │
+│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││   Upgraded     14 Dec 2026                           │
+│   ! MISSING   web03     no file on the hub             17:00 ││                                                      │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   build01      ✓ fresh    17:29   3 min ago          │
 │   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Address      10.8.0.31                             │
 │   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││   Upgraded     14 Dec 2026                           │
@@ -633,11 +634,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║     KIND      SERVER    PROBLEM                        SINCE ║│                                                      │
 ║ ▶ ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ║│   dl385        ✓ fresh    17:30   2 min ago          │
 ║   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ║│   Address      10.8.0.12  192.168.1.50               │
-║   ! MISSING   web03     no file on the hub             17:00 ║│   Up           14d 3h    Login  admin  17 Dec 14:22  │
-║   ! STALE     pve02     no vitals for 26 min           17:22 ║│   Upgraded     14 Dec 2026   ! updates waiting       │
-║   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ║│                                                      │
-║   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ║│   gw02         ✓ fresh    17:30   2 min ago          │
-║   ✖ DISK      media01   root disk 93% full            <16:40 ║│   Address      10.8.0.20  203.0.113.7                │
+║   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ║│   Up           14d 3h    Login  admin  17 Dec 14:22  │
+║   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ║│   Upgraded     14 Dec 2026   ! updates waiting       │
+║   ✖ DISK      media01   root disk 93% full            <16:40 ║│                                                      │
+║   ! MISSING   web03     no file on the hub             17:00 ║│   gw02         ✓ fresh    17:30   2 min ago          │
+║   ! STALE     pve02     no vitals for 26 min           17:22 ║│   Address      10.8.0.20  203.0.113.7                │
 ║   ! UNIT      media01   jellyfin.service failed       <16:40 ║│   Up           62d 9h    Login  admin  17 Dec 16:10  │
 ║   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ║│   Upgraded     14 Dec 2026                           │
 ║   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ║│                                                      │
