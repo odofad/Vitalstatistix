@@ -728,6 +728,8 @@ st
 
 Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) MISSING is yellow, the count in the title of the Servers pane is the same as before, and `ghost1` is not listed there. `k q` before going on.
 
+Planned: a row for the expected server in the Servers pane, after the servers that have files and not counted as a server. A step for it will be added when that lands.
+
 #### D.2 · AD-02 · MISSING resolves and comes back
 
 On `silly_hub`: `sudo cp -p /var/server-status/files/sillyserver2.vitals /var/server-status/files/ghost1.vitals`. On `silly_client`: `st; grep -c 'resolved.MISSING.ghost1' ~/.local/state/stix/problems.log`. Then on `silly_hub`: `sudo rm /var/server-status/files/ghost1.vitals`, and on `silly_client`: `st`.
