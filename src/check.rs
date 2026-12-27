@@ -404,6 +404,21 @@ mod tests {
         assert_eq!(hub.shown(50, Some(100_000)).len(), 2, "copied again: the same date all along");
     }
 
+    /// The tester's case: a key holder spoils this client's probe file, and a silent server's file
+    /// is dated a year ahead. It used to give "no problems".
+    #[test]
+    fn a_future_date_shows_while_the_hubs_clock_is_unknown() {
+        const YEAR: i64 = 365 * 24 * 60;
+        let mut hub = Hub::new("k1");
+        hub.clock = false;
+        let clock = ["HUB  10.77.0.1  its clock can't be read; ages use this computer's clock".to_string()];
+        let first = hub.shown(0, Some(YEAR));
+        assert_eq!((&first[..1], first.len()), (&clock[..], 2), "{first:?}");
+        assert!(first[1].starts_with("CLOCK  a  file dated 365 days"), "{first:?}");
+        let later = hub.shown(36, Some(YEAR));
+        assert_eq!((later[1].as_str(), later.len()), ("OFFLINE  a  no vitals for 36 min", 3), "{later:?}");
+    }
+
     #[test]
     fn an_unknown_hub_clock_is_one_line_logged_once() {
         let mut hub = Hub::new("unknown");
