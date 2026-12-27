@@ -74,8 +74,8 @@ Security
   stix. Existing ones are closed to others at the next check.
 - What a check downloads from the hub is limited: 64 KB for each server and 500 servers. A file
   over the limit makes only that server UNREADABLE; all others stay current.
-- Failed logins are counted only from the SSH server's own log records, so the number can be
-  relied on.
+- Failed logins are counted only from the SSH server's own log records, so other users on the
+  server can't add false ones.
 
 Package
 - `smartmontools` stays a suggested package, so apt doesn't install it with stix. Drives are
