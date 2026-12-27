@@ -11,10 +11,14 @@ Updating
   version work together, but an older client doesn't show what is new in a report. Most of all,
   it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
   to show that server as OFFLINE.
+- MISSING, CHECK and the home disk are new problems, so `stix status` can exit with 1, and cron
+  can send mail, where 0.1.4 was silent.
+- Before you remove a server, see the line about `stix hub forget` under Watching.
 - Nothing has to be set up again.
 - stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below), and
   then don't start. Update a client before you add such lines, and take them out before you go
   back to an older version.
+- Going back to 0.1.4 is safe for the problem log.
 - If a script reads the output of `stix status`: it has a new last line (see "Using it").
 
 Watching
@@ -25,6 +29,8 @@ Watching
   example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
   makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
   stopped, for example because of a dead disk, isn't started again until the old one is gone.
+- A failing drive is reported even when another drive in the same server hangs.
+- A run of the collector that is stopped by hand (Ctrl-C) takes the tool it was running with it.
 - An app's health file on a dead network folder can no longer hold up the report either.
 - DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
 - LOGINS also counts attempts that only tried a key, and every password tried for a user who
@@ -37,17 +43,18 @@ Watching
 - On systems without the `last` command, such as a standard Ubuntu 26.04, the last login also
   covers logins at the machine itself, not only SSH. The `syncstix` account is left out.
   When the last login can't be read it is `unknown`, not `none`.
+- A domain name such as `DOM\user` is shown whole as the last login.
 - A server whose report is dated in the future no longer counts as fresh: it is stale, with
   a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
 - When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
 - On a slow connection a check uses what did arrive, and one HUB line says how many servers
   were not copied. Those go first next time, and keep the state last shown for up to half an
-  hour.
+  hour. With over 500 files on the hub, servers already known go first.
 - When a folder in the client's cache keeps stix from noting how long it has missed a server, a
   HUB line says so (`old reports may look new`) and which folder to move away.
 - A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
   reason for a failed write has the same 20-second limit, so it can't hold up the reports.
-- A percentage in a report that isn't between 0 and 100 is shown as unknown.
+- A disk, memory or GPU percentage that isn't a whole number from 0 to 100 is shown as unknown.
 - A failed unit named `-` is logged once, not at every check.
 - The path of an app's health file can be at most 1,024 characters; with a longer one the app
   is shown as unknown.
@@ -73,10 +80,10 @@ Using it
 Security
 - The client's copies of the reports and its problem log can be read only by the user who runs
   stix. Existing ones are closed to others at the next check.
-- What a check downloads from the hub is limited: 64 KB for each server and 500 servers. A file
-  over the limit makes only that server UNREADABLE; all others stay current.
-- Failed logins are counted only from the SSH server's own log records, so other users on the
-  server can't add false ones.
+- A file over 64 KB on the hub is no longer downloaded, and at most 500 files are. Such a file
+  makes only that server UNREADABLE; all others stay current.
+- Failed logins are counted only from the SSH server's own log records, so other users on
+  that server can't add false ones.
 
 Package
 - `smartmontools` stays a suggested package, so apt doesn't install it with stix. Drives are
