@@ -206,7 +206,7 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 | `~/.cache/stix/` | last fetched files |
 | `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
 
-Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20).
+Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20). Its last line counts them and the servers with a file on the hub, `2 problems (3 servers)`, so a missing server is noticed; with the hub unreachable there is no count.
 
 ## Setup commands
 

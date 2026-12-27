@@ -314,7 +314,10 @@ Setup says it is not trusting the hub
 
 ## stix status
 
-`stix status` prints the current problems as plain text, one per line, then exits with:
+`stix status` prints the current problems as plain text, one per line. The last line counts
+them and the servers that have a file on the hub, such as `2 problems (3 servers)`: if the
+number of servers is too low, one has never reported. There is no count while the hub can't
+be reached. Then it exits with:
   0   no problems
   1   one or more problems (an unreachable hub counts as one)
   3   could not check (the machine is not set up as a client, or its files can't be read)

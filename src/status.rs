@@ -328,6 +328,20 @@ fn three_over<'a>(v: &'a Vitals, k: &str, limit: f64) -> Option<&'a str> {
     None
 }
 
+/// What `stix status` prints: the problems, then how many there are and how many servers
+/// have a file on the hub, so a missing server is noticed. `servers` is `None` when the hub
+/// could not be read: nothing was counted.
+pub fn report(problems: &[Problem], servers: Option<usize>) -> String {
+    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    match servers {
+        Some(n) if problems.is_empty() => format!("no problems ({})\n", count(n, "server")),
+        Some(n) => {
+            format!("{}{} ({})\n", format_problems(problems), count(problems.len(), "problem"), count(n, "server"))
+        }
+        None => format_problems(problems),
+    }
+}
+
 /// The Problems list as text: one line per problem, columns aligned.
 pub fn format_problems(problems: &[Problem]) -> String {
     let w_label = problems.iter().map(|p| p.label().len()).max().unwrap_or(0);
@@ -608,6 +622,22 @@ mod tests {
         }
         assert!(ALL_KINDS.windows(2).all(|w| w[0] < w[1]), "declared in display order");
         assert_eq!(ProblemKind::from_name("NOPE"), None);
+    }
+
+    #[test]
+    fn report_ends_with_the_counts() {
+        let unit = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
+        let disk = Problem::new(ProblemKind::Disk, "b", "", "root disk 93% full");
+        let hub = Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x");
+        assert_eq!(
+            report(&[disk.clone(), unit.clone()], Some(3)),
+            "DISK  b  root disk 93% full\nUNIT  a  x.service failed\n2 problems (3 servers)\n"
+        );
+        assert_eq!(report(std::slice::from_ref(&unit), Some(1)), "UNIT  a  x.service failed\n1 problem (1 server)\n");
+        assert_eq!(report(&[hub, unit], None), "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n");
+        for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
+            assert_eq!(report(&[], Some(n)), format!("no problems ({want})\n"));
+        }
     }
 
     #[test]

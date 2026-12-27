@@ -502,7 +502,7 @@ plog() { cat ~/.local/state/stix/problems.log; }
 
 On `silly_server1` and `silly_server2`: `cd ~/vitalstatistix && git pull -q --ff-only && bash scripts/install-from-git.sh`, and define `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`.
 
-`stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing.
+`stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing. After the problems comes one line with the counts, such as `2 problems (3 servers)`; with the hub unreachable there is none.
 
 #### 4.1 · P4-01 · Rust checks (`silly_client`)
 

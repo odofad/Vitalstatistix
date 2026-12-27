@@ -124,7 +124,7 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 |---|---|---|
 | P4-01 | Rust checks on `silly_client` | fmt, clippy `-D warnings` and `cargo test` pass |
 | P4-02 | All healthy | `stix status` prints `no problems (3 servers)`, exit 0; `~/.local/state/stix/problems.log` holds only its header |
-| P4-03 | A failed unit appears and resolves | after a failed unit on `silly_server1` and a delivery: a `UNIT` line, exit 1, one `appeared` line in the log; after clearing it: exit 0 and one `resolved` line; a second `stix status` adds nothing |
+| P4-03 | A failed unit appears and resolves | after a failed unit on `silly_server1` and a delivery: a `UNIT` line, then `1 problem (3 servers)`, exit 1, one `appeared` line in the log; after clearing it: exit 0 and one `resolved` line; a second `stix status` adds nothing |
 | P4-04 | Stale | with `sillyserver2.vitals` dated 20 minutes back on the hub: `STALE  sillyserver2  no vitals for 20 min`, exit 1 |
 | P4-05 | Offline replaces content | with a failed unit on `silly_server1` and its file dated 40 minutes back: only `OFFLINE  sillyserver1  no vitals for 40 min`, no `UNIT` line |
 | P4-06 | Hub unreachable | with the config pointing at an unused address: a `HUB … unreachable:` line carrying ssh's reason, exactly the problems shown last time (even if one was fixed on the server meanwhile), no `STALE` or `OFFLINE`, exit 1, within 30 seconds; the log gains only `appeared HUB`, and on return `resolved HUB` plus the real changes |

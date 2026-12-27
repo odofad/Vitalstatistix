@@ -104,13 +104,9 @@ fn status() -> Result<ExitCode> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
-    if problems.is_empty() {
-        cmd::out(&format!("no problems ({} servers)\n", fetched.servers.len()))?;
-        Ok(ExitCode::SUCCESS)
-    } else {
-        cmd::out(&status::format_problems(&problems))?;
-        Ok(ExitCode::from(1))
-    }
+    let servers = fetched.hub_error.is_none().then_some(fetched.servers.len());
+    cmd::out(&status::report(&problems, servers))?;
+    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
 #[cfg(test)]
