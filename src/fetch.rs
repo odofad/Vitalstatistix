@@ -9,8 +9,8 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, Write};
-use std::os::unix::fs::MetadataExt;
+use std::io::{self, Read};
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -460,60 +460,75 @@ impl Limits {
 
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
 /// `waiting` is told when another stix has it, and when that is over. As long as others take
-/// turns, this one waits for its own.
+/// turns, this one waits for its own; the lock has no queue.
+///
+/// Every check writes a line of its own into the file, and the wait for it is counted from there.
+/// Nothing else begins it again. So a check that hangs before it wrote its line is waited for as
+/// long as any other, and one that begins late costs one more wait at most.
 ///
 /// # Errors
 /// The lock file can't be created or locked, or one check of another stix holds it for
 /// [`Limits::hangs_after`].
 pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
-    let mut held: Option<(Holder, Instant)> = None;
+    let mut held: Option<(Vec<u8>, Instant)> = None;
     loop {
-        if let Some(mut lock) = try_lock(paths)? {
+        if let Some(lock) = try_lock(paths)? {
             if held.is_some() {
                 waiting(false);
             }
-            // Tells this check from the next one of the same process. Without it (a full disk),
-            // only the process is known.
-            let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
-            let _ = lock.set_len(0).and_then(|()| writeln!(lock, "{} {since}", std::process::id()));
+            note_check(&lock);
             return Ok(lock);
         }
-        let holder = Holder::of(&paths.cache.join(LOCK));
+        let file = paths.cache.join(LOCK);
+        let line = checks_line(&file);
         if held.is_none() {
             waiting(true);
         }
         match &held {
-            Some((same, since)) if *same == holder => {
+            Some((same, since)) if *same == line => {
                 if since.elapsed() >= limits.hangs_after() {
-                    return Err(holder.hangs(limits.hangs_after()));
+                    return Err(hangs(holder_of(&file), limits.hangs_after()));
                 }
             }
-            _ => held = Some((holder, Instant::now())),
+            _ => held = Some((line, Instant::now())),
         }
         thread::sleep(Duration::from_millis(100));
     }
 }
 
-/// Who holds the check lock, as far as that can be known.
-#[derive(Debug, PartialEq, Eq)]
-struct Holder {
-    /// By the kernel's list. An older stix writes nothing into the file.
-    process: Option<u32>,
-    /// What it wrote into the file: another text for every check.
-    check: Vec<u8>,
+/// The length of a check's line in the lock file, in bytes.
+const LINE: usize = 32;
+
+/// Writes this check's line into the lock file: its process and its start, which tell it from
+/// every other check. All lines are of one length, and one takes the place of another in a single
+/// write, so that no half of one is ever seen, and so that it works on a full disk too. Only the
+/// first line of a new file can't be written there; checks that take turns then look like one.
+fn note_check(lock: &fs::File) {
+    let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let line = format!("{:<10} {since:<20}\n", std::process::id());
+    let _ = lock.write_all_at(line.as_bytes(), 0).and_then(|()| lock.set_len(LINE as u64));
 }
 
-impl Holder {
-    fn of(file: &Path) -> Self {
-        let locks = fs::read_to_string("/proc/locks").unwrap_or_default();
-        let process = fs::metadata(file).ok().and_then(|m| lock_holder(&locks, m.dev(), m.ino()));
-        Self { process, check: fs::read(file).unwrap_or_default() }
-    }
+/// The line of the check that has the lock; nothing when it can't be read.
+fn checks_line(file: &Path) -> Vec<u8> {
+    let mut line = Vec::new();
+    let _ = fs::File::open(file).and_then(|f| f.take(LINE as u64).read_to_end(&mut line));
+    line
+}
 
-    fn hangs(&self, after: Duration) -> Error {
-        let who = self.process.map_or("its check".to_string(), |id| format!("the check of process {id}"));
-        Error::new(ErrorKind::Timeout, format!("another stix hangs: {who} has not ended in {} s", after.as_secs()))
-    }
+/// The process that holds the lock, by the kernel's list: an older stix writes no line. The kernel
+/// hands a long list out in pieces, and one that changes meanwhile can lack an entry.
+fn holder_of(file: &Path) -> Option<u32> {
+    let about = fs::metadata(file).ok()?;
+    (0..20).find_map(|n| {
+        thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
+        lock_holder(&fs::read_to_string("/proc/locks").unwrap_or_default(), about.dev(), about.ino())
+    })
+}
+
+fn hangs(process: Option<u32>, after: Duration) -> Error {
+    let who = process.map_or("its check".to_string(), |id| format!("the check of process {id}"));
+    Error::new(ErrorKind::Timeout, format!("another stix hangs: {who} has not ended in {} s", after.as_secs()))
 }
 
 /// The process that holds a lock on the file `inode` of the device `dev`, from the text of
@@ -1203,7 +1218,7 @@ pub mod tests {
         assert_eq!(e.kind(), ErrorKind::Timeout);
         let me = std::process::id();
         assert_eq!(e.to_string(), format!("another stix hangs: the check of process {me} has not ended in 7 s"));
-        let unknown = Holder { process: None, check: Vec::new() }.hangs(LIMITS.hangs_after()).to_string();
+        let unknown = hangs(None, LIMITS.hangs_after()).to_string();
         assert_eq!(unknown, "another stix hangs: its check has not ended in 124 s");
         drop(held);
         fs::remove_dir_all(&d).unwrap();
@@ -1214,17 +1229,14 @@ pub mod tests {
     fn others_that_take_turns_dont_hang() {
         let (d, paths, held) = with_lock("lock-turns");
         let turns = {
-            let paths = paths.clone();
             thread::spawn(move || {
-                let mut held = held;
-                for n in 0..2 {
+                for _ in 0..2 {
                     thread::sleep(Duration::from_secs(4));
                     // The next check, with no moment at which the lock is free.
-                    held.set_len(0).unwrap();
-                    fs::write(paths.cache.join(LOCK), format!("another {n}")).unwrap();
+                    note_check(&held);
                 }
                 thread::sleep(Duration::from_secs(1));
-                held.flush().unwrap();
+                drop(held);
             })
         };
         let start = Instant::now();
@@ -1232,6 +1244,59 @@ pub mod tests {
         assert!(start.elapsed() > SHORT.hangs_after());
         turns.join().unwrap();
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The kernel hands a long list of locks out in pieces: while others lock files, an entry can
+    /// be missing. The wait goes on all the same, and doesn't begin again.
+    #[test]
+    fn other_locks_dont_prolong_the_wait() {
+        let (d, paths, held) = with_lock("lock-busy");
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let others: Vec<_> = (0..10)
+            .map(|n| {
+                let (done, d) = (done.clone(), d.clone());
+                thread::spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        let file = |i| fs::File::create(d.join(format!("other{n}_{i}"))).unwrap();
+                        let many: Vec<_> = (0..40).map(file).collect();
+                        many.iter().for_each(|f| f.lock().unwrap());
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                })
+            })
+            .collect();
+        let start = Instant::now();
+        let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
+        let took = start.elapsed();
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        others.into_iter().for_each(|o| o.join().unwrap());
+        assert!(took < SHORT.hangs_after() + Duration::from_secs(1), "{took:?}");
+        assert!(e.to_string().contains(&format!("process {}", std::process::id())), "{e}");
+        drop(held);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A holder that never wrote its text, or that is late with it: neither is waited for longer
+    /// than one check, or one check after the text.
+    #[test]
+    fn a_holder_that_writes_late_or_nothing_doesnt_prolong_the_wait() {
+        for late in [None, Some(Duration::from_secs(2))] {
+            let (d, paths, held) = with_lock(&format!("lock-late-{}", late.is_some()));
+            fs::write(paths.cache.join(LOCK), "of the check before").unwrap();
+            let start = Instant::now();
+            let writes = late.map(|after| {
+                let file = paths.cache.join(LOCK);
+                thread::spawn(move || {
+                    thread::sleep(after);
+                    fs::write(file, "its own").unwrap();
+                })
+            });
+            assert_eq!(lock(&paths, &SHORT, &|_| ()).unwrap_err().kind(), ErrorKind::Timeout);
+            assert!(start.elapsed() < late.unwrap_or_default() + SHORT.hangs_after() + Duration::from_secs(1));
+            writes.map(thread::JoinHandle::join);
+            drop(held);
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     #[test]
