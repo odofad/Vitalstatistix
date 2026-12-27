@@ -331,9 +331,9 @@ fn without_version(line: &str) -> String {
     let about = |version: &str| format!("Version    {version}, built from commit ");
     let Some((start, end)) = line.split_once(&about(real)) else { return line };
     // The frame stays where it is.
-    let Some(end) = end.strip_suffix('║') else { return line.clone() };
+    let Some(end) = end.strip_suffix('│') else { return line.clone() };
     let text = format!("{start}{}{}", about(VERSION), end.trim_end());
-    format!("{text:<w$}║", w = line.chars().count() - 1)
+    format!("{text:<w$}│", w = line.chars().count() - 1)
 }
 
 fn document() -> String {
