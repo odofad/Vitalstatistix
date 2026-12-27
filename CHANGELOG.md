@@ -31,6 +31,10 @@ Watching
 - On a slow connection a check uses what did arrive, and one HUB line says how many servers
   were not copied. Those go first next time, and keep the state last shown for up to half an
   hour.
+- When a folder in the client's cache keeps stix from noting how long it has missed a server, a
+  HUB line says so (`old reports may look new`) and which folder to move away.
+- A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
+  reason for a failed write has the same 20-second limit, so it can't hold up the reports.
 - A percentage in a report that isn't between 0 and 100 is shown as unknown.
 - A failed unit named `-` is logged once, not at every check.
 - The path of an app's health file can be at most 1,024 characters; with a longer one the app
@@ -41,6 +45,11 @@ Using it
 - `stix status` ends with a count of problems and servers, such as `2 problems (3 servers)`.
 - A server's details say "not checked" when nothing watches its drives, and keep long app names
   apart from their state.
+- `stix setup client` stops at a line in the config that it doesn't know, says which line, and
+  changes nothing. Before, it dropped the line.
+- The client's config can be a link to a file of your own: setup writes that file and keeps the
+  link. A link to nothing or to another user's file is refused, and the message names the
+  target. Anything else that isn't a regular file is refused at once, by `stix status` too.
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The About screen is centred, and it and `stix about` no longer have a Family line.

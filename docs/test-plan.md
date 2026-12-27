@@ -199,7 +199,7 @@ command again; nothing from a file or an argument is executed.
 | MU-05 | Ctrl-C in the middle of setup | at the fingerprint question and at the admin question: nothing half-written (no `.stix-tmp` files, `/etc/default/stix` as before); the next run works |
 | MU-06 | `add-key` misuse | the same key under a second label: one line, the newer label; an RSA key: refused; a label already used with another key: replaced, and it says "Replaced" |
 | MU-07 | `forget` misuse | the hub's own name: refused; a key label (`client-sillyclient-ubuntu`, `node-sillyserver1`): refused, keys untouched; a client's host name (`sillyclient`): rc 1, "no file and no key"; the same server twice: the second is rc 1 |
-| MU-08 | Broken client config | `~/.config/stix/config` empty, with a garbage line, without `hub=`, made a directory: `stix status` rc 3 with one line naming the file each time; `stix` the same; `stix setup client` puts it right (an empty directory is replaced with a note; one with files in it is refused by name), and no `.stix-tmp` file is left |
+| MU-08 | Broken client config | `~/.config/stix/config` empty, with a garbage line, without `hub=`, made a directory: `stix status` rc 3 with one line naming the file each time; `stix` the same; `stix setup client` puts it right (an empty directory is replaced with a note; one with files in it is refused by name), but stops at the garbage line, names it and changes nothing until it is removed (AD-12), and no `.stix-tmp` file is left |
 | MU-09 | Broken `/etc/default/stix` | `STIX_ROLE=banana`; a line `STIX_HUB_HOST=$(touch /tmp/pwned)`; the file made a directory: the collector prints one error line, `/tmp/pwned` never exists; `setup node` puts it right (an empty directory is replaced with a note), and no `.stix-tmp` file is left in `/etc/default` |
 | MU-10 | Broken key list on the hub | deleted: every machine is refused, and `sudo stix setup hub` makes a new empty list, says it was missing and that EVERY server and client must run its setup again; a garbage line added by hand: `add-key` and `forget` still work and keep the good lines |
 | MU-11 | Broken problem log | garbage lines, a wrong first line, deleted, made a directory, mode 000: `stix status` still answers (0 or 1) or says rc 3 with the reason; never crashes; the dashboard the same |
@@ -239,10 +239,11 @@ MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins 
 | AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
 | AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
 | AD-11 | Last login without `last` (`silly_2610`) | `last_login` is the newest session of a person in the login journal, with its time in UTC; a later login of `syncstix` doesn't change it |
+| AD-12 | A config line setup doesn't know (`silly_client`) | on a client already set up, with `Expect=web01` as line 3 of the config: `stix setup client` exits 1 with `stix: nothing was changed: PATH: line 3: unexpected line in config: "Expect=web01"` (PATH is the config's full path), and the config is the same as before; `stix status` names the same line, exit 3 |
 
 A network `/home` is not tested: no machine here has one.
 
-**Gate:** AD-01 to AD-11 pass.
+**Gate:** AD-01 to AD-12 pass.
 
 ### Phase 6 · Release (outline)
 
