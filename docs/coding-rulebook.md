@@ -34,7 +34,7 @@ src/
   fetch.rs         # client config and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
-  waits.rs         # how long each server has waited for its copy on a slow link
+  waits.rs         # how long each server has gone without a copy
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library

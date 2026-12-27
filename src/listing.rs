@@ -30,7 +30,8 @@ pub struct Entry {
 
 /// The order files are copied in. Those whose turn never came go first, the longest without a
 /// copy ahead, so on a link too slow for all of them every server still gets its turn; one
-/// that ran out the time goes last, so it can't hold up the same servers twice.
+/// that ran out the time goes last, so it can't hold up the same servers twice. One that was
+/// too large stays last until it is copied whole, whether or not its turn comes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Turn {
     /// The time ran out before its turn; how many checks in a row it hasn't been copied.
@@ -40,8 +41,10 @@ pub enum Turn {
     Usual,
     /// It arrived bad, or was refused.
     Bad,
-    /// It was being copied when the time ran out, or was too large.
-    Last,
+    /// It was being copied when the time ran out.
+    CutOff,
+    /// It was too large, or grew past the limit while it was copied.
+    TooLarge,
 }
 
 /// What the client's cache says about one name.
@@ -51,6 +54,9 @@ pub struct Past {
     /// It has a good copy. Only then does it come before new names: a junk file that never
     /// parsed takes no server's place.
     pub good: bool,
+    /// The cache has something of it, good or bad. If not, only its turn is known, and it may
+    /// be gone from the hub.
+    pub cached: bool,
 }
 
 /// Every name in the client's cache.
@@ -62,8 +68,10 @@ pub const CUT_OFF: &str = "still being copied at the time limit";
 impl Turn {
     /// The turn after a bad fetch with the recorded reason `why`.
     pub fn after(why: &str) -> Self {
-        if why == CUT_OFF || why == ParseError::TooLarge.to_string() {
-            Self::Last
+        if why == CUT_OFF {
+            Self::CutOff
+        } else if why == ParseError::TooLarge.to_string() {
+            Self::TooLarge
         } else {
             Self::Bad
         }
@@ -92,8 +100,8 @@ impl Plan {
         for e in &mut take {
             e.turn = known.get(&e.name).copied().unwrap_or_default().turn;
         }
-        let unlisted: Vec<String> =
-            known.keys().filter(|n| cut && !take.iter().any(|e| e.name == **n)).cloned().collect();
+        let lost = |n: &str| cut && !take.iter().any(|e| e.name == n);
+        let unlisted: Vec<String> = known.iter().filter(|(n, p)| p.cached && lost(n)).map(|(n, _)| n.clone()).collect();
         // Stable, so each group stays in order of name.
         take.sort_by_key(|e| !known.get(&e.name).is_some_and(|p| p.good));
         let mut left_out: Vec<String> =
@@ -191,7 +199,7 @@ mod tests {
     }
 
     fn good(turn: Turn) -> Past {
-        Past { turn, good: true }
+        Past { turn, good: true, cached: true }
     }
 
     fn refusal(p: &Plan, name: &str) -> Option<String> {
@@ -278,7 +286,7 @@ mod tests {
             .chain([line("-rw-r-----", 10, "zeus.vitals")])
             .collect();
         // Junk fetched before, but never good: known by its bad-fetch record only.
-        let junk = |i| (format!("aaa{i:03}"), Past { turn: Turn::Bad, good: false });
+        let junk = |i| (format!("aaa{i:03}"), Past { turn: Turn::Bad, good: false, cached: true });
         let mut known: Known = (0..MAX_SERVERS).map(junk).collect();
         known.insert("zeus".into(), good(Turn::Usual));
         let p = Plan::new(&listing, "/files", false, &known);
@@ -299,7 +307,7 @@ mod tests {
         ]);
         let p = Plan::new(&listing, "/files", false, &known);
         assert_eq!(p.wanted(), ["c", "d", "e", "b", "a"]);
-        assert_eq!(turn("file larger than 65536 bytes"), Turn::Last);
+        assert!(turn("file larger than 65536 bytes") > turn(CUT_OFF), "after an honest one");
     }
 
     #[test]

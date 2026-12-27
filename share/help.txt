@@ -172,10 +172,12 @@ HUB - the hub can't be reached
   Two HUB lines appear while the hub does work:
     fetch did not finish                     the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
-                                             growing. Servers not copied stay as stix last
-                                             showed them, and go first next time
+                                             growing. Servers not copied go first next
+                                             time. They stay as stix last showed them; after
+                                             half an hour an old report counts as old again
     not copied (over 500 files; ...)         only 500 are copied, servers you already see
-                                             first. Remove files that don't belong there
+                                             first. Remove files that don't belong there.
+                                             The others show OFFLINE after half an hour
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
