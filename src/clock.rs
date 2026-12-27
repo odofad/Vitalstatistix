@@ -92,20 +92,38 @@ impl Local {
         format!("{} {}", self.day_month(t), parts(t + self.offset).0)
     }
 
+    /// `7 Dec 17:22` in the year of `now`, and `7 Dec 2025` before it, for a narrow column.
+    pub fn day_time_near(self, t: i64, now: i64) -> String {
+        if parts(t + self.offset).0 == parts(now + self.offset).0 {
+            format!("{} {}", self.day_month(t), self.time(t))
+        } else {
+            self.day(t)
+        }
+    }
+
     /// `7 Dec 2026 17:22`, for the screens.
     pub fn day_time(self, t: i64) -> String {
         format!("{} {}", self.day(t), self.time(t))
     }
 }
 
-/// A duration in seconds as `45s`, `12m`, `3h 5m` or `2d 4h`.
+/// A length of time in minutes: minutes up to two hours, then hours, then days.
+pub fn span(minutes: u64) -> String {
+    match minutes {
+        0..=119 => format!("{minutes} min"),
+        120..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    }
+}
+
+/// How long ago something was, in words, from its age in seconds. Clocks differ by a little, so
+/// a time just ahead is now.
 pub fn ago(secs: i64) -> String {
-    let s = secs.max(0);
-    match s {
-        0..=59 => format!("{s}s"),
-        60..=3599 => format!("{}m", s / 60),
-        3600..=86_399 => format!("{}h {}m", s / 3600, s % 3600 / 60),
-        _ => format!("{}d {}h", s / 86_400, s % 86_400 / 3600),
+    const LITTLE: i64 = -5 * 60;
+    match u64::try_from(secs / 60) {
+        Err(_) if secs < LITTLE => "in the future".to_string(),
+        Err(_) | Ok(0) => "just now".to_string(),
+        Ok(minutes) => format!("{} ago", span(minutes)),
     }
 }
 
@@ -166,6 +184,8 @@ mod tests {
         assert_eq!(l.day_time(t), "18 Dec 2026 00:30");
         assert_eq!(l.time(t), "00:30");
         assert_eq!(l.day_month(t), "18 Dec");
+        assert_eq!(l.day_time_near(t, t + 86_400), "18 Dec 00:30");
+        assert_eq!(l.day_time_near(t, t + 30 * 86_400), "18 Dec 2026", "last year");
         let first = |iso: &str| l.day(parse_utc_iso(iso).unwrap());
         assert_eq!([first("2026-01-01T00:00:00Z"), first("2024-02-29T00:00:00Z")], ["1 Jan 2026", "29 Feb 2024"]);
         assert_eq!(parse_offset("+0200"), Some(7200));
@@ -175,10 +195,19 @@ mod tests {
 
     #[test]
     fn ago_forms() {
-        assert_eq!(ago(-5), "0s");
-        assert_eq!(ago(59), "59s");
-        assert_eq!(ago(120), "2m");
-        assert_eq!(ago(3 * 3600 + 5 * 60), "3h 5m");
-        assert_eq!(ago(2 * 86_400 + 4 * 3600), "2d 4h");
+        for (secs, says) in [
+            (-301, "in the future"),
+            (-300, "just now"),
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 min ago"),
+            (119 * 60 + 59, "119 min ago"),
+            (3 * 3600 + 5 * 60, "3 h ago"),
+            (47 * 3600, "47 h ago"),
+            (2 * 86_400 + 4 * 3600, "2 days ago"),
+        ] {
+            assert_eq!(ago(secs), says, "{secs}");
+        }
+        assert_eq!([span(47), span(119), span(900), span(3 * 1440 + 5)], ["47 min", "119 min", "15 h", "3 days"]);
     }
 }

@@ -31,7 +31,7 @@ Watching
   Servers pane such a server has a row of its own after the others, in yellow; it isn't counted.
 - The time beside a problem is when it began, not when stix first looked: it comes from the
   server's own reports of the last two hours, so a client that was off all night no longer says
-  "since" this morning. "before 15:46" means that it was there at 15:46 already, and stix can't
+  "since" this morning. "<15:46" means that it was there at 15:46 already, and stix can't
   tell how long. This goes for ZFS, SMART, DISK, UNIT, LOGINS, CPU, MEM and GPU. In the log, a
   line can now have an earlier time than the one above it.
 - New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
@@ -76,6 +76,14 @@ Using it
   the pane in use has a blue border. Every state has a mark in front of its word, such as
   `✓ fresh`, `! stale` or `✖ offline`, so it reads the same without colours. It uses as many
   colours as the terminal has, and none when `NO_COLOR` is set.
+- Problems is a table with heads, and shows since when in every window size. Servers has its
+  figures in columns that line up, without the lines of `=`, and says how many servers are
+  above and below. An offline server no longer says how long it has been up. Ages are in words:
+  `3 min ago`, `2 days ago`.
+- When nothing is wrong, the dashboard says so, and how many servers reported in the last
+  15 minutes.
+- When the hub can't be reached or a check fails, the Hub box says why in whole sentences, that
+  the last reports are still shown, and where the help says what to do.
 - "updates waiting" is yellow, not red, because it is no problem.
 - The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`
   are unchanged.

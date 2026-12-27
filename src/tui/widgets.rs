@@ -14,7 +14,11 @@ pub fn pane(title: &str, in_use: bool, depth: Depth) -> Block<'static> {
     Block::bordered()
         .border_type(if double { BorderType::Double } else { BorderType::Rounded })
         .border_style(border)
-        .title(Span::styled(format!(" {title} "), name))
+        // The border goes on for one column before the title.
+        .title(Line::from(vec![
+            Span::styled(if double { "═" } else { "─" }, border),
+            Span::styled(format!(" {title} "), name),
+        ]))
 }
 
 /// How many columns `s` takes.
@@ -53,6 +57,70 @@ pub fn fit(s: &str, w: usize) -> String {
     c + &" ".repeat(w.saturating_sub(n))
 }
 
+/// `s` at the right end of `w` columns: the times in a list stand under each other.
+pub fn right(s: &str, w: usize) -> String {
+    format!("{}{s}", " ".repeat(w.saturating_sub(width(s))))
+}
+
+/// `s` with a capital at the start.
+pub fn capital(s: &str) -> String {
+    let mut chars = s.chars();
+    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// These in one line of `w` columns, and "+2 more" for those that don't fit: nothing goes
+/// missing without a sign. The first is always there, cut if it has to be.
+pub fn as_many_as_fit(items: &[String], between: &str, w: usize) -> String {
+    let mut n = items.len();
+    loop {
+        let more = items.len() - n;
+        let tail = if more > 0 { format!("  +{more} more") } else { String::new() };
+        let text = items[..n].join(between);
+        if n <= 1 || width(&text) + tail.len() <= w {
+            return cut(&text, w.saturating_sub(tail.len())) + &tail;
+        }
+        n -= 1;
+    }
+}
+
+/// What a list doesn't show: `3 more below`, `2 more above`, or both; `None` when it shows all.
+pub fn hidden(above: usize, below: usize) -> Option<String> {
+    match (above, below) {
+        (0, 0) => None,
+        (0, n) => Some(format!("{n} more below")),
+        (n, 0) => Some(format!("{n} more above")),
+        (a, b) => Some(format!("{a} more above, {b} more below")),
+    }
+}
+
+/// `text` in lines of at most `w` columns, broken between words where it can be, and of at most
+/// `rows` lines; the last ends in `…` when something is left out.
+pub fn wrap(text: &str, w: usize, rows: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() && w > 0 {
+        if width(rest) <= w || lines.len() + 1 >= rows {
+            lines.push(cut(rest, w));
+            break;
+        }
+        // As much as fits, at least one character; then back to the last space in it.
+        let mut end = 0;
+        for (i, c) in rest.char_indices() {
+            let next = i + c.len_utf8();
+            if end > 0 && width(&rest[..next]) > w {
+                break;
+            }
+            end = next;
+        }
+        if !rest[end..].starts_with(' ') {
+            end = rest[..end].rfind(' ').filter(|&at| at > 0).unwrap_or(end);
+        }
+        lines.push(rest[..end].trim_end().to_string());
+        rest = rest[end..].trim_start();
+    }
+    lines
+}
+
 /// `line` cut to `w` columns, each part in its own style.
 pub fn cut_line(line: Line<'static>, w: usize) -> Line<'static> {
     let mut left = if line.width() <= w { return line } else { w };
@@ -86,6 +154,32 @@ pub fn top_for(sel: usize, rows: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_is_broken_between_words() {
+        let four = |text, rows| wrap(text, 4, rows);
+        assert_eq!(four("ab cd ef", 9), ["ab", "cd", "ef"]);
+        assert_eq!(four("abcd ef", 9), ["abcd", "ef"], "one that just fits");
+        assert_eq!(four("abcdefghi j", 9), ["abcd", "efgh", "i j"], "a word that is too long");
+        assert_eq!(four("ab cd ef", 2), ["ab", "cd …"], "and a sign when the rows are full");
+        assert_eq!(four("日本語 x", 9), ["日本", "語 x"], "two columns each");
+        assert!(four("  ", 9).is_empty() && wrap("ab", 0, 9).is_empty());
+    }
+
+    #[test]
+    fn what_does_not_fit_is_counted() {
+        let ips = ["10.0.0.1", "10.0.0.2", "10.0.0.3"].map(String::from);
+        assert_eq!(as_many_as_fit(&ips, "  ", 28), "10.0.0.1  10.0.0.2  10.0.0.3");
+        assert_eq!(as_many_as_fit(&ips, "  ", 27), "10.0.0.1  10.0.0.2  +1 more");
+        assert_eq!(as_many_as_fit(&ips, "  ", 26), "10.0.0.1  +2 more");
+        assert_eq!(as_many_as_fit(&ips, "  ", 14), "10.0…  +2 more", "the first, whatever happens");
+        assert_eq!(
+            [hidden(0, 0), hidden(0, 3), hidden(2, 0)].map(Option::unwrap_or_default),
+            ["", "3 more below", "2 more above"]
+        );
+        assert_eq!(hidden(2, 3).unwrap(), "2 more above, 3 more below");
+        assert_eq!((capital("could"), capital(""), right("ab", 4)), ("Could".into(), "".into(), "  ab".into()));
+    }
 
     #[test]
     fn cut_fit_and_scroll() {

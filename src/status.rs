@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
+use crate::clock;
 use crate::vitals::{key, value, AppState, Vitals};
 
 /// Under this age a file is fresh.
@@ -219,16 +220,26 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.future.map_or(s.age, |f| f.seen_for).as_secs() / 60;
         if let Some(f) = s.future {
             // Beside OFFLINE too: it says why the file's own time is no help.
-            let detail = format!("file dated {} in the future", span(f.ahead.as_secs() / 60));
+            let detail = format!("file dated {} in the future", clock::span(f.ahead.as_secs() / 60));
             out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
         }
         match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Offline,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
                 continue;
             }
             State::Stale if s.future.is_none() => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Stale,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
             }
             State::Stale | State::Fresh => {}
         }
@@ -269,15 +280,6 @@ pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Pr
 /// keep the order the app wrote them in (most serious first, docs/app-health.md).
 pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
-}
-
-/// A length of time, given in minutes: minutes up to two hours, then hours, then days.
-fn span(minutes: u64) -> String {
-    match minutes {
-        0..=119 => format!("{minutes} min"),
-        120..=2879 => format!("{} h", minutes / 60),
-        _ => format!("{} days", minutes / 1440),
-    }
 }
 
 /// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history
@@ -770,14 +772,6 @@ mod tests {
         assert!(judge(HUB, &[ok]).is_empty(), "collection takes a minute or two");
         let dup = ServerView { duplicate: Some("two machines report as s"), ..fresh("s", &v) };
         assert_eq!(kinds(&judge(HUB, &[dup])), vec![ProblemKind::Duplicate]);
-    }
-
-    #[test]
-    fn span_reads_in_minutes_hours_or_days() {
-        assert_eq!(span(47), "47 min");
-        assert_eq!(span(119), "119 min");
-        assert_eq!(span(900), "15 h");
-        assert_eq!(span(3 * 1440 + 5), "3 days");
     }
 
     #[test]

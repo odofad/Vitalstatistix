@@ -19,13 +19,15 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   shows the time of the last good one.
 - **Foot line**, on every page: the keys that do something right now, the likeliest first. A
   message takes its place until the next key or check.
-- **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
-  server whose IPs include the hub address), and problems on the hub machine itself.
+- **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
+  problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
+  or the check failed: why, that the last reports are still shown, and what to do.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. "since" (from the problem log) shows in the wide layout only; "before" a time
-  when no older sample says that it wasn't there yet.
-- **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+  app's own order. SINCE is a time, or a date after 24 hours; "<16:45" and "by 16 Dec" when no
+  older sample says that it wasn't there yet. Without a problem: how many servers reported.
+- **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
+- In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
 - **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
@@ -54,44 +56,44 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 5 ! 10                                                                    laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────────────────────╮╭ Servers 9 ─────────────────────────────────────────────────────────╮
-│ ✓ reachable   hub01 file: ✓ fresh 1m ago                                     ││ ================================================================== │
-│ Hub problems: ✓ none                                                         ││▶ hub01          ✓ fresh   17:31 · 1m ago                           │
-│                                                                              ││  10.8.0.1                                                          │
-╰──────────────────────────────────────────────────────────────────────────────╯│  up 41d 2h   last login: admin  17 Dec 2026 09:05                  │
-╭ Problems 15 ─────────────────────────────────────────────────────────────────╮│  last upgrade: 14 Dec 2026                                         │
-│  ✖ OFFLINE   backup02  no vitals for 15 h                       since 16 Dec ││ ================================================================== │
-│  ✖ OFFLINE   nas01     no vitals for 47 min                      since 16:58 ││  dl385          ✓ fresh   17:30 · 2m ago                           │
-│  ! MISSING   web03     no file on the hub                        since 17:00 ││  10.8.0.12  192.168.1.50                                           │
-│  ! STALE     pve02     no vitals for 26 min                      since 17:22 ││  up 14d 3h   last login: admin  17 Dec 2026 14:22                  │
-│  ✖ ZFS       dl385     a ZFS pool is not healthy                 since 16:50 ││  last upgrade: 14 Dec 2026  ·  ! updates waiting                   │
-│▶ ✖ SMART     dl385     a drive reports a SMART failure           since 16:50 ││ ================================================================== │
-│  ✖ DISK      media01   root disk 93% full                       before 16:40 ││  gw02           ✓ fresh   17:30 · 2m ago                           │
-│  ! UNIT      media01   jellyfin.service failed                  before 16:40 ││  10.8.0.20  203.0.113.7                                            │
-│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing         since 17:10 ││  up 62d 9h   last login: admin  17 Dec 2026 16:10                  │
-│  ! LOGINS    gw02      14 failed SSH logins in the last hour     since 17:05 ││  last upgrade: 14 Dec 2026                                         │
-│  ! FAIL2BAN  gw02      3 addresses banned                        since 17:05 ││ ================================================================== │
-│  ! CLOCK     build01   clock 7 min ahead of the hub's            since 17:00 ││  build01        ✓ fresh   17:29 · 3m ago                           │
-│  ! CPU       build01   load 19.5 on 8 cores for 30 min           since 17:00 ││  10.8.0.31                                                         │
-│  ! MEM       build01   memory 93% used for 30 min                since 17:00 ││  up 5d 1h   last login: ci  17 Dec 2026 17:02                      │
-│  ! GPU       ai01      GPU 91% busy for 30 min                   since 17:00 ││  last upgrade: 14 Dec 2026                                         │
-│                                                                              ││ ================================================================== │
-│                                                                              ││  media01        ✓ fresh   17:29 · 3m ago                           │
-│                                                                              ││  10.8.0.40  192.168.1.60                                           │
-│                                                                              ││  up 41d 2h   last login: admin  16 Dec 2026 21:48                  │
-│                                                                              ││  last upgrade: 14 Dec 2026                                         │
-│                                                                              ││ ================================================================== │
-│                                                                              ││  ai01           ✓ fresh   17:28 · 4m ago                           │
-│                                                                              ││  10.8.0.55                                                         │
-│                                                                              ││  up 3d 20h   last login: admin  17 Dec 2026 13:40                  │
-│                                                                              ││  last upgrade: 14 Dec 2026                                         │
-│                                                                              ││ ================================================================== │
-│                                                                              ││  pve02          ! stale   17:06 · 26m ago                          │
-│                                                                              ││  10.8.0.14  192.168.1.51                                           │
-│                                                                              ││  up 41d 2h   last login: admin  9 Dec 2026 20:11                   │
-│                                                                              ││  last upgrade: 14 Dec 2026  ·  ! updates waiting                   │
-│                                                                              ││ ================================================================== │
-│ Current problems only. Resolved ones are logged.                             ││ ↓ 3 more · fresh → stale → offline                                 │
+╭─ Hub ────────────────────────────────────────────────────────────────────────╮╭─ Servers 9 ────────────────────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago                        │
+│ Hub problems   none                                                          ││   Address      10.8.0.1                                            │
+╰──────────────────────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05                │
+╭─ Problems 15 ────────────────────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                                         │
+│     KIND      SERVER    PROBLEM                                        SINCE ││                                                                    │
+│   ✖ OFFLINE   backup02  no vitals for 15 h                            16 Dec ││   dl385        ✓ fresh    17:30   2 min ago                        │
+│   ✖ OFFLINE   nas01     no vitals for 47 min                           16:58 ││   Address      10.8.0.12  192.168.1.50                             │
+│   ! MISSING   web03     no file on the hub                             17:00 ││   Up           14d 3h    Login  admin  17 Dec 14:22                │
+│   ! STALE     pve02     no vitals for 26 min                           17:22 ││   Upgraded     14 Dec 2026   ! updates waiting                     │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││                                                                    │
+│ ▶ ✖ SMART     dl385     a drive reports a SMART failure                16:50 ││   gw02         ✓ fresh    17:30   2 min ago                        │
+│   ✖ DISK      media01   root disk 93% full                            <16:40 ││   Address      10.8.0.20  203.0.113.7                              │
+│   ! UNIT      media01   jellyfin.service failed                       <16:40 ││   Up           62d 9h    Login  admin  17 Dec 16:10                │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing              17:10 ││   Upgraded     14 Dec 2026                                         │
+│   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
+│   ! FAIL2BAN  gw02      3 addresses banned                             17:05 ││   build01      ✓ fresh    17:29   3 min ago                        │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's                 17:00 ││   Address      10.8.0.31                                           │
+│   ! CPU       build01   load 19.5 on 8 cores for 30 min                17:00 ││   Up           5d 1h     Login  ci  17 Dec 17:02                   │
+│   ! MEM       build01   memory 93% used for 30 min                     17:00 ││   Upgraded     14 Dec 2026                                         │
+│   ! GPU       ai01      GPU 91% busy for 30 min                        17:00 ││                                                                    │
+│                                                                              ││   media01      ✓ fresh    17:29   3 min ago                        │
+│                                                                              ││   Address      10.8.0.40  192.168.1.60                             │
+│                                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48                │
+│                                                                              ││   Upgraded     14 Dec 2026                                         │
+│                                                                              ││                                                                    │
+│                                                                              ││   ai01         ✓ fresh    17:28   4 min ago                        │
+│                                                                              ││   Address      10.8.0.55                                           │
+│                                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40                │
+│                                                                              ││   Upgraded     14 Dec 2026                                         │
+│                                                                              ││                                                                    │
+│                                                                              ││   pve02        ! stale    17:06   26 min ago                       │
+│                                                                              ││   Address      10.8.0.14  192.168.1.51                             │
+│                                                                              ││   Up           41d 2h    Login  admin  9 Dec 20:11                 │
+│                                                                              ││   Upgraded     14 Dec 2026   ! updates waiting                     │
+│                                                                              ││   3 more below                                                     │
+│                                                                              ││                                                                    │
+│ Current problems only. Resolved ones are in the log.                         ││                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────╯
  Enter details   Tab servers   l log   r check now   F1 all keys   q quit
 ```
@@ -101,11 +103,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > gw02                                                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Details ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Details ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                                                    │
 │  State                                                                    Logins and activity                                                      │
 │  state          ✓ fresh                                                   last login     admin  17 Dec 2026 16:10                                  │
-│  last report    17 Dec 2026 17:30 · 2m ago                                failed logins  14 in the last hour                                       │
+│  last report    17 Dec 2026 17:30 · 2 min ago                             failed logins  14 in the last hour                                       │
 │  hostname       gw02                                                      fail2ban       ! 3 banned                                                │
 │  uptime         up 62d 9h                                                                                                                          │
 │  IPs            10.8.0.20  203.0.113.7                                    Recent sudo (who and when)                                               │
@@ -148,7 +150,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > Problem log                                                               laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Problem log ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Problem log ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  date and time      event       kind       server          detail                                                                                  │
 │  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                                                         │
 │  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                               │
@@ -195,7 +197,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > Problem log                                                               laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Problem log ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Problem log ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  date and time      event       kind       server          detail                                                                                  │
 │  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                                                         │
 │  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                                               │
@@ -210,7 +212,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                                                    │
 │                                                                                                                                                    │
 │                                                                                                                                                    │
-│                             ╭ Clear log ─────────────────────────────────────────────────────────────────────────────╮                             │
+│                             ╭─ Clear log ────────────────────────────────────────────────────────────────────────────╮                             │
 │                             │                                                                                        │                             │
 │                             │  Clear the problem log?                                                                │                             │
 │                             │  Lines for problems that are still open are kept, so they are not logged as new.       │                             │
@@ -242,38 +244,38 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 5 ! 10                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────╮╭ Servers 9 ───────────────────────────────────────────╮
-│ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││ ==================================================== │
-│ Hub problems: ✓ none                                         ││▶ hub01          ✓ fresh   17:31 · 1m ago             │
-│                                                              ││  10.8.0.1                                            │
-╰──────────────────────────────────────────────────────────────╯│  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
-╭ Problems 15 ─────────────────────────────────────────────────╮│  last upgrade: 14 Dec 2026                           │
-│  ✖ OFFLINE   backup02  no vitals for 15 h                    ││ ==================================================== │
-│  ✖ OFFLINE   nas01     no vitals for 47 min                  ││  dl385          ✓ fresh   17:30 · 2m ago             │
-│  ! MISSING   web03     no file on the hub                    ││  10.8.0.12  192.168.1.50                             │
-│  ! STALE     pve02     no vitals for 26 min                  ││  up 14d 3h   last login: admin  17 Dec 2026 14:22    │
-│  ✖ ZFS       dl385     a ZFS pool is not healthy             ││  last upgrade: 14 Dec 2026  ·  ! updates waiting     │
-│▶ ✖ SMART     dl385     a drive reports a SMART failure       ││ ==================================================== │
-│  ✖ DISK      media01   root disk 93% full                    ││  gw02           ✓ fresh   17:30 · 2m ago             │
-│  ! UNIT      media01   jellyfin.service failed               ││  10.8.0.20  203.0.113.7                              │
-│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
-│  ! LOGINS    gw02      14 failed SSH logins in the last hour ││  last upgrade: 14 Dec 2026                           │
-│  ! FAIL2BAN  gw02      3 addresses banned                    ││ ==================================================== │
-│  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  build01        ✓ fresh   17:29 · 3m ago             │
-│  ! CPU       build01   load 19.5 on 8 cores for 30 min       ││  10.8.0.31                                           │
-│  ! MEM       build01   memory 93% used for 30 min            ││  up 5d 1h   last login: ci  17 Dec 2026 17:02        │
-│  ! GPU       ai01      GPU 91% busy for 30 min               ││  last upgrade: 14 Dec 2026                           │
-│                                                              ││ ==================================================== │
-│                                                              ││  media01        ✓ fresh   17:29 · 3m ago             │
-│                                                              ││  10.8.0.40  192.168.1.60                             │
-│                                                              ││  up 41d 2h   last login: admin  16 Dec 2026 21:48    │
-│                                                              ││  last upgrade: 14 Dec 2026                           │
-│                                                              ││ ==================================================== │
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.1                              │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05  │
+╭─ Problems 15 ────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
+│   ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   dl385        ✓ fresh    17:30   2 min ago          │
+│   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.12  192.168.1.50               │
+│   ! MISSING   web03     no file on the hub             17:00 ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││                                                      │
+│ ▶ ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   gw02         ✓ fresh    17:30   2 min ago          │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││   Address      10.8.0.20  203.0.113.7                │
+│   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026                           │
+│   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
+│   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   build01      ✓ fresh    17:29   3 min ago          │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.31                             │
+│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Up           5d 1h     Login  ci  17 Dec 17:02     │
+│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││                                                      │
+│                                                              ││   media01      ✓ fresh    17:29   3 min ago          │
+│                                                              ││   Address      10.8.0.40  192.168.1.60               │
+│                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
 │                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│ Current problems only. Resolved ones are logged.             ││ ↓ 5 more · fresh → stale → offline                   │
+│                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
+│                                                              ││   Address      10.8.0.55                             │
+│                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││   4 more below                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Enter details   Tab servers   l log   r check now   F1 all keys   q quit
 ```
@@ -283,11 +285,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > gw02                                        laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Details ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Details ────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │  State                                                     Logins and activity                                       │
 │  state          ✓ fresh                                    last login     admin  17 Dec 2026 16:10                   │
-│  last report    17 Dec 2026 17:30 · 2m ago                 failed logins  14 in the last hour                        │
+│  last report    17 Dec 2026 17:30 · 2 min ago              failed logins  14 in the last hour                        │
 │  hostname       gw02                                       fail2ban       ! 3 banned                                 │
 │  uptime         up 62d 9h                                                                                            │
 │  IPs            10.8.0.20  203.0.113.7                     Recent sudo (who and when)                                │
@@ -324,7 +326,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > Problem log                                 laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Problem log ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Problem log ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │  date and time      event       kind       server          detail                                                    │
 │  17 Dec 2026 16:50  ✖ APPEARED  SMART      dl385           a drive reports a SMART failure                           │
 │  17 Dec 2026 16:50  ✖ APPEARED  ZFS        dl385           a ZFS pool is not healthy                                 │
@@ -365,27 +367,27 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 5 ! 10                                                                    laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────────────────────╮╭ Ping gw02 10.8.0.20 ───────────────────────────────────────────────╮
-│ ✓ reachable   hub01 file: ✓ fresh 1m ago                                     ││                                                                    │
-│ Hub problems: ✓ none                                                         ││  PING 10.8.0.20 (10.8.0.20) 56(84) bytes of data.                  │
-│                                                                              ││  64 bytes from 10.8.0.20: icmp_seq=1 ttl=64 time=0.412 ms          │
-╰──────────────────────────────────────────────────────────────────────────────╯│  64 bytes from 10.8.0.20: icmp_seq=2 ttl=64 time=0.388 ms          │
-╭ Problems 15 ─────────────────────────────────────────────────────────────────╮│  64 bytes from 10.8.0.20: icmp_seq=3 ttl=64 time=0.401 ms          │
-│  ✖ OFFLINE   backup02  no vitals for 15 h                       since 16 Dec ││  64 bytes from 10.8.0.20: icmp_seq=4 ttl=64 time=0.395 ms          │
-│  ✖ OFFLINE   nas01     no vitals for 47 min                      since 16:58 ││  --- 10.8.0.20 ping statistics ---                                 │
-│  ! MISSING   web03     no file on the hub                        since 17:00 ││  4 packets transmitted, 4 received, 0% packet loss, time 3004ms    │
-│  ! STALE     pve02     no vitals for 26 min                      since 17:22 ││                                                                    │
-│  ✖ ZFS       dl385     a ZFS pool is not healthy                 since 16:50 ││  any key closes                                                    │
-│  ✖ SMART     dl385     a drive reports a SMART failure           since 16:50 ││                                                                    │
-│  ✖ DISK      media01   root disk 93% full                       before 16:40 ││                                                                    │
-│  ! UNIT      media01   jellyfin.service failed                  before 16:40 ││                                                                    │
-│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing         since 17:10 ││                                                                    │
-│  ! LOGINS    gw02      14 failed SSH logins in the last hour     since 17:05 ││                                                                    │
-│  ! FAIL2BAN  gw02      3 addresses banned                        since 17:05 ││                                                                    │
-│  ! CLOCK     build01   clock 7 min ahead of the hub's            since 17:00 ││                                                                    │
-│  ! CPU       build01   load 19.5 on 8 cores for 30 min           since 17:00 ││                                                                    │
-│  ! MEM       build01   memory 93% used for 30 min                since 17:00 ││                                                                    │
-│  ! GPU       ai01      GPU 91% busy for 30 min                   since 17:00 ││                                                                    │
+╭─ Hub ────────────────────────────────────────────────────────────────────────╮╭─ Ping gw02 10.8.0.20 ──────────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                                           ││                                                                    │
+│ Hub problems   none                                                          ││  PING 10.8.0.20 (10.8.0.20) 56(84) bytes of data.                  │
+╰──────────────────────────────────────────────────────────────────────────────╯│  64 bytes from 10.8.0.20: icmp_seq=1 ttl=64 time=0.412 ms          │
+╭─ Problems 15 ────────────────────────────────────────────────────────────────╮│  64 bytes from 10.8.0.20: icmp_seq=2 ttl=64 time=0.388 ms          │
+│     KIND      SERVER    PROBLEM                                        SINCE ││  64 bytes from 10.8.0.20: icmp_seq=3 ttl=64 time=0.401 ms          │
+│ ▶ ✖ OFFLINE   backup02  no vitals for 15 h                            16 Dec ││  64 bytes from 10.8.0.20: icmp_seq=4 ttl=64 time=0.395 ms          │
+│   ✖ OFFLINE   nas01     no vitals for 47 min                           16:58 ││  --- 10.8.0.20 ping statistics ---                                 │
+│   ! MISSING   web03     no file on the hub                             17:00 ││  4 packets transmitted, 4 received, 0% packet loss, time 3004ms    │
+│   ! STALE     pve02     no vitals for 26 min                           17:22 ││                                                                    │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy                      16:50 ││  any key closes                                                    │
+│   ✖ SMART     dl385     a drive reports a SMART failure                16:50 ││                                                                    │
+│   ✖ DISK      media01   root disk 93% full                            <16:40 ││                                                                    │
+│   ! UNIT      media01   jellyfin.service failed                       <16:40 ││                                                                    │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing              17:10 ││                                                                    │
+│   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
+│   ! FAIL2BAN  gw02      3 addresses banned                             17:05 ││                                                                    │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's                 17:00 ││                                                                    │
+│   ! CPU       build01   load 19.5 on 8 cores for 30 min                17:00 ││                                                                    │
+│   ! MEM       build01   memory 93% used for 30 min                     17:00 ││                                                                    │
+│   ! GPU       ai01      GPU 91% busy for 30 min                        17:00 ││                                                                    │
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
@@ -402,7 +404,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
-│ Current problems only. Resolved ones are logged.                             ││                                                                    │
+│ Current problems only. Resolved ones are in the log.                         ││                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────╯
  any key close
 ```
@@ -412,7 +414,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > Help                                        laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Help ────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ Help ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │  stix in a nutshell                                                                                                  │
 │                                                                                                                      │
@@ -453,7 +455,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers > About stix                                  laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ About stix ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+╭─ About stix ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -494,38 +496,38 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 5 ! 10                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────╮╭ Servers 9 ───────────────────────────────────────────╮
-│ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││ ==================================================== │
-│ Hub problems: ✓ none                                         ││  ai01           ✓ fresh   17:28 · 4m ago             │
-│                                                              ││  10.8.0.55                                           │
-╰──────────────────────────────────────────────────────────────╯│  up 3d 20h   last login: admin  17 Dec 2026 13:40    │
-╭ Problems 15 ─────────────────────────────────────────────────╮│  last upgrade: 14 Dec 2026                           │
-│  ✖ OFFLINE   backup02  no vitals for 15 h                    ││ ==================================================== │
-│  ✖ OFFLINE   nas01     no vitals for 47 min                  ││  pve02          ! stale   17:06 · 26m ago            │
-│  ! MISSING   web03     no file on the hub                    ││  10.8.0.14  192.168.1.51                             │
-│  ! STALE     pve02     no vitals for 26 min                  ││  up 41d 2h   last login: admin  9 Dec 2026 20:11     │
-│  ✖ ZFS       dl385     a ZFS pool is not healthy             ││  last upgrade: 14 Dec 2026  ·  ! updates waiting     │
-│  ✖ SMART     dl385     a drive reports a SMART failure       ││ ==================================================== │
-│  ✖ DISK      media01   root disk 93% full                    ││  nas01          ✖ offline 16:45 · 47m ago            │
-│  ! UNIT      media01   jellyfin.service failed               ││  10.8.0.16                                           │
-│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  up 41d 2h   last login: admin  15 Dec 2026 10:00    │
-│  ! LOGINS    gw02      14 failed SSH logins in the last hour ││  last upgrade: 14 Dec 2026                           │
-│  ! FAIL2BAN  gw02      3 addresses banned                    ││ ==================================================== │
-│  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  backup02       ✖ offline 02:32 · 15h 0m ago         │
-│  ! CPU       build01   load 19.5 on 8 cores for 30 min       ││  10.8.0.18                                           │
-│  ! MEM       build01   memory 93% used for 30 min            ││  up 41d 2h   last login: none                        │
-│  ! GPU       ai01      GPU 91% busy for 30 min               ││  last upgrade: 14 Dec 2026                           │
-│                                                              ││ ==================================================== │
-│                                                              ││▶ web03          ! no file on the hub                 │
-│                                                              ││  —                                                   │
-│                                                              ││  up —   last login: —                                │
-│                                                              ││  last upgrade: —                                     │
-│                                                              ││ ==================================================== │
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││   media01      ✓ fresh    17:29   3 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.40  192.168.1.60               │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  16 Dec 21:48  │
+╭─ Problems 15 ────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
+│ ▶ ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   ai01         ✓ fresh    17:28   4 min ago          │
+│   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.55                             │
+│   ! MISSING   web03     no file on the hub             17:00 ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Upgraded     14 Dec 2026                           │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││                                                      │
+│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   pve02        ! stale    17:06   26 min ago         │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││   Address      10.8.0.14  192.168.1.51               │
+│   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           41d 2h    Login  admin  9 Dec 20:11   │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
+│   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   nas01        ✖ offline  16:45   47 min ago         │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.16                             │
+│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Up           —         Login  admin  15 Dec 10:00  │
+│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││                                                      │
+│                                                              ││   backup02     ✖ offline  02:32   15 h ago           │
+│                                                              ││   Address      10.8.0.18                             │
+│                                                              ││   Up           —         Login  none                 │
+│                                                              ││   Upgraded     14 Dec 2026                           │
 │                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│ Current problems only. Resolved ones are logged.             ││ fresh → stale → offline                              │
+│                                                              ││ ▶ web03        ! no file on the hub                  │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│                                                              ││   4 more above                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  ! web03 has no file on the hub
 ```
@@ -535,38 +537,38 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 6 ! 10                               laptop-1   ✖ hub unreachable   ! last checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────╮╭ Servers 9 ───────────────────────────────────────────╮
-│ ✖ unreachable   10.8.0.1                                     ││ ==================================================== │
-│ ssh: connect to host 10.8.0.1 port 22: No route to host; Co… ││▶ hub01          ✓ fresh   17:31 · 1m ago             │
-│                                                              ││  10.8.0.1                                            │
-╰──────────────────────────────────────────────────────────────╯│  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
-╭ Problems 16 ─────────────────────────────────────────────────╮│  last upgrade: 14 Dec 2026                           │
-│▶ ✖ HUB       10.8.0.1  unreachable: ssh: connect to host 10.…││ ==================================================== │
-│  ✖ OFFLINE   backup02  no vitals for 15 h                    ││  dl385          ✓ fresh   17:30 · 2m ago             │
-│  ✖ OFFLINE   nas01     no vitals for 47 min                  ││  10.8.0.12  192.168.1.50                             │
-│  ! MISSING   web03     no file on the hub                    ││  up 14d 3h   last login: admin  17 Dec 2026 14:22    │
-│  ! STALE     pve02     no vitals for 26 min                  ││  last upgrade: 14 Dec 2026  ·  ! updates waiting     │
-│  ✖ ZFS       dl385     a ZFS pool is not healthy             ││ ==================================================== │
-│  ✖ SMART     dl385     a drive reports a SMART failure       ││  gw02           ✓ fresh   17:30 · 2m ago             │
-│  ✖ DISK      media01   root disk 93% full                    ││  10.8.0.20  203.0.113.7                              │
-│  ! UNIT      media01   jellyfin.service failed               ││  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
-│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  last upgrade: 14 Dec 2026                           │
-│  ! LOGINS    gw02      14 failed SSH logins in the last hour ││ ==================================================== │
-│  ! FAIL2BAN  gw02      3 addresses banned                    ││  build01        ✓ fresh   17:29 · 3m ago             │
-│  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  10.8.0.31                                           │
-│  ! CPU       build01   load 19.5 on 8 cores for 30 min       ││  up 5d 1h   last login: ci  17 Dec 2026 17:02        │
-│  ! MEM       build01   memory 93% used for 30 min            ││  last upgrade: 14 Dec 2026                           │
-│  ! GPU       ai01      GPU 91% busy for 30 min               ││ ==================================================== │
-│                                                              ││  media01        ✓ fresh   17:29 · 3m ago             │
-│                                                              ││  10.8.0.40  192.168.1.60                             │
-│                                                              ││  up 41d 2h   last login: admin  16 Dec 2026 21:48    │
-│                                                              ││  last upgrade: 14 Dec 2026                           │
-│                                                              ││ ==================================================== │
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ ✖ The hub 10.8.0.1 can't be reached.                         ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│   ssh: connect to host 10.8.0.1 port 22: No route to host;   ││   Address      10.8.0.1                              │
+│   Connection closed                                          ││   Up           41d 2h    Login  admin  17 Dec 09:05  │
+│   The last reports are still shown. F1 says under HUB what   ││   Upgraded     14 Dec 2026                           │
+│   to do. r checks again.                                     ││                                                      │
+╰──────────────────────────────────────────────────────────────╯│   dl385        ✓ fresh    17:30   2 min ago          │
+╭─ Problems 16 ────────────────────────────────────────────────╮│   Address      10.8.0.12  192.168.1.50               │
+│     KIND      SERVER    PROBLEM                        SINCE ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│ ▶ ✖ HUB       10.8.0.1  unreachable: ssh: connect to … 17:31 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││                                                      │
+│   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   gw02         ✓ fresh    17:30   2 min ago          │
+│   ! MISSING   web03     no file on the hub             17:00 ││   Address      10.8.0.20  203.0.113.7                │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Upgraded     14 Dec 2026                           │
+│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││                                                      │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││   build01      ✓ fresh    17:29   3 min ago          │
+│   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Address      10.8.0.31                             │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Up           5d 1h     Login  ci  17 Dec 17:02     │
+│   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││   Upgraded     14 Dec 2026                           │
+│   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││                                                      │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   media01      ✓ fresh    17:29   3 min ago          │
+│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Address      10.8.0.40  192.168.1.60               │
+│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││   Upgraded     14 Dec 2026                           │
 │                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│                                                              ││                                                      │
-│ Current problems only. Resolved ones are logged.             ││ ↓ 5 more · fresh → stale → offline                   │
+│                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
+│                                                              ││   Address      10.8.0.55                             │
+│                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││   4 more below                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Tab servers   l log   r check now   F1 all keys   q quit
 ```
@@ -576,38 +578,38 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ```text
  stix   Servers ✖ 5 ! 10                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
-╭ Hub ─────────────────────────────────────────────────────────╮╭ Servers 9 ───────────────────────────────────────────╮
-│ ✓ reachable   hub01 file: ✓ fresh 1m ago                     ││ ==================================================== │
-│ Hub problems: ✓ none                                         ││▶ hub01          ✓ fresh   17:31 · 1m ago             │
-│                                                              ││  10.8.0.1                                            │
-╰──────────────────────────────────────────────────────────────╯│  up 41d 2h   last login: admin  17 Dec 2026 09:05    │
-╔ Problems 15 ═════════════════════════════════════════════════╗│  last upgrade: 14 Dec 2026                           │
-║▶ ✖ OFFLINE   backup02  no vitals for 15 h                    ║│ ==================================================== │
-║  ✖ OFFLINE   nas01     no vitals for 47 min                  ║│  dl385          ✓ fresh   17:30 · 2m ago             │
-║  ! MISSING   web03     no file on the hub                    ║│  10.8.0.12  192.168.1.50                             │
-║  ! STALE     pve02     no vitals for 26 min                  ║│  up 14d 3h   last login: admin  17 Dec 2026 14:22    │
-║  ✖ ZFS       dl385     a ZFS pool is not healthy             ║│  last upgrade: 14 Dec 2026  ·  ! updates waiting     │
-║  ✖ SMART     dl385     a drive reports a SMART failure       ║│ ==================================================== │
-║  ✖ DISK      media01   root disk 93% full                    ║│  gw02           ✓ fresh   17:30 · 2m ago             │
-║  ! UNIT      media01   jellyfin.service failed               ║│  10.8.0.20  203.0.113.7                              │
-║  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ║│  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
-║  ! LOGINS    gw02      14 failed SSH logins in the last hour ║│  last upgrade: 14 Dec 2026                           │
-║  ! FAIL2BAN  gw02      3 addresses banned                    ║│ ==================================================== │
-║  ! CLOCK     build01   clock 7 min ahead of the hub's        ║│  build01        ✓ fresh   17:29 · 3m ago             │
-║  ! CPU       build01   load 19.5 on 8 cores for 30 min       ║│  10.8.0.31                                           │
-║  ! MEM       build01   memory 93% used for 30 min            ║│  up 5d 1h   last login: ci  17 Dec 2026 17:02        │
-║  ! GPU       ai01      GPU 91% busy for 30 min               ║│  last upgrade: 14 Dec 2026                           │
-║                                                              ║│ ==================================================== │
-║                                                              ║│  media01        ✓ fresh   17:29 · 3m ago             │
-║                                                              ║│  10.8.0.40  192.168.1.60                             │
-║                                                              ║│  up 41d 2h   last login: admin  16 Dec 2026 21:48    │
-║                                                              ║│  last upgrade: 14 Dec 2026                           │
-║                                                              ║│ ==================================================== │
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.1                              │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05  │
+╔═ Problems 15 ════════════════════════════════════════════════╗│   Upgraded     14 Dec 2026                           │
+║     KIND      SERVER    PROBLEM                        SINCE ║│                                                      │
+║ ▶ ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ║│   dl385        ✓ fresh    17:30   2 min ago          │
+║   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ║│   Address      10.8.0.12  192.168.1.50               │
+║   ! MISSING   web03     no file on the hub             17:00 ║│   Up           14d 3h    Login  admin  17 Dec 14:22  │
+║   ! STALE     pve02     no vitals for 26 min           17:22 ║│   Upgraded     14 Dec 2026   ! updates waiting       │
+║   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ║│                                                      │
+║   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ║│   gw02         ✓ fresh    17:30   2 min ago          │
+║   ✖ DISK      media01   root disk 93% full            <16:40 ║│   Address      10.8.0.20  203.0.113.7                │
+║   ! UNIT      media01   jellyfin.service failed       <16:40 ║│   Up           62d 9h    Login  admin  17 Dec 16:10  │
+║   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ║│   Upgraded     14 Dec 2026                           │
+║   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ║│                                                      │
+║   ! FAIL2BAN  gw02      3 addresses banned             17:05 ║│   build01      ✓ fresh    17:29   3 min ago          │
+║   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ║│   Address      10.8.0.31                             │
+║   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ║│   Up           5d 1h     Login  ci  17 Dec 17:02     │
+║   ! MEM       build01   memory 93% used for 30 min     17:00 ║│   Upgraded     14 Dec 2026                           │
+║   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ║│                                                      │
+║                                                              ║│   media01      ✓ fresh    17:29   3 min ago          │
+║                                                              ║│   Address      10.8.0.40  192.168.1.60               │
+║                                                              ║│   Up           41d 2h    Login  admin  16 Dec 21:48  │
+║                                                              ║│   Upgraded     14 Dec 2026                           │
 ║                                                              ║│                                                      │
-║                                                              ║│                                                      │
-║                                                              ║│                                                      │
-║                                                              ║│                                                      │
-║ Current problems only. Resolved ones are logged.             ║│ ↓ 5 more · fresh → stale → offline                   │
+║                                                              ║│   ai01         ✓ fresh    17:28   4 min ago          │
+║                                                              ║│   Address      10.8.0.55                             │
+║                                                              ║│   Up           3d 20h    Login  admin  17 Dec 13:40  │
+║                                                              ║│   Upgraded     14 Dec 2026                           │
+║                                                              ║│   4 more below                                       │
+║ Current problems only. Resolved ones are in the log.         ║│                                                      │
 ╚══════════════════════════════════════════════════════════════╝╰──────────────────────────────────────────────────────╯
  Enter details   Tab servers   l log   r check now   F1 all keys   q quit
 ```

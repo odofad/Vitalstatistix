@@ -89,21 +89,22 @@ it checks next. When a check fails, the time stays that of the last good one.
 
 Below it are three panes.
 
-  Hub        whether the hub can be reached, and how old the hub's own file is.
-             Problems on the hub machine itself, and what a HUB line says, are listed here too.
-             "+2 more" counts those that don't fit; the Problems list has them all.
-             If the hub can't be reached, the reason stands under it.
+  Hub        how old the hub's own file is, and the problems of the hub machine itself. What a
+             HUB line says is listed here too. "+2 more" counts those that don't fit; the
+             Problems list has them all.
+             If the hub can't be reached or the check failed, the box says why instead.
 
-  Problems   what is wrong right now, one line each: the kind of problem, the server,
-             what is wrong, and (in a wide window) since when. "before 15:46" means that it
-             was there at 15:46 already, and stix can't tell how long; after a day it says
-             "by 26 Dec".
+  Problems   what is wrong right now, one line each: the kind of problem, the server, what is
+             wrong, and since when. "<15:46" means that it was there at 15:46 already, and stix
+             can't tell how long. After a day it gives the date, "26 Dec" or "by 26 Dec".
+             A line that ends in "…" can be read whole in the details (Enter).
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
                line 1  name, state (fresh, stale or offline), when it last reported
-               line 2  its addresses, WireGuard first
-               line 3  how long it has been up, and the last person who logged in
+               line 2  its addresses, WireGuard first; "+2 more" when they don't all fit
+               line 3  how long it has been up (a dash when it is offline: nobody knows), and
+                       the last person who logged in
                line 4  when it was last upgraded, and "updates waiting" when there are
              A server you expect that has no file on the hub (see MISSING below) comes after
              the others, with a ! and dashes. The number at the top doesn't count it, and it
@@ -154,7 +155,7 @@ instead; make the window bigger.
 stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
 The check runs in the background, so the screen never freezes; the top line says
 "checking" while it runs, or "waiting for another stix" while another one checks. The "ago"
-times count up every second in between.
+times go on in between.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
@@ -369,7 +370,7 @@ The whole list is stale or offline at once
 `stix` says "config not found; run `stix setup client` first"
   This machine (or this user) is not set up as a client yet. Run `stix setup client`.
 
-`stix status` says "could not check"
+`stix status` or the Hub box says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
   "another stix hangs": a second dashboard, or a `stix status` run by cron, has been in one

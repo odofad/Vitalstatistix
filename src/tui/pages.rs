@@ -10,7 +10,7 @@ use super::app::{App, Screen};
 use super::frame;
 use super::look::{self, Depth};
 use super::marks::Mark;
-use super::widgets::{centered, cut_lines, fit, pane, width};
+use super::widgets::{centered, cut_lines, fit, pane, right, width};
 use super::words;
 use crate::about;
 use crate::clock;
@@ -162,7 +162,7 @@ fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
     let mut left = vec![Line::raw(""), heading("State"), row("state", [mark.with(word)])];
     left.push(row(
         "last report",
-        [quiet(format!("{} · {} ago", app.local.day_time(row_.seen), clock::ago(app.now - row_.seen)))],
+        [quiet(format!("{} · {}", app.local.day_time(row_.seen), clock::ago(app.now - row_.seen)))],
     ));
     if let Some(why) = &row_.unreadable {
         left.push(row("unreadable", [words::kind(ProblemKind::Unreadable).with(why)]));
@@ -311,11 +311,6 @@ fn merge(left: Vec<Line<'static>>, right: Vec<Line<'static>>, width: usize) -> V
             Line::from(spans)
         })
         .collect()
-}
-
-/// `s` at the right end of `w` columns: the times in a list stand under each other.
-fn right(s: &str, w: usize) -> String {
-    format!("{}{s}", " ".repeat(w.saturating_sub(width(s))))
 }
 
 /// The log, newest first.

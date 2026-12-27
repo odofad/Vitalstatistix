@@ -213,6 +213,8 @@ Keyboard first, the same keys as Magvault where they overlap:
 - `NO_COLOR`, `TERM` and `COLORTERM` decide how many colours the terminal gets: exact, 256, 16 or none. Every screen says the same without colours; there the pane in use has a double border.
 - Marks, only in `marks.rs`, each with its word: ✓ done or checked, ● happening now (in the good colour for a link that is up, `Mark::Live`), ○ not yet, `!` needs a look, ✖ failed or refused, ▶ the selected row, — no value. A state that fits none is a question for the design, not a new mark.
 - A stored value reaches a screen only through the table in `words.rs`.
+- Tables: heads in quiet capitals, columns as wide as their content needs up to a limit, the same in every row. The free text gets the rest; only that and a very long name end in `…`. What a list leaves out is counted (`+2 more`, `3 more below`), and the selected row is always whole on the screen.
+- An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.
 - Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
 - Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.
 - The header, one line on every page and an empty line under it (`frame.rs`): the program's name, the page, and what is open on it after `>`, on the dashboard the number of serious problems and of warnings instead; then this computer's name, the hub's state, and the last and next check. It claims nothing before the first check ends, and after one that failed the time is that of the last good one. When it is too long, the computer's name is cut first, then the name of what is open.

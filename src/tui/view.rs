@@ -1,30 +1,31 @@
-//! Drawing the dashboard (docs/mockups/stix.md). Pure: it reads the [`App`] only.
+//! Drawing the dashboard (docs/mockups/stix.md): the Hub box and the Problems table; `servers`
+//! has the third pane. Pure: it reads the [`App`] only.
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::app::{App, Login, Pane, Screen, ServerRow};
+use super::app::{App, Pane, ProblemRow, Screen};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::widgets::{cut, cut_lines, fit, pane, top_for, width};
-use super::{frame, pages, words};
+use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap};
+use super::{frame, pages, servers, words};
 use super::{MIN_H, MIN_W};
 use crate::clock;
 use crate::fetch::HubError;
-use crate::status::ProblemKind;
-use crate::vitals::key;
+use crate::status::{Problem, ProblemKind, State, FRESH_UNDER};
 
-/// Rows one server takes in the Servers pane: a separator and four lines.
-const SERVER_ROWS: usize = 5;
-/// The Problems pane shows "since" from this inner width (the 150×42 layout).
-const SINCE_FROM: usize = 70;
-/// `before 15:46`, or `since 15:46`.
-const SINCE_W: usize = 12;
-/// A name in the Servers pane, and the word for its state.
-const NAME_W: usize = 15;
-const STATE_W: usize = 8;
+/// The labels in the Hub box; a long name of the hub gets more, up to the second.
+const LABEL_W: usize = 15;
+const LABEL_MAX: usize = 26;
+/// The most lines that a reason gets in the Hub box.
+const REASON_ROWS: usize = 3;
+/// The narrowest and widest KIND, and the narrowest SERVER. The widest is a quarter of the pane.
+const KIND_W: (usize, usize) = (4, 12);
+const NAME_MIN: usize = 6;
+/// Between two columns.
+const GAP: &str = "  ";
 
 pub fn draw(f: &mut Frame, app: &App) {
     draw_screen(f, app);
@@ -63,109 +64,104 @@ pub fn servers_area(area: Rect) -> Rect {
 
 fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] = columns(area);
-    let [hub, problems] = Layout::vertical([Constraint::Length(5), Constraint::Min(0)]).areas(left);
-    draw_hub(f, app, hub);
-    draw_problems(f, app, problems);
-    draw_servers(f, app, right);
+    let inner = usize::from(left.width.saturating_sub(2));
+    let hub = hub_lines(app, inner);
+    let height = u16::try_from(hub.len() + 2).unwrap_or(u16::MAX);
+    let [top, below] = Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(left);
+    f.render_widget(Paragraph::new(cut_lines(hub, inner)).block(pane("Hub", false, app.depth)), top);
+    draw_problems(f, app, below);
+    servers::draw(f, app, right);
 }
 
 /// A pane's text before the first answer; not "checking" once a check was lost.
-fn no_answer_yet(running: bool) -> Line<'static> {
+pub fn no_answer_yet(running: bool) -> Line<'static> {
     let says = if running { Mark::Now.with("checking …") } else { Mark::NotYet.with("not checked yet") };
-    Line::from(vec![Span::raw("  "), says])
-}
-
-/// These in one line of `w` characters, and "+2 more" for those that don't fit: nothing goes
-/// missing without a sign. The first is always there, cut if it has to be.
-fn as_many_as_fit(items: &[String], w: usize) -> String {
-    let mut n = items.len();
-    loop {
-        let more = items.len() - n;
-        let tail = if more > 0 { format!(" +{more} more") } else { String::new() };
-        let text = items[..n].join("; ");
-        if n <= 1 || width(&text) + tail.len() <= w {
-            return cut(&text, w.saturating_sub(tail.len())) + &tail;
-        }
-        n -= 1;
-    }
+    Line::from(vec![Span::raw(" "), says])
 }
 
 /// The worst of these kinds of problem, for a line that names several.
-fn worst(kinds: impl IntoIterator<Item = ProblemKind>) -> Mark {
-    if kinds.into_iter().any(|k| words::kind(k) == Mark::Stop) {
+fn worst(problems: &[&Problem]) -> Mark {
+    if problems.iter().any(|p| words::kind(p.kind) == Mark::Stop) {
         Mark::Stop
     } else {
         Mark::Look
     }
 }
 
-fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
-    let w = usize::from(area.width.saturating_sub(4));
-    let mut lines = Vec::new();
-    if let Some(running) = app.waiting() {
-        lines.push(Line::from(if running {
-            vec![Span::raw(" "), Mark::Now.with(&format!("checking {} …", app.hub))]
-        } else {
-            vec![Span::raw(" "), Mark::NotYet.with("not checked yet"), Span::raw(format!("   {}", app.hub))]
-        }));
-    } else if let Some(err) = &app.hub_error {
-        let what = match err {
-            HubError::Unreachable(_) => "unreachable",
-            HubError::FolderUnreadable(_) => "folder can't be read",
-        };
-        lines.push(Line::from(vec![Span::raw(" "), Mark::Stop.with(what), Span::raw(format!("   {}", app.hub))]));
-        lines.push(Line::raw(format!(" {}", cut(err.reason(), w))));
-    } else {
-        let mut line = vec![Span::raw(" "), Mark::Good.with("reachable")];
-        match app.hub_server() {
-            Some(s) => {
-                let (mark, word) = words::state(app.state(s));
-                line.push(Span::raw(format!("   {} ", s.name)));
-                line.push(Span::styled("file: ", look::quiet()));
-                line.push(mark.with(word));
-                line.push(Span::styled(format!(" {} ago", clock::ago(app.now - s.seen)), look::quiet()));
-            }
-            None => {
-                line.push(Span::raw("   "));
-                line.push(Mark::Look.with("the hub's own file is not there"));
-            }
-        }
-        lines.push(Line::from(line));
-    }
-    let rows = usize::from(area.height.saturating_sub(2));
-    let room = rows.saturating_sub(lines.len() + usize::from(app.error.is_some()));
-    let (hub, machine): (Vec<_>, Vec<_>) = app.hub_problems().into_iter().partition(|p| p.kind == ProblemKind::Hub);
-    let mut groups: Vec<Vec<_>> = vec![
-        machine.iter().map(|p| (p.kind, format!("{} {}", p.label(), p.detail))).collect(),
-        hub.iter().map(|p| (p.kind, p.detail.clone())).collect(),
-    ];
-    if room < 2 {
-        groups = vec![groups.concat()];
-    }
-    let mut unshown = 0;
-    let mut title = " Hub problems: ";
-    for group in groups.iter().filter(|g| !g.is_empty()) {
-        if room == 0 {
-            unshown = group.len();
-            continue;
-        }
-        let texts: Vec<String> = group.iter().map(|(_, text)| text.clone()).collect();
-        let text = as_many_as_fit(&texts, (w + 1).saturating_sub(title.len() + marks::WIDTH));
-        lines.push(Line::from(vec![
-            Span::styled(title, look::quiet()),
-            worst(group.iter().map(|(kind, _)| *kind)).with(&text),
-        ]));
-        title = " ";
-    }
-    if groups.iter().all(Vec::is_empty) && app.hub_error.is_none() && app.waiting().is_none() {
-        lines.push(Line::from(vec![Span::styled(title, look::quiet()), Mark::Good.with("none")]));
-    }
+/// Two lines, and a third for what the HUB lines say beside problems of the hub's own machine.
+/// When the last check got nothing, why that is and what to do about it stands there instead.
+fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     if let Some(e) = &app.error {
-        let tail = if unshown > 0 { format!(" +{unshown} hub problems") } else { String::new() };
-        let text = cut(e, w.saturating_sub(tail.len() + marks::WIDTH));
-        lines.push(Line::from(vec![Span::raw(" "), Mark::Stop.with(&format!("{text}{tail}"))]));
+        return failure(app, w, &capital(e), None, "F1 says under Troubleshooting what to do. r checks again.");
     }
-    f.render_widget(Paragraph::new(cut_lines(lines, w + 2)).block(pane("Hub", false, app.depth)), area);
+    if let Some(running) = app.waiting() {
+        let first = Mark::Now.with(&format!("checking {} …", app.hub));
+        return vec![if running { Line::from(vec![Span::raw(" "), first]) } else { no_answer_yet(false) }];
+    }
+    if let Some(e) = &app.hub_error {
+        let what = match e {
+            HubError::Unreachable(_) => format!("The hub {} can't be reached.", app.hub),
+            HubError::FolderUnreadable(_) => format!("The hub {} answers, but its folder can't be read.", app.hub),
+        };
+        return failure(app, w, &what, Some(e.reason()), "F1 says under HUB what to do. r checks again.");
+    }
+    let name = app.hub_server().map(|s| format!("{} file", s.name));
+    let label_w = name.as_deref().map_or(0, |n| width(n) + GAP.len()).clamp(LABEL_W, LABEL_MAX);
+    let label = |text: &str| quiet(&format!(" {}{GAP}", fit(text, label_w - GAP.len())));
+    let mut lines = vec![match app.hub_server() {
+        Some(s) => {
+            let (mark, word) = words::state(app.state(s));
+            // Of a long name the end goes, and "file" stays.
+            let name = cut(&s.name, label_w - GAP.len() - " file".len());
+            let age = quiet(&format!("   {}", clock::ago(app.now - s.seen)));
+            Line::from(vec![label(&format!("{name} file")), mark.with(word), age])
+        }
+        None => Line::from(vec![label("Its own file"), Mark::Look.with("not there")]),
+    }];
+    let (sentences, machine): (Vec<_>, Vec<_>) =
+        app.hub_problems().into_iter().partition(|p| p.kind == ProblemKind::Hub);
+    let mut title = "Hub problems";
+    for group in [machine, sentences].iter().filter(|g| !g.is_empty()) {
+        let text = |p: &&Problem| match p.kind {
+            ProblemKind::Hub => p.detail.clone(),
+            _ => format!("{} {}", p.label(), p.detail),
+        };
+        let texts: Vec<String> = group.iter().map(text).collect();
+        let room = w.saturating_sub(1 + label_w + marks::WIDTH + 1);
+        lines.push(Line::from(vec![label(title), worst(group).with(&as_many_as_fit(&texts, "; ", room))]));
+        title = "";
+    }
+    if lines.len() == 1 {
+        lines.push(Line::from(vec![label(title), plain("none")]));
+    }
+    lines
+}
+
+/// Why there is no new answer, in whole sentences: what is so, what the tool said, what the
+/// screen still shows, and what to do.
+fn failure(app: &App, w: usize, what: &str, reason: Option<&str>, to_do: &str) -> Vec<Line<'static>> {
+    let room = w.saturating_sub(2 + marks::WIDTH);
+    let below = |text: String| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
+    let mut lines = Vec::new();
+    for (i, text) in wrap(what, room, REASON_ROWS).into_iter().enumerate() {
+        // The mark is in front of the first; the others start under its word.
+        lines.push(if i == 0 {
+            Line::from(vec![Span::raw(" "), Mark::Stop.with(&text)])
+        } else {
+            Line::from(vec![Span::raw(" "), Mark::Stop.goes_on(&text)])
+        });
+    }
+    lines.extend(reason.into_iter().flat_map(|r| wrap(r, room, REASON_ROWS)).map(below));
+    let shown = if app.row_count() > 0 { "The last reports are still shown. " } else { "" };
+    lines.extend(wrap(&format!("{shown}{to_do}"), room, REASON_ROWS).into_iter().map(below));
+    lines
+}
+
+/// The widths of KIND and SERVER, from all the rows, so that they don't change while scrolling.
+fn problem_columns(problems: &[ProblemRow], w: usize) -> (usize, usize) {
+    let widest = |text: fn(&Problem) -> String| problems.iter().map(|r| width(&text(&r.problem))).max().unwrap_or(0);
+    let kind = widest(Problem::label).clamp(KIND_W.0, KIND_W.1);
+    (kind, widest(|p| p.server.clone()).clamp(NAME_MIN, (w / 4).max(NAME_MIN)))
 }
 
 fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
@@ -173,140 +169,80 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let block = pane(&format!("Problems {}", app.problems.len()), focused && !app.window_open(), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let w = usize::from(inner.width);
-    let rows = usize::from(inner.height).saturating_sub(1);
-    let mut lines = Vec::new();
-    if let Some(running) = app.waiting() {
-        lines.push(no_answer_yet(running));
-    } else if app.problems.is_empty() {
-        lines.push(Line::from(vec![Span::raw("  "), Mark::Good.with("No problems.")]));
-    }
-    let lw = app.problems.iter().map(|r| width(&r.problem.label())).max().unwrap_or(0).clamp(8, 12);
-    let sw = app.problems.iter().map(|r| width(&r.problem.server)).max().unwrap_or(0).clamp(6, 14);
-    // The narrow layout drops "since" so the detail keeps its room (as in the 120×36 mockup).
-    let wide = w >= SINCE_FROM;
-    // The selection, the mark, label + 2 + server + 2 + detail + (2 + since + one space before the
-    // border). Without "since" a detail may reach the border.
-    let room = w.saturating_sub(2 * marks::WIDTH + lw + 2 + sw + 2 + if wide { 2 + SINCE_W + 1 } else { 0 });
-    let top = top_for(app.prob_sel, rows);
-    for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
-        let on = i == app.prob_sel && focused;
-        let mut spans = vec![
-            selected(on),
-            words::kind(r.problem.kind).with(&fit(&r.problem.label(), lw)),
-            Span::raw(format!("  {}  {}", fit(&r.problem.server, sw), fit(&r.problem.detail, room))),
-        ];
-        if wide {
-            let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
-            spans.push(Span::styled(format!("  {since:>SINCE_W$}"), look::quiet()));
-        }
-        let line = Line::from(spans);
-        lines.push(if on { look::bar(line, w) } else { line });
-    }
-    let more = app.problems.len().saturating_sub(top + rows);
-    while lines.len() < rows {
-        lines.push(Line::raw(""));
-    }
-    let foot = if more > 0 {
-        format!(" ↓ {more} more · current problems only; resolved ones are logged")
-    } else {
-        " Current problems only. Resolved ones are logged.".to_string()
+    let (w, h) = (usize::from(inner.width), usize::from(inner.height));
+    let mut lines = match app.waiting() {
+        Some(running) => vec![no_answer_yet(running)],
+        None if app.problems.is_empty() => nothing_wrong(app),
+        None => problem_table(app, focused, w, h),
     };
-    lines.push(Line::styled(foot, look::quiet()));
+    lines.truncate(h);
     f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
 }
 
-fn quiet(s: &str) -> Span<'static> {
+/// The heads, as many rows as there is room for, and a line under them at the bottom.
+fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'static>> {
+    let (kind_w, name_w) = problem_columns(&app.problems, w);
+    // Up to PROBLEM: a space, the selection, the mark, and two columns.
+    let before = 1 + 2 * marks::WIDTH + kind_w + name_w + 2 * GAP.len();
+    let room = w.saturating_sub(before + 1);
+    let line = |left: Vec<Span<'static>>, problem: &str, since: &str, style: fn(&str) -> Span<'static>| {
+        // SINCE is as wide as what it says, so a short time leaves more of the problem.
+        let since_w = if since.is_empty() { 0 } else { width(since) + 1 };
+        let text = fit(problem, room.saturating_sub(since_w));
+        let mut spans = left;
+        spans.extend([style(&text), quiet(&right(since, since_w)), Span::raw(" ")]);
+        Line::from(spans)
+    };
+    let heads =
+        format!("{}{}{GAP}{}{GAP}", " ".repeat(1 + 2 * marks::WIDTH), fit("KIND", kind_w), fit("SERVER", name_w));
+    let mut lines = vec![line(vec![quiet(&heads)], "PROBLEM", "SINCE", quiet)];
+    let rows = h.saturating_sub(2);
+    let top = top_for(app.prob_sel, rows);
+    for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
+        let on = i == app.prob_sel;
+        let left = vec![
+            Span::raw(" "),
+            selected(on),
+            words::kind(r.problem.kind).with(&fit(&r.problem.label(), kind_w)),
+            plain(&format!("{GAP}{}{GAP}", fit(&r.problem.server, name_w))),
+        ];
+        let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
+        let row = line(left, &r.problem.detail, &since, plain);
+        // The other pane keeps its place too; the bar is where the keys go.
+        lines.push(if on && focused { look::bar(row, w) } else { row });
+    }
+    lines.resize(h.saturating_sub(1), Line::raw(""));
+    let foot = hidden(top, app.problems.len().saturating_sub(top + rows));
+    let foot = foot.unwrap_or_else(|| "Current problems only. Resolved ones are in the log.".into());
+    lines.push(Line::from(quiet(&format!(" {foot}"))));
+    lines
+}
+
+/// What the Problems pane says without a problem, and nothing that isn't so.
+fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
+    let all = app.servers.len();
+    let minutes = FRESH_UNDER.as_secs() / 60;
+    // By its age now: a check that left a server out, or none lately, says nothing about it.
+    let reported = app.servers.iter().filter(|s| s.held.is_none() && app.state(s) == State::Fresh).count();
+    let servers = match (reported, all) {
+        (_, 0) => "No server has a file on the hub yet.".to_string(),
+        (1, 1) => format!("The one server reported in the last {minutes} minutes."),
+        (n, _) if n == all => format!("All {all} servers reported in the last {minutes} minutes."),
+        (n, _) => format!("{n} of {all} servers reported in the last {minutes} minutes."),
+    };
+    let first = match app.error {
+        None => Mark::Good.with("Nothing needs attention"),
+        Some(_) => Mark::Look.with("The last check that worked found no problems"),
+    };
+    let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
+    let first = Line::from(vec![Span::raw(" "), first]);
+    vec![first, Line::raw(""), below(&servers), below("Resolved problems are in the log.")]
+}
+
+pub fn quiet(s: &str) -> Span<'static> {
     Span::styled(s.to_string(), look::quiet())
 }
 
-fn server_lines(app: &App, s: &ServerRow, on: bool, w: usize) -> Vec<Line<'static>> {
-    let (mark, word) = words::state(app.state(s));
-    let mut first = vec![
-        selected(on),
-        Span::raw(fit(&s.name, NAME_W)),
-        mark.with(&fit(word, STATE_W)),
-        quiet(&format!("{} · {} ago", app.local.time(s.seen), clock::ago(app.now - s.seen))),
-    ];
-    if s.unreadable.is_some() {
-        first.push(Span::raw("  "));
-        first.push(words::kind(ProblemKind::Unreadable).with("unreadable"));
-        if first.iter().map(Span::width).sum::<usize>() > w {
-            first[3] = quiet(&format!("{} ago", clock::ago(app.now - s.seen)));
-        }
-    }
-    if s.no_vitals {
-        let nothing = Line::from(vec![Span::raw("  "), Mark::NotYet.with("no readable file yet")]);
-        return vec![Line::from(first), nothing, Line::raw(""), Line::raw("")];
-    }
-    let ips = if s.ips.is_empty() { Mark::NoValue.with("no IPs reported") } else { Span::raw(s.ips.join("  ")) };
-    let login = match &s.last_login {
-        Login::At(user, t) => vec![Span::raw(user.clone()), quiet(&format!("  {}", app.local.day_time(*t)))],
-        Login::None => vec![Span::raw("none")],
-        Login::Unknown => vec![Mark::NoValue.with("unknown")],
-    };
-    // Two facts, kept apart so an unknown date never reads as "unknown (updates available)".
-    let mut upgraded = vec![quiet("  last upgrade: ")];
-    upgraded.push(s.last_upgrade.map_or_else(|| Mark::NoValue.with("unknown"), |t| Span::raw(app.local.day(t))));
-    if s.updates_available {
-        upgraded.push(quiet("  ·  "));
-        upgraded.push(Mark::Look.with(words::UPDATES_WAITING));
-    }
-    let mut up = vec![quiet("  up "), words::says(key::UPTIME, Some(&s.uptime)), quiet("   last login: ")];
-    up.extend(login);
-    vec![Line::from(first), Line::from(vec![Span::raw("  "), ips]), Line::from(up), Line::from(upgraded)]
-}
-
-/// The row of a name without a file: as high as the others, with a dash for what isn't known.
-fn no_file_lines(name: &str, on: bool) -> Vec<Line<'static>> {
-    let mark = words::kind(ProblemKind::Missing);
-    let dash = || Mark::NoValue.alone();
-    vec![
-        Line::from(vec![selected(on), Span::raw(fit(name, NAME_W)), mark.with("no file on the hub")]),
-        Line::from(vec![Span::raw("  "), dash()]),
-        Line::from(vec![quiet("  up "), dash(), quiet("   last login: "), dash()]),
-        Line::from(vec![quiet("  last upgrade: "), dash()]),
-    ]
-}
-
-fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
-    let focused = app.focus == Pane::Servers;
-    let block = pane(&format!("Servers {}", app.servers.len()), focused && !app.window_open(), app.depth);
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let w = usize::from(inner.width);
-    let sep = Line::styled(format!(" {} ", "=".repeat(w.saturating_sub(2))), look::line());
-    // A separator above each server, one below the last, and the footer line.
-    let fits = usize::from(inner.height).saturating_sub(2) / SERVER_ROWS;
-    let top = top_for(app.srv_sel, fits);
-    let mut lines = Vec::new();
-    if app.row_count() == 0 {
-        let empty = || Line::styled("  No server files on the hub yet.", look::quiet());
-        lines.push(app.waiting().map_or_else(empty, no_answer_yet));
-    }
-    for i in (top..app.row_count()).take(fits) {
-        lines.push(sep.clone());
-        let on = i == app.srv_sel;
-        let row = match app.servers.get(i) {
-            Some(s) => server_lines(app, s, on, w),
-            None => no_file_lines(app.row_name(i).unwrap_or_default(), on),
-        };
-        lines.extend(row.into_iter().map(|l| if on && focused { look::bar(l, w) } else { l }));
-    }
-    if app.row_count() > 0 {
-        lines.push(sep);
-    }
-    let rows = usize::from(inner.height).saturating_sub(1);
-    lines.truncate(rows);
-    while lines.len() < rows {
-        lines.push(Line::raw(""));
-    }
-    let more = app.row_count().saturating_sub(top + fits);
-    let foot = if more > 0 {
-        format!(" ↓ {more} more · fresh → stale → offline")
-    } else {
-        " fresh → stale → offline".to_string()
-    };
-    lines.push(Line::styled(foot, look::quiet()));
-    f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
+pub fn plain(s: &str) -> Span<'static> {
+    Span::styled(s.to_string(), look::text())
 }

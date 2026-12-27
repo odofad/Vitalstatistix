@@ -56,6 +56,11 @@ impl Mark {
         Span::styled(format!("{} {word}", self.symbol()), self.style())
     }
 
+    /// More of a text that began with the mark, on the next line: under the word.
+    pub fn goes_on(self, text: &str) -> Span<'static> {
+        Span::styled(format!("{}{text}", " ".repeat(WIDTH)), self.style())
+    }
+
     /// The mark alone, where a label says what it is about.
     pub fn alone(self) -> Span<'static> {
         Span::styled(self.symbol(), self.style())

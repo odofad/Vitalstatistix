@@ -113,7 +113,7 @@ fn every_state_reads_with_few_colours_or_none() {
         let s = screen(&app, w, h);
         for server in &app.servers {
             let (mark, word) = words::state(app.state(server));
-            let row = format!("{:<15}{} {word}", server.name, mark.symbol());
+            let row = format!("{:<13}{} {word}", server.name, mark.symbol());
             assert!(s.contains(&row), "{depth:?} lacks {row:?}: {s}");
         }
         for r in &app.problems {
@@ -127,8 +127,7 @@ fn every_state_reads_with_few_colours_or_none() {
             "✖ offline",
             "! no file on the hub",
             "! updates waiting",
-            "✓ reachable",
-            "✓ none",
+            "hub01 file     ✓ fresh",
             "● hub reachable",
         ];
         assert!(states.iter().all(|t| s.contains(t)), "{depth:?}: {s}");
@@ -136,14 +135,14 @@ fn every_state_reads_with_few_colours_or_none() {
         assert!(screen(&app, w, h).contains("● checking"), "{depth:?}");
         app.hub_error = Some(HubError::Unreachable("No route to host".into()));
         let s = screen(&app, w, h);
-        assert!(s.contains("✖ unreachable") && s.contains("✖ hub unreachable"), "{depth:?}");
+        assert!(s.contains("✖ The hub 10.8.0.1 can't be reached.") && s.contains("✖ hub unreachable"), "{depth:?}");
         let mut app = App { depth, ..App::new("10.8.0.1", app.local, app.now) };
         assert!(screen(&app, w, h).contains("● checking"), "{depth:?}");
         app.error = Some("could not check: x".into());
         let s = screen(&app, w, h);
-        assert!(s.contains("○ not checked yet") && s.contains("✖ could not check: x"), "{depth:?}: {s}");
+        assert!(s.contains("○ not checked yet") && s.contains("✖ Could not check: x"), "{depth:?}: {s}");
         app.set_check(&Check { problems: Vec::new(), ..super::mockups::sample() });
-        assert!(screen(&app, w, h).contains("✓ No problems."), "{depth:?}");
+        assert!(screen(&app, w, h).contains("✓ Nothing needs attention"), "{depth:?}");
     }
 }
 
@@ -158,7 +157,7 @@ fn the_selected_row_is_a_bar_over_the_whole_pane() {
             let bar = allowed(depth)[8];
             let row: Vec<u16> = (0..150).filter(|&x| (0..42).any(|y| buf[(x, y)].bg == bar)).collect();
             let y = (0..42).find(|&y| buf[(row[0], y)].bg == bar).unwrap();
-            assert_eq!(buf[(row[0], y)].symbol(), "▶", "in the first column");
+            assert_eq!(buf[(row[1], y)].symbol(), "▶", "after one space");
             assert_eq!(row.len(), if focus == Pane::Problems { 78 } else { 68 }, "{focus:?}");
             assert!(row.iter().all(|&x| buf[(x, y)].modifier.contains(ratatui::style::Modifier::BOLD)));
         }

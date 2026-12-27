@@ -262,7 +262,7 @@ fn no_key_is_lost() {
     s.press(&[[&b"\x1b[B"[..]; 60].concat(), [&b"\x1b[A"[..]; 50].concat()].concat());
     s.until("the same place", |s| top(s) == ten);
     s.press(b"\x1b");
-    s.until("the dashboard again", |s| s.screen().contains("╭ Servers "));
+    s.until("the dashboard again", |s| s.screen().contains("╭─ Servers "));
     s.press(b"q");
     assert_eq!(s.end(), "0");
 }
@@ -275,7 +275,9 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
     s.press(b"?");
     s.until("the help", |s| s.screen().contains("Servers > Help"));
     s.press(b"\x1b");
-    s.until("the wait again", |s| s.screen().contains("╭ Servers ") && s.screen().contains("waiting for another stix"));
+    s.until("the wait again", |s| {
+        s.screen().contains("╭─ Servers ") && s.screen().contains("waiting for another stix")
+    });
     assert_eq!(s.checks(), 0, "nothing is copied meanwhile");
     let from = Instant::now();
     s.press(b"q");

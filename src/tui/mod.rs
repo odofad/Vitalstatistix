@@ -2,7 +2,8 @@
 //! arguments.
 //!
 //! Files: `app` (state), `keys` (one handler per screen), `frame` (the header and the foot
-//! line of every page), `view` (the dashboard), `pages` (Detail, Log, Help, About and the
+//! line of every page), `view` (the dashboard) with `servers`
+//! (its Servers pane), `pages` (Detail, Log, Help, About and the
 //! overlays), `run` (the terminal loop, checks and ping in background threads, the log's Clear
 //! and Export), `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the screens say
 //! for what is stored), `tests`.
@@ -14,6 +15,7 @@ mod look;
 mod marks;
 mod pages;
 mod run;
+mod servers;
 mod view;
 mod widgets;
 mod words;
@@ -28,6 +30,8 @@ pub const MIN_H: u16 = 36;
 /// How often the dashboard checks the hub by itself (docs/PLAN.md: every 10 minutes).
 pub const REFRESH: Duration = Duration::from_secs(600);
 
+#[cfg(test)]
+mod dashboard_tests;
 #[cfg(test)]
 mod frame_tests;
 #[cfg(test)]

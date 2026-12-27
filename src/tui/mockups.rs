@@ -286,13 +286,15 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   shows the time of the last good one.
 - **Foot line**, on every page: the keys that do something right now, the likeliest first. A
   message takes its place until the next key or check.
-- **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
-  server whose IPs include the hub address), and problems on the hub machine itself.
+- **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
+  problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
+  or the check failed: why, that the last reports are still shown, and what to do.
 - **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
-  when no older sample says that it wasn't there yet.
-- **Servers:** every server with a file, freshest first; four lines each between `=` rules.
+  app's own order. SINCE is a time, or a date after 24 hours; \"<16:45\" and \"by 16 Dec\" when no
+  older sample says that it wasn't there yet. Without a problem: how many servers reported.
+- **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
+- In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
 - **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
