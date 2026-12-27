@@ -331,21 +331,30 @@ stub apt-get 'sleep 60'
 check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
-# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
-# would cost the whole limit; an answer takes some milliseconds.
-slow_answers() (
-  PROBE_SECONDS=30 STATE_DIR="$hang" slow=0
-  trap on_exit EXIT
-  exec 3>&2
-  for _ in $(seq 150); do
-    t=$SECONDS
-    out=$(run printf hi)
-    [ "$out" = hi ] || slow="$slow, a wrong answer"
-    [ $((SECONDS - t)) -lt 15 ] || { slow=1; break; }
-  done
-  echo "$slow"
+# Many quick answers with the trap main sets: none may be called hung, wrong or slow. Bash's
+# `wait -n` missed one in some thousands, so the rule against it is checked by itself.
+check "quick answers, over and over" "300 calls: hung 0, wrong 0, slow 0" "$("$here/probe_loop.sh" 300 | tail -n 1 | cut -d, -f1-3)"
+check "no wait -n" "" "$(grep -n '^[^#]*wait -n' "$here/../scripts/collect_vitals.sh")"
+# told: what the supervisor said, or didn't. Hung needs a process that is seen to run.
+tell() (
+  local note
+  # shellcheck disable=SC2034  # told reads it
+  PROBE_GRACE=1
+  exec {note}< <(eval "$1")
+  if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
 )
-check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+sleep 60 & alive=$!
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
+check "told: silence, and another process has its id" "ended 137" "$(tell 'sleep 3' "$alive" 1)"
+check "told: silence, and the tool is a zombie" "ended 137" "$(tell 'sleep 3' "$(cat "$hang/zombie.pid")" "$(awk '{ print $22 }' "/proc/$(cat "$hang/zombie.pid")/stat")")"
+check "told: silence, and it had ended before we looked" "ended 137" "$(tell 'sleep 3' "$alive" "")"
+check "told: late, but the tool is gone" "ended 124" "$(tell 'printf 1; sleep 1.5; echo 24; sleep 1' 4194304 1)"
+check "told: no supervisor any more" "ended 137" "$(tell : "$alive" "$(started "$alive")" 30)"
+kill "$alive" "$holder"
 # A tool that writes without end: no value from the part that was read, and no hang.
 stub zpool 'echo "all pools are healthy"; exec yes'
 check "endless output: zfs" "unknown" "$(quick probe zfs)"

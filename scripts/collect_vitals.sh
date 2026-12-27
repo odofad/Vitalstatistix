@@ -93,21 +93,6 @@ on_exit() {
   fi
 }
 
-# Wait at most $2 seconds for process $1: its exit status in ENDED, or fails when it still runs.
-# The timer is killed, not asked to stop: a child that bash has just started can lose a TERM
-# while this script has a trap set, and the run would then wait for the whole timer.
-ENDED=""
-ended() {
-  local pid="$1" timer first="" rc=0
-  sleep "$2" >/dev/null 3>&- 9>&- & timer=$!
-  wait -n -p first "$pid" "$timer" || rc=$?
-  # The timer ended first, and wait has collected it: its id may be another process by now.
-  [ "$first" != "$timer" ] || return 1
-  kill -KILL "$timer" || true
-  wait "$timer" || true
-  ENDED="$rc"
-}
-
 # Sets PROC_GROUP and PROC_START, the process group and the start time in ticks since boot, for
 # process $1: fields 5 and 22 of its stat file. Both are empty when it is gone, a zombie
 # included. The command's name, in brackets before them, can hold anything, so they are
@@ -203,6 +188,52 @@ relay() {
   done
 }
 
+# supervise FD TOOL...: runs the tool, its output through `relay` to FD, and writes what
+# happens to stdout, a line each: "COPIER PID" (relay's process and the tool's), the tool's
+# exit status, relay's. It has no time limit of its own: `limited` watches the clock.
+# Each `wait` is for one process, by its id. Don't use `wait -n` for "this one or a timer":
+# bash (seen in 5.3) doesn't notice a child that ends just before it goes to sleep, and sleeps
+# on till the timer ends. That took 20 seconds, or called a quick tool hung.
+supervise() {
+  local to="$1" out copier pid rc=0
+  shift
+  # A HUP or TERM can reach this process too. INT can't: bash ignores it in the background.
+  # shellcheck disable=SC2064  # $! as it is then
+  trap 'kill -KILL -- "-$!" "$!"; exit' HUP TERM
+  exec 3>&- 9>&-
+  exec {out}> >(exec >&"$to" {to}>&-; relay); copier=$!
+  setsid "$@" >&"$out" {out}>&- {to}>&- & pid=$!
+  exec {out}>&- {to}>&-
+  echo "$copier $pid"
+  wait "$pid" || rc=$?
+  # Its children go with it: they would hold its output.
+  kill -KILL -- "-$pid" || true
+  echo "$rc"
+  rc=0; wait "$copier" || rc=$?
+  echo "$rc"
+}
+
+# still_runs PID START: whether that very process is there, and not as a zombie.
+still_runs() { read_process "$1"; [ -n "$PROC_START" ] && [ "$PROC_START" = "$2" ]; }
+
+# told SECONDS PID START: waits for the supervisor's next line, about process PID, and puts it
+# in TOLD. Fails only when the time is up and that process is seen to be running. One that
+# can't be found has ended, whatever became of the line: then TOLD is 137, as if killed.
+TOLD=""
+told() {
+  local rc=0 rest=""
+  TOLD=""
+  IFS= read -r -t "$1" -u "$note" TOLD || rc=$?
+  [ "$rc" -ne 0 ] || return 0
+  if [ "$rc" -gt 128 ]; then
+    if still_runs "$2" "$3"; then return 1; fi
+    # It ended as the time ran out, and the line, or the rest of it, is on its way.
+    IFS= read -r -t "$PROBE_GRACE" -u "$note" rest || true
+    TOLD+="$rest"
+  fi
+  TOLD="${TOLD:-137}"
+}
+
 # limited SECONDS TOOL...: run a tool (never a shell function) for at most that long, stdout
 # only. Gives its exit status, or 124 when it hung or was cut: see OUTCOME.
 # `timeout` is not enough: Ubuntu's kills only the tool, whose children go on holding its
@@ -213,44 +244,58 @@ relay() {
 # writes to that, and it can be stopped. Being on its own, the tool doesn't see Ctrl-C, so the
 # traps pass it on. (Under `set -m` setsid would fork, and none of this would work.)
 limited() {
-  local limit="$1" rc=0 out copier pid timer="" sig
+  local limit="$1" rc=0 to note="" supervisor="" copier="" pid="" copier_start start sig
   shift
   OUTCOME="" SURVIVOR=""
   {
-    exec {out}> >(exec 3>&- 9>&-; relay); copier=$!
-    setsid "$@" >&"$out" {out}>&- 3>&- 9>&- & pid=$!
-    # shellcheck disable=SC2064  # these ids, now
-    for sig in INT TERM HUP; do trap "interrupted $sig $pid $copier" "$sig"; done
-    exec {out}>&-
-    if ended "$pid" "$limit"; then
-      rc="$ENDED"
-      kill -KILL -- "-$pid" || true
+    # shellcheck disable=SC2064  # this signal, now
+    for sig in INT TERM HUP; do trap "interrupted $sig" "$sig"; done
+    exec {to}>&1
+    exec {note}< <(supervise "$to" "$@"); supervisor=$!
+    exec {to}>&-
+    # No time limit: only bash itself has a hand in this line.
+    read -r -u "$note" copier pid || true
+    # Nothing when it has ended already.
+    read_process "${copier:-0}"; copier_start="$PROC_START"
+    read_process "${pid:-0}"; start="$PROC_START"
+    if told "$limit" "$pid" "$start"; then
+      rc="$TOLD"
       # What the tool wrote is still on its way; if that doesn't end, the answer isn't whole.
-      if ! ended "$copier" "$PROBE_GRACE"; then OUTCOME="hung"
-      elif [ "$ENDED" -eq 1 ]; then OUTCOME="cut"
+      if ! told "$PROBE_GRACE" "$copier" "$copier_start"; then OUTCOME="hung"
+      elif [ "$TOLD" -eq 1 ]; then OUTCOME="cut"
       fi
     else
       OUTCOME=hung
       kill -TERM -- "-$pid" || true
-      ended "$pid" "$PROBE_GRACE" || true
+      told "$PROBE_GRACE" "$pid" "$start" || true
       kill -KILL -- "-$pid" || true
-      ended "$copier" 1 || true
+      # The supervisor ends when the tool and its output have.
+      while read -r -t 1 -u "$note" TOLD; do :; done
       SURVIVOR=$(survivor "$pid")
       # It may only be on its way out: look again before calling it stuck.
       [ -z "$SURVIVOR" ] || { sleep 1; SURVIVOR=$(survivor "$pid"); }
     fi
-    kill -KILL "$copier" || true
+    # Whoever is left: nobody, when all went well.
+    if still_runs "${copier:-0}" "$copier_start"; then kill -KILL "$copier" || true; fi
+    if [ "$OUTCOME" = hung ] || [ "$rc" -eq 137 ]; then
+      kill -KILL "$supervisor" || true
+      [ -z "$pid" ] || kill -KILL -- "-$pid" || true
+    fi
+    exec {note}<&-
     trap - INT TERM HUP
   } 2>/dev/null
   [ -z "$OUTCOME" ] || rc=124
   return "$rc"
 }
 
-# A signal while a tool runs: stop the tool too, then go the way the signal wants.
+# A signal while a tool runs: stop the tool too, then go the way the signal wants. The names
+# are `limited`'s own.
 interrupted() {
-  kill -KILL -- "-$2" || true
-  # Itself too, in case it has no group yet.
-  kill -KILL "$2" "$3" ${timer:+"$timer"} || true
+  # So early that the ids aren't known yet.
+  if [ -z "$pid" ] && [ -n "$note" ]; then read -r -t 2 -u "$note" copier pid || true; fi
+  # The tool itself too, in case it has no group yet.
+  if [ -n "$pid" ]; then kill -KILL -- "-$pid" || true; kill -KILL "$pid" "$copier" || true; fi
+  [ -z "$supervisor" ] || kill -KILL "$supervisor" || true
   trap - "$1"
   kill -s "$1" "$BASHPID"
 }
