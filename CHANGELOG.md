@@ -6,22 +6,33 @@ What changed in each release, for people running stix. The package's own history
 ## Unreleased
 
 Updating
-- Nothing has to be set up again. The new readings come from the collector, so update the
-  servers as well as the clients. Updated and older machines work together meanwhile: an older
-  client ignores what it doesn't know, and an older server goes on reporting as before.
-- stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below). Take
-  those lines out before going back to an older version.
+- Update the clients first, then the servers and the hub. Machines with the old and the new
+  version work together, but an older client doesn't show what is new in a report. Most of all,
+  it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
+  to show that server as OFFLINE.
+- Nothing has to be set up again.
+- stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below), and
+  then don't start. Update a client before you add such lines, and take them out before you go
+  back to an older version.
+- If a script reads the output of `stix status`: it has a new last line (see "Using it").
 
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
-  `expect=NAME` line each, and stix says when one has no file on the hub. `stix setup client`
-  run again keeps these lines and your comments.
+  `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
+  nothing changes. `stix setup client` run again keeps these lines and your comments.
 - New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
   example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
-  makes the server look OFFLINE: only what that tool checks is unknown.
+  makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
+  stopped, for example because of a dead disk, isn't started again until it is gone.
+- An app's health file on a dead network folder can no longer hold up the report either.
 - DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
 - LOGINS also counts attempts that only tried a key, and every password tried for a user who
   doesn't exist, not only the first. The number can be higher than before on the same server.
+  Only where sshd logs at `LogLevel VERBOSE` can it be lower: keys refused before one that fits
+  no longer count.
+- A server removed with `stix hub forget` that still runs its collector adds six failed logins
+  an hour on the hub, so the hub shows LOGINS. It stops when that server's cron job is stopped
+  or the server is set up again.
 - On systems without the `last` command, such as a standard Ubuntu 26.04, the last login also
   covers logins at the machine itself, not only SSH. The `syncstix` account is left out, and it
   says `unknown`, not `none`, when it can't be read.
@@ -42,9 +53,12 @@ Watching
 
 Using it
 - `l` opens the log as well as `L`.
-- `stix status` ends with a count of problems and servers, such as `2 problems (3 servers)`.
-- A server's details say "not checked" when nothing watches its drives, and keep long app names
-  apart from their state.
+- When there are problems, `stix status` has a new last line that counts them and the servers,
+  such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
+  server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
+  The exit codes are the same.
+- A server's details say "not checked" when nothing watches its drives (before: "not present"),
+  and keep long app names apart from their state.
 - `stix setup client` stops at a line in the config that it doesn't know, says which line, and
   changes nothing. Before, it dropped the line.
 - The client's config can be a link to a file of your own: setup writes that file and keeps the
@@ -64,9 +78,9 @@ Security
   relied on.
 
 Package
-- `smartmontools` is now recommended, so apt normally installs it with stix and drives are
-  checked without a further step. It brings its own service, `smartd`. To leave it out, install
-  with `--no-install-recommends`.
+- `smartmontools` stays a suggested package, so apt doesn't install it with stix. Drives are
+  checked only on servers that have it: `sudo apt install smartmontools`. A server without it
+  says "not checked" in its details.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 
