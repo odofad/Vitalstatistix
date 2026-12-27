@@ -77,7 +77,7 @@ The file is the only interface between the collector and the client, so it is fr
 | on the network, a FUSE or memory file system, or an automount that isn't mounted now | no key: not this server's disk, or not to be woken |
 | in `/etc/fstab` as a local file system, but not mounted | `unknown`; no key if it says `noauto`, `bind` or `x-systemd.automount` |
 
-A `df` that hangs on `/home` gives `unknown` and leaves `root_pct` alone. A ZFS dataset's `Use%` counts its own data against what the pool has left, so two datasets of one full pool can both show a DISK line. File systems for single users (`/home/<name>`) are not looked at, nor is a `/home` that is a link to another place.
+A `df` that hangs on `/home` gives `unknown` and leaves `root_pct` alone. The `unknown` of an unmounted `/home` shows on the Detail page only, on purpose: a mount that fails at boot already shows as the failed unit `home.mount`. A ZFS dataset's `Use%` counts its own data against what the pool has left, so root and home on one full pool both show a DISK line. File systems for single users (`/home/<name>`) are not looked at, nor is a `/home` that is a link to another place.
 
 **History block** (no blank lines, `cpu_pct` renamed):
 
