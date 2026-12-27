@@ -275,10 +275,10 @@ Launchpad builds offline, so the Rust crates are vendored into the upload (`carg
 
 **Each release**
 
-1. Update `debian/changelog` (for example `0.1.3-1~resolute1`) and `STIX_COMMIT` in `debian/rules`, and commit them.
+1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
 2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
-3. `dput ppa:odofad/stable`. stix is released straight to stable; the testbed is the
-   proving ground, not an experimental PPA.
+3. `dput ppa:odofad/stable`, by hand. `dev` is also built every night, into the experimental
+   PPA (Wilhelm, 27 Dec 2026), so all that goes into `dev` must build as a package.
 4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.

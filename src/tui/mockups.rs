@@ -295,12 +295,36 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | F1 / ? | Help; there a About |
 ";
 
+/// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
+const VERSION: &str = "X.Y.Z";
+
+/// `line` with [`VERSION`] where the drawing has the real one, as much of it as fits there.
+fn without_version(line: &str) -> String {
+    let mut line = line.to_string();
+    for before in ["·  stix ", "Version    "] {
+        let Some((start, rest)) = line.split_once(before) else { continue };
+        let after = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || ".-+…".contains(c));
+        if rest.starts_with(|c: char| c.is_ascii_digit()) {
+            line = format!("{start}{before}{VERSION:<w$}{after}", w = rest.len() - after.len());
+        }
+    }
+    line
+}
+
 fn document() -> String {
     let mut doc = HEAD.to_string();
     for (title, s) in screens() {
+        let s = s.split('\n').map(without_version).collect::<Vec<_>>().join("\n");
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc
+}
+
+/// Whether two lines of the drawings are the same. A longer version moves the text beside it, so
+/// there the spaces don't count.
+fn same(a: &str, b: &str) -> bool {
+    let text = |l: &str| l.split_whitespace().collect::<String>();
+    a == b || (a.contains(VERSION) && text(a) == text(b))
 }
 
 #[test]
@@ -312,8 +336,9 @@ fn mockups() {
         return;
     }
     let have = std::fs::read_to_string(&path).unwrap_or_default();
-    if have != want {
-        let at = have.lines().zip(want.lines()).position(|(a, b)| a != b).unwrap_or(0);
+    let differs = have.lines().zip(want.lines()).position(|(a, b)| !same(a, b));
+    if differs.is_some() || have.lines().count() != want.lines().count() {
+        let at = differs.unwrap_or(0);
         panic!(
             "docs/mockups/stix.md differs from the drawing at line {}:\n file: {:?}\n code: {:?}\n\
              If the change is meant, run: STIX_WRITE_MOCKUPS=1 cargo test mockups",
