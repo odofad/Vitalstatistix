@@ -274,13 +274,29 @@ rm -rf "$T"
 hang=$(mktemp -d)
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
 # probe NAME: its value with the stubs, as root, under a short limit.
-# shellcheck disable=SC2317,SC2329  # is_root is called by the probes
+# shellcheck disable=SC2030,SC2317,SC2329  # is_root is called by the probes
 probe() (
   set -euo pipefail
-  PATH="$hang:$PATH" PROBE_LIMIT=(-k 0.3 0.3) STATE_DIR="$hang" APT_CHECK="$hang/apt-check"
+  PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-0.3}" PROBE_GRACE=0.3 STATE_DIR="$hang" APT_CHECK="$hang/apt-check"
   APT_HISTORY="$hang/history.log"
   is_root() { true; }
+  # The run's lock, as in main.
+  exec 9>"$hang/lock"; flock -n 9
+  [ -z "${UNKILLABLE:-}" ] || kill() { case "$*" in *"-- -"*) ;; *) builtin kill "$@" ;; esac; }
   "probe_$1"
+)
+# quick COMMAND...: its output, and whether it took under 4 s. The stubs below run for 6.
+quick() { local t=$SECONDS out; out=$("$@"); [ $((SECONDS - t)) -lt 4 ] || out="$out, slow"; echo "$out"; }
+lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
+running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
+# app_hangs: judge_app for a health file whose reader leaves a child that hangs.
+# shellcheck disable=SC2031
+app_hangs() (
+  PATH="$hang/slow:$PATH" APP_READ_SECONDS=0.3 PROBE_GRACE=0.3
+  mkdir -p "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 6\n' > "$hang/slow/head"; chmod +x "$hang/slow/head"
+  echo 'format: app-health/1' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 5'
 stub journalctl 'echo "2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x"; sleep 5'
@@ -303,6 +319,30 @@ stub apt-get 'sleep 5'
 check "hung tool: updates from apt-get" unknown "$(probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(probe zfs)"
+# The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
+stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 6 & echo \$! > '$hang/child.pid'; wait; sleep 6"
+check "children that ignore TERM" "unknown, lock free, child gone" \
+  "$(quick probe zfs), lock $(lock_free), child $(running child)"
+# It ends in time, but leaves a child that holds its output.
+stub zpool "echo 'all pools are healthy'; sleep 6 & echo \$! > '$hang/child.pid'"
+check "a child left behind" "healthy, lock free, child gone" \
+  "$(quick probe zfs), lock $(lock_free), child $(running child)"
+# A tool stuck in the kernel can't be killed at all: here, kill does nothing to it.
+stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 6"
+check "a tool that can't be killed" "unknown, lock free, tool running" \
+  "$(UNKILLABLE=1 quick probe zfs), lock $(lock_free), tool $(running tool)"
+kill "$(cat "$hang/tool.pid")" 2>/dev/null || true
+stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 6'
+check "hung tool: root_pct" unknown "$(quick probe root_pct)"
+stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
+check "root_pct" 42 "$(probe root_pct)"
+rm "$hang/df"
+# More than a pipe holds, read to the end.
+# shellcheck disable=SC2016  # the stub's own variables
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# An app's health file on a file system that hangs.
+check "hung health file" "unknown	health file read timed out" "$(quick app_hangs)"
 # last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
 accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
 stub last 'sleep 5'; stub journalctl "echo '$accepted'"
@@ -313,6 +353,9 @@ stub journalctl 'exit 0'
 check "last_login: nobody ever logged in" none "$(probe last_login)"
 stub journalctl "echo '$accepted'; sleep 5"
 check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(probe last_login)"
+check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
+  t=$(date +%s%N); LIMIT=3 probe last_login | tr '\n' ','
+  [ $(( ($(date +%s%N) - t) / 1000000 )) -lt 2000 ] && echo ' quick' || echo ' slow')"
 # One jail or drive that hangs after the others answered.
 # shellcheck disable=SC2016  # the stub's own arguments
 stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 5; echo "Currently banned: 3"'
