@@ -60,7 +60,7 @@ fn keep_the_screen_when_a_thread_stops() {
         let what = info.payload();
         let what = what.downcast_ref::<String>().map(String::as_str).or_else(|| what.downcast_ref::<&str>().copied());
         let place = info.location().map_or(String::new(), |l| place(l.file(), l.line()));
-        LAST_WORDS.set(last_words(&place, what.unwrap_or("no message")));
+        LAST_WORDS.set(last_words(&place, what.unwrap_or_default()));
     }));
 }
 
@@ -75,10 +75,17 @@ fn place(file: &str, line: u32) -> String {
     format!("{}:{line}", parts[parts.len().saturating_sub(3)..].join("/"))
 }
 
+/// Stands in for a panic without a text.
+const NO_MESSAGE: &str = "no message";
+
 /// One line for the screen. A panic can quote anything, a server's text included, so it is
 /// cleaned and cut like a value from a file.
 fn last_words(place: &str, what: &str) -> String {
     let what = vitals::clean_value(&what.replace('\n', " "));
+    let what = match what.trim() {
+        "" => NO_MESSAGE,
+        said => said,
+    };
     format!("({place}): {}", what.chars().take(vitals::MAX_RECORD_CHARS).collect::<String>())
 }
 
@@ -280,6 +287,8 @@ mod tests {
         assert_eq!(place("src/tui/run.rs", 7), "src/tui/run.rs:7");
         assert_eq!(place("/home/x/.cargo/registry/a-1.0/src/lib.rs", 7), "a-1.0/src/lib.rs:7");
         assert_eq!(last_words("a.rs:7", "one\ntwo\u{1b}[31m\u{202e}"), "(a.rs:7): one two[31m");
+        assert_eq!(last_words("a.rs:7", &format!("{}left == right\n", "\n \t".repeat(200))), "(a.rs:7): left == right");
+        assert_eq!(last_words("a.rs:7", "\n"), "(a.rs:7): no message");
         assert_eq!(last_words("a.rs:7", &"é".repeat(500)).chars().count(), 10 + vitals::MAX_RECORD_CHARS);
     }
 
