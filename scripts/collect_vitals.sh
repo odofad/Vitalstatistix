@@ -426,10 +426,11 @@ probe_failed_units() {
   echo "${out:-none}"
 }
 
+# _UID=0: any user can log as "sshd", but sshd writes these lines from a process of root's.
 probe_failed_logins() {
   local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session | parse_failed_logins) || n=unknown
+  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session _UID=0 | parse_failed_logins) || n=unknown
   echo "$n"
 }
 

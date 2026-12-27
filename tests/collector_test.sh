@@ -504,6 +504,10 @@ rm "$hang/df"
 # shellcheck disable=SC2016  # the stub's own variables
 stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
 check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# Any user can log as sshd (`logger -t sshd`): only a process of root's counts.
+stub journalctl "n=0; case \"\$*\" in *' _UID=0') ;; *) n=5 ;; esac
+  while [ \$n -gt 0 ]; do echo \"2026-12-27T03:46:22+02:00 h sshd[\$n]: Failed password for root from 10.0.0.1 port 1\"; n=\$((n-1)); done"
+check "failed logins: lines another user wrote don't count" 0 "$(probe failed_logins)"
 # An app's health file on a file system that hangs.
 check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
 check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"
