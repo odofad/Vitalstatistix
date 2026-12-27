@@ -55,7 +55,7 @@ The file is the only interface between the collector and the client, so it is fr
 | ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
-| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04); `unknown` when that can’t be read | `odofad 2026-12-17T12:22:00Z` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or where that isn't installed (stock 26.04 and 26.10) from the journal: logind's new sessions, on the console, a desktop or over SSH, and sshd's accepted logins; the accounts stix and syncstix use don't count; `unknown` when neither can be read | `odofad 2026-12-17T12:22:00Z` |
 | failed\_logins | count in the last 60 min | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |

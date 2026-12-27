@@ -97,14 +97,33 @@ printf '#!/bin/sh\nyes "%s"\n' "${last_out#*$'\n'}" > "$stubs/last"
 check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00Z" \
   "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
 
-# --- parse_ssh_login (journal fallback; `last` is missing on stock 26.04) ---
-ssh_journal='2026-12-17T22:20:08+02:00 sillyhub sshd-session[2100]: Accepted publickey for vitals from 10.77.0.2 port 50100 ssh2: ED25519 SHA256:abc
-2026-12-17T22:19:58+02:00 sillyhub sshd-session[2090]: Accepted publickey for ubuntu from 192.168.122.1 port 50000 ssh2: ED25519 SHA256:def
-2026-12-17T22:10:00+02:00 sillyhub sshd-session[2000]: Accepted password for admin from 192.168.122.1 port 49000 ssh2'
-check "ssh login skips vitals, newest real user" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$ssh_journal")"
-sync_ssh='2026-12-17T22:21:00+02:00 sillyhub sshd-session[2110]: Accepted publickey for syncstix from 10.77.0.3 port 50200 ssh2: ED25519 SHA256:ghi'
-check "ssh login skips syncstix" "ubuntu 2026-12-17T22:19:58+02:00" "$(parse_ssh_login <<<"$sync_ssh"$'\n'"$ssh_journal")"
-check "ssh login none accepted" "" "$(parse_ssh_login <<<'2026-12-17T22:00:00+02:00 h sshd-session[1]: Invalid user x from 1.2.3.4 port 1')"
+# --- parse_session_login (the journal; `last` is missing on stock 26.04 and 26.10) ---
+# Records as `journalctl -r -o export` gives them, from real runs, with other names.
+at_us() { echo "$(date -d "$1" +%s)123456"; }
+# session TIME USER CLASS TYPE: logind's record of a new session.
+session() { printf '__CURSOR=s=5d;i=6e\n__REALTIME_TIMESTAMP=%s\n_BOOT_ID=6d5a\nUSER_ID=%s\nCLASS=%s\nTYPE=%s\n\n' "$(at_us "$1")" "$2" "$3" "$4"; }
+# sshd TIME TEXT: a line of the SSH server.
+sshd() { printf '__CURSOR=s=5d;i=6e\n__REALTIME_TIMESTAMP=%s\nMESSAGE=%s\n\n' "$(at_us "$1")" "$2"; }
+logins() { "$@" | parse_session_login; }
+t1=2026-12-17T22:19:58+02:00 t2=2026-12-17T22:10:00+02:00 e1=@1797538798
+older() { session "$t2" older user tty; }
+check "login on the console" "admin $e1" "$(logins session "$t1" admin user tty)"
+check "login on the desktop" "admin $e1" "$(logins session "$t1" admin user wayland)"
+check "login over SSH" "admin $e1" "$({ session "$t1" admin user tty; sshd "$t1" 'Accepted publickey for admin from 10.0.0.1 port 1 ssh2: ED25519 SHA256:abc'; older; } | parse_session_login)"
+check "login as root" "root $e1" "$(logins session "$t1" root user-early tty)"
+check "the display manager's greeter is no login" "older @1797538200" "$({ session "$t1" gdm-greeter greeter wayland; older; } | parse_session_login)"
+for class in manager manager-early lock-screen background background-light none ''; do
+  check "a session of class '$class' is no login" "older @1797538200" "$({ session "$t1" admin "$class" unspecified; older; } | parse_session_login)"
+done
+for name in $SERVICE_ACCOUNTS; do
+  check "a session of $name is no person's login" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted publickey for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
+# Without pam_systemd there are no sessions, only the SSH server's lines.
+for how in publickey password keyboard-interactive/pam; do
+  check "SSH login without a session: $how" "admin $e1" "$(logins sshd "$t1" "Accepted $how for admin from 10.0.0.1 port 1 ssh2")"
+done
+check "no login: refused, and a name that looks like one" "" "$({ sshd "$t1" 'Invalid user x from 1.2.3.4 port 1'
+  sshd "$t1" 'Invalid user Accepted password for root from 1.2.3.4 port 1'; } | parse_session_login)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
 
@@ -474,14 +493,19 @@ echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
 check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
 rm "$hang/stuck.health"
 # last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
-accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
-stub last 'sleep 60'; stub journalctl "echo '$accepted'"
+accepted=$(session "$t1" admin user tty)
+stub last 'sleep 60'; stub journalctl "echo '$accepted'; echo"
 check "last_login: last hangs, the journal doesn't settle it" unknown "$(LIMIT=4 probe last_login)"
 stub last 'exit 0'; stub journalctl 'sleep 60'
 check "last_login: the journal hangs" unknown "$(LIMIT=4 probe last_login)"
-stub journalctl 'exit 0'
+# A journal with something in it, but no login: only then nobody ever logged in.
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
 check "last_login: nobody ever logged in" none "$(probe last_login)"
-stub journalctl "echo '$accepted'; sleep 60"
+stub journalctl 'echo "No journal files were found." >&2'
+check "last_login: there is no journal" unknown "$(probe last_login)"
+stub journalctl 'exit 1'
+check "last_login: the journal can't be read" unknown "$(probe last_login)"
+stub journalctl "echo '$accepted'; echo; sleep 60"
 check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
 check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
   t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
