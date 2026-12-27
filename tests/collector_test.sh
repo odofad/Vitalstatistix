@@ -298,7 +298,7 @@ check "registration with max and comments" "ok 5 /run/magvault/health" \
   "$(printf '# magvault\n\nhealth=/run/magvault/health\nmax_age_minutes=5\n' | parse_registration)"
 # The examples shipped in /usr/share/doc/stix/examples parse as they say.
 check "example registration" "ok 15 /run/myapp/health" "$(parse_registration < "$here/../packaging/examples/apps.d-example")"
-check "example health file" "$(printf 'problem\nserve not accepting commits\nzmag-02 drive 314AKTRKFWCC failing')" \
+check "example health file" "$(printf 'problem\nserve not accepting commits\nzmag-02 drive EXAMPLE0001 failing')" \
   "$(parse_health < "$here/../packaging/examples/health-example")"
 check "registration missing health" "bad health= missing" "$(printf 'max_age_minutes=5\n' | parse_registration)"
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"

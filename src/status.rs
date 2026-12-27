@@ -578,11 +578,11 @@ mod tests {
     fn app_records_keep_the_apps_order() {
         let v = edited(
             "healthy-resolute.vitals",
-            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive 314AKTRKFWCC failing")],
+            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive EXAMPLE0001 failing")],
         );
         let p = judge(HUB, &[fresh("a", &v)]);
         let details: Vec<&str> = p.iter().map(|x| x.detail.as_str()).collect();
-        assert_eq!(details, vec!["serve not accepting commits", "drive 314AKTRKFWCC failing"]);
+        assert_eq!(details, vec!["serve not accepting commits", "drive EXAMPLE0001 failing"]);
     }
 
     #[test]
@@ -720,7 +720,7 @@ mod tests {
             "healthy-resolute.vitals",
             &[
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "serve down|zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_magvault_problems", "serve down|zmag-02 drive EXAMPLE0001 failing"),
                 ("app_resolve_sync", "unknown"),
                 ("app_resolve_sync_problems", "unknown format"),
                 ("apps_dir", "unsafe"),
@@ -728,7 +728,7 @@ mod tests {
         );
         let p = content_problems("serval", &v);
         assert_eq!(kinds(&p), vec![ProblemKind::Apps, ProblemKind::App, ProblemKind::App]);
-        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing");
+        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive EXAMPLE0001 failing");
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
         assert!(content_problems("serval", &ok).is_empty());

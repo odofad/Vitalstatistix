@@ -68,7 +68,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │▶ ✖ SMART     dl385     a drive reports a SMART failure           since 16:50 ││ ================================================================== │
 │  ✖ DISK      media01   root disk 93% full                       before 16:40 ││  gw02           ✓ fresh   17:30 · 2m ago                           │
 │  ! UNIT      media01   jellyfin.service failed                  before 16:40 ││  10.8.0.20  203.0.113.7                                            │
-│  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing        since 17:10 ││  up 62d 9h   last login: admin  17 Dec 2026 16:10                  │
+│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing         since 17:10 ││  up 62d 9h   last login: admin  17 Dec 2026 16:10                  │
 │  ! LOGINS    gw02      14 failed SSH logins in the last hour     since 17:05 ││  last upgrade: 14 Dec 2026                                         │
 │  ! FAIL2BAN  gw02      3 addresses banned                        since 17:05 ││ ================================================================== │
 │  ! CLOCK     build01   clock 7 min ahead of the hub's            since 17:00 ││  build01        ✓ fresh   17:29 · 3m ago                           │
@@ -256,7 +256,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │▶ ✖ SMART     dl385     a drive reports a SMART failure       ││ ==================================================== │
 │  ✖ DISK      media01   root disk 93% full                    ││  gw02           ✓ fresh   17:30 · 2m ago             │
 │  ! UNIT      media01   jellyfin.service failed               ││  10.8.0.20  203.0.113.7                              │
-│  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing    ││  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
+│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
 │  ! LOGINS    gw02      14 failed SSH logins in the last hour ││  last upgrade: 14 Dec 2026                           │
 │  ! FAIL2BAN  gw02      3 addresses banned                    ││ ==================================================== │
 │  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  build01        ✓ fresh   17:29 · 3m ago             │
@@ -379,7 +379,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │  ✖ SMART     dl385     a drive reports a SMART failure           since 16:50 ││                                                                    │
 │  ✖ DISK      media01   root disk 93% full                       before 16:40 ││                                                                    │
 │  ! UNIT      media01   jellyfin.service failed                  before 16:40 ││                                                                    │
-│  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing        since 17:10 ││                                                                    │
+│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing         since 17:10 ││                                                                    │
 │  ! LOGINS    gw02      14 failed SSH logins in the last hour     since 17:05 ││                                                                    │
 │  ! FAIL2BAN  gw02      3 addresses banned                        since 17:05 ││                                                                    │
 │  ! CLOCK     build01   clock 7 min ahead of the hub's            since 17:00 ││                                                                    │
@@ -508,7 +508,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │  ✖ SMART     dl385     a drive reports a SMART failure       ││ ==================================================== │
 │  ✖ DISK      media01   root disk 93% full                    ││  nas01          ✖ offline 16:45 · 47m ago            │
 │  ! UNIT      media01   jellyfin.service failed               ││  10.8.0.16                                           │
-│  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing    ││  up 41d 2h   last login: admin  15 Dec 2026 10:00    │
+│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  up 41d 2h   last login: admin  15 Dec 2026 10:00    │
 │  ! LOGINS    gw02      14 failed SSH logins in the last hour ││  last upgrade: 14 Dec 2026                           │
 │  ! FAIL2BAN  gw02      3 addresses banned                    ││ ==================================================== │
 │  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  backup02       ✖ offline 02:32 · 15h 0m ago         │
@@ -550,7 +550,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │  ✖ SMART     dl385     a drive reports a SMART failure       ││  gw02           ✓ fresh   17:30 · 2m ago             │
 │  ✖ DISK      media01   root disk 93% full                    ││  10.8.0.20  203.0.113.7                              │
 │  ! UNIT      media01   jellyfin.service failed               ││  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
-│  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing    ││  last upgrade: 14 Dec 2026                           │
+│  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ││  last upgrade: 14 Dec 2026                           │
 │  ! LOGINS    gw02      14 failed SSH logins in the last hour ││ ==================================================== │
 │  ! FAIL2BAN  gw02      3 addresses banned                    ││  build01        ✓ fresh   17:29 · 3m ago             │
 │  ! CLOCK     build01   clock 7 min ahead of the hub's        ││  10.8.0.31                                           │
@@ -590,7 +590,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║  ✖ SMART     dl385     a drive reports a SMART failure       ║│ ==================================================== │
 ║  ✖ DISK      media01   root disk 93% full                    ║│  gw02           ✓ fresh   17:30 · 2m ago             │
 ║  ! UNIT      media01   jellyfin.service failed               ║│  10.8.0.20  203.0.113.7                              │
-║  ! MAGVAULT  dl385     zmag-02 drive 314AKTRKFWCC failing    ║│  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
+║  ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 failing     ║│  up 62d 9h   last login: admin  17 Dec 2026 16:10    │
 ║  ! LOGINS    gw02      14 failed SSH logins in the last hour ║│  last upgrade: 14 Dec 2026                           │
 ║  ! FAIL2BAN  gw02      3 addresses banned                    ║│ ==================================================== │
 ║  ! CLOCK     build01   clock 7 min ahead of the hub's        ║│  build01        ✓ fresh   17:29 · 3m ago             │

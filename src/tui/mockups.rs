@@ -50,7 +50,7 @@ pub(super) fn sample() -> Check {
                 ("updates_available", "yes"),
                 ("uptime", "14d 3h"),
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_magvault_problems", "zmag-02 drive EXAMPLE0001 failing"),
             ],
         ),
         server(
