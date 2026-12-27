@@ -356,6 +356,9 @@ The whole list is stale or offline at once
 `stix status` says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
+  "another stix on this computer is still busy": a second dashboard, or a `stix status` run by
+  cron, was checking and didn't finish in 45 seconds. Nothing was judged; the next check tries
+  again. If it stays, look for it with `pgrep -af stix` and end it.
 
 The Hub box says "the check stopped"
   A fault in stix itself; the line says where, and what went wrong. The next check starts as
@@ -377,7 +380,8 @@ number of servers is too low, one has never reported. There is no count while th
 be reached. Then it exits with:
   0   no problems
   1   one or more problems (an unreachable hub counts as one)
-  3   could not check (the machine is not set up as a client, or its files can't be read)
+  3   could not check (the machine is not set up as a client, its files can't be read, or another
+      stix is busy)
 
 ## The problem log
 

@@ -34,7 +34,7 @@ pub enum Pulled {
     Failed(HubError),
 }
 
-/// Two `sftp` sessions within one [`cmd::NETWORK`] limit, so a file's size is known before
+/// Two `sftp` sessions within one `limit`, [`cmd::NETWORK`] at most, so a file's size is known before
 /// it is copied: any key holder can make a file of any size.
 /// 1. list the folder with sizes, write the clock probe and read its time back (the hub's clock);
 /// 2. copy, by name, only the files [`Plan`] wants.
@@ -47,7 +47,7 @@ pub enum Pulled {
 ///
 /// # Errors
 /// Local file problems, or sftp not installed; a hub that can't be read is [`Pulled::Failed`].
-pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Result<Pulled> {
+pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limit: Duration, known: &Known) -> Result<Pulled> {
     let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
     let batch_file = incoming.join(".batch");
     let sftp = |run: Run, batch: &str, limit: Duration| {
@@ -58,7 +58,7 @@ pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Resu
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         cmd::capture("sftp", &args, None, limit)
     };
-    pull_with(sftp, REMOTE_DIR, incoming, cmd::NETWORK, known)
+    pull_with(sftp, REMOTE_DIR, incoming, limit, known)
 }
 
 /// sftp's own options for one run. No -q: it would also hide ssh's reason for a failed

@@ -11,7 +11,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::clock;
 use crate::config::{self, quoted, Found, Purpose};
@@ -292,15 +293,15 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache.
-pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
+pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
     private::dir(&paths.cache)?;
     let incoming = paths.cache.join(INCOMING);
     // A check that was killed may have left files behind.
     clear_folder(&incoming)?;
     fs::create_dir_all(&incoming).ctx(|| format!("creating {}", incoming.display()))?;
     let known = known_servers(&paths.cache)?;
-    let taken = pull(cfg, paths, &incoming, &known).and_then(|p| take_in(p, paths, &incoming, now));
+    let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
     let fetched = taken?;
@@ -391,14 +392,28 @@ fn clear_folder(dir: &Path) -> Result<()> {
     }
 }
 
+/// How long a check waits for another one to end: half of [`cmd::NETWORK`], in which both the
+/// wait and the copying must be done, so that enough is left for the copying. A hub that doesn't
+/// answer takes a check about 10 seconds.
+pub const LOCK_WAIT: Duration = Duration::from_secs(45);
+
 /// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
 ///
 /// # Errors
-/// The lock file can't be created or locked.
-pub fn lock(paths: &Paths) -> Result<fs::File> {
-    let (f, path) = lock_file(paths)?;
-    f.lock().ctx(|| format!("locking {}", path.display()))?;
-    Ok(f)
+/// The lock file can't be created or locked, or another stix still holds it after `limit`.
+pub fn lock(paths: &Paths, limit: Duration) -> Result<fs::File> {
+    let start = Instant::now();
+    loop {
+        if let Some(lock) = try_lock(paths)? {
+            return Ok(lock);
+        }
+        if start.elapsed() >= limit {
+            let secs = limit.as_secs();
+            let why = format!("another stix on this computer is still busy with its check after {secs} s");
+            return Err(Error::new(ErrorKind::Timeout, why));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// The check lock if it is free now, `None` if a check holds it: for the dashboard's
@@ -1018,6 +1033,28 @@ pub mod tests {
         rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
     }
 
+    /// Another stix holds the lock, and doesn't end.
+    #[test]
+    fn a_held_lock_is_waited_for_and_no_longer() {
+        let d = tmp("lock");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let held = lock(&paths, Duration::ZERO).unwrap();
+        let waiting = |limit: Duration| {
+            let paths = paths.clone();
+            soon("the lock", move || lock(&paths, limit).map(|_| ()))
+        };
+        let e = waiting(Duration::from_secs(1)).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Timeout);
+        assert_eq!(e.to_string(), "another stix on this computer is still busy with its check after 1 s");
+        let ends = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        waiting(Duration::from_secs(15)).unwrap();
+        ends.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Opening a pipe waits for its other end, for ever.
     #[test]
     fn a_pipe_in_place_of_a_cache_file_is_a_damaged_one() {
@@ -1161,7 +1198,9 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(refresh(&cfg, &paths, SystemTime::now()).map_or(true, |f| f.hub_error.is_some()));
+        assert!(
+            refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
+        );
         assert!(!d.join(INCOMING).exists());
         fs::remove_dir_all(&d).unwrap();
     }

@@ -51,8 +51,9 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 
 ## One check, step by step
 
-0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user.
-1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
+0. Take the check lock (`~/.cache/stix/.lock`): one check at a time per user. It waits at most
+   45 seconds for another check, out of the 90 for the whole; then it says so and ends.
+1. Two `sftp` sessions within one limit, the rest of the 90 seconds. The first lists `/files` with sizes, and
    writes and reads back this client's probe file (its time is the hub's clock). The second
    copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
    about 1 MB/s: at most 500, servers with a good copy in the cache before the rest. Those the
