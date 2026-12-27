@@ -100,7 +100,7 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
         // On the dashboard it covers the Servers pane exactly, so no cut-off pieces of the
         // pane show beside it (testbed PPA run, 19 Dec 2026); on a page it sits in the middle.
         let r = over.unwrap_or_else(|| centered(area, PING_W, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX)));
-        f.render_widget(Clear, r);
+        make_room(f, r);
         f.render_widget(
             Paragraph::new(lines).block(pane(
                 &cut(&format!("Ping {}", p.target), w.saturating_sub(2)),
@@ -119,8 +119,20 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
             keys(&[("y", "clear"), ("any other key", "keep it")]),
         ];
         let r = centered(area, 90, 7);
-        f.render_widget(Clear, r);
+        make_room(f, r);
         f.render_widget(Paragraph::new(lines).block(pane("Clear log", true, app.depth)), r);
+    }
+}
+
+/// Empties `r` for a window. A character of two columns that `r` starts in the middle of goes too:
+/// the terminal would draw it over the window's border.
+fn make_room(f: &mut Frame, r: Rect) {
+    f.render_widget(Clear, r);
+    let Some(before) = r.x.checked_sub(1) else { return };
+    for y in r.top()..r.bottom() {
+        if let Some(cell) = f.buffer_mut().cell_mut((before, y)).filter(|c| width(c.symbol()) > 1) {
+            cell.set_symbol(" ");
+        }
     }
 }
 

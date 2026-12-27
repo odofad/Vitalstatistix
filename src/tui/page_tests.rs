@@ -373,6 +373,32 @@ fn the_windows_hold_their_text() {
     assert_eq!(bold(&a, 120, 36), ["Clear the problem log?", "y|any other key"]);
 }
 
+/// A character of two columns that a window covers half of is gone: the other half would be drawn
+/// over the window's border.
+#[test]
+fn a_window_cuts_no_character_in_two() {
+    let ping = || Some(Ping { target: "web01 10.8.0.1".into(), lines: vec!["x".into(); 30], done: true });
+    // The text starts in an even or an odd column.
+    for before in ["", "x"] {
+        let units = format!("{before}{}", "日本語".repeat(150));
+        let page = page(&[("failed_units", &units)]);
+        for w in 140..=160 {
+            // The window is 90 wide, and starts within the values of the panes on the left.
+            let under = screen(&page, w, 42);
+            assert!(under.contains("日 本 語 "), "{under}");
+            let x = (w - 90) / 2;
+            for (a, rows) in
+                [(App { ping: ping(), ..page.clone() }, 35), (App { confirm_clear: true, ..page.clone() }, 7)]
+            {
+                let buf = drawn(&a, w, 42);
+                let edge: String = (0..rows).map(|y| buf[(x, (42 - rows) / 2 + y)].symbol()).collect();
+                let sides = "│".repeat(usize::from(rows) - 2);
+                assert_eq!(edge, format!("╭{sides}╰"), "{w}\n{}", screen(&a, w, 42));
+            }
+        }
+    }
+}
+
 /// Every page and every window, with nothing in it and with far too much.
 fn every_page() -> Vec<App> {
     let nothing = Check { problems: Vec::new(), ..sample() };
