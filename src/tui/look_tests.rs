@@ -16,6 +16,7 @@ use super::mockups::{sample_app, screens};
 use super::tests::{cached, drawn, key, screen, vitals};
 use super::words;
 use crate::check::Check;
+use crate::fetch::HubError;
 
 /// Every mockup, in both sizes and in all depths of colour.
 fn every_drawing() -> impl Iterator<Item = (String, Depth, Buffer)> {
@@ -96,6 +97,41 @@ fn colour_never_says_it_alone() {
                 before = cell.fg;
             }
         }
+    }
+}
+
+/// Without colours, and with 16, every state on the dashboard has its mark and its word.
+#[test]
+fn every_state_reads_with_few_colours_or_none() {
+    // Tall enough for every server's row.
+    let (w, h) = (150, 70);
+    for depth in [Depth::NoColour, Depth::Of16] {
+        let mut app = App { depth, ..sample_app() };
+        let s = screen(&app, w, h);
+        for server in &app.servers {
+            let (mark, word) = words::state(app.state(server));
+            let row = format!("{:<15}{} {word}", server.name, mark.symbol());
+            assert!(s.contains(&row), "{depth:?} lacks {row:?}: {s}");
+        }
+        for r in &app.problems {
+            let row =
+                format!("{} {:<8}  {}", words::kind(r.problem.kind).symbol(), r.problem.label(), r.problem.server);
+            assert!(s.contains(&row), "{depth:?} lacks {row:?}: {s}");
+        }
+        let states =
+            ["✓ fresh", "! stale", "✖ offline", "! no file on the hub", "! updates waiting", "✓ reachable", "✓ none"];
+        assert!(states.iter().all(|t| s.contains(t)), "{depth:?}: {s}");
+        app.check_started();
+        assert!(screen(&app, w, h).contains("● refreshing"), "{depth:?}");
+        app.hub_error = Some(HubError::Unreachable("No route to host".into()));
+        assert!(screen(&app, w, h).contains("✖ unreachable"), "{depth:?}");
+        let mut app = App { depth, ..App::new("10.8.0.1", app.local, app.now) };
+        assert!(screen(&app, w, h).contains("● checking"), "{depth:?}");
+        app.error = Some("could not check: x".into());
+        let s = screen(&app, w, h);
+        assert!(s.contains("○ not checked yet") && s.contains("✖ could not check: x"), "{depth:?}: {s}");
+        app.set_check(&Check { problems: Vec::new(), ..super::mockups::sample() });
+        assert!(screen(&app, w, h).contains("✓ No problems."), "{depth:?}");
     }
 }
 

@@ -107,4 +107,17 @@ pub(super) mod tests {
             assert_eq!(says(key, stored).content, want, "{key} {stored:?}");
         }
     }
+
+    /// Serious or a warning: the split that the colours always had.
+    #[test]
+    fn how_bad_each_kind_is() {
+        use ProblemKind as K;
+        let serious = [K::Hub, K::Offline, K::Unreadable, K::Duplicate, K::Zfs, K::Smart, K::Disk];
+        let warnings = [
+            [K::Missing, K::Stale, K::Unit, K::Check, K::Apps, K::App],
+            [K::Logins, K::Fail2ban, K::Clock, K::Cpu, K::Mem, K::Gpu],
+        ];
+        assert!(serious.into_iter().all(|k| kind(k) == Mark::Stop));
+        assert!(warnings.concat().into_iter().all(|k| kind(k) == Mark::Look));
+    }
 }
