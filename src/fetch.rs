@@ -135,7 +135,7 @@ impl HubError {
 }
 
 /// Something about a fetch that worked, or worked in part, worth a HUB line of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Warning {
     /// More files than [`MAX_SERVERS`]; this many were left out.
     LeftOut(usize),
@@ -148,32 +148,42 @@ pub enum Warning {
     ClockUnknown,
     /// The cache's record of this name can't be kept, because a folder is in its place.
     NoTimes(&'static str),
+    /// The same for `record`, one of `server`'s own, and for `more` others.
+    NoRecord { server: String, record: String, more: usize },
 }
 
 impl Warning {
     /// The HUB problem's subject: each warning is a problem of its own in the log.
-    pub fn subject(self) -> &'static str {
+    pub fn subject(&self) -> &'static str {
         match self {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
             Self::ClockUnknown => "clock",
             Self::NoTimes(_) => "times",
+            Self::NoRecord { .. } => "records",
         }
     }
 
     /// The HUB problem's detail.
-    pub fn detail(self) -> String {
+    pub fn detail(&self) -> String {
         match self {
             Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
             Self::Unfinished { missing, of } => {
-                let servers = if of == 1 { "server" } else { "servers" };
+                let servers = if *of == 1 { "server" } else { "servers" };
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
             Self::NoTimes(name) => {
                 format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+            }
+            Self::NoRecord { server, record, more } => {
+                let others = if *more > 0 { format!(" (and {more} more)") } else { String::new() };
+                format!(
+                    "problems of {server} may not show: {record} in this computer's stix cache is a folder; \
+                     move it away{others}"
+                )
             }
         }
     }
@@ -338,10 +348,33 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         let blocked = |name: &&str| private::full_folder(&paths.cache.join(name));
         warnings.extend([waits::WAITS, future::FUTURE].into_iter().filter(blocked).map(Warning::NoTimes));
     }
+    warnings.extend(listed.as_ref().and_then(|names| no_record(&paths.cache, names)));
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
+}
+
+/// Where the cache keeps what it notes about the server `name`.
+fn records(name: &str) -> [String; 3] {
+    [format!("{BAD}/{name}{COUNT}"), format!("{BAD}/{name}{SUFFIX}"), format!("{IDS}/{name}")]
+}
+
+/// The warning for records of these servers that can't be kept (see [`unless_blocked`]).
+fn no_record(cache: &Path, servers: &BTreeSet<String>) -> Option<Warning> {
+    let of = |name: &String| records(name).map(|record| (name.clone(), record));
+    let mut blocked = servers.iter().flat_map(of).filter(|(_, record)| private::full_folder(&cache.join(record)));
+    let (server, record) = blocked.next()?;
+    Some(Warning::NoRecord { server, record, more: blocked.count() })
+}
+
+/// What became of a change to the record `path` of one server. That a folder with something in
+/// it is in its place is no failure: it must not stop the check for all. [`no_record`] tells.
+fn unless_blocked(path: &Path, done: Result<()>) -> Result<()> {
+    match done {
+        Err(_) if private::full_folder(path) => Ok(()),
+        done => done,
+    }
 }
 
 /// Removes a folder and what is in it; one that isn't there is fine.
@@ -448,37 +481,34 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
         } else {
             Err("the hub's copy could not be copied (unreadable, or not a regular file)".to_string())
         };
-        let counter = bad_dir.join(format!("{name}{COUNT}"));
+        let [counter, bad_copy, ids] = records(name).map(|record| cache.join(record));
         match parsed {
             Ok(v) => {
                 if let Some(id) = v.get(key::MACHINE_ID).filter(|id| valid_machine_id(id)) {
-                    note_machine_id(cache, name, id, clock::epoch(SystemTime::now()))?;
+                    unless_blocked(&ids, note_machine_id(cache, name, id, clock::epoch(SystemTime::now())))?;
                 }
                 fs::rename(&file, cache.join(format!("{name}{SUFFIX}"))).ctx(|| format!("caching {name}"))?;
-                remove_if_there(&counter)?;
-                remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                unless_blocked(&counter, remove_if_there(&counter))?;
+                unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
             }
             Err(why) => {
                 let n = read_bad(&counter)?.0 + 1;
-                write_small(&counter, &format!("{n}\n{why}\n"))?;
+                unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n")))?;
                 if entry.refused.is_some() {
                     // Nothing newer to keep, and an old bad copy can be of any size.
-                    remove_if_there(&bad_dir.join(format!("{name}{SUFFIX}")))?;
+                    unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
                 } else if arrived.contains(name) {
                     // Kept beside the counter for its age, in case no good copy exists.
-                    fs::rename(&file, bad_dir.join(format!("{name}{SUFFIX}"))).ctx(|| format!("keeping {name}"))?;
+                    let _ = fs::remove_dir(&bad_copy); // Only an empty one goes.
+                    unless_blocked(&bad_copy, fs::rename(&file, &bad_copy).ctx(|| format!("keeping {name}")))?;
                 }
             }
         }
     }
     for gone in cached_names(cache)?.iter().filter(|n| plan.is_gone(n)) {
-        for f in [
-            cache.join(IDS).join(gone),
-            cache.join(format!("{gone}{SUFFIX}")),
-            bad_dir.join(format!("{gone}{COUNT}")),
-            bad_dir.join(format!("{gone}{SUFFIX}")),
-        ] {
-            remove_if_there(&f)?;
+        remove_if_there(&cache.join(format!("{gone}{SUFFIX}")))?;
+        for f in records(gone).map(|record| cache.join(record)) {
+            unless_blocked(&f, remove_if_there(&f))?;
         }
     }
     Ok(waits::note(cache, plan, now))
@@ -535,7 +565,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         // hub listed the file at the last check, so it exists now).
         let (age_from, from_hub) = if vitals.is_some() {
             (good, true)
-        } else if bad_copy.exists() {
+        } else if bad_copy.is_file() {
             (bad_copy, true)
         } else {
             (bad_dir.join(format!("{name}{COUNT}")), false)
@@ -728,11 +758,12 @@ pub fn keep_record(path: &Path, text: &str) -> Result<()> {
     }
 }
 
-/// Removes a file; one that is already gone is fine.
+/// Removes a file, or an empty folder in its place; one that is already gone is fine.
 pub fn remove_if_there(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::IsADirectory && fs::remove_dir(path).is_ok() => Ok(()),
         Err(e) => Err(Error::from(e)).ctx(|| format!("removing {}", path.display())),
     }
 }
