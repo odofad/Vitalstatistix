@@ -1133,9 +1133,9 @@ mod tests {
         }
         fs::set_permissions(dir.join("dotfiles"), fs::Permissions::from_mode(0o700)).unwrap();
         // Root's, unless the tests run as root.
-        link(Path::new("/etc/hostname"));
+        link(Path::new("/etc/passwd"));
         if euid().unwrap() != 0 {
-            let says = r#"is a link to "/etc/hostname", which belongs to root and is managed elsewhere; setup can't"#;
+            let says = r#"is a link to "/etc/passwd", which belongs to root and is managed elsewhere; setup can't"#;
             refused("a link to root's file", says);
         }
         fs::remove_dir_all(&dir).unwrap();

@@ -319,10 +319,25 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | F1 / ? | Help; there a About |
 ";
 
+/// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
+const VERSION: &str = "X.Y.Z";
+
+/// The About page's line as it is with [`VERSION`]; the frame stays where it is.
+fn without_version(line: &str) -> String {
+    let about = |version: &str| format!("Version    {version}, built from commit ");
+    let parts = line.split_once(&about(env!("CARGO_PKG_VERSION")));
+    let Some((start, end)) = parts.and_then(|(start, end)| Some((start, end.strip_suffix('│')?))) else {
+        return line.to_string();
+    };
+    let text = format!("{start}{}{}", about(VERSION), end.trim_end());
+    format!("{text:<w$}│", w = line.chars().count() - 1)
+}
+
 fn document() -> String {
     let mut doc = HEAD.to_string();
     for (title, a, w, h) in screens() {
         let s = screen(&a, w, h);
+        let s = s.split('\n').map(without_version).collect::<Vec<_>>().join("\n");
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc

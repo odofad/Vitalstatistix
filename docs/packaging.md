@@ -7,8 +7,8 @@ an installed package must leave a machine exactly as that script does.
 
 ## The package
 
-- One binary package, `stix`, for every role (hub, node, client). Ubuntu 26.04 (resolute)
-  only. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
+- One binary package, `stix`, for every role (hub, node, client). Released for
+  Ubuntu 26.04 (resolute); the nightly builds it for 26.10 (stonking) too. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with resolute's default `rustc` and `cargo` (`rust-version` is
   1.89).
 - The only crate dependency is ratatui 0.30, which brings 81 crates in all (default features off, only `crossterm`)
@@ -60,10 +60,10 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 | Field | Value | Why |
 | --- | --- | --- |
-| Depends | `openssh-client`, `cron`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses |
+| Depends | `openssh-client`, `cron`, `iproute2`, `procps` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses; `/usr/bin/kill`, with which stix stops a tool that takes too long, and what it started |
 | Recommends | `iputils-ping`, `smartmontools` | the dashboard's ping (`p`); `smartctl`, without which a failing drive is never reported (`smart=not_present`). It comes with its own service, `smartmontools` (alias `smartd`), which stix doesn't use, and which fails on a real machine without SMART disks; in a virtual machine it doesn't start. One package serves every role, so hubs and clients get it too; `--no-install-recommends` leaves it out |
 | Suggests | `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo`, `procps`, `bsdutils`, `openssh-client`, `openssh-sftp-server` | the tests stop tools too; `script`, which gives the terminal tests their terminal, is in `bsdutils`, which isn't essential on 26.04 or 26.10; the last two are for the tests of copying, which test nothing where `sftp-server` is missing |
 
 Some tools the collector uses are not in the list:
 
