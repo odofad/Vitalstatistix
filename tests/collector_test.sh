@@ -136,6 +136,12 @@ check "a message that holds a made-up record" "older @1797538200" "$({
   sshd "$t1" 'x\",\"USER_ID\":\"mallory\",\"CLASS\":\"user\",\"y\":\"'
   sshd "$t1" '{\"USER_ID\" : \"mallory\", \"CLASS\" : \"user\"}\nAccepted password for mallory from 10.0.0.1 port 1 ssh2'
   older; } | parse_session_login)"
+# A name with its domain, as winbind gives it. JSON writes the backslash twice.
+check "a domain name" 'DOM\admin '"$e1" "$(logins session "$t1" 'DOM\\admin' user tty)"
+check "a domain name, only in the SSH server's line" 'DOM\admin '"$e1" "$(logins sshd "$t1" 'Accepted password for DOM\\admin from 10.0.0.1 port 1 ssh2')"
+for name in 'x\"y' 'x\ny' 'x\u001by' 'x\\\"y'; do
+  check "no name: $name" "older @1797538200" "$({ session "$t1" "$name" user tty; sshd "$t1" "Accepted password for $name from 10.0.0.1 port 1 ssh2"; older; } | parse_session_login)"
+done
 check "a message that is no text" "older @1797538200" "$({ echo '{"MESSAGE":[65,99,34,10],"__REALTIME_TIMESTAMP":"1797538798123456"}'; older; } | parse_session_login)"
 check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*]}" == *"+ SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0" ]] && echo yes)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"

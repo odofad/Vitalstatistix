@@ -339,14 +339,16 @@ LOGIN_RECORDS=(_SYSTEMD_UNIT=systemd-logind.service MESSAGE_ID=8d45620c1a4348dbb
 # Those records, newest first (`journalctl -r -o json`, one object per line): "user @EPOCH" for
 # the newest login of a person, or nothing. Of the sessions only class `user` (`user-early` for
 # root): not a display manager's `greeter`, nor what a login starts for itself (`manager`).
-# A quote inside a text is written \", so a text can't look like a field: "NAME":" is one.
+# A quote inside a text is written \", so a text can't look like a field: "NAME":" is one. Of
+# the escapes only \\ is read (DOM\user from winbind); a value with another one is no name.
 # TYPE is `tty` over SSH as well as on the console, and the seat isn't recorded. LEADER is the
 # process that logged the user in; over SSH, sshd's "Accepted" line has that number as its _PID.
 parse_session_login() {
   awk -v service=" $SERVICE_ACCOUNTS " '
        function field(name) {
-         if (!match($0, "\"" name "\" ?: ?\"[^\"\\\\]*")) return ""
-         name = substr($0, RSTART, RLENGTH); sub(/^"[^"]*" ?: ?"/, "", name); return name
+         if (!match($0, "\"" name "\" ?: ?\"([^\"\\\\]|\\\\\\\\)*\"")) return ""
+         name = substr($0, RSTART, RLENGTH - 1); sub(/^"[^"]*" ?: ?"/, "", name)
+         gsub(/\\\\/, "\\", name); return name
        }
        { user = field("USER_ID"); class = field("CLASS"); at = substr(field("__REALTIME_TIMESTAMP"), 1, 10)
          if (user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
