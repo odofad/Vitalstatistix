@@ -67,8 +67,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    passed over (over the 500, or its turn never came) is not judged either, and keeps the
    state and problems shown last time.
 4. Every cached server is judged: state from the file's age, problems from its values and
-   history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids;
-   ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
+   history, CLOCK from its timestamp against its arrival (or from a file dated in the
+   future), DUPLICATE from its machine ids; ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
    its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.

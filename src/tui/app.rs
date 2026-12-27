@@ -60,7 +60,8 @@ pub struct ServerRow {
     pub name: String,
     /// When the server's file was written (epoch seconds), so its age ticks between fetches.
     pub seen: i64,
-    /// The state shown last time, for a server this check left out: its age says nothing.
+    /// The state while its age says nothing: the one shown last time, for a server this check
+    /// left out, or stale, for a file dated in the future.
     pub held: Option<State>,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
@@ -214,16 +215,20 @@ pub fn state_word(s: State) -> &'static str {
 fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     // A left-out server's problems are the ones shown last time, and they name its state.
     let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
+    // Its copy is dated in the future, and that is an open problem. A CLOCK problem alone may
+    // be about the server's own clock, and that makes no row stale.
+    let in_future = status::in_future(c.ahead) && shown(ProblemKind::Clock);
     let last_state = || {
         if shown(ProblemKind::Offline) {
             State::Offline
-        } else if shown(ProblemKind::Stale) {
+        } else if shown(ProblemKind::Stale) || in_future {
             State::Stale
         } else {
             State::Fresh
         }
     };
-    let seen = at - i64::try_from(c.age.as_secs()).unwrap_or(0);
+    let secs = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(0);
+    let seen = at - secs(c.age) + secs(c.ahead);
     let v = c.vitals.as_ref();
     let get = |k: &str| v.and_then(|v| v.get(k)).unwrap_or(value::UNKNOWN).to_string();
     let last_login = match get(key::LAST_LOGIN).as_str() {
@@ -236,7 +241,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     ServerRow {
         name: c.name.clone(),
         seen,
-        held: c.left_out.then(last_state),
+        held: (c.left_out || in_future).then(last_state),
         unreadable: c.unreadable.clone(),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),
