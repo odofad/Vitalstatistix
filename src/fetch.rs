@@ -296,11 +296,19 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
-pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`; before it,
+/// `copies_read` is told that the copies in the cache are read.
+pub fn refresh(
+    cfg: &Config,
+    paths: &Paths,
+    now: SystemTime,
+    limit: Duration,
+    copies_read: &dyn Fn(),
+) -> Result<Fetched> {
     private::dir(&paths.cache)?;
     let incoming = download_folder(&paths.cache)?;
     let known = known_servers(&paths.cache)?;
+    copies_read();
     let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
@@ -1286,7 +1294,7 @@ pub mod tests {
         let told = std::cell::RefCell::new(Vec::new());
         let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
         let start = Instant::now();
-        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now));
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now), &|| ());
         assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
         assert_eq!(told.take(), [true, false]);
         match check {
@@ -1645,9 +1653,8 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(
-            refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
-        );
+        assert!(refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20), &|| ())
+            .map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
         fs::remove_dir_all(&d).unwrap();
     }

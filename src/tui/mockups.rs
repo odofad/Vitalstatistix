@@ -10,6 +10,8 @@ use ratatui::crossterm::event::KeyCode;
 
 use super::app::{App, Pane};
 use super::look::Depth;
+use super::pulse::Art;
+use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
 use crate::clock::Local;
@@ -310,6 +312,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help).
+- **Splash:** the first screen, for about 3 seconds or until any key, which does nothing else. The
+  first check runs behind it. It shows once per login of the user, and never tells of a failure.
 - Below 120x36 the screen says so instead of drawing.
 
 ## Keys
@@ -346,6 +350,15 @@ fn document() -> String {
     for (title, a, w, h) in screens() {
         let s = screen(&a, w, h);
         let s = s.split('\n').map(without_version).collect::<Vec<_>>().join("\n");
+        doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
+    }
+    for (title, art, w, h) in [
+        ("Splash, 120x36, while the hub is asked", Art::Braille, 120, 36),
+        ("Splash, 150x42", Art::Braille, 150, 42),
+        ("Splash on the Linux console, 120x36", Art::HalfBlocks, 120, 36),
+        ("Splash without UTF-8, 120x36", Art::None, 120, 36),
+    ] {
+        let s = splash_tests::screen(&asking(), art, w, h);
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc

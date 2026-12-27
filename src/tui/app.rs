@@ -129,6 +129,8 @@ pub struct App {
     pub next_check: Option<i64>,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
+    /// Set by the first check once it has read the copies of the reports that this client keeps.
+    pub copies_read: Arc<AtomicBool>,
     /// A local error from the last check (the cache or log could not be used).
     pub error: Option<String>,
     pub focus: Pane,
@@ -169,6 +171,7 @@ impl App {
             reached: None,
             next_check: None,
             waits_for_other: Arc::default(),
+            copies_read: Arc::default(),
             error: None,
             focus: Pane::Problems,
             prob_sel: 0,

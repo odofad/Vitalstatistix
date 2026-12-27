@@ -3,7 +3,8 @@
 //!
 //! Files: `app` (state), `keys` (one handler per screen), `frame` (the header and the foot
 //! line of every page), `view` (the dashboard) with `servers` (its Servers pane),
-//! `server_page` (one server), `pages` (Log, Help, About and the overlays), `run` (the
+//! `server_page` (one server), `pages` (Log, Help, About and the overlays), `splash` (the first
+//! screen) with `pulse` (its drawing), `run` (the
 //! terminal loop, checks and ping in background threads, the log's Clear and Export),
 //! `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the
 //! screens say for what is stored), `tests`.
@@ -14,9 +15,11 @@ mod keys;
 mod look;
 mod marks;
 mod pages;
+mod pulse;
 mod run;
 mod server_page;
 mod servers;
+mod splash;
 mod view;
 mod widgets;
 mod words;
@@ -41,6 +44,8 @@ mod look_tests;
 mod mockups;
 #[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod splash_tests;
 #[cfg(test)]
 mod terminal_tests;
 #[cfg(test)]

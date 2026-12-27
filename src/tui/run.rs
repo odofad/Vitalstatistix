@@ -10,12 +10,15 @@ use std::time::{Duration, Instant, SystemTime};
 use std::{io, panic};
 
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::layout::Rect;
 
 use super::app::{Action, App};
 use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
-use super::view::draw;
+use super::pulse::Art;
+use super::splash::{self, Splash};
+use super::view::{draw, fits};
 use super::REFRESH;
 use crate::check::{self, Check};
 use crate::clock::{self, Local};
@@ -41,7 +44,10 @@ pub fn run() -> Result<()> {
             "the dashboard needs a terminal; `stix status` gives the same answer as text",
         ));
     }
-    in_terminal(|terminal| event_loop(terminal, &mut app, &cfg, &paths, REFRESH))
+    in_terminal(|terminal| {
+        let splash = splash::first_in_this_sitting().then(|| (Art::from_env(), splash::LASTS));
+        event_loop(terminal, &mut app, &cfg, &paths, REFRESH, splash)
+    })
 }
 
 /// Takes the terminal for `show`, and gives it back after it, also when it panics.
@@ -121,8 +127,12 @@ fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> R
 
 fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
     app.check_started();
-    let (cfg, paths, waits) = (cfg.clone(), paths.clone(), app.waits_for_other.clone());
-    background(move || check::run_within(&cfg, &paths, &fetch::LIMITS, &|now| waits.store(now, Ordering::Relaxed)))
+    let (cfg, paths) = (cfg.clone(), paths.clone());
+    let (waits, read) = (app.waits_for_other.clone(), app.copies_read.clone());
+    background(move || {
+        let waiting = |now| waits.store(now, Ordering::Relaxed);
+        check::run_within(&cfg, &paths, &fetch::LIMITS, &waiting, &|| read.store(true, Ordering::Relaxed))
+    })
 }
 
 /// `ping` in the background: 4 packets, 2 s each at most; its output, or why it failed.
@@ -262,9 +272,9 @@ pub(super) fn read_keys() -> Receiver<io::Result<Event>> {
     rx
 }
 
-/// The next thing that the terminal sent; `None` after [`TICK`] without one.
-fn next_event(keys: &Receiver<io::Result<Event>>) -> Result<Option<Event>> {
-    match keys.recv_timeout(TICK) {
+/// The next thing that the terminal sent; `None` after `wait` without one.
+fn next_event(keys: &Receiver<io::Result<Event>>, wait: Duration) -> Result<Option<Event>> {
+    match keys.recv_timeout(wait) {
         Ok(read) => read.map(Some).map_err(|e| term_err(&e)),
         Err(RecvTimeoutError::Timeout) => Ok(None),
         Err(RecvTimeoutError::Disconnected) => {
@@ -273,26 +283,36 @@ fn next_event(keys: &Receiver<io::Result<Event>>) -> Result<Option<Event>> {
     }
 }
 
-/// Draws, takes keys and starts a check `every` so often, until `q`.
+/// Draws, takes keys and starts a check `every` so often, until `q`. Before the dashboard comes
+/// the splash, if there is one: which drawing, and for how long.
 pub(super) fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     cfg: &Config,
     paths: &Paths,
     every: Duration,
+    splash: Option<(Art, Duration)>,
 ) -> Result<()> {
     let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
     let mut pending = Some(start(app, cfg, paths));
     let mut last_start = Instant::now();
+    let mut splash = splash.map(|(art, lasts)| Splash::new(art, Instant::now(), lasts));
     loop {
         take_check(app, paths, &mut pending);
         take_ping(app, &mut ping);
         app.now = clock::epoch(SystemTime::now());
         let size = terminal.size().map_err(|e| term_err(&e))?;
-        app.scroll = app.scroll.min(pages::max_scroll(app, ratatui::layout::Rect::new(0, 0, size.width, size.height)));
-        terminal.draw(|f| draw(f, app)).map_err(|e| term_err(&e))?;
-        let input = next_event(&keys)?;
+        let area = Rect::new(0, 0, size.width, size.height);
+        app.scroll = app.scroll.min(pages::max_scroll(app, area));
+        let left = splash.as_ref().and_then(|s| s.left(Instant::now()));
+        splash = splash.filter(|_| left.is_some());
+        let drawn = terminal.draw(|f| match &splash {
+            Some(s) => splash::draw(f, app, s),
+            None => draw(f, app),
+        });
+        drawn.map_err(|e| term_err(&e))?;
+        let input = next_event(&keys, left.map_or(TICK, |left| left.min(TICK)))?;
         // Here, so that it can't take away a message that a key set and nobody saw yet.
         if pending.is_none() && last_start.elapsed() >= every {
             pending = Some(start(app, cfg, paths));
@@ -300,6 +320,11 @@ pub(super) fn event_loop(
         }
         let Some(Event::Key(k)) = input else { continue };
         if k.kind != KeyEventKind::Press {
+            continue;
+        }
+        // The key that skips the splash does nothing else. In a window too small for it, the
+        // message about that shows instead, and `q` quits as it says.
+        if splash.take().is_some() && fits(area) {
             continue;
         }
         match app.on_key(k) {
@@ -411,11 +436,11 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(Event::FocusGained)).unwrap();
         tx.send(Err(io::Error::other("gone"))).unwrap();
-        assert_eq!(next_event(&rx).unwrap(), Some(Event::FocusGained));
-        assert_eq!(next_event(&rx).unwrap_err().to_string(), "terminal: gone");
-        assert_eq!(next_event(&rx).unwrap(), None, "none yet");
+        assert_eq!(next_event(&rx, TICK).unwrap(), Some(Event::FocusGained));
+        assert_eq!(next_event(&rx, TICK).unwrap_err().to_string(), "terminal: gone");
+        assert_eq!(next_event(&rx, TICK).unwrap(), None, "none yet");
         drop(tx);
-        assert!(next_event(&rx).unwrap_err().to_string().contains("can't be read"));
+        assert!(next_event(&rx, TICK).unwrap_err().to_string().contains("can't be read"));
     }
 
     #[test]

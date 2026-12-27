@@ -128,6 +128,9 @@ Values are bright, labels and times grey. The pane you are in has a blue border.
 many colours as the terminal has. With NO_COLOR set, or in a terminal without colours, it uses
 none, and the pane you are in has a double border.
 
+The first time you start stix after logging in, it shows its name for about 3 seconds while it
+reads its settings and saved copies and asks the hub. Any key skips that and does nothing else.
+
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
 instead; make the window bigger.
 

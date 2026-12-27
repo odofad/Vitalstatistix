@@ -30,9 +30,14 @@ pub fn draw(f: &mut Frame, app: &App) {
     look::suit(f.buffer_mut(), app.depth);
 }
 
+/// Whether the window has room for the screens of stix.
+pub fn fits(area: Rect) -> bool {
+    area.width >= MIN_W && area.height >= MIN_H
+}
+
 fn draw_screen(f: &mut Frame, app: &App) {
     let area = f.area();
-    if area.width < MIN_W || area.height < MIN_H {
+    if !fits(area) {
         let msg = format!(
             "The terminal is {}×{}; stix needs at least {MIN_W}×{MIN_H}. Make the window larger, or press q to quit.",
             area.width, area.height

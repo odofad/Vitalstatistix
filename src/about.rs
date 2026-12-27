@@ -1,12 +1,12 @@
-//! The About page, as Magvault's: the logo, the version and the commit it is built
-//! from, copyright and licence, where to find more, and the third-party software with
-//! its licences. `stix about` prints all of it; the dashboard's About (F1, then `a`)
-//! shows the same with the crates counted by licence.
+//! The About page, as Magvault's: the version and the commit it is built from, copyright
+//! and licence, where to find more, and the third-party software with its licences.
+//! `stix about` prints all of it under a logo; the dashboard's About (F1, then `a`) shows
+//! the same without the logo, which the splash has, and with the crates counted by licence.
 
 use crate::clock::{self, Local};
 
-/// The logo: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
-pub const LOGO: [&str; 6] = [
+/// The logo of `stix about`: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
+const LOGO: [&str; 6] = [
     r"                      /\",
     r"                     /  \          /\",
     r"   _________________/    \        /  \    ____________________",
@@ -17,6 +17,8 @@ pub const LOGO: [&str; 6] = [
 
 /// Under the logo.
 pub const NAME: &str = "   V I T A L S T A T I S T I X";
+pub const TAGLINE: &str = "exception-only server monitor";
+pub const COMPANY: &str = "Painted Dog TV (Pty) Ltd";
 
 /// The crates stix is built from (`share/third-party.txt`, written by
 /// `tests/third-party.sh` from Cargo.lock).
@@ -70,14 +72,11 @@ pub fn crates() -> Vec<Crate> {
         .collect()
 }
 
-/// The top of the page: the logo, the name, and who, what and which licence.
+/// The top of the page: the name, and who, what and which licence.
 fn head(commit_date: &str) -> Vec<String> {
-    let mut l: Vec<String> = LOGO.iter().map(|s| (*s).to_string()).collect();
-    l.push(String::new());
-    l.push(format!("{NAME}      exception-only server monitor"));
-    l.push(String::new());
+    let mut l = vec![format!("{NAME}      {TAGLINE}"), String::new()];
     l.push(format!("Version    {}, built from commit {COMMIT} of {commit_date}", env!("CARGO_PKG_VERSION")));
-    l.push("Copyright  © 2026 Painted Dog TV (Pty) Ltd".into());
+    l.push(format!("Copyright  © 2026 {COMPANY}"));
     l.push("Licence    Apache License 2.0, the LICENSE file in the source".into());
     l.push("Source     https://github.com/odofad/Vitalstatistix".into());
     l
@@ -96,7 +95,9 @@ fn tools(per_line: usize) -> Vec<String> {
 /// `stix about`: everything, every crate on its own line.
 pub fn full() -> Vec<String> {
     let crates = crates();
-    let mut l = head(COMMIT_DATE);
+    let mut l: Vec<String> = LOGO.iter().map(|s| (*s).to_string()).collect();
+    l.push(String::new());
+    l.extend(head(COMMIT_DATE));
     l.push(String::new());
     l.push(format!("Built from {} Rust crates, each under its own licence:", crates.len()));
     let w = crates.iter().map(|c| c.name.len() + c.version.len() + 1).max().unwrap_or(0) + 2;
@@ -106,8 +107,8 @@ pub fn full() -> Vec<String> {
     l
 }
 
-/// The dashboard's About: as [`full`], with the crates counted by licence and the date as on
-/// every screen.
+/// The dashboard's About: as [`full`] without the logo, with the crates counted by licence and
+/// the date as on every screen.
 pub fn short() -> Vec<String> {
     let crates = crates();
     let mut counts: Vec<(String, usize)> = Vec::new();

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use super::app::{App, Screen};
+use super::pulse::Art;
 use super::run;
 use super::tests::screen;
 use crate::clock::Local;
@@ -195,7 +196,13 @@ fn the_dashboard_itself() {
             thread::sleep(Duration::from_millis(300));
             panic!("on purpose");
         }
-        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY)
+        // Only the tests of the splash have one: longer than any of them waits, or gone soon.
+        let splash = match role.as_str() {
+            "splash" => Some((Art::Braille, 5 * WAIT)),
+            "brief" => Some((Art::Braille, Duration::from_millis(500))),
+            _ => None,
+        };
+        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY, splash)
     });
     cmd::stop_all();
     if let Err(e) = ended {
@@ -273,6 +280,37 @@ fn no_key_is_lost() {
     down(&s, 1);
     s.press(b"\x1b");
     s.until("the dashboard again", |s| s.screen().contains("╭─ Servers "));
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+}
+
+/// The key that skips the splash is used up, `q` and F1 (three bytes) too: the dashboard opens,
+/// and the next key is its first. The check began behind the splash.
+#[test]
+fn any_key_skips_the_splash_and_does_nothing_else() {
+    let sit = |(tag, key): (&str, &'static [u8])| {
+        let mut s = Sitting::down(tag, "splash", "");
+        s.until("the splash", |s| s.screen().contains("● asking the hub"));
+        s.until("the first check", |s| s.checks() == 1 && s.screen().contains("✓ saved copies"));
+        s.press(key);
+        s.until("the dashboard", |s| s.screen().contains("╭─ Servers "));
+        s.until("the check's end", |s| s.screen().contains("   next "));
+        assert!(!s.screen().contains("Servers > "), "{tag}\n{}", s.screen());
+        s.press(b"q");
+        assert_eq!(s.end(), "0", "{tag}");
+    };
+    let keys: [(&str, &[u8]); 3] = [("skip-q", b"q"), ("skip-f1", b"\x1bOP"), ("skip-ctrl-c", b"\x03")];
+    let all: Vec<_> = keys.into_iter().map(|k| thread::spawn(move || sit(k))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// Without a key it ends by itself, and doesn't wait for the hub.
+#[test]
+fn the_splash_makes_way_for_the_running_check() {
+    let mut s = Sitting::down("brief", "brief", "");
+    s.until("the dashboard, checking", |s| s.screen().contains("╭─ Servers ") && s.screen().contains("● checking"));
     s.press(b"q");
     assert_eq!(s.end(), "0");
 }

@@ -41,7 +41,7 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, keys, view, pages, run, look, marks, words, widgets, mockups, tests
+  tui/             # ratatui dashboard: app, splash, pulse, keys, view, pages, run, look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in
@@ -220,6 +220,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 - An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.
 - Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
 - Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.
+- The splash (`splash.rs`, its drawing alone in `pulse.rs`) is the first screen of the dashboard, never of a command: 3 seconds, or until a key, which does nothing else. It holds nothing up: the first check starts before it. It ticks only what really is done, and never tells of a failure. Nothing in it blinks or moves but the ticks and the line under them.
 - The header, one line on every page and an empty line under it (`frame.rs`): the program's name, the page, and what is open on it after `>`, on the dashboard the number of serious problems and of warnings instead; then this computer's name, the hub's state, and the last and next check. It claims nothing before the first check ends, and after one that failed the time is that of the last good one. When it is too long, the computer's name is cut first, then the name of what is open.
 - The foot line, one on every page: only keys that do something right now, the likeliest first, six at most, three spaces apart. `frame::next` alone decides which, and a test presses each of them. A message takes the line's place, with its mark, until the next key or check; nothing else stands there.
 - Panes have a rounded border with the title in it and the count after the title (`Problems 14`). The border and title of the one in use are in the accent colour; that is the window, while one is open.

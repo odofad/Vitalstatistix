@@ -126,6 +126,13 @@ check.
   nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
 - Never written through a link: a symbolic or hard link in its place is removed first.
 
+## Splash marker — `$XDG_RUNTIME_DIR/stix-splash-shown`
+
+- **Writer and reader:** the dashboard (`src/tui/splash.rs`). An empty file, mode 600: this user
+  has seen the splash since logging in. The system clears the folder when the user logs out.
+- Made without following a link, and only in a private folder of the user. Without such a folder,
+  or with anything but a file in its place, nothing is written and every start shows the splash.
+
 ## App health — health file and registration
 
 - **Health file:** written by the program; first line `format: app-health/1`, then

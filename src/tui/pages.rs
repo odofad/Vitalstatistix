@@ -247,9 +247,7 @@ fn with_keys(line: &str) -> Line<'static> {
 }
 
 fn about_lines(inner: Rect) -> Vec<Line<'static>> {
-    let logo = about::LOGO.len();
-    let line = |(i, s): (usize, String)| match s.split_once("  ") {
-        _ if i < logo => Line::styled(s, look::accent()),
+    let line = |s: String| match s.split_once("  ") {
         // The program's name, and what stands over a list.
         _ if s.starts_with(about::NAME) || s.ends_with(':') => Line::styled(s, look::strong()),
         Some((label, _)) if !label.is_empty() => {
@@ -258,7 +256,7 @@ fn about_lines(inner: Rect) -> Vec<Line<'static>> {
         }
         _ => Line::from(plain(&s)),
     };
-    let block = about::short().into_iter().enumerate().map(line).collect();
+    let block = about::short().into_iter().map(line).collect();
     centred_block(block, usize::from(inner.width), usize::from(inner.height))
 }
 

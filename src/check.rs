@@ -75,16 +75,22 @@ fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
 /// # Errors
 /// Local file problems, or another stix that hangs; an unreachable hub is a HUB problem, not an error.
 pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
-    run_within(cfg, paths, &fetch::LIMITS, &|_| ())
+    run_within(cfg, paths, &fetch::LIMITS, &|_| (), &|| ())
 }
 
 /// [`run`] within these limits; `waiting` is told when this check begins to wait for another
-/// stix, and when it no longer does.
-pub fn run_within(cfg: &Config, paths: &Paths, limits: &fetch::Limits, waiting: &dyn Fn(bool)) -> Result<Check> {
+/// stix, and when it no longer does; `copies_read` once the copies in the cache are read.
+pub fn run_within(
+    cfg: &Config,
+    paths: &Paths,
+    limits: &fetch::Limits,
+    waiting: &dyn Fn(bool),
+    copies_read: &dyn Fn(),
+) -> Result<Check> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log.
     let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let fetched = fetch::refresh(cfg, paths, now, limits.copying)?;
+    let fetched = fetch::refresh(cfg, paths, now, limits.copying, copies_read)?;
     let problems = problems(cfg, paths, &fetched)?;
     problemlog::record(&paths.log, &problems, &starts(&fetched, &problems), now)?;
     let since = problemlog::open_since(&paths.log)?;

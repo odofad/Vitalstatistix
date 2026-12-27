@@ -38,6 +38,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help).
+- **Splash:** the first screen, for about 3 seconds or until any key, which does nothing else. The
+  first check runs behind it. It shows once per login of the user, and never tells of a failure.
 - Below 120x36 the screen says so instead of drawing.
 
 ## Keys
@@ -503,12 +505,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-│                              /\                                                                                      │
-│                             /  \          /\                                                                         │
-│           _________________/    \        /  \    ____________________                                                │
-│                                  \      /    \  /                                                                    │
-│                                   \    /      \/                                                                     │
-│                                    \__/                                                                              │
+│                                                                                                                      │
+│                                                                                                                      │
 │                                                                                                                      │
 │           V I T A L S T A T I S T I X      exception-only server monitor                                             │
 │                                                                                                                      │
@@ -528,6 +526,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │          util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0           │
 │          iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0           │
 │          OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0           │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -662,6 +664,176 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 ```text
 The terminal is 100×12; stix needs at least 120×36. Make the window larger, or press q to quit.
+
+
+
+
+
+
+
+
+
+
+
+```
+
+## Splash, 120x36, while the hub is asked
+
+```text
+
+
+
+
+
+
+
+                                                         ⣀
+                                                         ⣿
+                                                        ⢰⢿⡀
+                                                        ⣸⠈⡇
+                                                        ⡏ ⡇
+                                                       ⢠⠇ ⢻
+                                                       ⢸  ⢸            ⣀⣀
+                                             ⣀⣀        ⡟  ⠘⡇        ⢀⣴⠟⠋⠙⠻⣦⡀
+                                          ⣀⣴⠾⠋⠙⠳⣦⣀    ⢠⡇   ⡇     ⣀⣠⡶⠟⠁    ⠈⠻⢶⣄⣀
+                             ⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠋⠁    ⠈⠙⠛⠛⠛⢷⣸    ⢻  ⡟⠛⠛⠋⠉          ⠉⠙⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛
+                                                     ⠈⠛    ⢸ ⢸⠃
+                                                      ⠘    ⠸⡆⡞
+                                                            ⣷⠇
+                                                            ⠿
+
+                                               V I T A L S T A T I S T I X
+                                              Exception-only server monitor
+
+                                   ✓ settings     ✓ saved copies     ● asking the hub
+                                        ━━━━━━━━━━━━━━━━━━━━━━━━━━──────────────
+
+                                          X.Y.Z   ·   Painted Dog TV (Pty) Ltd
+
+
+
+
+
+
+
+```
+
+## Splash, 150x42
+
+```text
+
+
+
+
+
+
+
+
+
+
+                                                                        ⣀
+                                                                        ⣿
+                                                                       ⢰⢿⡀
+                                                                       ⣸⠈⡇
+                                                                       ⡏ ⡇
+                                                                      ⢠⠇ ⢻
+                                                                      ⢸  ⢸            ⣀⣀
+                                                            ⣀⣀        ⡟  ⠘⡇        ⢀⣴⠟⠋⠙⠻⣦⡀
+                                                         ⣀⣴⠾⠋⠙⠳⣦⣀    ⢠⡇   ⡇     ⣀⣠⡶⠟⠁    ⠈⠻⢶⣄⣀
+                                            ⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠋⠁    ⠈⠙⠛⠛⠛⢷⣸    ⢻  ⡟⠛⠛⠋⠉          ⠉⠙⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛
+                                                                    ⠈⠛    ⢸ ⢸⠃
+                                                                     ⠘    ⠸⡆⡞
+                                                                           ⣷⠇
+                                                                           ⠿
+
+                                                              V I T A L S T A T I S T I X
+                                                             Exception-only server monitor
+
+                                                  ✓ settings     ✓ saved copies     ● asking the hub
+                                                       ━━━━━━━━━━━━━━━━━━━━━━━━━━──────────────
+
+                                                         X.Y.Z   ·   Painted Dog TV (Pty) Ltd
+
+
+
+
+
+
+
+
+
+
+```
+
+## Splash on the Linux console, 120x36
+
+```text
+
+
+
+
+
+
+
+                                                         █
+                                                        ▄█
+                                                        █▀█
+                                                        █ █
+                                                       ▄█ █
+                                                       █  █
+                                                       █  ▀█        ▄▄▀▀▀▀█▄
+                                          ▄▄█▀▀█▄▄    ▄█   █      ▄█▀      ▀█▄
+                             ▀▀▀▀▀▀▀▀▀▀▀▀▀▀      ▀▀▀▀██    █  █▀▀▀▀          ▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                      ▀    █ █▀
+                                                      ▀    ▀██
+                                                            █▀
+                                                            ▀
+
+                                               V I T A L S T A T I S T I X
+                                              Exception-only server monitor
+
+                                   ✓ settings     ✓ saved copies     ● asking the hub
+                                        ━━━━━━━━━━━━━━━━━━━━━━━━━━──────────────
+
+                                          X.Y.Z   ·   Painted Dog TV (Pty) Ltd
+
+
+
+
+
+
+
+
+```
+
+## Splash without UTF-8, 120x36
+
+```text
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                               V I T A L S T A T I S T I X
+                                              Exception-only server monitor
+
+
+
+
+
+
 
 
 
