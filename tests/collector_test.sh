@@ -287,6 +287,9 @@ probe() (
 )
 # quick COMMAND...: its output, and whether it took under 4 s. The stubs below run for 6.
 quick() { local t=$SECONDS out; out=$("$@"); [ $((SECONDS - t)) -lt 4 ] || out="$out, slow"; echo "$out"; }
+calls() { cat "$hang/calls" 2>/dev/null | wc -l; }
+stuck_files() { (cd "$hang" && ls -d stuck.* 2>/dev/null) | paste -sd' '; }
+started() { read_process "$1"; echo "$PROC_START"; }
 lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
 running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
 # app_hangs: judge_app for a health file whose reader leaves a child that hangs.
@@ -331,7 +334,32 @@ check "a child left behind" "healthy, lock free, child gone" \
 stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 6"
 check "a tool that can't be killed" "unknown, lock free, tool running" \
   "$(UNKILLABLE=1 quick probe zfs), lock $(lock_free), tool $(running tool)"
-kill "$(cat "$hang/tool.pid")" 2>/dev/null || true
+# It isn't started again while that process is there: one stuck process, not one per run.
+stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
+check "stuck: not started again" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+check "stuck: runs again once it is gone" "healthy, calls 1, files " "$(quick probe zfs), calls $(calls), files $(stuck_files)"
+# What the file may hold. The process here is this shell, alive all along.
+boot=$(cat /proc/sys/kernel/random/boot_id); start=$(started $$)
+stuck_zpool() { rm -f "$hang/calls"; printf '%s\n' "$1" > "$hang/stuck.zpool"; echo "$(probe zfs), calls $(calls), files $(stuck_files)"; }
+check "stuck: the same process" "unknown, calls 0, files stuck.zpool" "$(stuck_zpool "$boot $$ $start ")"
+check "stuck: the id went to another process" "healthy, calls 1, files " "$(stuck_zpool "$boot $$ $((start + 1)) ")"
+check "stuck: from before a reboot" "healthy, calls 1, files " "$(stuck_zpool "0-0 $$ $start ")"
+for damaged in "" "x" "$boot" "$boot $$" "$boot $$ " "$boot ../self $start" "$boot 999999999 " $'\001\377 \n\n'; do
+  check "stuck: damaged file $(printf %q "$damaged")" "healthy, calls 1, files " "$(stuck_zpool "$damaged")"
+done
+# read_process: field 22 of /proc/PID/stat, whatever the command's name; nothing for a zombie.
+cp "$(command -v gnusleep || command -v sleep)" "$hang/a) S 1 (b"
+if "$hang/a) S 1 (b" 0 2>/dev/null; then
+  "$hang/a) S 1 (b" 6 & odd=$!
+  sleep 0.2
+  check "start time: brackets in the name" "$(awk '{ print $(NF - 30) }' "/proc/$odd/stat")" "$(started "$odd")"
+  kill "$odd"
+fi
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 6' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "start time: a zombie is gone" "Z, " "$(awk '{ print $3 }' "/proc/$(cat "$hang/zombie.pid")/stat"), $(started "$(cat "$hang/zombie.pid")")"
+kill "$holder"
 stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 6'
 check "hung tool: root_pct" unknown "$(quick probe root_pct)"
 stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
@@ -361,13 +389,16 @@ check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick
 stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 5; echo "Currently banned: 3"'
 check "one hung jail: no half count" unknown "$(probe fail2ban)"
 # drives NAME=VERDICT...: a smartctl with these drives; `hang` never answers. Every drive
-# asked is noted in $hang/asked.
+# asked is noted in $hang/asked; `stuck` hangs without children, for UNKILLABLE. A last word
+# `keep` leaves what is noted about stuck drives.
 drives() {
   local d scan="" answers=""
   for d in "$@"; do
+    [ "$d" != keep ] || continue
     scan+="echo '/dev/${d%=*} -d sat';"
     case "$d" in
       *=hang) answers+="*/dev/${d%=*}*) sleep 5 ;; " ;;
+      *=stuck) answers+="*/dev/${d%=*}*) echo \$\$ > '$hang/tool.pid'; exec sleep 6 ;; " ;;
       *) answers+="*/dev/${d%=*}*) echo ${d#*=} ;; " ;;
     esac
   done
@@ -375,6 +406,7 @@ drives() {
 echo \"\$2\" >> '$hang/asked'
 case \"\$*\" in $answers esac"
   rm -f "$hang/asked" "$hang/smart"
+  [ "${*: -1}" = keep ] || rm -f "$hang"/stuck.*
 }
 asked() { sed 's|/dev/||' "$hang/asked" | paste -sd' '; }
 kept() { cat "$hang/smart" 2>/dev/null || echo no; }
@@ -388,6 +420,16 @@ drives a=FAILED b=hang c=hang d=PASSED
 check "a failed drive before two hung ones" "warning, asked a b c, kept no" "$(probe smart), asked $(asked), kept $(kept)"
 drives a=PASSED b=PASSED
 check "every drive answers" "healthy, asked a b, kept healthy" "$(probe smart), asked $(asked), kept $(kept)"
+# A drive whose smartctl can't be killed is not asked again; the others are.
+drives a=stuck b=PASSED
+check "a stuck drive" "unknown, asked a b, files stuck.smartctl" "$(UNKILLABLE=1 quick probe smart), asked $(asked), files $(stuck_files)"
+drives a=stuck b=FAILED keep
+check "a stuck drive beside a failing one" "warning, asked b, kept no" "$(quick probe smart), asked $(asked), kept $(kept)"
+drives a=stuck b=hang c=PASSED keep
+check "a stuck drive counts as the first hang" "unknown, asked b" "$(quick probe smart), asked $(asked)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+drives a=PASSED b=PASSED keep
+check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart), asked $(asked), files $(stuck_files)"
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
 check "tool in time" healthy "$(probe zfs)"

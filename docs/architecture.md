@@ -83,7 +83,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/default/stix` | the machine's role and hub | `stix setup` |
 | `/etc/stix/node_key`, `known_hosts` | a node's key and the hub's host key | `stix setup node` |
 | `/etc/stix/apps.d/` | app health registrations | other packages, root |
-| `/var/lib/stix/` | the collector's history and daily SMART result | collector |
+| `/var/lib/stix/` | the collector's history, daily SMART result, and which tools are stuck (`stuck.<tool>`) | collector |
 | `/var/server-status/files/` | every server's file (hub) | `vitals` account |
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
