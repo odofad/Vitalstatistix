@@ -77,8 +77,9 @@ disk_reason() {
        END { print (full ? "disk full" : "write error") }'
 }
 
-# The same for a folder, asking df.
-write_reason() { df --output=avail,itotal,iavail "$1" 2>/dev/null | disk_reason; }
+# The same for a folder, asking df. With its time limit: a df that hangs must not hold the run
+# and the lock, and then the reason is "write error".
+write_reason() { TOOL_SUBJECT="$1" run df --output=avail,itotal,iavail "$1" | disk_reason || true; }
 
 # The file being written, for on_exit: a write that fails under `set -e` ends the script
 # there, and on_exit turns that into the single error line (testbed MU-17).
@@ -160,7 +161,7 @@ write_stuck() {
 boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
 
 # What the last `limited` found: OUTCOME is empty when the tool ended, else `hung` or `cut`
-# (it wrote more than OUTPUT_MAX). SURVIVOR is "PID START" of what could not be killed. Not
+# (it wrote more than OUTPUT_MAX, or `relay` was killed; 141 is a reader that had enough). SURVIVOR is "PID START" of what could not be killed. Not
 # the exit status: smartctl's can be any number, 124 included.
 OUTCOME=""
 SURVIVOR=""
@@ -195,12 +196,18 @@ relay() {
 # bash (seen in 5.3) doesn't notice a child that ends just before it goes to sleep, and sleeps
 # on till the timer ends. That took 20 seconds, or called a quick tool hung.
 supervise() {
-  local to="$1" out copier pid rc=0
+  local to="$1" out copier pid rc=0 fd
   shift
   # A HUP or TERM can reach this process too. INT can't: bash ignores it in the background.
   # shellcheck disable=SC2064  # $! as it is then
   trap 'kill -KILL -- "-$!" "$!"; exit' HUP TERM
   exec 3>&- 9>&-
+  # Inside a `{ ...; } 2>file` bash keeps the outer file open under a number from 10 up, cron's
+  # pipe for one. This process can outlive the run, so it lets go of them. 255 is the script.
+  for fd in "/proc/$BASHPID/fd"/[0-9][0-9]*; do
+    fd="${fd##*/}"
+    if [ "$fd" != "$to" ] && [ "$fd" != 255 ]; then exec {fd}>&-; fi
+  done
   exec {out}> >(exec >&"$to" {to}>&-; relay); copier=$!
   setsid "$@" >&"$out" {out}>&- {to}>&- & pid=$!
   exec {out}>&- {to}>&-
@@ -262,7 +269,7 @@ limited() {
       rc="$TOLD"
       # What the tool wrote is still on its way; if that doesn't end, the answer isn't whole.
       if ! told "$PROBE_GRACE" "$copier" "$copier_start"; then OUTCOME="hung"
-      elif [ "$TOLD" -eq 1 ]; then OUTCOME="cut"
+      elif [ "$TOLD" -ne 0 ] && [ "$TOLD" -ne 141 ]; then OUTCOME="cut"
       fi
     else
       OUTCOME=hung

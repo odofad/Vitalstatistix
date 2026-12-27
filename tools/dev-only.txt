@@ -20,4 +20,5 @@ tests/check_vitals_test.sh
 tests/collector_run_test.sh
 tests/collector_test.sh
 tests/probe_loop.sh
+tests/signal_reader.sh
 tests/third-party.sh
