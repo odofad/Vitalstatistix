@@ -886,6 +886,23 @@ Pass when there is no `last`; the `ssh` prints `syncstix` and the journal shows 
 
 **Put back:** `sudo loginctl terminate-user syncstix; sudo userdel -r syncstix; rm -r "$D"; deliver`.
 
+#### D.12 · AD-12 · A config line setup doesn't know (`silly_client`)
+
+The config must be the two lines `hub=` and `user=`, as D.3 left it.
+
+```bash
+C=~/.config/stix/config
+cp -p $C ~/stix-config.bak-stixtest; cat $C
+echo 'Expect=web01' >> $C; cp $C /tmp/stixtest-before
+stix setup client --hub 10.77.0.1; echo "rc=$?"
+cmp /tmp/stixtest-before $C && echo same
+st
+```
+
+Pass when setup asks nothing and prints only `stix: nothing was changed: /home/ubuntu/.config/stix/config: line 3: unexpected line in config: "Expect=web01"` with `rc=1`, then `same`; and `st` prints `stix: could not check: ` with the same path, line and text, `rc=3`.
+
+**Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm /tmp/stixtest-before; st` (`rc=0`, or `rc=1` with only the LOGINS line of D.9 and D.10).
+
 Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
 
 ## Report
