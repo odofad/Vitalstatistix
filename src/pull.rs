@@ -209,6 +209,15 @@ mod tests {
         (d, hub, inc)
     }
 
+    /// The package's build has it. A build by hand may not, and it refuses a user without a name.
+    fn sftp_server_works() -> bool {
+        let works = Path::new(SFTP_SERVER).exists() && cmd::capture("id", &["-un"], None, LIMIT).is_ok_and(|r| r.ok());
+        if !works {
+            eprintln!("not tested: no {SFTP_SERVER}, or a user without a name");
+        }
+        works
+    }
+
     /// The real sftp client talking to a local sftp-server: no network, no login.
     fn local_sftp(d: &Path, run: Run, batch: &str, limit: Duration) -> Result<cmd::Ran> {
         let file = d.join("batch");
@@ -236,8 +245,8 @@ mod tests {
 
     #[test]
     fn real_sftp_copies_only_small_regular_files() {
-        if !Path::new(SFTP_SERVER).exists() {
-            return; // openssh-sftp-server is not a build dependency
+        if !sftp_server_works() {
+            return;
         }
         let (d, hub, inc) = folders("real");
         fs::write(hub.join("good.vitals"), healthy()).unwrap();
@@ -268,7 +277,7 @@ mod tests {
     /// `ProxyCommand` in the user's own ssh config can.
     #[test]
     fn an_sftp_that_leaves_something_behind_holds_nothing_up() {
-        if !Path::new(SFTP_SERVER).exists() {
+        if !sftp_server_works() {
             return;
         }
         for kept in ["2>/dev/null", ">/dev/null"] {
@@ -298,7 +307,7 @@ mod tests {
     #[test]
     fn a_spoiled_probe_file_hides_no_future_date() {
         use std::os::unix::fs::PermissionsExt;
-        if !Path::new(SFTP_SERVER).exists() {
+        if !sftp_server_works() {
             return;
         }
         let (d, hub, inc) = folders("probe");
@@ -423,7 +432,7 @@ mod tests {
     /// bounded amount is written, and none of it is left.
     #[test]
     fn a_file_that_grows_after_the_listing_leaves_nothing() {
-        if !Path::new(SFTP_SERVER).exists() {
+        if !sftp_server_works() {
             return;
         }
         let (d, hub, inc) = folders("grows");

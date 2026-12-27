@@ -4,6 +4,8 @@ stix (0.1.5~rc1-1~resolute1) resolute; urgency=medium
     "Unreleased" in CHANGELOG.md.
   * Depends: add procps, drop util-linux (essential). Recommends:
     smartmontools, until now suggested.
+  * Build-Depends: add procps, bsdutils, openssh-client and
+    openssh-sftp-server, which the tests use.
   * debian/rules: dh_clean keeps the vendored crates' Cargo.toml.orig.
 
  -- Wium Dörnbrack <odofad@gmail.com>  Sun, 27 Dec 2026 19:43:42 +0200

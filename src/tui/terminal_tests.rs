@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use super::app::App;
+use super::app::{App, Screen};
 use super::run;
+use super::tests::screen;
 use crate::clock::Local;
 use crate::cmd;
 use crate::fetch::{self, Config, Paths};
@@ -20,7 +21,6 @@ const ROLE: &str = "STIX_TERMINAL_TEST";
 const EVERY: Duration = Duration::from_secs(3);
 /// For what never comes; a busy builder with one core needs a while for the rest.
 const WAIT: Duration = Duration::from_secs(60);
-const HELP: &str = include_str!("../../share/help.txt");
 const COLS: usize = 120;
 const ROWS: usize = 36;
 
@@ -253,20 +253,23 @@ fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
 fn no_key_is_lost() {
     let mut s = Sitting::down("many", "dashboard", "");
     s.until("the dashboard", |s| s.screen().contains("checked "));
-    // The help, whose first line on the screen says how many keys were taken.
-    let help: Vec<_> = HELP.lines().map(|l| l.trim_start_matches("## ").trim()).collect();
-    let down = |s: &Sitting, n: usize| {
-        let (above, below) = help.split_at(n - 1); // One empty line stands before the text.
-        let shows = |line: Option<&&str>| line.is_some_and(|l| s.screen().contains(*l));
-        shows(below.iter().find(|l| !l.is_empty())) && !shows(above.iter().rfind(|l| !l.is_empty()))
+    // What the screen shows, line for line, says how many keys were taken.
+    let mut help = App { screen: Screen::Help, ..App::new("10.77.0.1", Local { offset: 0 }, 0) };
+    let mut down = |s: &Sitting, n: usize| {
+        help.scroll = n;
+        let want = screen(&help, COLS as u16, ROWS as u16);
+        s.until(&format!("{n} lines down"), |s| s.screen().lines().map(str::trim_end).eq(want.lines()));
     };
+    let (up, dn) = (&b"\x1b[A"[..], &b"\x1b[B"[..]);
     s.press(b"?");
-    s.press(&[&b"\x1b[B"[..]; 60].concat());
-    s.until("60 lines down", |s| down(s, 60));
-    s.press(&[&b"\x1b[A"[..]; 50].concat());
-    s.until("50 up again", |s| down(s, 10));
-    s.press(&[[&b"\x1b[A"[..]; 9].concat(), [&b"\x1b[B"[..]; 40].concat()].concat());
-    s.until("9 up and 40 down", |s| down(s, 41));
+    down(&s, 0);
+    // More at once than wait while the screen is drawn (`KEYS`).
+    s.press(&dn.repeat(150));
+    down(&s, 150);
+    s.press(&[up.repeat(90), dn.repeat(50)].concat());
+    down(&s, 110);
+    s.press(&up.repeat(109));
+    down(&s, 1);
     s.press(b"\x1b");
     s.until("the dashboard again", |s| s.screen().contains("checked ") || s.screen().contains("refreshing"));
     s.press(b"q");

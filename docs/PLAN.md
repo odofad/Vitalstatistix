@@ -259,14 +259,14 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu 26.04 (resolute) only. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role, released to `ppa:odofad/stable` for Ubuntu 26.04 (resolute). The nightly also builds for 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
 | Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `iproute2`, `procps` (Recommends `iputils-ping`, `smartmontools`). The collector also uses `flock`, `runuser` and `setsid` from `util-linux`, which every Ubuntu has, and `awk`, which the base system provides as `mawk`; it must run with `gawk` too |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo`, `procps` (resolute's default toolchain) |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (the series' default toolchain), and for the tests `procps`, `bsdutils`, `openssh-client`, `openssh-sftp-server` |
 | Installs | `/usr/bin/stix`, `/usr/lib/stix/collect_vitals.sh`, `/etc/cron.d/stix` (not `/etc/default/stix`: setup writes it) |
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
