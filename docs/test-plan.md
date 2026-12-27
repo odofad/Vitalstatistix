@@ -29,7 +29,15 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-Stix targets Ubuntu 26.04 (resolute) only, the same release as every VM here.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node or a client, never the hub, and only the tests that name it use it.
+
+| VM | `hostname -s` | NAT IP | WireGuard | Role |
+|---|---|---|---|---|
+| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client |
+
+It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
+
+Stix targets Ubuntu 26.04 (resolute), the release of the first four VMs.
 
 ## Phase gates
 
