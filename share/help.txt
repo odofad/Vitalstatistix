@@ -170,12 +170,14 @@ HUB - the hub can't be reached
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
   Two HUB lines appear while the hub does work:
-    fetch did not finish                     the copy took over 90 seconds: a slow
+    fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
-                                             growing. Servers not copied stay as stix last
-                                             showed them, and go first next time
+                                             growing. Servers not copied go first next
+                                             time. They stay as stix last showed them; after
+                                             half an hour an old report counts as old again
     not copied (over 500 files; ...)         only 500 are copied, servers you already see
-                                             first. Remove files that don't belong there
+                                             first. Remove files that don't belong there.
+                                             The others show OFFLINE after half an hour
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -312,6 +314,10 @@ The whole list is stale or offline at once
 `stix status` says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
+
+The Hub box says "the check stopped"
+  A fault in stix itself. The next check starts as usual (r starts one now). If it comes back,
+  run `stix status`: it prints what went wrong. Please report that.
 
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.

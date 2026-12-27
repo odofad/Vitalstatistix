@@ -7,7 +7,7 @@
 //! hub's clock; a second one copies only the files that are small enough, by name, with
 //! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
-use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -92,7 +92,8 @@ pub struct Cached {
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
     /// Not copied by this fetch (see [`Plan::is_passed_over`]): its copy is old for that reason
-    /// alone, so it is not judged and keeps the state and problems shown last time.
+    /// alone, so it is not judged and keeps the state and problems shown last time. Not set
+    /// once that has gone on for long (see [`waits::note`]).
     pub left_out: bool,
 }
 
@@ -129,8 +130,9 @@ pub enum Warning {
     LeftOut(usize),
     /// The folder's listing was too long to read whole.
     ListingCut,
-    /// The time limit passed before every file was copied.
-    Unfinished,
+    /// The time limit passed before every file was copied: `missing` of the `of` this check
+    /// was to copy didn't come, whatever the reason.
+    Unfinished { missing: usize, of: usize },
 }
 
 impl Warning {
@@ -139,7 +141,7 @@ impl Warning {
         match self {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
-            Self::Unfinished => "fetch",
+            Self::Unfinished { .. } => "fetch",
         }
     }
 
@@ -148,7 +150,10 @@ impl Warning {
         match self {
             Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
-            Self::Unfinished => "fetch did not finish; servers not copied keep their last good file".to_string(),
+            Self::Unfinished { missing, of } => {
+                let servers = if of == 1 { "server" } else { "servers" };
+                format!("fetch did not finish: {missing} of {of} {servers} not copied")
+            }
         }
     }
 }
@@ -234,6 +239,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let mut warnings = Vec::new();
     let mut listed = None;
     let mut passed_over = Plan::default();
+    let mut overdue = BTreeSet::new();
     let (hub_error, clock_offset) = match pulled {
         Pulled::Listed { plan, hub_now, unfinished } => {
             if !plan.left_out.is_empty() {
@@ -243,9 +249,12 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                 warnings.push(Warning::ListingCut);
             }
             if unfinished {
-                warnings.push(Warning::Unfinished);
+                warnings.push(Warning::Unfinished {
+                    missing: plan.missing(),
+                    of: plan.take.len() + plan.not_reached.len(),
+                });
             }
-            integrate(incoming, &paths.cache, &plan)?;
+            overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
             listed = Some(plan.listed());
             passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
@@ -255,7 +264,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
     for s in &mut servers {
-        s.left_out = passed_over.is_passed_over(&s.name);
+        s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
         // Not judged by a hub whose time is unknown. With the hub away nothing is judged, and
         // the row needs this to stay as it was.
         if hub_error.is_none() && clock_offset.is_none() {
@@ -346,15 +355,16 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 /// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
 /// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
 /// leaves the last good copy; a cached server the hub no longer lists is dropped. Those the
-/// time ran out for are noted, to go first next time.
+/// time ran out for are noted, for the order next time, and are no bad fetch. Gives the
+/// servers that have been missed for so long that they are judged by age again.
 ///
 /// # Errors
 /// File-system failures only.
-fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
+fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
     fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
     let arrived = vitals_names(incoming)?;
-    for entry in &plan.take {
+    for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
         let name = &entry.name;
         let file = incoming.join(format!("{name}{SUFFIX}"));
         let parsed = if let Some(why) = &entry.refused {
@@ -397,12 +407,14 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
             remove_if_there(&f)?;
         }
     }
-    waits::note(cache, plan);
-    Ok(())
+    Ok(waits::note(cache, plan, now))
 }
 
 /// The names of every server in the cache, sorted.
-fn cached_names(cache: &Path) -> Result<Vec<String>> {
+///
+/// # Errors
+/// File-system failures only.
+pub fn cached_names(cache: &Path) -> Result<Vec<String>> {
     let bad_dir = cache.join(BAD);
     let mut names = vitals_names(cache)?;
     names.extend(vitals_names(&bad_dir)?);
@@ -422,11 +434,14 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
             let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
             let turn = if count == 0 { Turn::Usual } else { Turn::after(&why) };
             let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
-            Ok((name, Past { turn, good }))
+            Ok((name, Past { turn, good, cached: true }))
         })
         .collect::<Result<_>>()?;
-    for (name, wait) in waits::read(cache).into_iter().filter(|(_, w)| !w.reached) {
-        known.entry(name).or_default().turn = Turn::NotReached(Reverse(wait.checks));
+    for (name, turn) in waits::read(cache).into_iter().filter_map(|(n, w)| Some((n, w.turn?))) {
+        let past = known.entry(name).or_default();
+        if past.turn != Turn::TooLarge {
+            past.turn = turn;
+        }
     }
     Ok(known)
 }
@@ -623,6 +638,7 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::listing::Entry;
+    use std::cmp::Reverse;
     use std::fs::File;
 
     fn healthy() -> String {
@@ -653,7 +669,7 @@ mod tests {
     fn take_all(d: &Path) {
         let inc = d.join(INCOMING);
         let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
-        integrate(&inc, d, &Plan { take, ..Plan::default() }).unwrap();
+        integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
     }
 
     #[test]
@@ -800,7 +816,7 @@ mod tests {
             cut: false,
         };
         let unreadable = || {
-            integrate(&inc, &d, &plan).unwrap();
+            integrate(&inc, &d, &plan, 0).unwrap();
             let s = load_cache(&d, SystemTime::now()).unwrap();
             assert!(s.iter().all(|c| c.vitals.is_some()));
             s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
@@ -812,15 +828,15 @@ mod tests {
         assert_eq!(unreadable(), [(big, Some("file larger than 65536 bytes".into())), (late, None), (left, None)]);
         // Listed and copied once, but it never parsed.
         drop_file(&inc, "junk", "garbage", MIN);
-        let plan =
-            Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out: names.to_vec(), cut: false };
-        integrate(&inc, &d, &plan).unwrap();
+        let left_out = vec!["big".into(), "left".into()];
+        let plan = Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out, cut: false };
+        integrate(&inc, &d, &plan, 0).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
         let [big, late, left] = names;
         assert_eq!(
             known,
             [
-                (big, Turn::Last, true),
+                (big, Turn::TooLarge, true),
                 ("junk".into(), Turn::Bad, false),
                 (late, Turn::NotReached(Reverse(3)), true),
                 (left, Turn::Usual, true)
