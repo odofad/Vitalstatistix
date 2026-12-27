@@ -149,6 +149,23 @@ fn long_names_keep_the_columns() {
     }
 }
 
+/// The time of the last login stands in one column, whoever it was.
+#[test]
+fn login_times_line_up() {
+    let mut a = sample_app();
+    for (w, h) in SIZES {
+        for longest in ["admin", "somebody-with-a-long-name"] {
+            a.servers[0].last_login = super::app::Login::At(longest.into(), a.now);
+            let lines = pane(&a, "Servers", w, h);
+            let logins = lines.iter().filter(|l| l.contains(" Dec ") && l.contains("Login  "));
+            let mut at: Vec<usize> = logins.map(|l| l.chars().position(|c| c == ':').unwrap()).collect();
+            assert!(at.len() > 4 && lines.iter().any(|l| l.contains("Login  ci ")), "{lines:?}");
+            at.dedup();
+            assert_eq!(at.len(), 1, "{lines:?}");
+        }
+    }
+}
+
 /// Nothing is claimed that isn't so.
 #[test]
 fn without_a_problem() {
