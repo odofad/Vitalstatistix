@@ -277,7 +277,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
 # shellcheck disable=SC2030,SC2317,SC2329  # is_root is called by the probes
 probe() (
   set -euo pipefail
-  PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-0.3}" PROBE_GRACE=0.3 STATE_DIR="$hang" APT_CHECK="$hang/apt-check"
+  PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-0.3}" PROBE_GRACE=0.3 STATE_DIR="$hang" HUNG_FILE="$hang/hung" APT_CHECK="$hang/apt-check"
   APT_HISTORY="$hang/history.log"
   is_root() { true; }
   # The run's lock, as in main.
@@ -293,7 +293,7 @@ started() { read_process "$1"; echo "$PROC_START"; }
 lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
 running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
 # app_hangs: judge_app for a health file whose reader leaves a child that hangs.
-# shellcheck disable=SC2031
+# shellcheck disable=SC2030,SC2031
 app_hangs() (
   PATH="$hang/slow:$PATH" APP_READ_SECONDS=0.3 PROBE_GRACE=0.3
   mkdir -p "$hang/slow"
@@ -465,6 +465,51 @@ stub apt-get 'echo done'
 check "no updates from apt-get" no "$(probe updates)"
 printf 'Start-Date: 2026-12-14  08:00:00\nUpgrade: b\n' > "$hang/history.log"
 check "the newer log is enough" "$(utc_iso '2026-12-14 08:00:00')" "$(probe last_upgrade)"
+
+# --- probes_hung: which tools ran out of time in this run ---
+# hung PROBE...: what the key holds after these probes, or nothing.
+hung() (
+  : > "$hang/hung"
+  for name in "$@"; do probe "$name" > /dev/null; done
+  HUNG_FILE="$hang/hung" probes_hung
+)
+stub zpool 'echo "all pools are healthy"'
+stub systemctl 'exit 1'
+check "nothing hung: no names" "" "$(hung zfs failed_units)"
+stub zpool 'sleep 5'
+stub journalctl 'sleep 5'
+check "names in a fixed order, each once" "zpool journalctl" "$(hung zfs failed_logins sudo)"
+drives a=hang b=FAILED
+check "smartctl is named beside a warning" "smartctl" "$(hung smart)"
+rm "$hang/apt-get"; stub apt-check 'sleep 5'
+check "a tool with a path goes by its name" "apt-check" "$(hung updates)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+stub zpool 'exec yes'
+check "a tool that wrote too much didn't hang" "" "$(LIMIT=3 hung zfs)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "a tool that had to be killed is named" "zpool" "$(hung zfs)"
+# A stuck tool stays named while it is passed over, so its problem stays open; the process here
+# is this shell.
+stub zpool 'echo "all pools are healthy"'
+echo "$(boot_id) $$ $(started $$) " > "$hang/stuck.zpool"
+check "a stuck tool stays named" "zpool" "$(hung zfs)"
+rm "$hang/stuck.zpool"
+check "and no longer once it is gone" "" "$(hung zfs)"
+drives a=PASSED
+echo "$(boot_id) $$ $(started $$) /dev/a -d sat" > "$hang/stuck.smartctl"
+check "a stuck drive stays named" "smartctl" "$(hung smart)"
+rm "$hang/stuck.smartctl"
+stub df 'sleep 5'
+check "df is named" "df" "$(hung root_pct)"
+rm "$hang/df"
+# Killed by something else (out of memory) long before the limit: no value, but no hang.
+# shellcheck disable=SC2016  # the stub's own process id
+stub zpool 'kill -KILL $$'
+: > "$hang/hung"
+# shellcheck disable=SC2031  # PATH is for this probe only
+check "a tool killed early gives unknown" unknown \
+  "$(PATH="$hang:$PATH" PROBE_SECONDS=20 HUNG_FILE="$hang/hung"; probe_zfs)"
+check "and is not named" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
 rm -rf "$hang"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

@@ -10,6 +10,7 @@
 #     root_pct, uptime, ips, zfs, failed_units, last_login, failed_logins,
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
+#   probes_hung (the tools that didn't answer in time, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
@@ -48,6 +49,11 @@ PROBE_SECONDS=20
 PROBE_GRACE=2
 # The most a tool may write, in bytes. Far more than any of them has to say.
 OUTPUT_MAX=1000000
+# Every tool the probes run, by the name probes_hung uses for it.
+readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
+# The tools that ran out of time in this run, one name per line. A file, because the probes
+# run in subshells.
+HUNG_FILE=""
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
@@ -75,7 +81,7 @@ write_reason() { df --output=avail,itotal,iavail "$1" 2>/dev/null | disk_reason;
 WRITING=""
 on_exit() {
   local rc=$?
-  rm -f "${OUT_FILE:-}" "$STATE_DIR/history.tmp"
+  rm -f "${OUT_FILE:-}" "$STATE_DIR/history.tmp" "$HUNG_FILE"
   if [ "$rc" -ne 0 ] && [ -n "$WRITING" ]; then
     # fd 3 is the real stderr: the exit can come from inside a block whose own stderr
     # is /dev/null.
@@ -232,10 +238,12 @@ interrupted() {
 # takes half an answer for a whole one; that needs pipefail, and a parser that doesn't fail
 # itself. TOOL_NAME: its name when that isn't the first word. TOOL_SUBJECT: what it is asked
 # about, when it can hang for one and not another. ENDLESS_OK: any amount of output is fine,
-# because the parser keeps only a line or a number of it.
+# because the parser keeps only a line or a number of it. One that ran out of time, or is
+# still stuck from an earlier run, is noted in HUNG_FILE.
 run() {
-  local rc=0
-  guarded "${TOOL_NAME:-${1##*/}}" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
+  local rc=0 name="${TOOL_NAME:-${1##*/}}"
+  guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
+  [ "$OUTCOME" != hung ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
   [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
 }
 
@@ -500,6 +508,15 @@ probe_ips() {
   echo "$ips"
 }
 
+# The tools noted in HUNG_FILE, each once, in the order of PROBE_TOOLS.
+probes_hung() {
+  local tool out=""
+  for tool in $PROBE_TOOLS; do
+    if grep -qxF -e "$tool" "$HUNG_FILE" 2>/dev/null; then out="${out:+$out }$tool"; fi
+  done
+  echo "$out"
+}
+
 # SMART once a day; the result is kept in STATE_DIR between runs. A drive that
 # hangs is passed over, but the second one ends the round, so a hung controller costs two
 # limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
@@ -761,7 +778,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct
-  local up_s uptime_h ips current history_old history_count ring
+  local up_s uptime_h ips hung current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
@@ -778,6 +795,8 @@ main() {
   flock -n 9 || exit 0
 
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+  HUNG_FILE="$STATE_DIR/hung"
+  rm -f "$HUNG_FILE"
   # Left by a run that was killed; the lock says that none is busy now.
   rm -f "$STATE_DIR"/out.??????
 
@@ -832,6 +851,9 @@ main() {
     kv last_upgrade "$(probe_last_upgrade)"
     kv updates_available "$(probe_updates)"
     kv fail2ban "$(probe_fail2ban)"
+    # After the last probe, so none is missed.
+    hung=$(probes_hung)
+    [ -z "$hung" ] || kv probes_hung "$hung"
     probe_apps
     kv history_count "$history_count"
     [ -z "$history_old" ] || printf '%s\n' "$history_old"

@@ -12,6 +12,7 @@ Fixtures are real collector output, saved from runs on real machines, not hand-w
 | `zfs-degraded.vitals` | a machine with a degraded pool, or a test pool with an offlined device |
 | `failed-unit.vitals` | a machine with a failed unit (`systemd-run --unit=stix-fail false`) |
 | `unknowns.vitals` | run as a non-root user with fail2ban and smartctl installed |
+| `hung-zpool.vitals` | a run with a stand-in `zpool` first in the `PATH` that only sleeps (`probes_hung=zpool`) |
 | `truncated.vitals` | any file with the last lines cut off (must have no `end=1`) |
 
 To capture one by hand (the test bot follows `docs/test-bot.md` instead):

@@ -14,7 +14,7 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`).
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
@@ -26,6 +26,7 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
+- `hung`: during a run only, the tools that ran out of time, one per line (`probes_hung`).
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
   started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
   time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, a health file for
@@ -62,8 +63,8 @@ version line can only change by changing that line, together with its readers an
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
   then the newest lines.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
-  `resolved`, kind, server, subject (`-` when none; a UNIT always has
-  one, so there `-` is the unit's name), detail. Open problems are found by replaying the file,
+  `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
+  APP always has one, so there `-` is its name), detail. Open problems are found by replaying the file,
   so there is no second state file.
 - **Export** (`e` on the log page): `~/stix-log-<date>-<time>.txt`, the log as the screen shows
   it, for people; not read back.
