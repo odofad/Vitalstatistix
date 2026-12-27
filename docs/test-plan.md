@@ -37,7 +37,7 @@ A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in 
 
 It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
 
-Stix is released for Ubuntu 26.04 (resolute), the release of the first four VMs. The nightly builds it for 26.10 too.
+Stix is released for Ubuntu 26.04 (resolute), the release of the first four VMs. The nightly builds it for 26.04 and 26.10.
 
 ## Phase gates
 
@@ -247,7 +247,7 @@ A network `/home` is not tested: no machine here has one.
 
 ### Phase 6 · Release (outline)
 
-Each build is uploaded to `ppa:odofad/stable` and tested on the testbed from there (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting.
+Each release is built on the owner's package server (`docs/PLAN.md`, "Each release") and tested on the testbed (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting. Which repository the testbed installs from is not settled yet.
 
 ## Rules
 

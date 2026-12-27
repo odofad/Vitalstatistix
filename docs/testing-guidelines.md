@@ -64,6 +64,7 @@ test there puts back what it changed.
 ## 5. Before a release
 
 - Everything in section 1 passes at the release commit.
-- The build is uploaded to `ppa:odofad/stable`, and the package checks in `docs/packaging.md`
-  pass on testbed machines installed from there, including an upgrade from the version before.
+- The package is built on the owner's package server (`docs/PLAN.md`, "Each release"), and the
+  package checks in `docs/packaging.md` pass on testbed machines that installed it, including an
+  upgrade from the version before. Which repository the testbed installs from is not settled yet.
 - Only then do real machines upgrade.
