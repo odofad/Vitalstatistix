@@ -12,6 +12,7 @@ use ratatui::Terminal;
 
 use super::app::{Action, App, Pane, Screen};
 use super::view::draw;
+use super::widgets::cut;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, Fetched, HubError};
@@ -424,6 +425,50 @@ fn detail_shows_a_home_disk_of_its_own() {
 }
 
 /// A machine whose drives nobody checks must not read as one without a problem.
+/// A log line's columns stay apart, also when a name fills its own.
+#[test]
+fn a_long_name_in_the_log_keeps_its_distance() {
+    let mut a = app(&testbed(None));
+    a.log = vec![crate::problemlog::Entry {
+        at: "2026-12-19T13:46:00Z".into(),
+        event: crate::problemlog::Event::Appeared,
+        kind: ProblemKind::App,
+        server: "s".repeat(20),
+        subject: "resolve-sync|down".into(),
+        detail: "down".into(),
+    }];
+    a.screen = Screen::Log;
+    let s = screen(&a, 120, 36);
+    assert!(s.contains(&format!("RESOLVE-S… {}… down", "s".repeat(14))), "{s}");
+}
+
+/// The tester saw `syncstix healthok`: a name of eight letters filled its column.
+#[test]
+fn an_apps_name_never_runs_into_its_state() {
+    let long = "a".repeat(32);
+    for names in [&["demo"][..], &["syncstix"], &["demo", "syncstix"], &["demo", &long]] {
+        let widest = names.iter().map(|n| n.len()).max().unwrap() + " health".len();
+        let mut extra: Vec<(String, &str)> = names.iter().map(|n| (format!("app_{n}"), "ok")).collect();
+        extra.push((format!("app_{}_problems", names[0]), "none"));
+        let extra: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        let mut c = testbed(None);
+        c.fetched.servers = vec![cached("a", vitals("healthy-resolute.vitals", &extra), 1)];
+        c.problems = names.iter().map(|n| Problem::new(ProblemKind::App, "a", format!("{n}|down"), "down")).collect();
+        let mut a = app(&c);
+        a.focus = Pane::Servers;
+        press(&mut a, &[KeyCode::Enter]);
+        for (w, h) in [(120, 36), (150, 42)] {
+            let s = screen(&a, w, h);
+            for n in names {
+                let gap = " ".repeat(15.max(widest + 2) - n.len() - " health".len());
+                assert!(s.contains(&format!("  {n} health{gap}ok")), "{w}x{h} {n}:\n{s}");
+                let label = cut(&n.to_uppercase(), 12);
+                assert!(s.contains(&format!("  {label}  ")), "{w}x{h} {label} beside its problem:\n{s}");
+            }
+        }
+    }
+}
+
 #[test]
 fn detail_says_when_smart_is_not_checked() {
     let units: Vec<String> = (0..12).map(|i| format!("u{i}.service")).collect();
