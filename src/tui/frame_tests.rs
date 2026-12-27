@@ -239,3 +239,23 @@ fn one_pane_is_in_use() {
         }
     }
 }
+
+/// `r` works on every page, and the help says so; both lines about a window's keys are the same.
+#[test]
+fn the_help_lists_r_where_it_works() {
+    let keys = include_str!("../../share/help.txt").split("\n## Keys\n").nth(1).unwrap().split("\n## ").next().unwrap();
+    let (dashboard, pages) = keys.split_once("On the details, log, help and About pages").unwrap();
+    for (list, screens) in
+        [(dashboard, vec![Screen::Dashboard]), (pages, vec![Screen::Detail, Screen::Log, Screen::Help, Screen::About])]
+    {
+        assert!(list.contains("\n    r        "), "{list}");
+        for screen in screens {
+            let mut a = App { screen, ..sample_app() };
+            assert_eq!(a.on_key(key(KeyCode::Char('r'))), Some(super::app::Action::Refresh), "{screen:?}");
+        }
+    }
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
+    a.on_key(key(KeyCode::Char('p')));
+    assert_eq!(screen(&a, 120, 36).matches(" any key closes").count(), 2);
+}

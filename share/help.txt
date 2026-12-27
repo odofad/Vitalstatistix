@@ -150,6 +150,7 @@ instead; make the window bigger.
     Up, Down, PgUp, PgDn, Home, End   scroll
     Esc                  go back
     p                    ping this server (details page)
+    r                    check the hub now
     c                    clear the log (log page; asks first)
     e                    export the log to a file (log page)
     a                    About stix (help page)

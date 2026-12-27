@@ -155,7 +155,7 @@ fn keys_line(keys: &[Key]) -> Line<'static> {
 /// key, so it has its own.
 pub fn next(app: &App, area: Rect) -> Vec<Key> {
     if app.ping.is_some() {
-        return vec![("any key", "close")];
+        return vec![("any key", "closes")];
     }
     if app.confirm_clear {
         return vec![("y", "clear"), ("any other key", "keep it")];

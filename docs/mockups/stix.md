@@ -452,7 +452,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                              ││                                                                    │
 │ Current problems only. Resolved ones are in the log.                         ││                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────╯
- any key close
+ any key closes
 ```
 
 ## Help (F1 or ?), 120x36, first page
