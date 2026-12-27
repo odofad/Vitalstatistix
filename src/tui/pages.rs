@@ -139,6 +139,12 @@ fn pct(v: Option<&str>) -> String {
     }
 }
 
+/// How full the root disk is and, when it is one of its own, the home disk.
+fn disks(v: &Vitals) -> String {
+    let root = pct(v.get(key::ROOT_PCT));
+    v.get(key::HOME_PCT).map_or(root.clone(), |home| format!("{root}  ·  home disk {}", pct(Some(home))))
+}
+
 fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
     let Some(row_) = app.servers.iter().find(|s| s.name == name) else {
         return vec![Line::raw(""), Line::styled("  The hub has no file for this server.", dim())];
@@ -185,7 +191,7 @@ fn resource_rows(v: &Vitals) -> Vec<Line<'static>> {
         row("load", format!("{}  ({})", shown(v.get(key::LOAD)), cores(v.get(key::NPROC)))),
         row("load %", pct(v.get(key::LOAD_PCT))),
         row("memory used", pct(v.get(key::MEM_USED_PCT))),
-        row("root disk", pct(v.get(key::ROOT_PCT))),
+        row("root disk", disks(v)),
         row("GPU", pct(v.get(key::GPU_UTIL))),
         Line::raw(""),
     ]

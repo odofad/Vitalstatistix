@@ -156,6 +156,11 @@ impl App {
         }
     }
 
+    /// Whether no check has ever ended with an answer: `Some(true)` while the first one may still.
+    pub fn waiting(&self) -> Option<bool> {
+        self.checked.is_none().then_some(self.error.is_none())
+    }
+
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
@@ -217,7 +222,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
     // Its copy is dated in the future, and that is an open problem. A CLOCK problem alone may
     // be about the server's own clock, and that makes no row stale.
-    let in_future = status::in_future(c.ahead) && shown(ProblemKind::Clock);
+    let in_future = c.future.is_some() && shown(ProblemKind::Clock);
     let last_state = || {
         if shown(ProblemKind::Offline) {
             State::Offline

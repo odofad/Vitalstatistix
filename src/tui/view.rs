@@ -66,11 +66,25 @@ fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     draw_hint(f, app, hint);
 }
 
+/// A pane's text before the first answer; not "checking" once a check was lost.
+fn no_answer_yet(running: bool) -> &'static str {
+    if running {
+        "  checking …"
+    } else {
+        "  not checked yet"
+    }
+}
+
 fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
     let w = usize::from(area.width.saturating_sub(4));
     let mut lines = Vec::new();
-    if app.checked.is_none() {
-        lines.push(Line::styled(format!(" ○ checking {} …", app.hub), dim()));
+    if let Some(running) = app.waiting() {
+        let text = if running {
+            format!(" ○ checking {} …", app.hub)
+        } else {
+            format!(" ○ not checked yet   {}", app.hub)
+        };
+        lines.push(Line::styled(text, dim()));
     } else if let Some(err) = &app.hub_error {
         let head = match err {
             HubError::Unreachable(_) => " ● unreachable",
@@ -122,8 +136,8 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let w = usize::from(inner.width);
     let rows = usize::from(inner.height).saturating_sub(1);
     let mut lines = Vec::new();
-    if app.checked.is_none() {
-        lines.push(Line::styled("  checking …", dim()));
+    if let Some(running) = app.waiting() {
+        lines.push(Line::styled(no_answer_yet(running), dim()));
     } else if app.problems.is_empty() {
         lines.push(Line::styled("  No problems.", good()));
     }
@@ -220,7 +234,7 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let top = top_for(app.srv_sel, fits);
     let mut lines = Vec::new();
     if app.servers.is_empty() {
-        let msg = if app.checked.is_none() { "  checking …" } else { "  No server files on the hub yet." };
+        let msg = app.waiting().map_or("  No server files on the hub yet.", no_answer_yet);
         lines.push(Line::styled(msg, dim()));
     }
     for (i, s) in app.servers.iter().enumerate().skip(top).take(fits) {

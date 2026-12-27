@@ -29,8 +29,11 @@ pub const DISK_PCT_AT: f64 = 90.0;
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
 /// Failed units shown one per line; more fold into one line.
 pub const MAX_UNITS: usize = 20;
-/// How long the collector gives a tool (its `PROBE_SECONDS`), for CHECK.
+/// How long the collector gives a tool (`PROBE_SECONDS` in `collect_vitals.sh`: change them
+/// together), for CHECK.
 const PROBE_SECONDS: u32 = 20;
+/// The subject of a DISK problem about `/home`; the root disk has none.
+const HOME_DISK: &str = "home";
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
 
@@ -53,14 +56,19 @@ pub fn state_for_age(age: Duration) -> State {
     }
 }
 
-/// The state for a file of `age`, dated `ahead` of the hub's clock. One dated in the future
-/// has no age to judge, so it is never called fresh.
-pub fn state(age: Duration, ahead: Duration) -> State {
-    if in_future(ahead) {
-        State::Stale
-    } else {
-        state_for_age(age)
-    }
+/// A file that is dated in the future.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Future {
+    /// How far ahead it was when this client first saw that date.
+    pub ahead: Duration,
+    /// How long this client has seen that same date.
+    pub seen_for: Duration,
+}
+
+/// The state for a file of `age`. One dated in the `future` has no age to judge: it is never
+/// called fresh, and offline once its date has been the same for that long.
+pub fn state(age: Duration, future: Option<Future>) -> State {
+    future.map_or_else(|| state_for_age(age), |f| state_for_age(f.seen_for).max(State::Stale))
 }
 
 /// Whether a file dated `ahead` of the hub's clock is further off than clocks normally are.
@@ -137,7 +145,7 @@ impl ProblemKind {
 pub struct Problem {
     pub kind: ProblemKind,
     pub server: String,
-    /// Stable subject: the unit for UNIT, the tool for CHECK, `app|record` for APP, empty otherwise.
+    /// Stable subject: the unit for UNIT, the tool for CHECK, `home` for that DISK, `app|record` for APP, empty otherwise.
     pub subject: String,
     pub detail: String,
 }
@@ -176,8 +184,8 @@ pub struct ServerView<'a> {
     pub vitals: Option<&'a Vitals>,
     /// Age of the file on the hub.
     pub age: Duration,
-    /// How far the file is dated ahead of the hub's clock.
-    pub ahead: Duration,
+    /// Set when the file is dated in the future.
+    pub future: Option<Future>,
     /// The newest files failed to parse twice in a row, with the reason.
     pub unreadable: Option<&'a str>,
     /// The server's clock minus the hub's, in seconds: the file's `timestamp`
@@ -206,20 +214,21 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     }
     let mut out = Vec::new();
     for s in servers {
-        let minutes = s.age.as_secs() / 60;
-        match state(s.age, s.ahead) {
-            State::Stale if in_future(s.ahead) => {
-                let min = s.ahead.as_secs() / 60;
-                out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("file dated {min} min in the future")));
-            }
+        let minutes = s.future.map_or(s.age, |f| f.seen_for).as_secs() / 60;
+        if let Some(f) = s.future {
+            // Beside OFFLINE too: it says why the file's own time is no help.
+            let detail = format!("file dated {} in the future", span(f.ahead.as_secs() / 60));
+            out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
+        }
+        match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", silence(minutes))));
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", span(minutes))));
                 continue;
             }
-            State::Stale => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", silence(minutes))));
+            State::Stale if s.future.is_none() => {
+                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", span(minutes))));
             }
-            State::Fresh => {}
+            State::Stale | State::Fresh => {}
         }
         if let Some(why) = s.unreadable {
             out.push(Problem::new(ProblemKind::Unreadable, s.name, "", why));
@@ -227,7 +236,7 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         if let Some(d) = s.duplicate {
             out.push(Problem::new(ProblemKind::Duplicate, s.name, "", d));
         }
-        if let Some(off) = s.skew.filter(|o| o.abs() > CLOCK_OFF_OVER && !in_future(s.ahead)) {
+        if let Some(off) = s.skew.filter(|o| o.abs() > CLOCK_OFF_OVER && s.future.is_none()) {
             let way = if off > 0 { "ahead of" } else { "behind" };
             let min = off.abs() / 60;
             out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("clock {min} min {way} the hub's")));
@@ -260,8 +269,8 @@ pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
-/// How long a server has been silent: minutes up to two hours, then hours, then days.
-fn silence(minutes: u64) -> String {
+/// A length of time, given in minutes: minutes up to two hours, then hours, then days.
+fn span(minutes: u64) -> String {
     match minutes {
         0..=119 => format!("{minutes} min"),
         120..=2879 => format!("{} h", minutes / 60),
@@ -278,8 +287,10 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
     if v.get(key::SMART) == Some(value::WARNING) {
         out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
     }
-    if let Some(pct) = v.get(key::ROOT_PCT).filter(|p| p.parse::<f64>().is_ok_and(|x| x >= DISK_PCT_AT)) {
-        out.push(Problem::new(ProblemKind::Disk, server, "", format!("root disk {pct}% full")));
+    for (key, subject, disk) in [(key::ROOT_PCT, "", "root"), (key::HOME_PCT, HOME_DISK, HOME_DISK)] {
+        if let Some(pct) = v.get(key).filter(|p| p.parse::<f64>().is_ok_and(|x| x >= DISK_PCT_AT)) {
+            out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
+        }
     }
     if let Some(units) = v.get(key::FAILED_UNITS).filter(|u| !matches!(*u, value::NONE | value::UNKNOWN | "")) {
         // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
@@ -421,15 +432,7 @@ mod tests {
     }
 
     fn fresh<'a>(name: &'a str, v: &'a Vitals) -> ServerView<'a> {
-        ServerView {
-            name,
-            vitals: Some(v),
-            age: 3 * MIN,
-            ahead: Duration::ZERO,
-            unreadable: None,
-            skew: None,
-            duplicate: None,
-        }
+        ServerView { name, vitals: Some(v), age: 3 * MIN, future: None, unreadable: None, skew: None, duplicate: None }
     }
 
     const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
@@ -477,15 +480,18 @@ mod tests {
     #[test]
     fn a_file_dated_in_the_future_is_stale_with_one_clock_line() {
         let v = fixture("failed-unit.vitals");
-        let s = ServerView { ahead: 12 * MIN, skew: Some(-12 * 60), ..fresh("a", &v) };
+        let future = |ahead, seen_for| Some(Future { ahead, seen_for });
+        let s = ServerView { future: future(12 * MIN, 35 * MIN), skew: Some(-12 * 60), ..fresh("a", &v) };
         let p = judge(HUB, std::slice::from_ref(&s));
         let shown: Vec<_> = p.iter().map(ToString::to_string).collect();
         assert_eq!(shown, ["UNIT  a  stix-fail.service failed", "CLOCK  a  file dated 12 min in the future"]);
-        assert_eq!(state(s.age, s.ahead), State::Stale);
-        // Up to 5 minutes is what clocks do: as without it.
-        let near = ServerView { ahead: 5 * MIN, ..fresh("a", &v) };
-        assert_eq!(kinds(&judge(HUB, std::slice::from_ref(&near))), [ProblemKind::Unit]);
-        assert_eq!(state(near.age, near.ahead), State::Fresh);
+        assert_eq!(state(s.age, s.future), State::Stale);
+        let year = ServerView { future: future(525_599 * MIN, Duration::ZERO), ..fresh("a", &v) };
+        assert!(judge(HUB, &[year])[1].to_string().ends_with("file dated 364 days in the future"));
+        let silent = ServerView { future: future(12 * MIN, 36 * MIN), ..fresh("a", &v) };
+        let shown: Vec<_> = judge(HUB, &[silent]).iter().map(ToString::to_string).collect();
+        assert_eq!(shown, ["OFFLINE  a  no vitals for 36 min", "CLOCK  a  file dated 12 min in the future"]);
+        assert!(!in_future(5 * MIN), "up to 5 minutes is what clocks do");
     }
 
     #[test]
@@ -636,6 +642,23 @@ mod tests {
     }
 
     #[test]
+    fn a_home_disk_of_its_own_has_its_own_line() {
+        let shown = |root, home| {
+            let v = edited("separate-home.vitals", &[("root_pct", root), ("home_pct", home)]);
+            content_problems("s", &v).iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert!(content_problems("s", &fixture("separate-home.vitals")).is_empty());
+        assert_eq!(shown("16", "93"), ["DISK  s  home disk 93% full"]);
+        assert_eq!(shown("90", "90"), ["DISK  s  root disk 90% full", "DISK  s  home disk 90% full"]);
+        for home in ["89", "unknown", ""] {
+            assert!(shown("16", home).is_empty(), "{home}");
+        }
+        let v = edited("separate-home.vitals", &[("root_pct", "95"), ("home_pct", "95")]);
+        let p = content_problems("s", &v);
+        assert_eq!((p[0].subject.as_str(), p[1].subject.as_str()), ("", "home"), "two problems in the log");
+    }
+
+    #[test]
     fn app_and_apps_rules() {
         let v = edited(
             "healthy-resolute.vitals",
@@ -694,11 +717,11 @@ mod tests {
     }
 
     #[test]
-    fn silence_reads_in_minutes_hours_or_days() {
-        assert_eq!(silence(47), "47 min");
-        assert_eq!(silence(119), "119 min");
-        assert_eq!(silence(900), "15 h");
-        assert_eq!(silence(3 * 1440 + 5), "3 days");
+    fn span_reads_in_minutes_hours_or_days() {
+        assert_eq!(span(47), "47 min");
+        assert_eq!(span(119), "119 min");
+        assert_eq!(span(900), "15 h");
+        assert_eq!(span(3 * 1440 + 5), "3 days");
     }
 
     #[test]

@@ -56,7 +56,7 @@ fn sample() -> Check {
             2,
             "10.8.0.20 203.0.113.7",
             "admin 2026-12-17T14:10:00Z",
-            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h")],
+            &[("failed_logins", "14"), ("fail2ban", "banned 3"), ("uptime", "62d 9h"), ("home_pct", "48")],
         ),
         server(
             "build01",
@@ -109,7 +109,7 @@ fn sample() -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
-            ahead: c.ahead,
+            future: c.future,
             unreadable: None,
             // build01's clock runs 7 minutes fast.
             skew: (c.name == "build01").then_some(7 * 60 + 12),

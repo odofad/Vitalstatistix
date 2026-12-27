@@ -149,7 +149,7 @@ and `stix status` always agree.
             or a network hiccup; it usually clears by itself. Its last known problems are
             still shown. Also a report dated in the future, which has no age (see CLOCK).
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
-            readings can no longer be trusted.
+            readings can no longer be trusted (and CLOCK, if its report is dated in the future).
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -169,7 +169,7 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
-  Two HUB lines appear while the hub does work:
+  Three HUB lines appear while the hub does work:
     fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied go first next
@@ -178,11 +178,18 @@ HUB - the hub can't be reached
     not copied (over 500 files; ...)         only 500 are copied, servers you already see
                                              first. Remove files that don't belong there.
                                              The others show OFFLINE after half an hour
+    its clock can't be read; ...             usually the hub's disk is full, or this
+                                             machine's small clock file on the hub can't be
+                                             written. Ages are right only as far as this
+                                             machine's own clock is right
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
     sudo /usr/lib/stix/collect_vitals.sh
   It prints one line saying what went wrong, or nothing if all went well.
+  Only OFFLINE is shown for such a server, with one exception: if its last report is dated in
+  the future, the CLOCK line stays too, until a report with a right date arrives. The minutes
+  are then counted from when stix first saw that date.
 
 MISSING - a server you expect has no file on the hub
   You listed it in ~/.config/stix/config, and the hub has nothing from it: it never reported,
@@ -208,11 +215,14 @@ ZFS - a ZFS pool is not healthy
 
 SMART - a drive says it is failing
   On the server: `sudo smartctl -H /dev/sdX` for each drive. Plan to replace the failing
-  one soon. SMART is checked once a day.
+  one soon. SMART is checked once a day, and only where `smartctl` is installed. If a
+  server's details say "not checked" and it has real drives, run
+  `sudo apt install smartmontools` there.
 
-DISK - the root disk is 90 % full or more
+DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),
   old kernels (`sudo apt autoremove`) and caches are the usual suspects.
+  "home disk" shows only where /home is a local disk of its own: `sudo du -xhd1 /home | sort -h`.
 
 UNIT - a service failed (one line per service)
   On the server: `systemctl status NAME` shows why. The problem clears when the service runs
@@ -242,9 +252,9 @@ FAIL2BAN - fail2ban has blocked addresses
 CLOCK - the server's clock is more than 5 minutes off
   Times in its logs and reports are wrong until fixed. On the server: `timedatectl` should
   say "System clock synchronized: yes". If not: `sudo timedatectl set-ntp true`.
-  "file dated N min in the future" is about the hub instead: its clock was ahead when the
-  report arrived, or something else set the file's time. Check the hub's clock the same way.
-  It clears with the next report once the hub's clock is right.
+  "file dated N min in the future" (or hours, days) is about the hub instead: its clock was
+  ahead when the report arrived, or something else set the file's time. Check the hub's clock
+  the same way. It clears with the next report once the hub's clock is right.
 
 CPU, MEM, GPU - busy for half an hour
   CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
@@ -286,6 +296,8 @@ Get told about problems without the dashboard open
     */30 * * * * out=$(stix status) || echo "$out"
   Cron mails anything a job prints, so you get a mail only when something is wrong (the
   machine needs a working mail setup for cron).
+  When it runs less often than every 20 minutes, a server whose report the hub couldn't hand
+  over keeps the state stix last showed for it; the HUB line says that servers are missing.
 
 Look back at what happened
   Press l for the log: every problem that appeared or was resolved, newest first, in local
@@ -324,8 +336,9 @@ The whole list is stale or offline at once
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
 
 The Hub box says "the check stopped"
-  A fault in stix itself. The next check starts as usual (r starts one now). If it comes back,
-  run `stix status`: it prints what went wrong. Please report that.
+  A fault in stix itself; the line says where, and what went wrong. The next check starts as
+  usual (r starts one now). If it comes back, please report that line. A line that is cut off
+  can be read whole with `stix status`, but only if the check stops there too.
 
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.
@@ -349,6 +362,7 @@ be reached. Then it exits with:
 Every problem that appears or is resolved is written to
   ~/.local/state/stix/problems.log
 one line per event, times in UTC. The log page (l) shows it newest first, in local time.
+Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.

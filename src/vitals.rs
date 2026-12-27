@@ -33,6 +33,8 @@ pub mod key {
     pub const HISTORY_COUNT: &str = "history_count";
     pub const END: &str = "end";
     pub const APPS_DIR: &str = "apps_dir";
+    /// Optional: how full `/home` is, when it is a local file system of its own.
+    pub const HOME_PCT: &str = "home_pct";
     /// Optional: `/etc/machine-id`, to tell two machines with one hostname apart.
     pub const MACHINE_ID: &str = "machine_id";
     /// Optional: the tools that didn't answer the collector in time.
@@ -143,7 +145,7 @@ pub struct AppHealth {
 pub const MAX_APPS: usize = 16;
 /// The most problem records per app.
 pub const MAX_RECORDS: usize = 5;
-/// The most hung tools taken from one file; the collector knows 12.
+/// The most hung tools taken from one file; more than the collector's `PROBE_TOOLS`.
 pub const MAX_HUNG: usize = 16;
 /// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;
@@ -263,7 +265,7 @@ fn split_line(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Values lose control characters and hidden format characters (rulebook §16, [`hidden`]).
-fn clean_value(v: &str) -> String {
+pub fn clean_value(v: &str) -> String {
     v.chars().filter(|c| !hidden(*c)).collect()
 }
 

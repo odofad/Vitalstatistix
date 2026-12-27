@@ -15,6 +15,7 @@ use std::time::SystemTime;
 use crate::clock::utc_iso;
 
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::private;
 use crate::status::{Problem, ProblemKind};
 
 /// First line of every problem log.
@@ -163,7 +164,9 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
 /// Replaces the log through a temp file and a rename.
 fn replace(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("log.stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    let mut f = private::open(&tmp, OpenOptions::new().write(true).truncate(true))?;
+    f.write_all(text.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
+    drop(f);
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
 }
 
@@ -278,20 +281,20 @@ fn entry(at: &str, event: Event, kind: ProblemKind, server: &str, subject: &str,
 /// # Errors
 /// File-system failures.
 pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
+    if let Some(dir) = path.parent() {
+        private::dir(dir)?;
+    }
+    private::tighten(path);
     let mut existing = read_log(path)?;
     let new = changes(&open_problems(&existing), current, &utc_iso(now));
     if new.is_empty() && !existing.is_empty() {
         return Ok(new);
     }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))?;
-    }
     if existing.len() > MAX_LOG {
         existing = compact(&existing);
         replace(path, &existing)?;
     }
-    let mut f =
-        OpenOptions::new().create(true).append(true).open(path).ctx(|| format!("opening {}", path.display()))?;
+    let mut f = private::open(path, OpenOptions::new().append(true))?;
     let mut text = String::new();
     if existing.is_empty() {
         text.push_str(HEADER);
@@ -497,7 +500,10 @@ mod tests {
         }
         OpenOptions::new().append(true).open(&path).unwrap().write_all(text.as_bytes()).unwrap();
         let last = p(ProblemKind::Disk, "c", "", "root disk 95% full");
-        record(&path, &[keep.clone(), last.clone()], t).unwrap();
+        // The root disk's line has no subject, so /home's is another problem.
+        let home = p(ProblemKind::Disk, "c", "home", "home disk 95% full");
+        assert_eq!(record(&path, &[keep.clone(), last.clone(), home], t).unwrap().len(), 2);
+        assert_eq!(record(&path, &[keep.clone(), last.clone()], t).unwrap().len(), 1, "only /home is resolved");
         let size = fs::metadata(&path).unwrap().len();
         assert!(size < MAX_LOG as u64, "shortened to {size}");
         let open: Vec<Problem> = last_shown(&path).unwrap();
