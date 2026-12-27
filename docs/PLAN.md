@@ -387,4 +387,5 @@ These wait until v1 has run on real machines; none blocks the build.
 - A hub whose disk is completely full can’t report on itself: its collector fails with one line (`can't write …: disk full`) and its own file stops updating, so clients show it STALE, then OFFLINE, and every node’s uploads fail too. DISK warns at 90 %, long before that.
 - A journal damaged in the middle gives fewer records and still ends well (`journalctl` exits 0). stix can’t see that: `last_login` may then be an older login, or `none`.
 - logind writes a session’s class into the journal only from systemd 258 on. On an older release where `last` isn’t installed, only SSH logins are found; Ubuntu 24.04 and older have `last`.
+- **Not yet tested:** a login at a graphical login screen as `last_login`. No test machine has one. It should count like any other session (class `user`); only a made-up record of it has been read so far.
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.
