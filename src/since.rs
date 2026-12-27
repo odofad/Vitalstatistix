@@ -39,9 +39,9 @@ impl Since {
         Some(Self { at: clock::parse_utc_iso(time.unwrap_or(s))?, or_earlier: time.is_some() })
     }
 
-    /// "since `time`", this time as the screen writes it, or "since before `time`".
+    /// This time as the screen writes it (`time`), or "before `time`".
     pub fn words(self, time: &str) -> String {
-        format!("since {}{time}", if self.or_earlier { "before " } else { "" })
+        format!("{}{time}", if self.or_earlier { "before " } else { "" })
     }
 
     /// This start for a check at `now`, of a problem that was last resolved at `resolved`: it

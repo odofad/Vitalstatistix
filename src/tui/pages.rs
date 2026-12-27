@@ -309,14 +309,7 @@ fn merge(left: Vec<Line<'static>>, right: Vec<Line<'static>>, width: usize) -> V
 }
 
 fn log_lines(app: &App) -> Vec<Line<'static>> {
-    let when = |e: &Entry| {
-        let time = app.local.date_time(e.at.at);
-        if e.at.or_earlier {
-            e.at.words(&time)
-        } else {
-            time
-        }
-    };
+    let when = |e: &Entry| e.at.words(&app.local.date_time(e.at.at));
     let w = app.log.iter().map(|e| when(e).len()).max().unwrap_or(0).max("YYYY-MM-DD HH:MM".len());
     let head = format!("  {}  event     kind       server          detail", fit("date and time", w));
     let mut l = vec![Line::styled(head, dim())];

@@ -442,10 +442,10 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     assert!(s.contains(&format!("RESOLVE-S… {}… down", "s".repeat(14))), "{s}");
 }
 
-/// A problem that was there in the oldest sample: "since before", in the column, the log and
+/// A problem that was there in the oldest sample: "before" a time, in the column, the log and
 /// its export, with every column in line and nothing past the edge.
 #[test]
-fn since_before_a_time() {
+fn before_a_time() {
     let mut c = testbed(None);
     let unit = Problem::new(ProblemKind::Unit, "sillyserver1", "u.service", "u".repeat(40));
     c.problems.push(unit.clone());
@@ -454,9 +454,18 @@ fn since_before_a_time() {
         c.since.insert(key(&unit), Since::parse(time).unwrap());
         let a = app(&c);
         let s = screen(&a, 150, 42);
-        assert!(s.contains(&format!("…  since before {short} ║")), "{s}");
+        assert!(s.contains(&format!("…  before {short} ║")), "{s}");
         assert!(s.contains("       since 15:45 ║"), "{s}");
-        assert!(!screen(&a, 120, 36).contains("since before"), "only in the wide layout");
+        assert!(!screen(&a, 120, 36).contains("before"), "only in the wide layout");
+    }
+    // With names of up to 9 characters this detail fits beside it, in both layouts.
+    let mut few = c.clone();
+    let logins = "14 failed SSH logins in the last hour";
+    few.problems = vec![Problem::new(ProblemKind::Logins, "gateway02", "", logins)];
+    few.since.insert(key(&few.problems[0]), Since::parse("<=2026-12-19T13:45:43Z").unwrap());
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&app(&few), w, h);
+        assert!(s.contains(logins), "{s}");
     }
     let mut a = app(&c);
     a.log = [("2026-12-19T13:40:00Z", "exact"), ("<=2026-12-19T11:45:43Z", "earlier")]
@@ -471,9 +480,9 @@ fn since_before_a_time() {
         .to_vec();
     a.screen = Screen::Log;
     let want = [
-        "  date and time                  event     kind       server          detail",
-        "  since before 2026-12-19 13:45  APPEARED  UNIT       sillyserver1    earlier",
-        "  2026-12-19 15:40               APPEARED  UNIT       sillyserver1    exact",
+        "  date and time            event     kind       server          detail",
+        "  before 2026-12-19 13:45  APPEARED  UNIT       sillyserver1    earlier",
+        "  2026-12-19 15:40         APPEARED  UNIT       sillyserver1    exact",
     ];
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);

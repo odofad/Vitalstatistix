@@ -18,6 +18,8 @@ use crate::status::{ProblemKind, State};
 const SERVER_ROWS: usize = 5;
 /// The Problems pane shows "since" from this inner width (the 150×42 layout).
 const SINCE_FROM: usize = 70;
+/// `before 15:46`, or `since 15:46`.
+const SINCE_W: usize = 12;
 const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
@@ -150,10 +152,15 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let top = top_for(app.prob_sel, rows);
     for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
         let on = i == app.prob_sel;
-        let since = r.since.map(|s| s.words(&app.local.short(s.at, app.now))).unwrap_or_default();
-        // "since before" is longer than the column: only that line's detail gives way to it.
-        let since_w = since.len().max(12);
-        let dw = room.saturating_sub(if wide { 2 + since_w } else { 0 });
+        let since = r.since.map_or_else(String::new, |s| {
+            let time = s.words(&app.local.short(s.at, app.now));
+            if s.or_earlier {
+                time
+            } else {
+                format!("since {time}")
+            }
+        });
+        let dw = room.saturating_sub(if wide { 2 + SINCE_W } else { 0 });
         let mut row_style = Style::default();
         if on && focused {
             row_style = row_style.add_modifier(Modifier::BOLD);
@@ -164,7 +171,7 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(format!("  {}  {}", fit(&r.problem.server, sw), fit(&r.problem.detail, dw)), row_style),
         ];
         if wide {
-            spans.push(Span::styled(format!("  {since:>since_w$}"), dim()));
+            spans.push(Span::styled(format!("  {since:>SINCE_W$}"), dim()));
         }
         lines.push(Line::from(spans));
     }
