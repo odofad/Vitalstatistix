@@ -654,6 +654,7 @@ parse_registration() {
        { bad = "unexpected line" }
        END {
          if (bad == "" && path == "") bad = "health= missing"
+         if (bad == "" && length(path) > 1024) bad = "health path over 1024 characters"
          if (bad == "" && (path !~ /^\/[A-Za-z0-9._\/-]+$/ || index(path, "..") > 0)) bad = "bad health path"
          if (bad != "") print "bad", bad; else print "ok", max, path
        }'

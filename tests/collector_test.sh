@@ -200,6 +200,9 @@ check "registration missing health" "bad health= missing" "$(printf 'max_age_min
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
 check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
 check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+long="/$(printf 'x%.0s' $(seq 1023))"
+check "registration longest path" "ok 15 $long" "$(printf 'health=%s\n' "$long" | parse_registration)"
+check "registration path too long" "bad health path over 1024 characters" "$(printf 'health=%sx\n' "$long" | parse_registration)"
 check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
 check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
 check "health problem" $'problem\nserve down\ndrive failing' \
@@ -271,8 +274,9 @@ rm -rf "$T"
 # A tool that prints something believable and then hangs: the answer is `unknown`, never
 # the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
 # from this machine.
-hang=$(mktemp -d)
-stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# Open to others: as root, a health file and the tools that read it are opened as nobody.
+hang=$(mktemp -d); chmod 755 "$hang"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
 # probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
 # never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
 # and another answers, or leaves a trace first.
@@ -301,9 +305,9 @@ running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo
 app_hangs() (
   PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
   rm -rf "$hang/slow"
-  mkdir -p "$hang/slow"
-  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
-  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  mkdir -m 755 "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod 755 "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg" "$hang/health"
   judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 60'

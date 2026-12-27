@@ -321,6 +321,10 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
     private::dir(&paths.cache)?;
     let path = paths.cache.join(".lock");
+    if private::not_a_file(&path) {
+        // Nobody can hold a lock on it. A folder stays, and opening it says so.
+        let _ = fs::remove_file(&path);
+    }
     let f = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -587,6 +591,9 @@ pub fn safe_name(n: &str) -> bool {
 /// One vitals file, or why it can't be used.
 pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("not a regular file".to_string());
+    }
     if meta.len() > crate::vitals::MAX_FILE as u64 {
         return Err(ParseError::TooLarge.to_string());
     }
@@ -618,9 +625,16 @@ fn modified(path: &Path) -> Result<SystemTime> {
     fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))
 }
 
+/// What [`read_small`] gives for something that is no file: a line that makes no sense to any
+/// reader, as in a damaged one. The next write replaces it.
+const DAMAGED: &str = "?\n";
+
 /// A small bookkeeping file's text; a missing file is empty. Any other failure is an
 /// error, not an answer (Magvault rulebook: a read that fails is never "nothing").
 pub fn read_small(path: &Path) -> Result<String> {
+    if private::not_a_file(path) {
+        return Ok(DAMAGED.to_string());
+    }
     match fs::read(path) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -634,6 +648,8 @@ pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
     // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
     let _ = fs::remove_dir(path);
+    // A leftover of any kind: writing into a pipe could wait for ever.
+    let _ = fs::remove_file(&tmp);
     let done = fs::write(&tmp, text)
         .ctx(|| format!("writing {}", tmp.display()))
         .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
@@ -709,6 +725,48 @@ mod tests {
         assert!(parse_config("user=vitals\n").is_err());
         assert!(parse_config("hub=-oProxyCommand=x\n").is_err());
         assert!(parse_config("hub=a\nrm -rf /\n").is_err());
+    }
+
+    /// Runs `work`; it must end soon, whatever is in its way.
+    fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(work()));
+        rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| panic!("{what} hangs"))
+    }
+
+    /// Opening a pipe waits for its other end, for ever.
+    #[test]
+    fn a_pipe_in_place_of_a_cache_file_is_a_damaged_one() {
+        let d = tmp("pipe");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let pipe = |name: &str| {
+            let path = d.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _ = fs::remove_file(&path);
+            assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+            path
+        };
+        for name in [".waits", ".future", ".bad/a", ".ids/a", ".waits.stix-tmp"] {
+            let path = pipe(name);
+            let plain = path.clone();
+            let wrote = soon(name, move || {
+                let _ = read_small(&path);
+                write_small(&path, "x\n")
+            });
+            assert!(wrote.is_ok() && fs::read_to_string(&plain).unwrap() == "x\n", "{name}: a new one takes its place");
+        }
+        let path = pipe(".waits.stix-tmp").with_file_name(".waits");
+        assert!(soon("the temp file", move || write_small(&path, "y\n")).is_ok());
+        let path = pipe(".bad/a");
+        assert_eq!(soon("bad", move || read_bad(&path)).unwrap().0, 1, "damaged, so a bad fetch was noted");
+        let path = pipe(".ids/a");
+        assert!(soon("ids", move || read_ids(&path)).unwrap().is_empty());
+        let path = pipe("a.vitals");
+        assert_eq!(soon("vitals", move || read_vitals(&path)).unwrap_err(), "not a regular file");
+        pipe(".lock");
+        let paths2 = paths.clone();
+        assert!(soon("the lock", move || try_lock(&paths2).map(|l| l.is_some())).unwrap());
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
