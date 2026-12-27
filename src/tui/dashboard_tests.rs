@@ -139,7 +139,7 @@ fn long_names_keep_the_columns() {
         let mut states: Vec<usize> = servers.iter().filter_map(state).collect();
         states.dedup();
         assert_eq!(states.len(), 1, "{servers:?}");
-        assert!(servers[1].contains("…✓ fresh") || servers[1].contains("… ✓ fresh"), "{servers:?}");
+        assert!(servers[1].contains("… ✓ fresh"), "a cut name keeps its distance too: {servers:?}");
         assert!(servers[1].contains("1 min ago "), "{servers:?}");
         assert!(servers[2].contains("10.8.0.1  10.8.0.2  ") && servers[2].contains(" more "), "{servers:?}");
         assert!(!servers[2].contains('…'), "only whole addresses: {servers:?}");

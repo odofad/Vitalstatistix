@@ -52,7 +52,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let user_w = user_column(app, w);
     for i in (top..app.row_count()).take(fits) {
         let on = i == app.srv_sel;
-        let name = |name: &str| vec![Span::raw(" "), selected(on), plain(&fit(name, name_w))];
+        let name = |name: &str| vec![Span::raw(" "), selected(on), plain(&fit(name, name_w - 1)), Span::raw(" ")];
         let mut block = match app.servers.get(i) {
             Some(s) => server_lines(app, s, name(&s.name), w, user_w),
             None => no_file_lines(name(app.row_name(i).unwrap_or_default())),
@@ -71,7 +71,8 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
 }
 
-/// As wide as the longest name needs, as long as the rest of the line has its room.
+/// As wide as the longest name needs and a space after it, as long as the rest of the line has
+/// its room.
 fn name_column(app: &App, w: usize) -> usize {
     let longest = (0..app.row_count()).filter_map(|i| app.row_name(i)).map(width).max().unwrap_or(0);
     let middle = if app.servers.iter().any(|s| s.unreadable.is_some()) { UNREADABLE_W } else { TIME_W };
