@@ -200,6 +200,9 @@ check "registration missing health" "bad health= missing" "$(printf 'max_age_min
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
 check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
 check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+long="/$(printf 'x%.0s' $(seq 1023))"
+check "registration longest path" "ok 15 $long" "$(printf 'health=%s\n' "$long" | parse_registration)"
+check "registration path too long" "bad health path over 1024 characters" "$(printf 'health=%sx\n' "$long" | parse_registration)"
 check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
 check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
 check "health problem" $'problem\nserve down\ndrive failing' \
