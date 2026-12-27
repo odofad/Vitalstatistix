@@ -98,8 +98,24 @@ pub struct ProblemRow {
     pub since: Option<Since>,
 }
 
-/// A line for the person at the keys, and how it went.
-pub type Message = (Mark, String);
+/// A line for the person at the keys, and how it went. It stays until the next key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub mark: Mark,
+    pub text: String,
+    /// It is about a check, so the next one that starts takes it away.
+    pub about_check: bool,
+}
+
+impl Message {
+    pub fn new(mark: Mark, text: impl Into<String>) -> Self {
+        Self { mark, text: text.into(), about_check: false }
+    }
+
+    pub fn about_check(self) -> Self {
+        Self { about_check: true, ..self }
+    }
+}
 
 /// The dashboard.
 #[derive(Debug, Clone)]
@@ -229,13 +245,13 @@ impl App {
         self.ping.is_some() || self.confirm_clear
     }
 
-    /// A check starts. It takes the message away, and not the check's end: that can come
-    /// before the message was ever drawn.
+    /// A check starts. It takes away what was said about the one before, and not the check's end:
+    /// that can come before the message was ever drawn.
     pub fn check_started(&mut self) {
         self.refreshing = true;
         self.waits_for_other = Arc::default();
         self.next_check = i64::try_from(REFRESH.as_secs()).ok().map(|every| self.now + every);
-        self.message = None;
+        self.message = self.message.take().filter(|m| !m.about_check);
     }
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.

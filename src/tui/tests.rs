@@ -11,7 +11,7 @@ use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
 use super::marks::Mark;
 use super::view::draw;
 use crate::check::Check;
@@ -126,7 +126,7 @@ pub(super) fn screen(a: &App, w: u16, h: u16) -> String {
 }
 
 fn said(a: &App) -> Option<&str> {
-    a.message.as_ref().map(|(_, text)| text.as_str())
+    a.message.as_ref().map(|m| m.text.as_str())
 }
 
 pub(super) fn key(c: KeyCode) -> KeyEvent {
@@ -777,23 +777,37 @@ fn a_check_that_waits_says_so_and_takes_keys() {
     assert!(screen(&a, 120, 36).contains("   ● checking\n"), "the next check begins afresh");
 }
 
-/// A check can end between the key and the next frame: what the key said must still be drawn.
+/// A check can end between the key and the next frame: what the key said must still be drawn. It
+/// answers the key, so a check that starts leaves it too; the next key takes it, and so does
+/// leaving the page. Only what is about a check goes with the next one.
 #[test]
-fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {
+fn a_check_leaves_what_a_key_said() {
     let missing = with_missing(&["web03"]);
     let mut a = app(&missing);
     a.focus = Pane::Servers;
     a.check_started();
     press(&mut a, &[KeyCode::Down; 9]);
     press(&mut a, &[KeyCode::Char('p')]);
-    a.set_check(&missing);
-    assert!(screen(&a, 120, 36).contains("web03 has no file on the hub"));
-    a.check_started();
-    assert!(a.refreshing && a.message.is_none(), "so the keys come back by themselves");
+    let says = |a: &App, what: &str| screen(a, 120, 36).lines().last().unwrap().contains(what);
+    for _ in 0..2 {
+        super::mockups::checked(&mut a, &missing);
+        assert!(says(&a, "web03 has no file on the hub"));
+        a.check_started();
+        assert!(says(&a, "web03 has no file on the hub"));
+    }
+    press(&mut a, &[KeyCode::Up]);
+    assert_eq!(a.message, None);
     a.open(Screen::Log);
-    a.message = Some((Mark::Good, "exported to ~/a.txt".into()));
+    a.message = Some(Message::new(Mark::Good, "exported to ~/a.txt"));
     a.check_started();
-    assert!(a.message.is_none(), "on a page too");
+    assert!(says(&a, "✓ exported to ~/a.txt"), "on a page too");
+    a.open(Screen::Dashboard);
+    assert_eq!(a.message, None, "with its page");
+    a.message = Some(Message::new(Mark::Look, "a check is running").about_check());
+    a.set_check(&missing);
+    assert!(says(&a, "! a check is running"), "nobody may have seen it yet");
+    a.check_started();
+    assert_eq!(a.message, None);
 }
 
 #[test]

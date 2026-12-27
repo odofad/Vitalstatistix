@@ -3,7 +3,7 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
 use super::marks::Mark;
 
 /// Rows a PgUp / PgDn moves.
@@ -119,7 +119,7 @@ impl App {
     fn selected_server(&mut self) -> Option<String> {
         let name = self.selected()?.to_string();
         if self.no_file.contains(&name) {
-            self.message = Some((Mark::Look, format!("{name} has no file on the hub")));
+            self.message = Some(Message::new(Mark::Look, format!("{name} has no file on the hub")));
         }
         self.has_file(&name).then_some(name)
     }
@@ -131,7 +131,7 @@ impl App {
             return None;
         }
         let Some(ip) = self.address(&name) else {
-            self.message = Some((Mark::Look, format!("{name} reports no address to ping")));
+            self.message = Some(Message::new(Mark::Look, format!("{name} reports no address to ping")));
             return None;
         };
         self.ping = Some(super::app::Ping { target: format!("{name} {ip}"), lines: Vec::new(), done: false });

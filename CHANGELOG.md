@@ -127,7 +127,7 @@ Using it
   last checked and checks next. After a check that failed it shows the time of the last good one.
   The boxes with the time and the version are gone; the version is in About.
 - The bottom line shows only the keys that do something right now. F1 still lists them all. A
-  message takes its place until the next key or check, on every page.
+  message takes its place until the next key, on every page.
 - The first start after you log in opens with the name of stix and what it is doing, for about 3
   seconds. The first check runs meanwhile. Any key skips it and does nothing else.
 - Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on

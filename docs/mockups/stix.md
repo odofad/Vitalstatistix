@@ -18,7 +18,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   hub can be reached, and when stix last checked and checks next. After a check that failed it
   shows the time of the last good one.
 - **Foot line**, on every page: the keys that do something right now, the likeliest first. A
-  message takes its place until the next key or check.
+  message takes its place until the next key.
 - **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
   problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
   or the check failed: why, that the last reports are still shown, and what to do.

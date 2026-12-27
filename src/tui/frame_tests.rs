@@ -3,7 +3,7 @@
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
 use super::frame::{areas, next, opened};
 use super::marks::Mark;
 use super::mockups::{checked, sample, sample_app, screens};
@@ -198,7 +198,7 @@ fn the_foot_line_follows_the_selection() {
 #[test]
 fn a_message_takes_the_foot_lines_place() {
     for mut a in pages() {
-        a.message = Some((Mark::Look, format!("web03 {}", "is not there ".repeat(20))));
+        a.message = Some(Message::new(Mark::Look, format!("web03 {}", "is not there ".repeat(20))));
         for (w, h) in SIZES {
             let s = foot(&a, w, h);
             assert!(s.starts_with(" ! web03 is not there") && s.ends_with('…'), "{s}");

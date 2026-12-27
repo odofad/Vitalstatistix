@@ -38,7 +38,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let [header, _, foot] = areas(area);
     f.render_widget(Paragraph::new(header_line(app, usize::from(header.width))), header);
     let line = match &app.message {
-        Some((mark, text)) => Line::from(vec![Span::raw(" "), mark.with(text)]),
+        Some(m) => Line::from(vec![Span::raw(" "), m.mark.with(&m.text)]),
         None => keys_line(&next(app, area)),
     };
     f.render_widget(Paragraph::new(cut_line(line, usize::from(foot.width))), foot);

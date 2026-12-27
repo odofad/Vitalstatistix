@@ -12,7 +12,7 @@ use std::{io, panic};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
 
-use super::app::{Action, App};
+use super::app::{Action, App, Message};
 use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
@@ -178,7 +178,7 @@ fn load_log(app: &mut App, paths: &Paths) {
         Ok(l) => app.log = l,
         Err(e) => {
             app.log.clear();
-            app.message = Some((Mark::Stop, format!("can't read the log: {e}")));
+            app.message = Some(Message::new(Mark::Stop, format!("can't read the log: {e}")).about_check());
         }
     }
 }
@@ -189,11 +189,11 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<A
         Action::LoadLog => load_log(app, paths),
         Action::ClearLog => {
             app.message = Some(match fetch::try_lock(paths) {
-                Ok(None) => (Mark::Look, "a check is running; press c again in a moment".to_string()),
-                Err(e) => (Mark::Stop, format!("could not clear the log: {e}")),
+                Ok(None) => Message::new(Mark::Look, "a check is running; press c again in a moment").about_check(),
+                Err(e) => Message::new(Mark::Stop, format!("could not clear the log: {e}")),
                 Ok(Some(_lock)) => match problemlog::clear_keep_open(&paths.log) {
-                    Ok(n) => (Mark::Good, format!("log cleared; {n} open problem(s) kept")),
-                    Err(e) => (Mark::Stop, format!("could not clear the log: {e}")),
+                    Ok(n) => Message::new(Mark::Good, format!("log cleared; {n} open problem(s) kept")),
+                    Err(e) => Message::new(Mark::Stop, format!("could not clear the log: {e}")),
                 },
             });
             load_log(app, paths);
@@ -201,8 +201,8 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<A
         }
         Action::ExportLog => {
             app.message = Some(match export_log(app) {
-                Ok(p) => (Mark::Good, format!("exported to {p}")),
-                Err(e) => (Mark::Stop, format!("could not export: {e}")),
+                Ok(p) => Message::new(Mark::Good, format!("exported to {p}")),
+                Err(e) => Message::new(Mark::Stop, format!("could not export: {e}")),
             });
         }
         Action::Ping(ip) => *ping = Some(start_ping(ip)),

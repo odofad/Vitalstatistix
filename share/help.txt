@@ -114,7 +114,7 @@ Enter opens the page of a server with everything it reported. A reading that is 
 mark of that problem there, and its problems are listed with all their text.
 
 The bottom line lists the keys that do something right now, the likeliest first; F1 shows them
-all. A message takes its place until you press a key or the next check starts.
+all. A message takes its place until you press a key.
 
 Marks, each in front of the word it belongs to:
   ✓  green    fine, or done
