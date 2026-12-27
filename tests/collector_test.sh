@@ -267,5 +267,285 @@ out=$(STIX_APPS_DIR="$T/apps.d" bash -c '. "$1"; set +e; APPS_DIR="$STIX_APPS_DI
 check "unsafe apps.d" "apps_dir=unsafe" "$out"
 rm -rf "$T"
 
+# --- probe time limit ---
+# A tool that prints something believable and then hangs: the answer is `unknown`, never
+# the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
+# from this machine.
+hang=$(mktemp -d)
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
+# never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
+# and another answers, or leaves a trace first.
+# shellcheck disable=SC2030,SC2317,SC2329  # is_root is called by the probes
+probe() (
+  set -euo pipefail
+  PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-20}" PROBE_GRACE=1 STATE_DIR="$hang" HUNG_FILE="$hang/hung" APT_CHECK="$hang/apt-check"
+  APT_HISTORY="$hang/history.log"
+  is_root() { true; }
+  # The run's lock, as in main.
+  exec 9>"$hang/lock"; flock -n 9
+  [ -z "${UNKILLABLE:-}" ] || kill() { case "$*" in *"-- -"*) ;; *) builtin kill "$@" ;; esac; }
+  "probe_$1"
+)
+# Stubs that hang do so for a minute, so that a busy machine can be slow without looking hung.
+# quick COMMAND...: its output, and whether it took under 30 s.
+quick() { local t=$SECONDS out; out=$("$@"); [ $((SECONDS - t)) -lt 30 ] || out="$out, slow"; echo "$out"; }
+calls() { cat "$hang/calls" 2>/dev/null | wc -l; }
+stuck_files() { (cd "$hang" && ls -d stuck.* 2>/dev/null) | paste -sd' '; }
+started() { read_process "$1"; echo "$PROC_START"; }
+lock_free() { flock -n "$hang/lock" true && echo free || echo held; }
+running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo running || echo gone; }
+# app_hangs TOOL: judge_app for a health file while TOOL (`test` looks for it, `head` reads
+# it) hangs, with a child that hangs too.
+# shellcheck disable=SC2030,SC2031
+app_hangs() (
+  PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
+  rm -rf "$hang/slow"
+  mkdir -p "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  judge_app "$hang/reg"
+)
+stub systemctl 'echo a.service failed; sleep 60'
+stub journalctl 'echo "2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x"; sleep 60'
+stub last 'sleep 60'
+stub zpool 'echo "all pools are healthy"; sleep 60'
+stub nvidia-smi 'echo 12; sleep 60'
+stub ip 'echo "2: e    inet 10.0.0.1/24"; sleep 60'
+stub fail2ban-client 'echo "Jail list: sshd"; sleep 60'
+stub apt-check 'echo "0;0" >&2; sleep 60'
+stub zcat 'echo "Start-Date: 2026-12-01  08:00:00"; echo "Upgrade: a"; sleep 60'
+touch "$hang/history.log.1.gz"
+stub smartctl 'sleep 60'
+began=$SECONDS
+for name in failed_units failed_logins sudo last_login zfs gpu ips fail2ban updates last_upgrade smart; do
+  check "hung tool: $name" unknown "$(LIMIT=1 probe "$name")"
+done
+check "hung tools are stopped at the limit" yes "$([ $((SECONDS - began)) -lt 55 ] && echo yes || echo no)"
+rm "$hang/apt-check"
+stub apt-get 'sleep 60'
+check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
+# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
+# would cost the whole limit; an answer takes some milliseconds.
+slow_answers() (
+  PROBE_SECONDS=30 STATE_DIR="$hang" slow=0
+  trap on_exit EXIT
+  exec 3>&2
+  for _ in $(seq 150); do
+    t=$SECONDS
+    out=$(run printf hi)
+    [ "$out" = hi ] || slow="$slow, a wrong answer"
+    [ $((SECONDS - t)) -lt 15 ] || { slow=1; break; }
+  done
+  echo "$slow"
+)
+check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+# A tool that writes without end: no value from the part that was read, and no hang.
+stub zpool 'echo "all pools are healthy"; exec yes'
+check "endless output: zfs" "unknown" "$(quick probe zfs)"
+stub systemctl 'exec yes'
+check "endless output: failed_units" "unknown" "$(quick probe failed_units)"
+stub systemctl 'echo a.service failed; sleep 60'
+# smartctl's exit status is a sum of flags: 124 is a failing drive, not a time-out.
+stub smartctl 'case "$*" in --scan) echo "/dev/a -d sat"; exit ;; esac; echo "result: FAILED!"; exit 124'
+check "a failing drive's exit status is no time-out" "warning" "$(probe smart)"
+rm -f "$hang/smart"; stub smartctl 'sleep 60'
+# The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
+stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'; wait; sleep 60"
+check "children that ignore TERM" "unknown, lock free, child gone" \
+  "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"
+# It ends in time, but leaves a child that holds its output.
+stub zpool "echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'"
+check "a child left behind" "healthy, lock free, child gone" \
+  "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"
+# A tool stuck in the kernel can't be killed at all: here, kill does nothing to it.
+stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 60"
+check "a tool that can't be killed" "unknown, lock free, tool running" \
+  "$(UNKILLABLE=1 LIMIT=4 quick probe zfs), lock $(lock_free), tool $(running tool)"
+check "stuck: only what survived is noted" "stuck.zpool" "$(stuck_files)"
+# It isn't started again while that process is there: one stuck process, not one per run.
+stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
+check "stuck: not started again" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+check "stuck: runs again once it is gone" "healthy, calls 1, files " "$(quick probe zfs), calls $(calls), files $(stuck_files)"
+# What the file may hold. The process here is this shell, alive all along.
+boot=$(cat /proc/sys/kernel/random/boot_id); start=$(started $$)
+stuck_zpool() { rm -f "$hang/calls"; printf '%s\n' "$1" > "$hang/stuck.zpool"; echo "$(probe zfs), calls $(calls), files $(stuck_files)"; }
+check "stuck: the same process" "unknown, calls 0, files stuck.zpool" "$(stuck_zpool "$boot $$ $start ")"
+check "stuck: the id went to another process" "healthy, calls 1, files " "$(stuck_zpool "$boot $$ $((start + 1)) ")"
+check "stuck: from before a reboot" "healthy, calls 1, files " "$(stuck_zpool "0-0 $$ $start ")"
+for damaged in "" "x" "$boot" "$boot $$" "$boot $$ " "$boot ../self $start" "$boot 999999999 " $'\001\377 \n\n'; do
+  check "stuck: damaged file $(printf %q "$damaged")" "healthy, calls 1, files " "$(stuck_zpool "$damaged")"
+done
+# Never more than a little is read, and never through a link: what is no plain file is replaced.
+line="$boot $$ $start "
+check "stuck: a huge file is read in part" "healthy, calls 1, files , quick" "$(
+  t=$SECONDS; stuck_zpool "$(yes "$boot $$ 1 " | head -c 5000000)" | tr -d '\n'; [ $((SECONDS - t)) -lt 15 ] && echo ', quick')"
+check "stuck: a line cut by the limit is dropped" "healthy, calls 1, files " \
+  "$(stuck_zpool "$(printf 'x%.0s' $(seq $((4097 - ${#line}))))"$'\n'"${line}b")"
+stuck_link() { echo "$line" > "$hang/target"; rm -f "$hang/calls"; ln -sf "$hang/target" "$hang/$1"; }
+stuck_link stuck.zpool
+check "stuck: a link is damaged" "healthy, calls 1, files , target kept" \
+  "$(probe zfs), calls $(calls), files $(stuck_files), target $([ "$(cat "$hang/target")" = "$line" ] && echo kept)"
+stuck_link stuck.zpool; stuck_link stuck.zpool.tmp
+stub zpool "echo \$\$ > '$hang/tool.pid'; exec sleep 60"
+check "stuck: a new line replaces the link" "unknown, a file, target kept" \
+  "$(UNKILLABLE=1 LIMIT=4 probe zfs), $([ ! -L "$hang/stuck.zpool" ] && [ -f "$hang/stuck.zpool" ] && echo a file), target $([ "$(cat "$hang/target")" = "$line" ] && echo kept)"
+check "stuck: the new line counts" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"
+kill "$(cat "$hang/tool.pid")"; rm -f "$hang/stuck.zpool" "$hang/stuck.zpool.tmp"
+stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
+rm -f "$hang/calls"; mkfifo "$hang/stuck.zpool"
+check "stuck: a pipe doesn't hang the run" "healthy, calls 1, files " "$(quick probe zfs), calls $(calls), files $(stuck_files)"
+mkdir "$hang/stuck.zpool"; rm -f "$hang/calls"
+check "stuck: a folder is in the way" "healthy, calls 1" "$(probe zfs), calls $(calls)"
+rmdir "$hang/stuck.zpool"
+# read_process: field 22 of /proc/PID/stat, whatever the command's name; nothing for a zombie.
+cp "$(command -v gnusleep || command -v sleep)" "$hang/a) S 1 (b"
+if "$hang/a) S 1 (b" 0 2>/dev/null; then
+  "$hang/a) S 1 (b" 6 & odd=$!
+  sleep 0.2
+  check "start time: brackets in the name" "$(awk '{ print $(NF - 30) }' "/proc/$odd/stat")" "$(started "$odd")"
+  kill "$odd"
+fi
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "start time: a zombie is gone" "Z, " "$(awk '{ print $3 }' "/proc/$(cat "$hang/zombie.pid")/stat"), $(started "$(cat "$hang/zombie.pid")")"
+kill "$holder"
+stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 60'
+check "hung tool: root_pct" unknown "$(LIMIT=1 quick probe root_pct)"
+stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
+check "root_pct" 42 "$(probe root_pct)"
+rm "$hang/df"
+# More than a pipe holds, read to the end.
+# shellcheck disable=SC2016  # the stub's own variables
+stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
+check "a long answer is read whole" 4000 "$(probe failed_logins)"
+# An app's health file on a file system that hangs.
+check "hung health file" "unknown	health file read timed out" "$(quick app_hangs head)"
+check "hung look for a health file" "unknown	health file read timed out" "$(quick app_hangs test)"
+echo "$(boot_id) $$ $(started $$) $hang/health" > "$hang/stuck.health"
+check "stuck health file: left alone" "unknown	health file read timed out, kept" \
+  "$(quick app_hangs none), $([ -f "$hang/stuck.health" ] && echo kept)"
+echo "$(boot_id) $$ $(started $$) $hang/other" > "$hang/stuck.health"
+check "another app's stuck file doesn't matter" "ok	none" "$(quick app_hangs none)"
+rm "$hang/stuck.health"
+# last_login: `last` first, then the journal. Only two whole, empty answers mean `none`.
+accepted='2026-12-17T22:19:58+02:00 h sshd[1]: Accepted password for admin from 10.0.0.1 port 1'
+stub last 'sleep 60'; stub journalctl "echo '$accepted'"
+check "last_login: last hangs, the journal doesn't settle it" unknown "$(LIMIT=4 probe last_login)"
+stub last 'exit 0'; stub journalctl 'sleep 60'
+check "last_login: the journal hangs" unknown "$(LIMIT=4 probe last_login)"
+stub journalctl 'exit 0'
+check "last_login: nobody ever logged in" none "$(probe last_login)"
+stub journalctl "echo '$accepted'; sleep 60"
+check "last_login: found before the time ran out" "admin 2026-12-17T20:19:58Z" "$(LIMIT=4 probe last_login)"
+check "last_login: doesn't wait for the rest" "admin 2026-12-17T20:19:58Z, quick" "$(
+  t=$(date +%s%N); LIMIT=30 probe last_login | tr '\n' ','
+  [ $(( ($(date +%s%N) - t) / 1000000 )) -lt 15000 ] && echo ' quick' || echo ' slow')"
+# One jail or drive that hangs after the others answered.
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && sleep 60; echo "Currently banned: 3"'
+check "one hung jail: no half count" unknown "$(LIMIT=4 probe fail2ban)"
+# drives NAME=VERDICT...: a smartctl with these drives; `hang` never answers. Every drive
+# asked is noted in $hang/asked; `stuck` hangs without children, for UNKILLABLE. A last word
+# `keep` leaves what is noted about stuck drives.
+drives() {
+  local d scan="" answers=""
+  for d in "$@"; do
+    [ "$d" != keep ] || continue
+    scan+="echo '/dev/${d%=*} -d sat';"
+    case "$d" in
+      *=hang) answers+="*/dev/${d%=*}*) sleep 60 ;; " ;;
+      *=stuck) answers+="*/dev/${d%=*}*) echo \$\$ > '$hang/tool.pid'; exec sleep 60 ;; " ;;
+      *) answers+="*/dev/${d%=*}*) echo ${d#*=} ;; " ;;
+    esac
+  done
+  stub smartctl "case \"\$*\" in --scan) $scan exit ;; esac
+echo \"\$2\" >> '$hang/asked'
+case \"\$*\" in $answers esac"
+  rm -f "$hang/asked" "$hang/smart"
+  [ "${*: -1}" = keep ] || rm -f "$hang"/stuck.*
+}
+asked() { sed 's|/dev/||' "$hang/asked" | paste -sd' '; }
+kept() { cat "$hang/smart" 2>/dev/null || echo no; }
+drives a=PASSED b=hang c=PASSED
+check "one hung drive: not healthy" "unknown, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=FAILED c=PASSED
+check "a failed drive after the hung one" "warning, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=hang b=hang c=FAILED
+check "gives up at the second hang" "unknown, asked a b, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=FAILED b=hang c=hang d=PASSED
+check "a failed drive before two hung ones" "warning, asked a b c, kept no" "$(LIMIT=4 probe smart), asked $(asked), kept $(kept)"
+drives a=PASSED b=PASSED
+check "every drive answers" "healthy, asked a b, kept healthy" "$(probe smart), asked $(asked), kept $(kept)"
+# A drive whose smartctl can't be killed is not asked again; the others are.
+drives a=stuck b=PASSED
+check "a stuck drive" "unknown, asked a b, files stuck.smartctl" "$(UNKILLABLE=1 LIMIT=4 quick probe smart), asked $(asked), files $(stuck_files)"
+drives a=stuck b=FAILED keep
+check "a stuck drive beside a failing one" "warning, asked b, kept no" "$(LIMIT=4 quick probe smart), asked $(asked), kept $(kept)"
+drives a=stuck b=hang c=PASSED keep
+check "a stuck drive counts as the first hang" "unknown, asked b" "$(LIMIT=4 quick probe smart), asked $(asked)"
+kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
+drives a=PASSED b=PASSED keep
+check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart), asked $(asked), files $(stuck_files)"
+# Tools that answer, or fail, are read as before.
+stub zpool 'echo "all pools are healthy"'
+check "tool in time" healthy "$(probe zfs)"
+stub systemctl 'exit 1'
+check "failing tool" none "$(probe failed_units)"
+stub apt-get 'echo done'
+check "no updates from apt-get" no "$(probe updates)"
+printf 'Start-Date: 2026-12-14  08:00:00\nUpgrade: b\n' > "$hang/history.log"
+check "the newer log is enough" "$(utc_iso '2026-12-14 08:00:00')" "$(probe last_upgrade)"
+
+# --- probes_hung: which tools ran out of time in this run ---
+# hung PROBE...: what the key holds after these probes, or nothing.
+hung() (
+  : > "$hang/hung"
+  for name in "$@"; do probe "$name" > /dev/null; done
+  HUNG_FILE="$hang/hung" probes_hung
+)
+stub zpool 'echo "all pools are healthy"'
+stub systemctl 'exit 1'
+check "nothing hung: no names" "" "$(hung zfs failed_units)"
+stub zpool 'sleep 60'
+stub journalctl 'sleep 60'
+check "names in a fixed order, each once" "zpool journalctl" "$(LIMIT=4 hung zfs failed_logins sudo)"
+drives a=hang b=FAILED
+check "smartctl is named beside a warning" "smartctl" "$(LIMIT=4 hung smart)"
+rm "$hang/apt-get"; stub apt-check 'sleep 60'
+check "a tool with a path goes by its name" "apt-check" "$(LIMIT=4 hung updates)"
+stub zpool 'exec yes'
+check "a tool that wrote too much didn't hang" "" "$(hung zfs)"
+stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
+check "a tool that had to be killed is named" "zpool" "$(LIMIT=4 hung zfs)"
+# A stuck tool stays named while it is passed over, so its problem stays open; the process here
+# is this shell.
+stub zpool 'echo "all pools are healthy"'
+echo "$(boot_id) $$ $(started $$) " > "$hang/stuck.zpool"
+check "a stuck tool stays named" "zpool" "$(LIMIT=4 hung zfs)"
+rm "$hang/hung"; probe zfs > /dev/null
+check "a note after the run leaves no file" no "$([ -e "$hang/hung" ] && echo yes || echo no)"
+rm "$hang/stuck.zpool"
+check "and no longer once it is gone" "" "$(LIMIT=4 hung zfs)"
+drives a=PASSED
+echo "$(boot_id) $$ $(started $$) /dev/a -d sat" > "$hang/stuck.smartctl"
+check "a stuck drive stays named" "smartctl" "$(LIMIT=4 hung smart)"
+rm "$hang/stuck.smartctl"
+stub df 'sleep 60'
+check "df is named" "df" "$(LIMIT=4 hung root_pct)"
+rm "$hang/df"
+# Killed by something else (out of memory) long before the limit: no value, but no hang.
+# shellcheck disable=SC2016  # the stub's own process id
+stub zpool 'kill -KILL $$'
+: > "$hang/hung"
+# shellcheck disable=SC2031  # PATH is for this probe only
+check "a tool killed early gives unknown" unknown \
+  "$(PATH="$hang:$PATH" PROBE_SECONDS=20 HUNG_FILE="$hang/hung"; probe_zfs)"
+check "and is not named" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
+rm -rf "$hang"
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

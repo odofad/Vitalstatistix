@@ -30,6 +30,9 @@ The file is the only interface between the collector and the client, so it is fr
 - One `key=value` per line, split on the first `=`. No blank lines, comments or quoting.
 - Values never contain `=`, newlines or control characters; `kv()` strips them. `sudo_recent` uses `|` between records; each record is `<user> <UTC time>`, never the command.
 - A check that can’t run writes `unknown`; a tool that isn’t installed writes `not_present`.
+- Each tool the collector runs has 20 seconds (`PROBE_SECONDS`), so one that hangs can’t stop the reports. Out of time means `unknown`, never the part it printed; for `last_login`, a login found before that stands. fail2ban is asked per jail and gives up at the first that hangs. SMART is asked per drive: one that hangs is passed over and the second ends the round; a failed drive among those that answered gives `warning`, otherwise a hang gives `unknown`, and neither is kept for the day, so the next run asks again.
+- Each tool runs in a process group of its own, which is killed when the tool ends or its time is up, children included (`timeout` leaves them running on Ubuntu, and they would hold up the run). The same goes for Ctrl-C on a run by hand. A tool may write 1 MB; more gives `unknown` (`last`, `journalctl` and the old apt log may write any amount: only a line or a count of it is kept). A tool stuck in the kernel (a dead disk or pool) can’t be killed: the run goes on without it, and it holds neither the lock nor the output. The server then keeps reporting, with `unknown` for that tool, where it went OFFLINE before. The tool is not started again while its old process is there (for SMART: that drive), so they don’t pile up; it runs again at the first report after the process is gone (`stuck.<tool>` in `/var/lib/stix`). The record is per tool, so checks that share a tool share it: one stuck `journalctl` silences failed logins, sudo use and the journal’s part of the last login, and one stuck fail2ban jail silences all jails, until that process is gone. Only a drive (SMART) and an app’s health file have records of their own. Accepted limit: a child that leaves its tool’s process group is not found, so it is neither killed nor counted as stuck.
+- **Longest run:** with every tool, all 16 apps and the delivery at their limits, about 7½ minutes when they ignore being stopped, and about 9 the first time none of them can be killed. An app whose health file is slow to be found, but in time, and then hangs when read adds up to 5 seconds. Not bounded: many drives or fail2ban jails that each answer slowly, but in time. A run that is still busy when cron starts the next one holds the lock: the next one ends at once, quietly, and that report is skipped, so two runs never work at the same time.
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
@@ -46,10 +49,10 @@ The file is the only interface between the collector and the client, so it is fr
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
 | uptime | `Nd Nh` | `14d 3h` |
-| ips | space-separated, `wg*` address first | `10.8.0.12 192.168.1.50` |
+| ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |
-| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04) | `odofad 2026-12-17T12:22:00Z` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or the sshd journal where `last` isn't installed (stock 26.04); `unknown` when that can’t be read | `odofad 2026-12-17T12:22:00Z` |
 | failed\_logins | count in the last 60 min | `0` |
 | sudo\_recent | up to 5 records, or `none` | `none` |
 | last\_upgrade | UTC ISO of the last apt run that upgraded, or `unknown` | `2026-12-14T06:00:00Z` |
@@ -60,6 +63,7 @@ The file is the only interface between the collector and the client, so it is fr
 | app\_&lt;name&gt; | `ok`, `problem`, `unknown`; one per registered app (`docs/app-health.md`), optional | `app_magvault=ok` |
 | app\_&lt;name&gt;\_problems | 1–5 records separated by `\|`, or `none`; optional | `none` |
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
+| probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
 
 **History block** (no blank lines, `cpu_pct` renamed):
@@ -89,8 +93,8 @@ State comes from the hub file’s modification time, which is the arrival time b
 | State | File age |
 | --- | --- |
 | fresh | under 15 min |
-| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock: it has no age to judge |
-| offline | over 35 min |
+| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock (this client’s when the hub’s can’t be read): it has no age to judge |
+| offline | over 35 min, or the same date in the future on its file for over 35 min |
 
 | Problem | Raised when | Cleared when |
 | --- | --- | --- |
@@ -99,6 +103,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | SMART | `smart=warning` | `healthy` |
 | DISK | `root_pct` ≥ 90 (no three-sample rule: disks fill, they don't spike) | under 90 |
 | UNIT | `failed_units` is not `none` | `none` |
+| CHECK | `probes_hung` names a tool; one line per tool | the key is gone, or no longer names it |
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
 | CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
@@ -107,17 +112,19 @@ State comes from the hub file’s modification time, which is the arrival time b
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
-| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes |
+| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes; for a file dated in the future, when one with a sane date arrives |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |
-| HUB | the client cannot fetch from the hub | a fetch works |
+| HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`) | a fetch works; that no longer holds |
 
-Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
+Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only; when one comes from a tool that hung, CHECK says so.
 
 **How problems combine**
 
-- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. A **stale** server shows STALE plus the problems in its last file.
+- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. One exception: a file dated in the future keeps its CLOCK line beside OFFLINE until a file with a sane date arrives, because that line says why the file's own time is no help. A **stale** server shows STALE plus the problems in its last file.
+- A **file dated in the future** has no age, so the client counts how long it has seen that same date (`~/.cache/stix/.future`, by its own clock). A server that still reports sends a new date each time and stays stale with its CLOCK line. The same date for more than 35 minutes is OFFLINE, however far ahead it is, and also once the clocks have caught up with it. The time in "no vitals for" is then counted from when the date was first seen. Only a file copied in this check starts the count, and a new date starts it afresh. So does a missing or damaged record. The client closed for a night and the same date still there is OFFLINE at once.
+- While the **hub's clock can't be read** (its folder is full, or this client's probe file can't be written), ages and future dates are measured with this client's clock and a HUB line says so; everything is judged as usual. If this client's clock is also more than 5 minutes slow, every server that just reported shows as stale with a CLOCK line, until the hub's clock can be read again.
 - While the **hub is unreachable**, stix shows HUB plus exactly the problems it showed last time (the open problems in its log), and judges nothing else: it cannot tell a dead server from a dead hub, and re-judging old copies would log changes that never happened. Only HUB appearing and resolving is logged; once the hub is back, normal judging resumes.
 - An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
@@ -192,8 +199,8 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 The client copies the hub folder every 10 minutes while open, and on `r`, then rebuilds the screen from those files alone. Because history is in the files, every client shows the same problems; only the appeared/resolved log is per client.
 
-- **Fetch:** two `sftp -b` sessions with the client's key, sharing one 90-second limit. The first runs `ls -ln /files` and writes and reads back the client's probe file `/files/.clock-<host>-<user>` (its time is the hub's clock). The second runs one `-get -p` per file into `~/.cache/stix/.incoming/`, only for regular files with a safe name and a listed size of at most 64 KB, at most 500 of them, never a wildcard: any key holder can make a file of any size. It runs at about 1 MB/s (`sftp -l 8000`), so a file that grows while it is copied fills at most about 90 MB, and 500 files of the largest size take about 33 seconds. Order: first the servers whose turn never came last time, the longest without a copy ahead; then the others; then those that arrived bad; last the one that was being copied when the time ran out, or was too large. So on a link too slow for all of them a different part is copied each time, and every server gets its turn. A larger file is not copied and is a bad fetch for that server ("file larger than 65536 bytes"). If the limit passes during the second session the hub is not called unreachable: the files that arrived whole are used, the one being copied is a bad fetch, and one HUB line says "fetch did not finish". A server whose turn never came is not judged, like one over the 500 limit: its copy is old only because of the link. Nothing over 64 KB or unfinished leaves `.incoming/`, which is emptied before and after every check. Decided by sftp's exit code and what arrived, never by its message text: exit 255 is HUB "unreachable", exit 1 is HUB "folder can't be read" (missing or unreadable), and in both cases the cache stays as it was. A file the hub lists but that can't be copied is a bad fetch for that server only (UNREADABLE after two). One check runs at a time per user (a lock), so the dashboard and a cron `stix status` never collide.
-- **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 64 KB per file, 500 servers per fetch (those the client has a good copy of first, then the rest by name; one HUB line says how many were not copied). A server passed over, by this limit or by the time limit, is not judged: it keeps the state and problems shown last time, and nothing is logged for it. The problem log is shortened past 1 MB, keeping every open problem.
+- **Fetch:** two `sftp -b` sessions with the client's key, sharing one 90-second limit. The first runs `ls -ln /files` and writes and reads back the client's probe file `/files/.clock-<host>-<user>` (its time is the hub's clock). The second runs one `-get -p` per file into `~/.cache/stix/.incoming/`, only for regular files with a safe name and a listed size of at most 64 KB, at most 500 of them, never a wildcard: any key holder can make a file of any size. It runs at about 1 MB/s (`sftp -l 8000`), so a file that grows while it is copied fills at most about 90 MB, and 500 files of the largest size take about 33 seconds. Order: first the servers whose turn never came last time, the longest without a copy ahead; then the others; then those that arrived bad; then the one that was being copied when the time ran out; last those that were too large, or grew past the limit while they were copied, until they have been copied whole. So on a link too slow for all of them a different part is copied each time, and every server gets its turn. A larger file is not copied and is a bad fetch for that server ("file larger than 65536 bytes"). If the limit passes during the second session the hub is not called unreachable: the files that arrived whole are used, the one being copied is dropped (a bad fetch only if it had grown past 64 KB), and one HUB line says how many are missing ("fetch did not finish: 11 of 12 servers not copied"; one problem in the log, whatever the numbers). A server whose turn never came, or whose file was cut off, is not judged, like one over the 500 limit, for about half an hour (see Limits): its copy is old only because of the link. Nothing over 64 KB or unfinished leaves `.incoming/`, which is emptied before and after every check. Decided by sftp's exit code and what arrived, never by its message text: exit 255 is HUB "unreachable", exit 1 is HUB "folder can't be read" (missing or unreadable), and in both cases the cache stays as it was. A file the hub lists but that can't be copied is a bad fetch for that server only (UNREADABLE after two). One check runs at a time per user (a lock), so the dashboard and a cron `stix status` never collide.
+- **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 64 KB per file, 500 servers per fetch (those the client has a good copy of first, then the rest by name; one HUB line says how many were not copied). A server passed over, by this limit or by the time limit, is not judged: it keeps the state and problems shown last time, and nothing is logged for it. Once checks have missed it for 30 minutes it is judged by the age of its copy again, so servers past the 500 limit show OFFLINE after about half an hour; the HUB line stays. A copy taken in whole ends the 30 minutes, and more than 20 minutes without a check start them afresh: after a night off, an old copy means nothing yet. The problem log is shortened past 1 MB, keeping every open problem.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
 - **Draw:** screens and keys as in the mockups (`docs/mockups/stix.md`). `p` pings the first IP, now the WireGuard address.
@@ -203,8 +210,8 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 | --- | --- |
 | `~/.config/stix/config` | hub address |
 | `~/.config/stix/id_ed25519` | this client’s key |
-| `~/.cache/stix/` | last fetched files |
-| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it) |
+| `~/.cache/stix/` | last fetched files; mode 700, as they say who logs in where |
+| `~/.local/state/stix/problems.log` | appeared/resolved log (Clear and Export act on it); mode 600, like an export, in a folder of mode 700 |
 
 Code layout follows `docs/coding-rulebook.md` §2. `stix status` prints the current problems and exits non-zero if there are any (rulebook §20). Its last line counts them and the servers with a file on the hub, copied or not, `2 problems (3 servers)`, so a missing server is noticed; with the hub unreachable there is no count.
 
@@ -234,7 +241,7 @@ One package, `stix`, for every role, published to `ppa:odofad/stable` for Ubuntu
 
 | Field | Value |
 | --- | --- |
-| Source format | `3.0 (native)`, `dh $@`, like `resolve-sync` |
+| Source format | `3.0 (quilt)`, `dh $@`, like `resolve-sync` |
 | Architecture | `any` (Rust binary) |
 | Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` (Recommends `iputils-ping`, `smartmontools`) |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` (resolute's default toolchain) |
@@ -359,7 +366,8 @@ These wait until v1 has run on real machines; none blocks the build.
 
 **Accepted risks**
 
-- A server can keep the state and problems it was last shown with for as long as not even one file fits in a check's 90 seconds, or while the client has good copies of more than 500 servers (the limit passes over the same ones each time). A HUB line shows in both cases.
-- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only, and one they make huge is not copied. A file that grows between a check's listing and its copying is still copied until the check's 90-second limit, so it can put about 90 MB on a client's disk until the check ends, and keep the servers after it from being copied. At the next check it is copied last and those it held up go first, so they recover; a key holder who grows a different file at each check can still hold up the rest for one check per file, and each such file shows as UNREADABLE. A key holder can also fill the 500 places: a junk file that never parsed takes no known server's place, but one that parsed once counts as known and can keep out servers added later. The HUB line about files not copied shows it. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- A server that checks don't get to copy keeps the state and problems it was last shown with for up to 30 minutes, with a HUB line. One that was never copied is not in the list at all: only that line's count tells of it. After that a server that is fine can show STALE or OFFLINE: on a link so slow that its turn comes less than every half hour, or past the 500 limit (it passes over the same ones each time).
+- A client that checks less often than every 20 minutes, such as an hourly cron `stix status`, never reaches those 30 minutes: a server missed at every check keeps its last shown state. The HUB line and exit code 1 are the sign.
+- Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only, and one they make huge is not copied. A file that grows between a check's listing and its copying is still copied until the check's 90-second limit, so it can put about 90 MB on a client's disk until the check ends, and keep the servers after it from being copied. From the next check on it is copied last, until it has been copied whole, and those it held up go first, so they recover. A key holder can still hold up the rest by growing several files, for one check each, and start again once those have been copied whole. That shows: the HUB line at each such check, UNREADABLE for a file that grew twice in a row, and after about half an hour the servers held up are judged by the age of their copy again, so none hides behind it for longer. On a link too slow for all files, one that was too large once can wait long for its next copy, because it goes last. A key holder can also fill the 500 places: a junk file that never parsed takes no known server's place, but one that parsed once counts as known and can keep out servers added later. The HUB line about files not copied shows it. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
 - A hub whose disk is completely full can’t report on itself: its collector fails with one line (`can't write …: disk full`) and its own file stops updating, so clients show it STALE, then OFFLINE, and every node’s uploads fail too. DISK warns at 90 %, long before that.
 - Two nodes with the same short hostname overwrite each other’s file. stix now notices (DUPLICATE, from `machine_id`), but can't keep both: keep hostnames unique.

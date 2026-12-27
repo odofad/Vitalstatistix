@@ -35,6 +35,8 @@ pub mod key {
     pub const APPS_DIR: &str = "apps_dir";
     /// Optional: `/etc/machine-id`, to tell two machines with one hostname apart.
     pub const MACHINE_ID: &str = "machine_id";
+    /// Optional: the tools that didn't answer the collector in time.
+    pub const PROBES_HUNG: &str = "probes_hung";
     pub const APP_PREFIX: &str = "app_";
     pub const PROBLEMS_SUFFIX: &str = "_problems";
 
@@ -141,7 +143,9 @@ pub struct AppHealth {
 pub const MAX_APPS: usize = 16;
 /// The most problem records per app.
 pub const MAX_RECORDS: usize = 5;
-/// The longest problem record, in characters.
+/// The most hung tools taken from one file; more than the collector's `PROBE_TOOLS`.
+pub const MAX_HUNG: usize = 16;
+/// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;
 
 /// A parsed vitals file.
@@ -199,6 +203,19 @@ impl Vitals {
     /// How many history samples the file holds.
     pub fn history_count(&self) -> u32 {
         self.get(key::HISTORY_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// The tools that didn't answer the collector in time, each once. Capped like app
+    /// records, for a hand-made file.
+    pub fn probes_hung(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for name in self.get(key::PROBES_HUNG).unwrap_or_default().split_whitespace() {
+            let name: String = name.chars().take(MAX_RECORD_CHARS).collect();
+            if out.len() < MAX_HUNG && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        out
     }
 
     /// Every registered app in the file, by name.

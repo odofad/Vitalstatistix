@@ -138,18 +138,22 @@ fn failure(r: &cmd::Ran) -> Option<HubError> {
 /// Sorts out a copying run the time limit stopped: every file that didn't arrive goes to
 /// [`Plan::not_reached`], and the one sftp was busy with is removed and marked [`CUT_OFF`].
 /// That is the last one to arrive, if it isn't whole or doesn't have the hub's time yet: sftp
-/// sets the time after the last byte, so until then an old file would look fresh.
+/// sets the time after the last byte, so until then an old file would look fresh. One already
+/// past the size limit grew since the listing, and is marked too large: the time ran out
+/// because of the file, not the link.
 fn stopped_midway(plan: &mut Plan, incoming: &Path, copying_from: SystemTime) -> Result<()> {
     let path = |n: &str| incoming.join(format!("{n}{SUFFIX}"));
     let mut order: Vec<String> = plan.wanted().into_iter().map(str::to_string).collect();
     let not_reached = order.split_off(order.iter().rposition(|n| path(n).exists()).map_or(0, |i| i + 1));
     if let Some(last) = order.last() {
         let file = path(last);
-        let modified = fs::metadata(&file).and_then(|m| m.modified()).ctx(|| format!("reading {}", file.display()))?;
+        let about = fs::metadata(&file).ctx(|| format!("reading {}", file.display()))?;
+        let modified = about.modified().ctx(|| format!("reading {}", file.display()))?;
         if modified >= copying_from || read_vitals(&file).is_err() {
             remove_if_there(&file)?;
             for e in plan.take.iter_mut().filter(|e| e.name == *last) {
-                e.refused = Some(CUT_OFF.to_string());
+                let grew = about.len() > MAX_FILE as u64;
+                e.refused = Some(if grew { ParseError::TooLarge.to_string() } else { CUT_OFF.to_string() });
             }
         }
     }
@@ -257,6 +261,35 @@ mod tests {
                 ("huge", Some("file larger than 65536 bytes")),
             ]
         );
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Any key holder can take the mode off this client's probe file on the hub, so that its
+    /// clock can't be read. A file dated in the future must not look fresh for that.
+    #[test]
+    fn a_spoiled_probe_file_hides_no_future_date() {
+        use std::os::unix::fs::PermissionsExt;
+        if !Path::new(SFTP_SERVER).exists() {
+            return;
+        }
+        let (d, hub, inc) = folders("probe");
+        let now = SystemTime::now();
+        fs::write(hub.join("a.vitals"), healthy()).unwrap();
+        let file = fs::File::options().write(true).open(hub.join("a.vitals")).unwrap();
+        file.set_modified(now + Duration::from_secs(12 * 60 + 30)).unwrap();
+        let probe = hub.join(format!(".clock-{}", probe_name()));
+        fs::write(&probe, "").unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&probe).is_ok() {
+            return; // root can read it all the same
+        }
+        let dir = hub.to_string_lossy().into_owned();
+        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, LIMIT, &Known::new()).unwrap();
+        assert!(matches!(p, Pulled::Listed { hub_now: None, unfinished: false, .. }), "listed, its clock unknown");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        let f = fetch::take_in(p, &paths, &inc, now).unwrap();
+        assert_eq!(f.clock_offset, None);
+        assert_eq!(f.servers[0].ahead.as_secs() / 60, 12, "{:?}", f.servers[0]);
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -386,12 +419,15 @@ mod tests {
         assert!(written > MAX_FILE as u64 && written < 4_000_000, "about 1 MB/s: {written}");
         assert_eq!(vitals_in(&inc), ["a.vitals"]);
         let Pulled::Listed { plan, unfinished: true, .. } = p else { panic!("ran out of time") };
-        assert_eq!(plan.take[1].refused.as_deref(), Some(CUT_OFF));
+        assert_eq!(plan.take[1].refused.as_deref(), Some("file larger than 65536 bytes"));
         // Next time it goes last, so `c` is copied before the time runs out again.
         let known: Known = plan
             .take
             .iter()
-            .map(|e| (e.name.clone(), Past { turn: e.refused.as_deref().map_or(Turn::Usual, Turn::after), good: true }))
+            .map(|e| {
+                let turn = e.refused.as_deref().map_or(Turn::Usual, Turn::after);
+                (e.name.clone(), Past { turn, good: true, cached: true })
+            })
             .collect();
         assert_eq!(Plan::new(&listing(&["a", "b", "c"]), "/files", false, &known).wanted(), ["a", "c", "b"]);
         fs::remove_dir_all(&d).unwrap();
@@ -415,8 +451,8 @@ mod tests {
     }
 
     /// One whole check of a hub with `names`, over a link that copies `whole` files, then part
-    /// of the next, before the time runs out. `growing` never ends. Gives the servers copied.
-    fn check_over(d: &Path, names: &[&str], whole: usize, growing: &str) -> (Vec<String>, fetch::Fetched) {
+    /// of the next, before the time runs out. `growing` files never end. Gives the servers copied.
+    fn check_over(d: &Path, names: &[&str], whole: usize, growing: &[&str]) -> (Vec<String>, fetch::Fetched) {
         let paths = Paths { cache: d.join("cache"), ..Paths::under(d, None, None) };
         let inc = d.join("incoming");
         fs::create_dir_all(&inc).unwrap();
@@ -424,13 +460,15 @@ mod tests {
         let copied = RefCell::new(Vec::new());
         let sftp = |run, batch: &str, _| {
             if run == Run::List {
+                fs::write(inc.join(".clock"), "").unwrap();
                 return Ok(ran(0, &listing(names)));
             }
             for l in batch.lines() {
                 let name = l.split(['/', '.']).nth(2).unwrap();
                 let file = inc.join(format!("{name}{SUFFIX}"));
-                if name == growing || copied.borrow().len() == whole {
-                    fs::write(&file, "part").unwrap();
+                let grows = growing.contains(&name);
+                if grows || copied.borrow().len() == whole {
+                    fs::write(&file, "x".repeat(if grows { MAX_FILE + 1 } else { 100 })).unwrap();
                     return Err(Error::new(ErrorKind::Timeout, "late"));
                 }
                 fs::write(&file, healthy()).unwrap();
@@ -447,18 +485,26 @@ mod tests {
         (copied.into_inner(), fetched)
     }
 
+    /// The servers each of `checks` checks copied, as one word per check.
+    fn copied_over(tag: &str, checks: usize, names: &[&str], whole: usize, growing: &[&str]) -> Vec<String> {
+        let (d, _, _) = folders(tag);
+        let copied = (0..checks).map(|_| check_over(&d, names, whole, growing).0.concat()).collect();
+        fs::remove_dir_all(&d).unwrap();
+        copied
+    }
+
     /// Two files fit in a check, one is cut off, and there are seven: every server gets its
     /// turn, the longest waiting first, and none is called unreadable for the slow link.
     #[test]
     fn a_too_slow_link_reaches_different_servers_each_time() {
         let (d, _, _) = folders("slow");
         let names = ["a", "b", "c", "d", "e", "f", "g"];
-        let turns: Vec<_> = (0..5).map(|_| check_over(&d, &names, 2, "")).collect();
+        let turns: Vec<_> = (0..5).map(|_| check_over(&d, &names, 2, &[])).collect();
         let copied: Vec<String> = turns.iter().map(|(c, _)| c.concat()).collect();
         assert_eq!(copied, ["ab", "de", "cg", "fb", "ae"]);
         for (_, f) in &turns {
             assert!(f.servers.iter().all(|s| s.unreadable.is_none()), "{:?}", f.servers);
-            assert_eq!(f.warnings, [fetch::Warning::Unfinished], "one line, not one per server");
+            assert_eq!(f.warnings, [fetch::Warning::Unfinished { missing: 5, of: 7 }], "one line, not one per server");
         }
         let first = &turns[0].1;
         assert_eq!((first.servers.len(), first.listed), (2, Some(7)), "stix status counts the files on the hub");
@@ -467,19 +513,58 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// An honest file that was cut off keeps gaining turns, so none is starved.
     #[test]
-    fn a_growing_file_does_not_starve_the_same_servers_twice() {
-        let (d, _, _) = folders("starve");
-        let names = ["a", "grow", "y", "z"];
-        let copied = |whole| check_over(&d, &names, whole, "grow").0.concat();
-        assert_eq!(copied(9), "a", "y and z came after it");
-        assert_eq!(copied(9), "yza");
-        assert_eq!(copied(9), "ayz");
-        // On a slow link it gets a turn too, but the others still get theirs.
-        let slow: Vec<String> = (0..12).map(|_| copied(1)).collect();
-        for name in ["a", "y", "z"] {
+    fn a_slow_link_keeps_reaching_every_server() {
+        for (names, whole) in [(&["a", "b", "c", "d"][..], 1), (&["a", "b", "c", "d", "e", "f", "g"], 2)] {
+            let copied = copied_over("keeps", 16, names, whole, &[]);
+            for part in copied.chunks(8) {
+                assert!(names.iter().all(|n| part.concat().contains(n)), "{copied:?}");
+            }
+        }
+    }
+
+    /// Files that grow and come first by name hold up the rest once each, then go last.
+    #[test]
+    fn growing_files_hold_up_the_rest_once_each() {
+        let two = copied_over("two", 6, &["g1", "g2", "x", "y", "z"], 9, &["g1", "g2"]);
+        assert_eq!(two, ["", "", "xyz", "xyz", "xyz", "xyz"]);
+        let three = copied_over("three", 6, &["g1", "g2", "g3", "x", "y", "z"], 9, &["g1", "g2", "g3"]);
+        assert_eq!(three, ["", "", "", "xyz", "xyz", "xyz"]);
+        // Nor do they starve anyone on a slow link.
+        let slow = copied_over("twoslow", 14, &["g1", "g2", "x", "y", "z"], 1, &["g1", "g2"]);
+        for name in ["x", "y", "z"] {
             assert!(slow.iter().filter(|c| *c == name).count() >= 2, "{name}: {slow:?}");
         }
+    }
+
+    /// The reviewer's case: two files that take turns growing, on a fresh cache.
+    #[test]
+    fn files_that_take_turns_growing_hold_up_nobody_for_long() {
+        let (d, _, _) = folders("turns");
+        let honest: Vec<String> = (1..=10).map(|i| format!("s{i:02}")).collect();
+        let names: Vec<&str> = ["a0", "a1"].into_iter().chain(honest.iter().map(String::as_str)).collect();
+        let checks: Vec<_> = ["a0", "a1", "a0", "a1", "a0", "a1"].map(|g| check_over(&d, &names, 99, &[g])).into();
+        assert_eq!(checks[0].1.warnings[0].detail(), "fetch did not finish: 12 of 12 servers not copied");
+        let copied: Vec<String> = checks.iter().map(|(c, _)| c.concat()).collect();
+        let all: Vec<bool> = copied.iter().map(|c| c.contains(&honest.concat())).collect();
+        // Copied whole in check 4, a0 is in the usual order again, so check 5 is held up once.
+        assert_eq!(all, [false, false, true, true, false, true], "{copied:?}");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_grew_is_back_in_order_after_one_whole_copy() {
+        let (d, _, _) = folders("back");
+        let copied = |growing: &[&str]| check_over(&d, &["a", "g", "z"], 9, growing);
+        copied(&["g"]);
+        let (names, fetched) = copied(&["g"]);
+        assert_eq!(names, ["z", "a"]);
+        assert_eq!(fetched.servers[1].unreadable.as_deref(), Some("file larger than 65536 bytes"));
+        assert_eq!(copied(&[]).0, ["a", "z", "g"], "still last until it is copied whole");
+        let (names, fetched) = copied(&[]);
+        assert_eq!(names, ["a", "g", "z"]);
+        assert!(fetched.servers.iter().all(|s| s.unreadable.is_none()));
         fs::remove_dir_all(&d).unwrap();
     }
 }

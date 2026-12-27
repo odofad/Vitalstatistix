@@ -95,7 +95,7 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
-            ahead: c.ahead,
+            future: c.future,
             unreadable: c.unreadable.as_deref(),
             skew: skew(c, fetched.hub_now),
             duplicate: c.duplicate.as_deref(),
@@ -138,26 +138,30 @@ mod tests {
         let now = SystemTime::now();
         let old = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         problemlog::record(&paths.log, &[old], now).unwrap();
-        let fetched = Fetched {
+        let mut fetched = Fetched {
             servers: Vec::new(),
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
             listed: Some(1),
-            warnings: vec![Warning::LeftOut(1), Warning::Unfinished],
+            warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
-        let problems = problems(&cfg, &paths, &fetched).unwrap();
-        let shown: Vec<_> = problems.iter().map(ToString::to_string).collect();
+        let found = problems(&cfg, &paths, &fetched).unwrap();
+        let shown: Vec<_> = found.iter().map(ToString::to_string).collect();
         assert_eq!(
             shown,
             [
                 "HUB  10.77.0.1  1 not copied (over 500 files; servers already known go first)",
-                "HUB  10.77.0.1  fetch did not finish; servers not copied keep their last good file",
+                "HUB  10.77.0.1  fetch did not finish: 11 of 12 servers not copied",
             ]
         );
-        let logged = problemlog::record(&paths.log, &problems, now).unwrap();
+        let logged = problemlog::record(&paths.log, &found, now).unwrap();
         let count = |ev| logged.iter().filter(|e| e.event == ev).count();
         assert_eq!((count(Event::Appeared), count(Event::Resolved)), (2, 1), "the old unit problem resolves");
+        fetched.warnings = vec![Warning::LeftOut(2), Warning::Unfinished { missing: 3, of: 12 }];
+        let found = problems(&cfg, &paths, &fetched).unwrap();
+        assert!(found[1].to_string().ends_with("3 of 12 servers not copied"), "{found:?}");
+        assert!(problemlog::record(&paths.log, &found, now).unwrap().is_empty(), "other numbers, the same problem");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -177,6 +181,7 @@ mod tests {
             vitals: None,
             age: std::time::Duration::from_secs(24 * 3600),
             ahead: std::time::Duration::ZERO,
+            future: None,
             unreadable: None,
             duplicate: None,
             left_out: true,
@@ -214,6 +219,7 @@ mod tests {
                 vitals: None,
                 age: std::time::Duration::ZERO,
                 ahead: std::time::Duration::ZERO,
+                future: None,
                 unreadable: None,
                 duplicate: None,
                 left_out: true,
@@ -250,6 +256,10 @@ mod tests {
             vitals: Some(crate::vitals::Vitals::parse(&file).unwrap()),
             age: std::time::Duration::ZERO,
             ahead: std::time::Duration::from_secs(12 * 60),
+            future: Some(status::Future {
+                ahead: std::time::Duration::from_secs(12 * 60),
+                seen_for: std::time::Duration::ZERO,
+            }),
             unreadable: None,
             duplicate: None,
             left_out: false,
@@ -272,5 +282,139 @@ mod tests {
         assert_eq!(lines(), (clock.clone(), 1), "judged");
         assert_eq!(lines(), (clock, 0), "left out");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn at(minute: i64) -> SystemTime {
+        let secs = 1_797_000_000 + minute * 60;
+        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(u64::try_from(secs).unwrap())
+    }
+
+    /// A hub with one server, `a`.
+    struct Hub {
+        dir: std::path::PathBuf,
+        paths: Paths,
+        /// Whether the hub's clock can be read.
+        clock: bool,
+    }
+
+    impl Hub {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("stix-check-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let paths = Paths::under(&dir, None, None);
+            std::fs::create_dir_all(&paths.cache).unwrap();
+            Self { dir, paths, clock: true }
+        }
+
+        /// A check at `minute` that copies a file dated `dated` minutes, or with `None` doesn't
+        /// reach it: the lines shown, and how many changes were logged.
+        fn check(&self, minute: i64, dated: Option<i64>) -> (Vec<String>, usize) {
+            let inc = self.dir.join("in");
+            std::fs::create_dir_all(&inc).unwrap();
+            let name = "a".to_string();
+            let mut plan = crate::listing::Plan::default();
+            if let Some(dated) = dated {
+                let file = inc.join("a.vitals");
+                std::fs::copy("tests/fixtures/failed-unit.vitals", &file).unwrap();
+                std::fs::File::options().write(true).open(&file).unwrap().set_modified(at(dated)).unwrap();
+                plan.take = vec![crate::listing::Entry { name, refused: None, turn: crate::listing::Turn::Usual }];
+            } else {
+                plan.not_reached = vec![name];
+            }
+            let hub_now = self.clock.then(|| at(minute));
+            let pulled = crate::pull::Pulled::Listed { plan, hub_now, unfinished: false };
+            let fetched = fetch::take_in(pulled, &self.paths, &inc, at(minute)).unwrap();
+            let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+            let p = problems(&cfg, &self.paths, &fetched).unwrap();
+            let logged = problemlog::record(&self.paths.log, &p, at(minute)).unwrap().len();
+            // The fixture's own problems and its old timestamp are beside the point here.
+            let kinds = [ProblemKind::Offline, ProblemKind::Stale, ProblemKind::Hub];
+            let of_date = |p: &&Problem| kinds.contains(&p.kind) || p.detail.starts_with("file dated");
+            (p.iter().filter(of_date).map(ToString::to_string).collect(), logged)
+        }
+
+        fn shown(&self, minute: i64, dated: Option<i64>) -> Vec<String> {
+            self.check(minute, dated).0
+        }
+    }
+
+    impl Drop for Hub {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[test]
+    fn the_same_future_date_for_35_minutes_is_offline() {
+        // Far ahead, and so near that the clocks catch up with it meanwhile.
+        for ahead in [100_000, 20] {
+            let hub = Hub::new(&format!("same{ahead}"));
+            let clock = hub.shown(0, Some(ahead));
+            assert_eq!(clock.len(), 1, "{clock:?}");
+            assert_eq!(hub.shown(34, Some(ahead)), clock, "34 minutes");
+            let offline = |m| vec![format!("OFFLINE  a  no vitals for {m}"), clock[0].clone()];
+            assert_eq!(hub.shown(36, Some(ahead)), offline("36 min"), "36 minutes");
+            assert_eq!(hub.shown(60, Some(ahead)), offline("60 min"));
+            // A sane date: both lines resolve.
+            assert!(hub.shown(70, Some(69)).is_empty());
+            assert!(!hub.paths.cache.join(".future").exists());
+        }
+    }
+
+    #[test]
+    fn a_new_future_date_starts_the_35_minutes_afresh() {
+        let hub = Hub::new("newdate");
+        for minute in (0..=90).step_by(10) {
+            assert_eq!(hub.shown(minute, Some(minute + 600)), ["CLOCK  a  file dated 10 h in the future"], "{minute}");
+        }
+        assert_eq!(hub.shown(125, Some(690)).len(), 1, "35 minutes after the last one");
+        assert_eq!(hub.shown(126, Some(690)).len(), 2);
+    }
+
+    /// The date was there last night and is still the same: nothing was sent all night.
+    #[test]
+    fn a_future_date_kept_overnight_is_offline_at_once() {
+        let hub = Hub::new("night");
+        hub.shown(0, Some(100_000));
+        assert_eq!(hub.shown(720, Some(100_000))[0], "OFFLINE  a  no vitals for 12 h");
+        let other = Hub::new("night2");
+        other.shown(0, Some(100_000));
+        assert_eq!(other.shown(720, Some(100_700)), ["CLOCK  a  file dated 69 days in the future"], "a new file");
+    }
+
+    #[test]
+    fn a_damaged_future_record_counts_from_now() {
+        let date = 1_797_000_000 + 100_000 * 60;
+        for line in ["", "x", "1 2 3 a", &format!("{date} 9999999999 a"), &format!("{date} -5 a"), "\u{1}\n\n"] {
+            let hub = Hub::new("damaged");
+            hub.shown(0, Some(100_000));
+            std::fs::write(hub.paths.cache.join(".future"), line).unwrap();
+            assert_eq!(hub.shown(40, Some(100_000)).len(), 1, "{line:?}");
+            assert_eq!(hub.shown(76, Some(100_000)).len(), 2, "{line:?}");
+        }
+    }
+
+    /// Not copied: the last shown problems stay, as for any server that was not reached.
+    #[test]
+    fn a_passed_over_future_file_keeps_what_was_shown() {
+        let hub = Hub::new("over");
+        let clock = hub.shown(0, Some(100_000));
+        assert_eq!(hub.shown(30, None), clock);
+        assert_eq!(hub.check(40, None), (clock, 0), "past the 35 minutes, but not judged");
+        assert_eq!(hub.shown(50, Some(100_000)).len(), 2, "copied again: the same date all along");
+    }
+
+    #[test]
+    fn an_unknown_hub_clock_is_one_line_logged_once() {
+        let mut hub = Hub::new("unknown");
+        hub.check(0, Some(0));
+        hub.clock = false;
+        let line = ["HUB  10.77.0.1  its clock can't be read; ages use this computer's clock"];
+        let (shown, logged) = hub.check(10, Some(9));
+        assert_eq!((shown.as_slice(), logged), (line.map(String::from).as_slice(), 1), "the rest is judged as ever");
+        assert_eq!(hub.check(20, Some(19)).1, 0);
+        assert_eq!(hub.shown(60, Some(19))[1], "OFFLINE  a  no vitals for 41 min");
+        hub.clock = true;
+        assert!(hub.shown(70, Some(69)).is_empty());
     }
 }

@@ -14,7 +14,7 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`).
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
@@ -26,6 +26,13 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
+- `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
+  one per line (`probes_hung`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
+- `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
+  started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
+  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, a health file for
+  `health`, else empty. Lines of processes that are gone, from before a reboot or damaged are
+  dropped, and the file with the last one.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
@@ -51,27 +58,39 @@ version line can only change by changing that line, together with its readers an
 
 ## Problem log — `~/.local/state/stix/problems.log`
 
-- **Writer and reader:** the client (`src/problemlog.rs`).
+- **Writer and reader:** the client (`src/problemlog.rs`). Mode 600, its folder 700; older ones
+  are closed at the next check.
 - **Version:** the first line, `# stix-problems/1`. A file with another first line is refused
   (a newer version: "upgrade stix"; anything else: "move it away"), never read as empty.
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
   then the newest lines.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
-  `resolved`, kind, server, subject (`-` when none; a UNIT always has
-  one, so there `-` is the unit's name), detail. Open problems are found by replaying the file,
+  `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
+  APP always has one, so there `-` is its name), detail. Open problems are found by replaying the file,
   so there is no second state file.
 - **Export** (`e` on the log page): `~/stix-log-<date>-<time>.txt`, the log as the screen shows
   it, for people; not read back.
 
 ## Client cache bookkeeping — `~/.cache/stix/`
 
+The folder is mode 700, so nothing in it can be read by others; an older one is closed at the next
+check.
+
 - `<server>.vitals`: the last good copy.
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
-- `.waits`: `<checks> <reached|waiting> <server>` per server the last fetch ran out of time for: how
-  many checks in a row it wasn't copied, and whether its turn came. No file when all were copied. It only sets the copy order: a missing or
-  damaged one is ignored.
+- `.waits`: `<checks> <cut|refused|waiting|over> <first> <last> <server>` per server the last fetch
+  didn't copy: how many checks in a row, why (the time ran out during its copy; it was refused
+  or grew too large; its turn never came; it was past the 500 limit), and when the first and the latest of those checks were, in
+  epoch seconds by this client's clock. No file when all were copied. It sets the copy order
+  and ends "not judged" after 30 minutes. A missing or damaged file, or a time that makes no
+  sense, starts both afresh.
+- `.future`: `<file date> <first seen> <server>` per server whose file was dated in the future when
+  it was copied: its modification time, and when this client first saw that date, both in epoch
+  seconds, the second by this client's clock. The line stays until a file with another date is
+  copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
+  same date. A missing or damaged line, or a first sight in the future, starts that afresh.
 - `.incoming/`: the fetch in progress.
 - Not a contract: deleting the cache only costs one check's worth of history.
 

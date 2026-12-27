@@ -7,7 +7,7 @@
 //! hub's clock; a second one copies only the files that are small enough, by name, with
 //! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
-use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,9 +15,12 @@ use std::time::{Duration, SystemTime};
 
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
+use crate::private;
 use crate::pull::{pull, Pulled};
 use crate::setup;
+use crate::status;
 use crate::vitals::{key, ParseError, Vitals};
 use crate::waits;
 
@@ -84,15 +87,18 @@ pub struct Cached {
     pub vitals: Option<Vitals>,
     /// Age of the file the age is read from (the good copy, else the bad one).
     pub age: Duration,
-    /// How far that file is dated ahead of the hub's clock; zero when it isn't, or when the
-    /// hub answered and its clock is unknown. With the hub away, ahead of this client's.
+    /// How far that file is dated ahead of the hub's clock, or of this client's when the hub's
+    /// is unknown; zero when it isn't.
     pub ahead: Duration,
+    /// Set while that file is one that was dated in the future when this client first saw it.
+    pub future: Option<status::Future>,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
     /// Not copied by this fetch (see [`Plan::is_passed_over`]): its copy is old for that reason
-    /// alone, so it is not judged and keeps the state and problems shown last time.
+    /// alone, so it is not judged and keeps the state and problems shown last time. Not set
+    /// once that has gone on for long (see [`waits::note`]).
     pub left_out: bool,
 }
 
@@ -129,8 +135,11 @@ pub enum Warning {
     LeftOut(usize),
     /// The folder's listing was too long to read whole.
     ListingCut,
-    /// The time limit passed before every file was copied.
-    Unfinished,
+    /// The time limit passed before every file was copied: `missing` of the `of` this check
+    /// was to copy didn't come, whatever the reason.
+    Unfinished { missing: usize, of: usize },
+    /// This client's probe file could not be written or read back.
+    ClockUnknown,
 }
 
 impl Warning {
@@ -139,7 +148,8 @@ impl Warning {
         match self {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
-            Self::Unfinished => "fetch",
+            Self::Unfinished { .. } => "fetch",
+            Self::ClockUnknown => "clock",
         }
     }
 
@@ -148,7 +158,11 @@ impl Warning {
         match self {
             Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
-            Self::Unfinished => "fetch did not finish; servers not copied keep their last good file".to_string(),
+            Self::Unfinished { missing, of } => {
+                let servers = if of == 1 { "server" } else { "servers" };
+                format!("fetch did not finish: {missing} of {of} {servers} not copied")
+            }
+            Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
         }
     }
 }
@@ -215,7 +229,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// Only for local file problems; an unreachable hub is reported in
 /// [`Fetched::hub_error`] with the last good cache.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let incoming = paths.cache.join(INCOMING);
     // A check that was killed may have left files behind.
     clear_folder(&incoming)?;
@@ -234,6 +248,8 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let mut warnings = Vec::new();
     let mut listed = None;
     let mut passed_over = Plan::default();
+    let mut overdue = BTreeSet::new();
+    let mut copied = None;
     let (hub_error, clock_offset) = match pulled {
         Pulled::Listed { plan, hub_now, unfinished } => {
             if !plan.left_out.is_empty() {
@@ -243,10 +259,17 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                 warnings.push(Warning::ListingCut);
             }
             if unfinished {
-                warnings.push(Warning::Unfinished);
+                warnings.push(Warning::Unfinished {
+                    missing: plan.missing(),
+                    of: plan.take.len() + plan.not_reached.len(),
+                });
             }
-            integrate(incoming, &paths.cache, &plan)?;
+            overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
             listed = Some(plan.listed());
+            copied = Some(plan.take.iter().filter(|e| e.refused.is_none()).map(|e| e.name.clone()).collect());
+            if hub_now.is_none() {
+                warnings.push(Warning::ClockUnknown);
+            }
             passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
@@ -254,13 +277,9 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     };
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
+    future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     for s in &mut servers {
-        s.left_out = passed_over.is_passed_over(&s.name);
-        // Not judged by a hub whose time is unknown. With the hub away nothing is judged, and
-        // the row needs this to stay as it was.
-        if hub_error.is_none() && clock_offset.is_none() {
-            s.ahead = Duration::ZERO;
-        }
+        s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
@@ -300,7 +319,7 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 
 /// The lock file `<cache>/.lock`, created if needed, and its path.
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let path = paths.cache.join(".lock");
     let f = fs::OpenOptions::new()
         .create(true)
@@ -346,15 +365,16 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 /// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
 /// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
 /// leaves the last good copy; a cached server the hub no longer lists is dropped. Those the
-/// time ran out for are noted, to go first next time.
+/// time ran out for are noted, for the order next time, and are no bad fetch. Gives the
+/// servers that have been missed for so long that they are judged by age again.
 ///
 /// # Errors
 /// File-system failures only.
-fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
+fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
     fs::create_dir_all(&bad_dir).ctx(|| format!("creating {}", bad_dir.display()))?;
     let arrived = vitals_names(incoming)?;
-    for entry in &plan.take {
+    for entry in plan.take.iter().filter(|e| !e.is_cut_off()) {
         let name = &entry.name;
         let file = incoming.join(format!("{name}{SUFFIX}"));
         let parsed = if let Some(why) = &entry.refused {
@@ -397,12 +417,14 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
             remove_if_there(&f)?;
         }
     }
-    waits::note(cache, plan);
-    Ok(())
+    Ok(waits::note(cache, plan, now))
 }
 
 /// The names of every server in the cache, sorted.
-fn cached_names(cache: &Path) -> Result<Vec<String>> {
+///
+/// # Errors
+/// File-system failures only.
+pub fn cached_names(cache: &Path) -> Result<Vec<String>> {
     let bad_dir = cache.join(BAD);
     let mut names = vitals_names(cache)?;
     names.extend(vitals_names(&bad_dir)?);
@@ -422,11 +444,14 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
             let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
             let turn = if count == 0 { Turn::Usual } else { Turn::after(&why) };
             let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
-            Ok((name, Past { turn, good }))
+            Ok((name, Past { turn, good, cached: true }))
         })
         .collect::<Result<_>>()?;
-    for (name, wait) in waits::read(cache).into_iter().filter(|(_, w)| !w.reached) {
-        known.entry(name).or_default().turn = Turn::NotReached(Reverse(wait.checks));
+    for (name, turn) in waits::read(cache).into_iter().filter_map(|(n, w)| Some((n, w.turn?))) {
+        let past = known.entry(name).or_default();
+        if past.turn != Turn::TooLarge {
+            past.turn = turn;
+        }
     }
     Ok(known)
 }
@@ -460,7 +485,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, ahead, unreadable, duplicate, left_out: false });
+        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, duplicate, left_out: false });
     }
     Ok(out)
 }
@@ -603,11 +628,28 @@ pub fn read_small(path: &Path) -> Result<String> {
     }
 }
 
-/// Writes a small bookkeeping file through a temp file and a rename.
+/// Writes a small bookkeeping file through a temp file and a rename. No temp file is left
+/// when that fails, and a folder with something in it is left alone.
 pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+    // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
+    let _ = fs::remove_dir(path);
+    let done = fs::write(&tmp, text)
+        .ctx(|| format!("writing {}", tmp.display()))
+        .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Keeps `text` as the record `path`, or no file when there is nothing to note.
+pub fn keep_record(path: &Path, text: &str) -> Result<()> {
+    if text.is_empty() {
+        remove_if_there(path)
+    } else {
+        write_small(path, text)
+    }
 }
 
 /// Removes a file; one that is already gone is fine.
@@ -623,6 +665,7 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use crate::listing::Entry;
+    use std::cmp::Reverse;
     use std::fs::File;
 
     fn healthy() -> String {
@@ -653,7 +696,7 @@ mod tests {
     fn take_all(d: &Path) {
         let inc = d.join(INCOMING);
         let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
-        integrate(&inc, d, &Plan { take, ..Plan::default() }).unwrap();
+        integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
     }
 
     #[test]
@@ -708,7 +751,7 @@ mod tests {
         };
         assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
         assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
-        assert_eq!(ahead(None).1, 0, "the hub's clock is unknown");
+        assert_eq!(ahead(None).1, 12, "the hub's clock is unknown: this client's is left to go by");
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
         let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
         assert!(s.ahead > 11 * MIN, "only this client's clock is left to go by");
@@ -800,7 +843,7 @@ mod tests {
             cut: false,
         };
         let unreadable = || {
-            integrate(&inc, &d, &plan).unwrap();
+            integrate(&inc, &d, &plan, 0).unwrap();
             let s = load_cache(&d, SystemTime::now()).unwrap();
             assert!(s.iter().all(|c| c.vitals.is_some()));
             s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
@@ -812,15 +855,15 @@ mod tests {
         assert_eq!(unreadable(), [(big, Some("file larger than 65536 bytes".into())), (late, None), (left, None)]);
         // Listed and copied once, but it never parsed.
         drop_file(&inc, "junk", "garbage", MIN);
-        let plan =
-            Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out: names.to_vec(), cut: false };
-        integrate(&inc, &d, &plan).unwrap();
+        let left_out = vec!["big".into(), "left".into()];
+        let plan = Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out, cut: false };
+        integrate(&inc, &d, &plan, 0).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
         let [big, late, left] = names;
         assert_eq!(
             known,
             [
-                (big, Turn::Last, true),
+                (big, Turn::TooLarge, true),
                 ("junk".into(), Turn::Bad, false),
                 (late, Turn::NotReached(Reverse(3)), true),
                 (left, Turn::Usual, true)
@@ -863,5 +906,33 @@ mod tests {
         assert!(!valid_machine_id("0123"));
         assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What stands in the way of a record: an empty folder goes, one with something in it stays,
+    /// and either way no temp file is left (the reviewer's case).
+    #[test]
+    fn a_folder_where_a_record_belongs() {
+        for name in [".waits", ".future"] {
+            let d = std::env::temp_dir().join(format!("stix-record{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            let path = d.join(name);
+            fs::create_dir_all(&path).unwrap();
+            keep_record(&path, "x\n").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "x\n", "an empty folder is replaced");
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("kept"), "y").unwrap();
+            assert!(keep_record(&path, "x\n").is_err());
+            assert!(keep_record(&path, "").is_err());
+            assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "y");
+            let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(left, [name], "no temp file");
+            // A link to a folder is a file here: replaced, and the folder untouched.
+            let link = d.join(".link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            keep_record(&link, "x\n").unwrap();
+            assert!(!link.is_symlink() && path.join("kept").exists());
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 }
