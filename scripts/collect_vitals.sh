@@ -42,6 +42,8 @@ APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
+# The accounts stix and syncstix log in with, every few minutes or less: not people.
+readonly SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
 
@@ -125,21 +127,20 @@ parse_zfs() {
 }
 
 # `last -w --time-format iso`: "user <time as printed>" for the newest real
-# login, or nothing. The time is the first ISO field, wherever host sits. The accounts of
-# stix and syncstix log in every few minutes or less; they are not people.
+# login, or nothing. The time is the first ISO field, wherever host sits.
 parse_last_login() {
-  awk 'NF == 0 { next }
-       $1 == "stix" || $1 == "syncstix" || $1 == "vitals" || $1 == "reboot" || $1 == "shutdown" { next }
+  awk -v service=" $SERVICE_ACCOUNTS " 'NF == 0 { next }
+       index(service, " " $1 " ") || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
 }
 
 # sshd journal, newest first (`journalctl -r -o short-iso`): "user <time>" for
-# the newest accepted login that is not the monitor's own or syncstix's, or nothing.
+# the newest accepted login that is not a service account's, or nothing.
 parse_ssh_login() {
-  awk '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
+  awk -v service=" $SERVICE_ACCOUNTS " '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
          for (i = 1; i <= NF; i++) if ($i == "for") { u = $(i + 1); break }
-         if (u == "vitals" || u == "stix" || u == "syncstix") next
+         if (index(service, " " u " ")) next
          print u, $1; exit }'
 }
 
