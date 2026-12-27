@@ -9,6 +9,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use ratatui::crossterm::event::KeyCode;
 
 use super::app::{App, Pane};
+use super::look::Depth;
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
 use crate::clock::Local;
@@ -35,7 +36,7 @@ fn server(name: &str, age_min: u64, ips: &str, login: &str, edits: &[(&str, &str
 }
 
 /// Nine placeholder servers with most kinds of problem.
-fn sample() -> Check {
+pub(super) fn sample() -> Check {
     let servers = vec![
         server("hub01", 1, "10.8.0.1", "admin 2026-12-17T07:05:00Z", &[]),
         server(
@@ -176,30 +177,33 @@ fn sample_log() -> Vec<Entry> {
     ]
 }
 
-fn sample_app() -> App {
+pub(super) fn sample_app() -> App {
     let mut a = App::new("10.8.0.1", Local { offset: 7200 }, NOW);
     a.set_check(&sample());
     a
 }
 
-/// Every screen in the file: heading, then the drawing.
-fn screens() -> Vec<(String, String)> {
+/// A heading, what is drawn under it, and in what size.
+pub(super) type Drawing = (String, App, u16, u16);
+
+/// Every screen in the file.
+pub(super) fn screens() -> Vec<Drawing> {
     let mut out = Vec::new();
     for (w, h) in [(150, 42), (120, 36)] {
         let mut a = sample_app();
         a.prob_sel = 5;
-        out.push((format!("Dashboard, {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Dashboard, {w}x{h}"), a.clone(), w, h));
         a.focus = Pane::Servers;
         a.srv_sel = 2;
         a.on_key(key(KeyCode::Enter));
-        out.push((format!("Server detail (Enter or d), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Server detail (Enter or d), {w}x{h}"), a.clone(), w, h));
         a.on_key(key(KeyCode::Esc));
         a.on_key(key(KeyCode::Char('l')));
         a.log = sample_log();
-        out.push((format!("Full log (l), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Full log (l), {w}x{h}"), a.clone(), w, h));
         a.on_key(key(KeyCode::Char('c')));
         if w == 150 {
-            out.push((format!("Clear the log (c on the log screen), {w}x{h}"), screen(&a, w, h)));
+            out.push((format!("Clear the log (c on the log screen), {w}x{h}"), a.clone(), w, h));
         }
     }
     let mut a = sample_app();
@@ -223,17 +227,17 @@ fn screens() -> Vec<(String, String)> {
         .map(|l| (*l).to_string())
         .collect::<Vec<_>>();
     }
-    out.push(("Ping (p), 150x42".into(), screen(&a, 150, 42)));
+    out.push(("Ping (p), 150x42".into(), a.clone(), 150, 42));
     let mut a = sample_app();
     a.on_key(key(KeyCode::F(1)));
-    out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
+    out.push(("Help (F1 or ?), 120x36, first page".into(), a.clone(), 120, 36));
     a.on_key(key(KeyCode::Char('a')));
-    out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
+    out.push(("About (a in help), 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.focus = Pane::Servers;
     a.srv_sel = a.row_count() - 1;
     a.on_key(key(KeyCode::Enter));
-    out.push(("Enter on an expected server without a file, 120x36".into(), screen(&a, 120, 36)));
+    out.push(("Enter on an expected server without a file, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
@@ -244,8 +248,11 @@ fn screens() -> Vec<(String, String)> {
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
     a.set_check(&c);
-    out.push(("Hub unreachable, 120x36".into(), screen(&a, 120, 36)));
-    out.push(("Terminal too small".into(), screen(&a, 100, 12)));
+    out.push(("Hub unreachable, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    a.depth = Depth::NoColour;
+    out.push(("Dashboard in a terminal without colours, 120x36".into(), a.clone(), 120, 36));
+    out.push(("Terminal too small".into(), a.clone(), 100, 12));
     out
 }
 
@@ -255,8 +262,10 @@ const HEAD: &str = "\
 > **Drawn by the code.** Every screen below is the real dashboard drawn into ratatui's test
 > backend with placeholder servers (`src/tui/mockups.rs`); a test fails when the code and this
 > file differ. After a deliberate change: `STIX_WRITE_MOCKUPS=1 cargo test mockups`.
-> Colours do not show here: problems and offline servers are red, stale servers and warnings
-> yellow, fresh servers and resolved log lines green, the updates line red when updates wait.
+> Colours do not show here. The marks carry the same: ✓ is green, ● blue, ! yellow, ✖ red, ○ and
+> — grey. Values are bright, labels and times grey, borders dark. The pane in use has a blue border
+> and title, or a double border in a terminal without colours, as in the last drawing. The selected
+> row stands on a bar.
 
 Behaviour source of truth is `docs/PLAN.md`; the help text is `share/help.txt`. Exception-only:
 the Problems list shows only what is wrong; every server stays visible in the Servers pane.
@@ -270,14 +279,14 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
   when no older sample says that it wasn't there yet.
 - **Servers:** every server with a file, freshest first; four lines each between `=` rules.
-  After them, in yellow and not counted, the expected servers without one, by name.
+  After them, with a ! and not counted, the expected servers without one, by name.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems.
 - **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
   problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
-- **Help** (F1 or ?) and **About** (a in help), as in Magvault.
+- **Help** (F1 or ?) and **About** (a in help).
 - Below 120x36 the screen says so instead of drawing.
 
 ## Keys
@@ -297,7 +306,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 
 fn document() -> String {
     let mut doc = HEAD.to_string();
-    for (title, s) in screens() {
+    for (title, a, w, h) in screens() {
+        let s = screen(&a, w, h);
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc

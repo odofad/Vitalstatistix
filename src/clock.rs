@@ -59,6 +59,8 @@ fn parse_offset(s: &str) -> Option<i64> {
     Some(sign * (h * 3600 + m * 60))
 }
 
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// Local time, given the UTC offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Local {
@@ -66,16 +68,10 @@ pub struct Local {
 }
 
 impl Local {
-    /// `YYYY-MM-DD HH:MM`.
+    /// `YYYY-MM-DD HH:MM`, for files and command output.
     pub fn date_time(self, t: i64) -> String {
         let (y, m, d, hh, mm, _) = parts(t + self.offset);
         format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}")
-    }
-
-    /// `YYYY-MM-DD`.
-    pub fn date(self, t: i64) -> String {
-        let (y, m, d, ..) = parts(t + self.offset);
-        format!("{y:04}-{m:02}-{d:02}")
     }
 
     /// `HH:MM`.
@@ -84,10 +80,21 @@ impl Local {
         format!("{hh:02}:{mm:02}")
     }
 
-    /// `MM-DD`.
-    pub fn month_day(self, t: i64) -> String {
+    /// `7 Dec`, for the screens.
+    pub fn day_month(self, t: i64) -> String {
         let (_, m, d, ..) = parts(t + self.offset);
-        format!("{m:02}-{d:02}")
+        let month = usize::try_from(m).ok().and_then(|m| MONTHS.get(m.checked_sub(1)?)).unwrap_or(&"?");
+        format!("{d} {month}")
+    }
+
+    /// `7 Dec 2026`, for the screens.
+    pub fn day(self, t: i64) -> String {
+        format!("{} {}", self.day_month(t), parts(t + self.offset).0)
+    }
+
+    /// `7 Dec 2026 17:22`, for the screens.
+    pub fn day_time(self, t: i64) -> String {
+        format!("{} {}", self.day(t), self.time(t))
     }
 }
 
@@ -155,9 +162,12 @@ mod tests {
         let l = Local { offset: 7200 };
         let t = parse_utc_iso("2026-12-17T22:30:00Z").unwrap();
         assert_eq!(l.date_time(t), "2026-12-18 00:30");
-        assert_eq!(l.date(t), "2026-12-18");
+        assert_eq!(l.day(t), "18 Dec 2026");
+        assert_eq!(l.day_time(t), "18 Dec 2026 00:30");
         assert_eq!(l.time(t), "00:30");
-        assert_eq!(l.month_day(t), "12-18");
+        assert_eq!(l.day_month(t), "18 Dec");
+        let first = |iso: &str| l.day(parse_utc_iso(iso).unwrap());
+        assert_eq!([first("2026-01-01T00:00:00Z"), first("2024-02-29T00:00:00Z")], ["1 Jan 2026", "29 Feb 2024"]);
         assert_eq!(parse_offset("+0200"), Some(7200));
         assert_eq!(parse_offset("-0530"), Some(-19_800));
         assert_eq!(parse_offset("0200"), None);

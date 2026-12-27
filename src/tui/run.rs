@@ -11,6 +11,8 @@ use std::{io, panic};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
 use super::app::{Action, App};
+use super::look::Depth;
+use super::marks::Mark;
 use super::pages;
 use super::view::draw;
 use super::REFRESH;
@@ -28,6 +30,7 @@ pub fn run() -> Result<()> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let mut app = App::new(&cfg.hub, Local { offset: clock::local_offset() }, clock::epoch(SystemTime::now()));
+    app.depth = Depth::from_env();
     use std::io::IsTerminal;
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Err(Error::new(
@@ -162,7 +165,7 @@ fn load_log(app: &mut App, paths: &Paths) {
         Ok(l) => app.log = l,
         Err(e) => {
             app.log.clear();
-            app.message = Some(format!("can't read the log: {e}"));
+            app.message = Some((Mark::Stop, format!("can't read the log: {e}")));
         }
     }
 }
@@ -173,11 +176,11 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<A
         Action::LoadLog => load_log(app, paths),
         Action::ClearLog => {
             app.message = Some(match fetch::try_lock(paths) {
-                Ok(None) => "a check is running; press c again in a moment".to_string(),
-                Err(e) => format!("could not clear the log: {e}"),
+                Ok(None) => (Mark::Look, "a check is running; press c again in a moment".to_string()),
+                Err(e) => (Mark::Stop, format!("could not clear the log: {e}")),
                 Ok(Some(_lock)) => match problemlog::clear_keep_open(&paths.log) {
-                    Ok(n) => format!("log cleared; {n} open problem(s) kept"),
-                    Err(e) => format!("could not clear the log: {e}"),
+                    Ok(n) => (Mark::Good, format!("log cleared; {n} open problem(s) kept")),
+                    Err(e) => (Mark::Stop, format!("could not clear the log: {e}")),
                 },
             });
             load_log(app, paths);
@@ -185,8 +188,8 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<A
         }
         Action::ExportLog => {
             app.message = Some(match export_log(app) {
-                Ok(p) => format!("exported to {p}"),
-                Err(e) => format!("could not export: {e}"),
+                Ok(p) => (Mark::Good, format!("exported to {p}")),
+                Err(e) => (Mark::Stop, format!("could not export: {e}")),
             });
         }
         Action::Ping(ip) => *ping = Some(start_ping(ip)),

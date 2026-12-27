@@ -4,6 +4,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use super::app::{Action, App, Pane, Screen};
+use super::marks::Mark;
 
 /// Rows a PgUp / PgDn moves.
 const PAGE: usize = 20;
@@ -121,7 +122,7 @@ impl App {
             Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
         };
         if self.no_file.contains(&name) {
-            self.message = Some(format!("{name} has no file on the hub"));
+            self.message = Some((Mark::Look, format!("{name} has no file on the hub")));
         }
         self.servers.iter().any(|s| s.name == name).then_some(name)
     }
@@ -132,7 +133,7 @@ impl App {
         let name = if self.screen == Screen::Detail { self.detail.clone()? } else { self.selected_server()? };
         let row = self.servers.iter().find(|s| s.name == name)?;
         let Some(ip) = row.ips.iter().find_map(|i| i.parse::<std::net::IpAddr>().ok()) else {
-            self.message = Some(format!("{name} reports no address to ping"));
+            self.message = Some((Mark::Look, format!("{name} reports no address to ping")));
             return None;
         };
         self.ping = Some(super::app::Ping { target: format!("{name} {ip}"), lines: Vec::new(), done: false });

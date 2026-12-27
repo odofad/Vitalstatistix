@@ -4,6 +4,8 @@
 
 use std::collections::BTreeMap;
 
+use super::look::Depth;
+use super::marks::Mark;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, HubError};
@@ -92,9 +94,14 @@ pub struct ProblemRow {
     pub since: Option<Since>,
 }
 
+/// A line for the person at the keys, and how it went.
+pub type Message = (Mark, String);
+
 /// The dashboard.
 #[derive(Debug, Clone)]
 pub struct App {
+    /// How many colours the terminal shows.
+    pub depth: Depth,
     /// The hub's address from the config.
     pub hub: String,
     pub local: Local,
@@ -129,13 +136,14 @@ pub struct App {
     /// The log screen is asking whether to clear.
     pub confirm_clear: bool,
     /// A one-line message at the bottom (export done, clear failed, …).
-    pub message: Option<String>,
+    pub message: Option<Message>,
     pub ping: Option<Ping>,
 }
 
 impl App {
     pub fn new(hub: &str, local: Local, now: i64) -> Self {
         Self {
+            depth: Depth::Exact,
             hub: hub.to_string(),
             local,
             now,
@@ -238,15 +246,6 @@ impl App {
         }
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
-    }
-}
-
-/// The word for a state, as the Servers pane shows it.
-pub fn state_word(s: State) -> &'static str {
-    match s {
-        State::Fresh => "fresh",
-        State::Stale => "stale",
-        State::Offline => "offline",
     }
 }
 

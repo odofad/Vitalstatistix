@@ -41,7 +41,7 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, keys, view, pages, run, widgets, mockups, tests
+  tui/             # ratatui dashboard: app, keys, view, pages, run, look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in
@@ -209,7 +209,12 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 - One shared set of widgets. Popups sized from their wrapped lines.
 - Every TUI action has a CLI equivalent, or is listed as a gap in `docs/tui-cli-parity.md`. `stix status` prints the current problems and exits non-zero if there are any.
-- Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
+- Colours are named for what they are for, only in `look.rs`: text (values and names, the brightest), quiet (labels, hints, units, times), line (borders and rules, never text), accent (where you are, what runs now, the program's name; little of it), good, look (needs a look) and stop (failed or refused; rare), on one ground, and a bar behind the selected row. There is no setting for any of it.
+- `NO_COLOR`, `TERM` and `COLORTERM` decide how many colours the terminal gets: exact, 256, 16 or none. Every screen says the same without colours; there the pane in use has a double border.
+- Marks, only in `marks.rs`, each with its word: ✓ done or checked, ● happening now, ○ not yet, `!` needs a look, ✖ failed or refused, ▶ the selected row, — no value. A state that fits none is a question for the design, not a new mark.
+- A stored value reaches a screen only through the table in `words.rs`.
+- Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
+- Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.
 - Hub state always visible at the top; a key line at the bottom of every screen, with the last and next check on the dashboard.
 - No mouse required.
 

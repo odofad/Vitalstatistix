@@ -71,6 +71,13 @@ Watching
   is shown as unknown.
 
 Using it
+- The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
+  the pane in use has a blue border. Every state has a mark in front of its word, such as
+  `✓ fresh`, `! stale` or `✖ offline`, so it reads the same without colours. It uses as many
+  colours as the terminal has, and none when `NO_COLOR` is set.
+- "updates waiting" is yellow, not red, because it is no problem.
+- The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`
+  are unchanged.
 - `l` opens the log as well as `L`.
 - Half a key sequence, such as Alt and `[` together, or a key that the dashboard doesn't know no
   longer stops the clock, the running check and the next checks until another key is pressed.

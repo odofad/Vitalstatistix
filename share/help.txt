@@ -89,27 +89,36 @@ The screen has four parts.
   Hub        whether the hub can be reached, and how old the hub's own file is.
              Problems on the hub machine itself, and what a HUB line says, are listed here too.
              "+2 more" counts those that don't fit; the Problems list has them all.
-             If the hub can't be reached, the reason is shown in red.
+             If the hub can't be reached, the reason stands under it.
 
   Problems   what is wrong right now, one line each: the kind of problem, the server,
              what is wrong, and (in a wide window) since when. "before 15:46" means that it
              was there at 15:46 already, and stix can't tell how long; after a day it says
-             "by 12-26".
+             "by 26 Dec".
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
                line 1  name, state (fresh, stale or offline), when it last reported
                line 2  its addresses, WireGuard first
                line 3  how long it has been up, and the last person who logged in
-               line 4  when it was last upgraded, and "updates waiting" in red when there are
+               line 4  when it was last upgraded, and "updates waiting" when there are
              A server you expect that has no file on the hub (see MISSING below) comes after
-             the others, in yellow, with dashes. The number at the top doesn't count it, and it
+             the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
 
 The bottom line lists the keys, when stix last checked, and when it checks next.
 
-Colours: red is serious (offline, hardware, hub unreachable), yellow is a warning (stale,
-failed service, high load), green is fine.
+Marks, each in front of the word it belongs to:
+  ✓  green    fine, or done
+  ●  blue     happening now
+  ○  grey     not yet
+  !  yellow   needs a look: stale, a failed service, high load
+  ✖  red      failed or refused: offline, hardware, hub unreachable
+  ▶           the selected row
+  —  grey     no value
+Values are bright, labels and times grey. The pane you are in has a blue border. stix uses as
+many colours as the terminal has. With NO_COLOR set, or in a terminal without colours, it uses
+none, and the pane you are in has a double border.
 
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
 instead; make the window bigger.
@@ -164,7 +173,7 @@ machine: if its own clock is off, you see one line saying so, and nothing else c
 ## Problems, and what to do about them
 
 HUB - the hub can't be reached
-  The red line in the Hub box says why:
+  The Hub box says why:
     No route to host, Connection timed out   the hub is down, or WireGuard is not connected
     Permission denied (publickey)            this machine's key is not on the hub:
                                              run `stix setup client` again. If every

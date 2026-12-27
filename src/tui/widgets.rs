@@ -1,40 +1,38 @@
-//! Drawing helpers, the same as Magvault's (rulebook §20: the two programs look alike).
+//! Drawing helpers. Widths are columns on the screen, as ratatui measures them.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, BorderType, Borders};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType};
 
-/// A bordered pane; the focused one has a double border.
-pub fn pane(title: &str, focused: bool) -> Block<'static> {
-    Block::default()
-        .borders(Borders::ALL)
-        .border_type(if focused { BorderType::Double } else { BorderType::Plain })
-        .title(format!(" {title} "))
+use super::look::{self, Depth};
+
+/// A bordered pane. The one in use has the accent colour, and a double border where there are
+/// no colours.
+pub fn pane(title: &str, in_use: bool, depth: Depth) -> Block<'static> {
+    let double = in_use && depth == Depth::NoColour;
+    let (border, name) = if in_use { (look::accent(), look::accent()) } else { (look::line(), look::quiet()) };
+    Block::bordered()
+        .border_type(if double { BorderType::Double } else { BorderType::Rounded })
+        .border_style(border)
+        .title(Span::styled(format!(" {title} "), name))
 }
 
-/// The selection marker in front of a row.
-pub fn sel(on: bool) -> &'static str {
-    if on {
-        "▶ "
-    } else {
-        "  "
+/// Keys and what they do, for the last line of a screen.
+pub type Keys = &'static [(&'static str, &'static str)];
+
+pub fn keys_line(keys: Keys) -> Line<'static> {
+    let mut spans = Vec::new();
+    for (i, (key, does)) in keys.iter().enumerate() {
+        spans.push(Span::styled(if i == 0 { " " } else { " · " }, look::quiet()));
+        spans.push(Span::styled(*key, look::strong()));
+        spans.push(Span::styled(format!(" {does}"), look::quiet()));
     }
+    Line::from(spans)
 }
 
-pub fn dim() -> Style {
-    Style::default().fg(Color::DarkGray)
-}
-
-pub fn warn() -> Style {
-    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
-}
-
-pub fn bad() -> Style {
-    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
-}
-
-pub fn good() -> Style {
-    Style::default().fg(Color::Green)
+/// How many columns `s` takes.
+pub fn width(s: &str) -> usize {
+    Span::raw(s).width()
 }
 
 /// A `w`×`h` rectangle in the middle of `area` (clipped to it).
@@ -44,22 +42,49 @@ pub fn centered(area: Rect, w: u16, h: u16) -> Rect {
     Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
 }
 
-/// `s` cut to `w` characters, ending in `…` when cut.
+/// `s` cut to `w` columns, ending in `…` when cut.
 pub fn cut(s: &str, w: usize) -> String {
-    if s.chars().count() <= w {
-        s.to_string()
-    } else {
-        let mut t: String = s.chars().take(w.saturating_sub(1)).collect();
-        t.push('…');
-        t
+    if width(s) <= w {
+        return s.to_string();
     }
+    let mut t = String::new();
+    for c in s.chars() {
+        t.push(c);
+        if width(&t) >= w {
+            t.pop();
+            break;
+        }
+    }
+    t.push('…');
+    t
 }
 
-/// `s` cut or padded with spaces to exactly `w` characters.
+/// `s` cut or padded with spaces to exactly `w` columns.
 pub fn fit(s: &str, w: usize) -> String {
     let c = cut(s, w);
-    let n = c.chars().count();
-    format!("{c}{}", " ".repeat(w.saturating_sub(n)))
+    let n = width(&c);
+    c + &" ".repeat(w.saturating_sub(n))
+}
+
+/// `line` cut to `w` columns, each part in its own style.
+pub fn cut_line(line: Line<'static>, w: usize) -> Line<'static> {
+    let mut left = if line.width() <= w { return line } else { w };
+    let mut spans = Vec::new();
+    for s in line.spans {
+        if s.width() >= left {
+            // Something was cut, so there has to be a sign, also when this part just fits.
+            spans.push(Span::styled(cut(&format!("{}…", s.content), left), s.style));
+            break;
+        }
+        left -= s.width();
+        spans.push(s);
+    }
+    Line::from(spans)
+}
+
+/// Lines for a pane `w` columns wide inside: none is longer, and one that was shows it.
+pub fn cut_lines(lines: impl IntoIterator<Item = Line<'static>>, w: usize) -> Vec<Line<'static>> {
+    lines.into_iter().map(|l| cut_line(l, w)).collect()
 }
 
 /// The first row to show so that row `sel` is visible in a window of `rows`.
@@ -81,6 +106,11 @@ mod tests {
         assert_eq!(cut("abc", 4), "abc");
         assert_eq!(fit("ab", 4), "ab  ");
         assert_eq!(fit("abcdef", 4), "abc…");
+        assert_eq!((cut("日本語", 5), fit("日本語", 5)), ("日本…".into(), "日本…".into()), "two columns each");
+        assert_eq!((fit("日本語", 4), fit("日本", 5)), ("日… ".into(), "日本 ".into()));
+        let line = Line::from(vec![Span::raw("ab"), Span::raw("cd"), Span::raw("ef")]);
+        let cut_to = |w| cut_line(line.clone(), w).to_string();
+        assert_eq!([cut_to(6), cut_to(5), cut_to(4), cut_to(3)], ["abcdef", "abcd…", "abc…", "ab…"]);
         assert_eq!(top_for(0, 5), 0);
         assert_eq!(top_for(4, 5), 0);
         assert_eq!(top_for(7, 5), 3);
