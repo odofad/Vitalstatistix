@@ -13,8 +13,10 @@ use crate::about;
 use crate::clock;
 use crate::problemlog::Event;
 use crate::status::{Problem, State};
-use crate::vitals::{key, value, AppState, Vitals};
+use crate::vitals::{key, value, AppHealth, AppState, Vitals};
 
+/// How wide the labels on the Detail page are.
+const LABEL_W: usize = 15;
 /// The help text (`share/help.txt`): `## ` starts a heading.
 const HELP: &str = include_str!("../../share/help.txt");
 
@@ -109,7 +111,7 @@ fn heading(s: &str) -> Line<'static> {
 }
 
 fn row(label: &str, value: String) -> Line<'static> {
-    Line::raw(format!("  {}{value}", fit(label, 15)))
+    Line::raw(format!("  {}{value}", fit(label, LABEL_W)))
 }
 
 /// A collector value for people: `not_present` → `not present`.
@@ -147,7 +149,7 @@ fn disks(v: &Vitals) -> String {
 
 fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
     let Some(row_) = app.servers.iter().find(|s| s.name == name) else {
-        return vec![Line::raw(""), Line::styled("  This server is no longer on the hub.", dim())];
+        return vec![Line::raw(""), Line::styled("  The hub has no file for this server.", dim())];
     };
     let st = app.state(row_);
     let st_style = match st {
@@ -156,13 +158,16 @@ fn detail_lines(app: &App, name: &str, width: usize) -> Vec<Line<'static>> {
         State::Offline => bad(),
     };
     let mut left = vec![Line::raw(""), heading("State")];
-    left.push(Line::from(vec![Span::raw(format!("  {}", fit("state", 15))), Span::styled(state_word(st), st_style)]));
+    left.push(Line::from(vec![
+        Span::raw(format!("  {}", fit("state", LABEL_W))),
+        Span::styled(state_word(st), st_style),
+    ]));
     left.push(row(
         "last report",
         format!("{} · {} ago", app.local.date_time(row_.seen), clock::ago(app.now - row_.seen)),
     ));
     if let Some(why) = &row_.unreadable {
-        left.push(Line::styled(format!("  {}{why}", fit("unreadable", 15)), bad()));
+        left.push(Line::styled(format!("  {}{why}", fit("unreadable", LABEL_W)), bad()));
     }
     let Some(v) = app.vitals.get(name) else {
         left.push(Line::raw(""));
@@ -214,14 +219,16 @@ fn health_rows(app: &App, v: &Vitals) -> Vec<Line<'static>> {
     if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
         l.push(Line::styled("  apps           /etc/stix/apps.d is unsafe; no app health read", bad()));
     }
-    for a in v.apps() {
+    let apps: Vec<(String, AppHealth)> = v.apps().into_iter().map(|a| (format!("{} health", a.name), a)).collect();
+    // One column for all states, two spaces past the longest name.
+    let w = apps.iter().map(|(label, _)| label.chars().count() + 2).max().unwrap_or(0).max(LABEL_W);
+    for (label, a) in apps {
         let (word, style) = match a.state {
             AppState::Ok => ("ok", good()),
             AppState::Problem => ("problem", bad()),
             AppState::Unknown => ("unknown", warn()),
         };
-        let mut spans =
-            vec![Span::raw(format!("  {}", fit(&format!("{} health", a.name), 15))), Span::styled(word, style)];
+        let mut spans = vec![Span::raw(format!("  {}", fit(&label, w))), Span::styled(word, style)];
         if !a.records.is_empty() {
             spans.push(Span::raw(format!(" — {}", a.records.join("; "))));
         }
@@ -267,9 +274,10 @@ fn activity_rows(app: &App, name: &str, v: &Vitals) -> Vec<Line<'static>> {
     if mine.is_empty() {
         r.push(Line::styled("  none", good()));
     }
+    let w = mine.iter().map(|p| p.label().chars().count()).max().unwrap_or(0).clamp(8, 12);
     for p in mine {
         r.push(Line::from(vec![
-            Span::styled(format!("  {}", fit(&p.label(), 10)), warn()),
+            Span::styled(format!("  {}  ", fit(&p.label(), w)), warn()),
             Span::raw(p.detail.clone()),
         ]));
     }
@@ -315,7 +323,7 @@ fn log_lines(app: &App) -> Vec<Line<'static>> {
         l.push(Line::from(vec![
             Span::raw(format!("  {when}  ")),
             Span::styled(fit(ev, 10), style),
-            Span::raw(format!("{}{}{}", fit(&p.label(), 11), fit(&e.server, 16), e.detail)),
+            Span::raw(format!("{} {} {}", fit(&p.label(), 10), fit(&e.server, 15), e.detail)),
         ]));
     }
     l

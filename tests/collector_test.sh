@@ -259,6 +259,9 @@ check "registration missing health" "bad health= missing" "$(printf 'max_age_min
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"
 check "registration relative path" "bad bad health path" "$(printf 'health=run/x\n' | parse_registration)"
 check "registration dotdot" "bad bad health path" "$(printf 'health=/run/../etc/shadow\n' | parse_registration)"
+long="/$(printf 'x%.0s' $(seq 1023))"
+check "registration longest path" "ok 15 $long" "$(printf 'health=%s\n' "$long" | parse_registration)"
+check "registration path too long" "bad health path over 1024 characters" "$(printf 'health=%sx\n' "$long" | parse_registration)"
 check "registration stray line" "bad unexpected line" "$(printf 'health=/a\nrm -rf /\n' | parse_registration)"
 check "health ok" ok "$(printf 'format: app-health/1\nat: 2026-12-18T11:40:00Z\nstate: ok\n' | parse_health)"
 check "health problem" $'problem\nserve down\ndrive failing' \
@@ -330,8 +333,9 @@ rm -rf "$T"
 # A tool that prints something believable and then hangs: the answer is `unknown`, never
 # the half it printed, and the run goes on. Stub tools on the PATH, so nothing is read
 # from this machine.
-hang=$(mktemp -d)
-stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod +x "$hang/$1"; }
+# Open to others: as root, a health file and the tools that read it are opened as nobody.
+hang=$(mktemp -d); chmod 755 "$hang"
+stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
 # probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
 # never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
 # and another answers, or leaves a trace first.
@@ -360,9 +364,9 @@ running() { local p; p=$(cat "$hang/$1.pid") && kill -0 "$p" 2>/dev/null && echo
 app_hangs() (
   PATH="$hang/slow:$PATH" APP_READ_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang"
   rm -rf "$hang/slow"
-  mkdir -p "$hang/slow"
-  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod +x "$hang/slow/$1"
-  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg"
+  mkdir -m 755 "$hang/slow"
+  printf '#!/bin/bash\ntrap "" TERM\nsleep 60\n' > "$hang/slow/$1"; chmod 755 "$hang/slow/$1"
+  printf 'format: app-health/1\nstate: ok\n' > "$hang/health"; echo "health=$hang/health" > "$hang/reg"; chmod 644 "$hang/reg" "$hang/health"
   judge_app "$hang/reg"
 )
 stub systemctl 'echo a.service failed; sleep 60'
@@ -386,21 +390,30 @@ stub apt-get 'sleep 60'
 check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
 stub zpool 'trap "" TERM; while :; do sleep 0.1; done'
 check "tool that ignores TERM" unknown "$(LIMIT=1 probe zfs)"
-# Many quick answers with the trap main sets: none may wait for a timer. A lost signal to it
-# would cost the whole limit; an answer takes some milliseconds.
-slow_answers() (
-  PROBE_SECONDS=30 STATE_DIR="$hang" slow=0
-  trap on_exit EXIT
-  exec 3>&2
-  for _ in $(seq 150); do
-    t=$SECONDS
-    out=$(run printf hi)
-    [ "$out" = hi ] || slow="$slow, a wrong answer"
-    [ $((SECONDS - t)) -lt 15 ] || { slow=1; break; }
-  done
-  echo "$slow"
+# Many quick answers with the trap main sets: none may be called hung, wrong or slow. Bash's
+# `wait -n` missed one in some thousands, so the rule against it is checked by itself.
+check "quick answers, over and over" "300 calls: hung 0, wrong 0, slow 0" "$("$here/probe_loop.sh" 300 | tail -n 1 | cut -d, -f1-3)"
+check "no wait -n" "" "$(grep -n '^[^#]*wait -n' "$here/../scripts/collect_vitals.sh")"
+# told: what the supervisor said, or didn't. Hung needs a process that is seen to run.
+tell() (
+  local note
+  # shellcheck disable=SC2034  # told reads it
+  PROBE_GRACE=1
+  exec {note}< <(eval "$1")
+  if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
 )
-check "quick answers stay quick with an EXIT trap" 0 "$(slow_answers)"
+sleep 60 & alive=$!
+bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 0.5
+check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
+check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
+check "told: silence, and another process has its id" "ended 137" "$(tell 'sleep 3' "$alive" 1)"
+check "told: silence, and the tool is a zombie" "ended 137" "$(tell 'sleep 3' "$(cat "$hang/zombie.pid")" "$(awk '{ print $22 }' "/proc/$(cat "$hang/zombie.pid")/stat")")"
+check "told: silence, and it had ended before we looked" "ended 137" "$(tell 'sleep 3' "$alive" "")"
+check "told: late, but the tool is gone" "ended 124" "$(tell 'printf 1; sleep 1.5; echo 24; sleep 1' 4194304 1)"
+check "told: no supervisor any more" "ended 137" "$(tell : "$alive" "$(started "$alive")" 30)"
+kill "$alive" "$holder"
 # A tool that writes without end: no value from the part that was read, and no hang.
 stub zpool 'echo "all pools are healthy"; exec yes'
 check "endless output: zfs" "unknown" "$(quick probe zfs)"

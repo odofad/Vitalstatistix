@@ -90,7 +90,7 @@ On `silly_server1` only, also install the tools that P1-13 needs: `sudo NEEDREST
 | 1.7 | P1-07 | `sudo rm -f /var/lib/stix/history`, then three times: `run; sudo grep -e '^timestamp=' -e '^history_count=' -e '^history_1_timestamp=' "$F"; sleep 2` | counts are 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | 1.8 | P1-08 | `for i in $(seq 14); do run >/dev/null; sleep 1.1; done; sudo grep -c '^history_.*_timestamp=' "$F"; sudo grep -c '^history_13_' "$F"` | `12`, then `0`; file still passes 1.4 |
 | 1.9 | P1-09 | `sudo flock /run/stix.lock sleep 6 & sleep 1; before=$(sudo md5sum "$F"); run; after=$(sudo md5sum "$F"); [ "$before" = "$after" ] && echo unchanged; wait` | `rc=0` at once, `unchanged` |
-| 1.10 | P1-10 | `sudo truncate -s 0 /etc/default/stix; before=$(sudo md5sum "$F"); run; [ "$before" = "$(sudo md5sum "$F")" ] && echo unchanged` | only `rc=0`, then `unchanged` |
+| 1.10 | P1-10 | `sudo truncate -s 0 /etc/default/stix; before=$(sudo md5sum "$F"); run; [ "$before" = "$(sudo md5sum "$F")" ] && echo unchanged` | On a machine without `/etc/stix/node_key`: only `rc=0`, then `unchanged`. With a node key: one line that says to run `sudo stix setup node --hub ADDR` again, `rc=1`, then `unchanged` |
 | 1.11 | P1-11 | `sudo sh -c 'echo STIX_ROLE=bogus > /etc/default/stix'; run` | one line naming `bogus`, `rc=1` |
 | 1.12 | P1-12 | `sudo sh -c 'echo STIX_ROLE=node > /etc/default/stix'; run` | one line about `STIX_HUB_HOST`, `rc=1` |
 | — | — | `sudo sh -c 'echo STIX_ROLE=hub > /etc/default/stix'` | restore hub mode before going on |
@@ -529,11 +529,11 @@ Pass when the first `st` shows `UNIT  sillyserver1  stix-fail.service failed` wi
 
 On `silly_hub`: `sudo touch -d '-20 min' /var/server-status/files/sillyserver2.vitals`, then **at once** on `silly_client`: `st`. Then on `silly_server2`: `deliver`.
 
-Pass when `st` shows `STALE  sillyserver2  no vitals for 20 min` and `rc=1`.
+Pass when `st` shows `STALE  sillyserver2  no vitals for 20 min` and a `CLOCK  sillyserver2` line, `rc=1`. The CLOCK line is there because the file was dated back by hand, so its own timestamp no longer fits.
 
 #### 4.5 · P4-05 · Offline replaces content
 
-On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
+Deliver on `silly_server2` first, as 4.4 says. On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
 
 Pass when `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
 

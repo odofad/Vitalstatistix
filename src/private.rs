@@ -6,7 +6,7 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
-use crate::error::{Ctx, Result};
+use crate::error::{Ctx, Error, ErrorKind, Result};
 
 /// Everything for group and others.
 const OTHERS: u32 = 0o077;
@@ -30,12 +30,21 @@ pub fn dir(path: &Path) -> Result<()> {
     }
 }
 
+/// Whether something other than a file is at `path`: a folder, a pipe, a device. Those must not
+/// be opened: a pipe waits for its other end, for ever.
+pub fn not_a_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| !m.is_file())
+}
+
 /// Opens the file `path` for writing as `how` says, creating it with mode 600, or taking group
 /// and others off an existing one before anything is written.
 ///
 /// # Errors
-/// The file can't be opened.
+/// The file can't be opened, or is something else than a file.
 pub fn open(path: &Path, how: &mut OpenOptions) -> Result<File> {
+    if not_a_file(path) {
+        return Err(Error::new(ErrorKind::Io, format!("{} is not a regular file; move it away", path.display())));
+    }
     let f = how.create(true).mode(0o600).open(path).ctx(|| format!("opening {}", path.display()))?;
     close(f.metadata(), |p| f.set_permissions(p));
     Ok(f)
@@ -43,6 +52,9 @@ pub fn open(path: &Path, how: &mut OpenOptions) -> Result<File> {
 
 /// Takes group and others off the file `path`, if it is there. Nothing is written to it.
 pub fn tighten(path: &Path) {
+    if not_a_file(path) {
+        return;
+    }
     if let Ok(f) = File::open(path) {
         close(f.metadata(), |p| f.set_permissions(p));
     }

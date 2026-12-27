@@ -507,7 +507,11 @@ mod tests {
             assert_eq!(f.warnings, [fetch::Warning::Unfinished { missing: 5, of: 7 }], "one line, not one per server");
         }
         let first = &turns[0].1;
-        assert_eq!((first.servers.len(), first.listed), (2, Some(7)), "stix status counts the files on the hub");
+        assert_eq!(
+            (first.servers.len(), first.listed.as_ref().map(std::collections::BTreeSet::len)),
+            (2, Some(7)),
+            "stix status counts the files on the hub"
+        );
         let not_judged: Vec<_> = turns[1].1.servers.iter().filter(|s| s.left_out).map(|s| s.name.as_str()).collect();
         assert_eq!(not_judged, ["a", "b"], "their copies are old only because of the link");
         fs::remove_dir_all(&d).unwrap();

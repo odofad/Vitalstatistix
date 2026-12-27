@@ -7,7 +7,7 @@
 //! rest of a name, and the entry above it is dropped with it.
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::fetch::{safe_name, MAX_SERVERS, SUFFIX};
 use crate::vitals::{ParseError, MAX_FILE};
@@ -146,9 +146,9 @@ impl Plan {
         self.take.iter().filter(|e| e.refused.is_some()).count() + self.not_reached.len()
     }
 
-    /// How many servers have a file on the hub, copied or not.
-    pub fn listed(&self) -> usize {
-        self.take.len() + self.left_out.len() + self.not_reached.len()
+    /// The servers that have a file on the hub, copied or not.
+    pub fn listed(&self) -> BTreeSet<String> {
+        self.take.iter().map(|e| &e.name).chain(&self.left_out).chain(&self.not_reached).cloned().collect()
     }
 }
 
@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(p.take.len(), MAX_SERVERS);
         assert_eq!(p.take[0].name, "s000");
         assert_eq!(p.left_out, ["s500"]);
-        assert_eq!(p.listed(), MAX_SERVERS + 1);
+        assert_eq!(p.listed().len(), MAX_SERVERS + 1);
         assert!(!p.is_gone("s500") && p.is_gone("other"));
     }
 
