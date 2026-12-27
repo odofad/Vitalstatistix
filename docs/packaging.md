@@ -41,6 +41,12 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   `export STIX_COMMIT = <short commit of the release>` and
   `export STIX_COMMIT_DATE = <its date, YYYY-MM-DD>` (write them when cutting the
   release, for example from `git log -1 --format='%h %cs'`).
+- **Skip the clean step.** `dpkg-buildpackage` first runs `debian/rules clean`, and the
+  `dh_clean` in it deletes every `*.orig` file in the tree. Each vendored crate has a
+  `Cargo.toml.orig` that is listed in its `.cargo-checksum.json`, so cargo then stops with
+  "failed to open file …/Cargo.toml.orig". Build with `-nc` (`--no-pre-clean`); with `-S` for
+  a source package, give both. Nothing is cleaned then, so start from a tree without
+  `target/` and `debian/.cargo-home/`. If the clean step did run, run `cargo vendor` again.
 - **Tests during the build.** `cargo test --release --offline --locked` (every test) must
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
   keep them (they must be in the orig tarball). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
