@@ -42,6 +42,13 @@ check "no temp left beside the hub dir" "" "$(find "$T" -maxdepth 1 -name '.*.tm
 # shellcheck disable=SC2016  # the pattern is the script's own text, not to be expanded
 check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$here/../scripts/collect_vitals.sh" && echo yes || echo no)"
 
+# Things in the state folder that no run made, with names it clears: never a reason to stop.
+mkdir "$T/state/out.abcdef"; : > "$T/state/out.ghijkl"
+output=$(bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+check "a folder named like a temp file" "0, " "$rc, $output"
+check "a temp file beside it is still cleared" no "$([ -e "$T/state/out.ghijkl" ] && echo yes || echo no)"
+rmdir "$T/state/out.abcdef"
+
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
 mkdir "$T/bin"
