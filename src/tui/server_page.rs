@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 use ratatui::Frame;
 
-use super::app::App;
+use super::app::{App, ServerRow};
 use super::look;
 use super::marks::{self, Mark};
 use super::view::{plain, quiet};
@@ -82,19 +82,25 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let room = |w: u16| usize::from(w.saturating_sub(2));
     let name = app.detail.as_deref().unwrap_or_default();
     let vitals = app.vitals.get(name);
-    let mut left = vec![("State".to_string(), state(app, name, vitals, room(half)))];
+    let server = app.servers.iter().find(|s| s.name == name);
+    let old = server.and_then(|s| old(app, s));
+    // Old readings are quiet, marks and all, so that none looks as if it were so now.
+    let shown = |lines: Vec<Line<'static>>| if old.is_some() { quieted(lines) } else { lines };
+    let mut left = vec![("State".to_string(), state(app, server, room(half)))];
     let mut right = Vec::new();
     if let Some(v) = vitals {
+        let as_of = old.as_ref().map(|what| Line::from(quiet(&format!(" {what}"))));
+        left[0].1.extend(as_of.into_iter().chain(shown(machine(v, room(half)))));
         // The rule that lists a problem also marks the reading that it is about.
         let raised = status::content_problems(name, v);
-        left.push(("Resources".into(), resources(v, &raised, room(half))));
-        left.push(("Health".into(), health(app, v, &raised, room(half))));
+        left.push(("Resources".into(), shown(resources(v, &raised, room(half)))));
+        left.push(("Health".into(), shown(health(app, v, &raised, room(half)))));
         let apps = v.apps().len();
         if apps > 0 {
-            left.push((format!("Apps {apps}"), apps_lines(v, room(half))));
+            left.push((format!("Apps {apps}"), shown(apps_lines(v, room(half)))));
         }
-        right.push(("Logins".into(), logins(app, v, &raised, room(w - half))));
-        right.push(("Recent sudo".into(), sudo(app, v, room(w - half))));
+        right.push(("Logins".into(), shown(logins(app, v, &raised, room(w - half)))));
+        right.push(("Recent sudo".into(), shown(sudo(app, v, room(w - half)))));
     }
     let count = app.problems.iter().filter(|p| p.problem.server == name).count();
     right.push((format!("Problems {count}"), problems(app, name, room(w - half))));
@@ -144,28 +150,45 @@ fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
     raised.iter().any(|p| p.kind == kind && p.subject == subject)
 }
 
-fn state(app: &App, name: &str, v: Option<&Vitals>, w: usize) -> Vec<Line<'static>> {
-    let Some(s) = app.servers.iter().find(|s| s.name == name) else {
+/// What to say over the readings of a server when they are from before: it is silent, its newest
+/// files can't be read, or the last check left it out.
+fn old(app: &App, s: &ServerRow) -> Option<String> {
+    let last = match &s.unreadable {
+        Some(_) => "last readable report",
+        None if s.left_out || app.state(s) == State::Offline => "last report",
+        None => return None,
+    };
+    Some(format!("as of its {last}, {}", app.local.day_time(s.seen)))
+}
+
+/// `lines` with nothing in them that stands out.
+fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    lines.iter_mut().flat_map(|l| &mut l.spans).for_each(|s| s.style = look::quiet());
+    lines
+}
+
+/// How the server is, and since when; its readings come after this.
+fn state(app: &App, row_of: Option<&ServerRow>, w: usize) -> Vec<Line<'static>> {
+    let Some(s) = row_of else {
         return vec![Line::from(vec![Span::raw(" "), Mark::Look.with("no file on the hub")])];
     };
-    let now = app.state(s);
-    let (mark, word) = words::state(now);
+    let (mark, word) = words::state(app.state(s));
     let age = clock::ago(app.now - s.seen);
     let mut l = row("State", vec![vec![mark.with(word)]], w);
     l.extend(row("Last report", vec![vec![plain(&app.local.day_time(s.seen))], vec![quiet(&age)]], w));
     if let Some(why) = &s.unreadable {
         l.extend(row("Unreadable", vec![vec![words::kind(ProblemKind::Unreadable).with(why)]], w));
     }
-    let Some(v) = v else {
+    if s.no_vitals {
         l.extend(row("Readings", vec![vec![Mark::NotYet.with("no readable file from this server yet")]], w));
-        return l;
-    };
-    l.extend(row("Hostname", vec![vec![words::says(key::HOSTNAME, v.get(key::HOSTNAME))]], w));
-    let mut up = vec![vec![words::says(key::UPTIME, v.get(key::UPTIME))]];
-    if now == State::Offline {
-        up.push(vec![quiet("at the last report")]);
     }
-    l.extend(row("Uptime", up, w));
+    l
+}
+
+/// What the machine says of itself.
+fn machine(v: &Vitals, w: usize) -> Vec<Line<'static>> {
+    let mut l = row("Hostname", vec![vec![words::says(key::HOSTNAME, v.get(key::HOSTNAME))]], w);
+    l.extend(row("Uptime", vec![vec![words::says(key::UPTIME, v.get(key::UPTIME))]], w));
     let addresses = match v.get(key::IPS) {
         Some(list) if list != value::UNKNOWN => list.split_whitespace().map(|ip| vec![plain(ip)]).collect(),
         other => vec![vec![words::says(key::IPS, other)]],

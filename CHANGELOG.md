@@ -89,6 +89,8 @@ Using it
   reading that is a problem has that problem's mark and colour, long texts go on in the next
   line, and all addresses, failed services and app records show. If they don't fit, the last
   line says how many lines there are below.
+- When a server is offline, can't be read or was left out of a check, its readings are all grey,
+  under a line such as "as of its last report, 27 Dec 2026 16:45".
 - The problem log is a table with heads that stay when it scrolls, and long lines are no longer
   cut. An exported log is unchanged.
 - In the help every key stands out. Lines of ping are whole in a narrow window.

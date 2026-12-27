@@ -196,3 +196,12 @@ fn nothing_is_written_outside_a_private_folder_of_ones_own() {
     assert!(names(&d).is_empty());
     fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn it_takes_every_size() {
+    for art in [Art::Braille, Art::HalfBlocks, Art::None] {
+        for (w, h) in (1..=160).map(|w| (w, 36)).chain((1..=50).map(|h| (120, h))) {
+            drawn(&asking(), art, w, h);
+        }
+    }
+}

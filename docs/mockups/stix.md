@@ -31,7 +31,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
-  value that is a problem has the mark of that problem. The problems are there with all their
+  value that is a problem has the mark of that problem. The values of a server that is offline,
+  can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
   text. When it is higher than the screen, the last row counts the lines that don't show.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
@@ -398,6 +399,47 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ magvault        ! problem                                ││                                                          │
 │                 zmag-02 drive EXAMPLE0001 failing        ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
+```
+
+## Server detail of an offline server, 120x36
+
+```text
+ stix   Servers > nas01                                       laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ✖ offline                                ││ Last login      admin   15 Dec 2026 10:00                │
+│ Last report     17 Dec 2026 16:45   47 min ago           ││ Failed logins   0 in the last hour                       │
+│ as of its last report, 17 Dec 2026 16:45                 ││ fail2ban        — not installed                          │
+│ Hostname        nas01                                    │╰──────────────────────────────────────────────────────────╯
+│ Uptime          41d 2h                                   │╭─ Recent sudo ────────────────────────────────────────────╮
+│ Addresses       10.8.0.16                                ││ WHEN               WHO                                   │
+╰──────────────────────────────────────────────────────────╯│ 17 Dec 2026 16:11  admin                                 │
+╭─ Resources ──────────────────────────────────────────────╮│ 17 Dec 2026 16:14  admin                                 │
+│ Load            0.76   1 core                            │╰──────────────────────────────────────────────────────────╯
+│ Load %          76 %                                     │╭─ Problems 1 ─────────────────────────────────────────────╮
+│ Memory used     22 %                                     ││   KIND     PROBLEM                                 SINCE │
+│ Root disk       26 %                                     ││ ✖ OFFLINE  no vitals for 47 min        17 Dec 2026 16:58 │
+│ GPU             — none fitted                            ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             — not used                               ││                                                          │
+│ Failed units    none                                     ││                                                          │
+│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ Updates         last 14 Dec 2026   none waiting          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
 
 
 

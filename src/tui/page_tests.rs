@@ -1,6 +1,7 @@
 //! The pages: a server's page with nothing, little and far too much on it, the log's table, the
 //! keys in the help, and the windows.
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -184,7 +185,7 @@ fn a_server_that_says_little() {
         ),
         (
             page_of(cached("web01", vitals(), 900), problem(ProblemKind::Offline, "no vitals for 15 h")),
-            &["│ State           ✖ offline ", "   15 h ago ", "   at the last report "],
+            &["│ State           ✖ offline ", "   15 h ago ", " as of its last report, 17 Dec 2026 02:32 "],
         ),
         (App { vitals: Default::default(), ..gone }, &["│ ! no file on the hub ", "│ ! MISSING  no file on the hub "]),
         (
@@ -205,6 +206,50 @@ fn a_server_that_says_little() {
                 assert!(wants.iter().all(|want| s.contains(want)), "{wants:?}: {s}");
                 assert!(!s.contains(['╔', '▶']), "nothing to select, so no pane is in use: {s}");
             }
+        }
+    }
+}
+
+/// Readings from before never look as if they were so now: one line says when they were taken,
+/// and none of them stands out, marks included. The words and marks are the same.
+#[test]
+fn old_readings_are_quiet() {
+    let bad = [("zfs", "not_healthy"), ("root_pct", "93"), ("app_web", "problem"), ("sudo_recent", "none")];
+    let of = |age, change: fn(&mut Cached)| {
+        let mut server = cached("web01", vitals("healthy-resolute.vitals", &bad), age);
+        change(&mut server);
+        page_of(server, vec![Problem::new(ProblemKind::Offline, "web01", "", "a problem now")])
+    };
+    let now = of(1, |_| ());
+    let left_out = of(20, |s| s.left_out = true);
+    let unreadable = of(1, |s| s.unreadable = Some("last line is not end=1".into()));
+    for (a, line) in [
+        (&now, None),
+        (&of(20, |_| ()), None),
+        (&of(900, |_| ()), Some("as of its last report, 17 Dec 2026 02:32 ")),
+        (&left_out, Some("as of its last report, 17 Dec 2026 17:12 ")),
+        (&unreadable, Some("as of its last readable report, 17 Dec 2026 17:31 ")),
+    ] {
+        for (w, h) in SIZES {
+            let (s, buf) = (screen(a, w, h), drawn(a, w, h));
+            for reading in ["✖ not healthy", "✖ 93 %", "! problem", "— none fitted", "Hostname        test-a"] {
+                assert!(s.contains(reading), "{reading}: {s}");
+            }
+            assert_eq!(s.contains(" as of "), line.is_some(), "{s}");
+            assert!(line.is_none_or(|l| s.contains(l)), "{s}");
+            // From the line on to the end of the left column, and the two upper panes on the right.
+            let rows: Vec<&str> = s.lines().collect();
+            let row = |what: &str| rows.iter().position(|l| l.contains(what)).unwrap();
+            let left = (row(" Hostname ")..usize::from(h) - 1).map(|y| (0..w / 2, y));
+            let right = (3..row("─ Problems ")).map(|y| (w / 2..w, y));
+            let colours: BTreeSet<String> = left
+                .chain(right)
+                .flat_map(|(xs, y)| xs.map(move |x| (x, y as u16)))
+                .map(|p| &buf[p])
+                .filter(|c| !" │─╭╮╰╯".contains(c.symbol()))
+                .map(|c| format!("{:?}", c.fg))
+                .collect();
+            assert_eq!(colours.len() == 1, line.is_some(), "{colours:?}: {s}");
         }
     }
 }

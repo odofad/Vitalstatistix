@@ -361,6 +361,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] Dashboard: header, hub block, Problems, Servers (`src/tui/`; checks run in a background thread; below 120×36 it says so)
 - [x] Splash: the first screen, 3 seconds over the real start, once per login of the user; any key skips it and does nothing else, but Ctrl-C quits (`src/tui/splash.rs`)
 - [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`, which has the logo)
+- [x] Readings from before (a server that is offline, can't be read or was left out) are grey on its page, under "as of its last report, <time>"
 - [x] Auto-refresh every 10 minutes (and `r`; checks run in the background)
 - [x] Mockups drawn by the code (`src/tui/mockups.rs`); a test fails when `docs/mockups/stix.md` and the screens differ
 - [x] **Gate:** matches the mockups at 120×36 and 150×42 and runs against the live hub (P5-01 to P5-11, `docs/test-plan.md`). Passed 2026-12-19: P5-02 to P5-11 at `9eb53f3` (`docs/tests/phase5-9eb53f3-20261219.md`); P5-01 failed there on the About mockup depending on the build's commit string, fixed and passed with P5-02 at `ac17eb7` (`docs/tests/phase5-retest-ac17eb7-20261219.md`)

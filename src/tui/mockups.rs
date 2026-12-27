@@ -222,6 +222,8 @@ pub(super) fn screens() -> Vec<Drawing> {
     a.srv_sel = 1;
     a.on_key(key(KeyCode::Enter));
     out.push(("Server detail with an app and hardware problems, 120x36".into(), a.clone(), 120, 36));
+    a.detail = Some("nas01".into());
+    out.push(("Server detail of an offline server, 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.focus = Pane::Servers;
     a.srv_sel = 2;
@@ -307,7 +309,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
-  value that is a problem has the mark of that problem. The problems are there with all their
+  value that is a problem has the mark of that problem. The values of a server that is offline,
+  can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
   text. When it is higher than the screen, the last row counts the lines that don't show.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an

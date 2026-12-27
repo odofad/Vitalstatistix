@@ -70,6 +70,8 @@ pub struct ServerRow {
     /// The state while its age says nothing: the one shown last time, for a server this check
     /// left out, or stale, for a file dated in the future.
     pub held: Option<State>,
+    /// This check left it out and judged nothing of it; its copy is from an earlier one.
+    pub left_out: bool,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
     /// No good copy at all.
@@ -342,6 +344,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
         name: c.name.clone(),
         seen,
         held: (c.left_out || in_future).then(last_state),
+        left_out: c.left_out,
         unreadable: c.unreadable.clone(),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),
