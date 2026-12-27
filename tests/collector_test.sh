@@ -334,6 +334,7 @@ check "a child left behind" "healthy, lock free, child gone" \
 stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 6"
 check "a tool that can't be killed" "unknown, lock free, tool running" \
   "$(UNKILLABLE=1 quick probe zfs), lock $(lock_free), tool $(running tool)"
+check "stuck: only what survived is noted" "stuck.zpool" "$(stuck_files)"
 # It isn't started again while that process is there: one stuck process, not one per run.
 stub zpool "echo x >> '$hang/calls'; echo 'all pools are healthy'"
 check "stuck: not started again" "unknown, calls 0" "$(quick probe zfs), calls $(calls)"

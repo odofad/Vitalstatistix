@@ -180,7 +180,11 @@ limited() {
     kill -KILL -- "-$pid" || true
     # What the tool wrote is still on its way; if it doesn't end, the answer isn't whole.
     ended "$relay" "$rest" || { [ "$?" -ne 124 ] || { kill "$relay" || true; rc=124; }; }
-    [ "$rest" -ne 1 ] || SURVIVOR=$(survivor "$pid")
+    if [ "$rest" -eq 1 ]; then
+      SURVIVOR=$(survivor "$pid")
+      # It may only be on its way out: look again before calling it stuck.
+      [ -z "$SURVIVOR" ] || { sleep 1; SURVIVOR=$(survivor "$pid"); }
+    fi
   } 2>/dev/null
   return "$rc"
 }
@@ -458,8 +462,9 @@ probe_ips() {
 
 # SMART once a day; the result is kept in STATE_DIR between runs. A drive that
 # hangs is passed over, but the second one ends the round, so a hung controller costs two
-# limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means `unknown`, unless a drive that answered has
-# failed, and that result is not kept: the next run asks again.
+# limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
+# `unknown`, unless a drive that answered has failed, and that result is not kept: the next
+# run asks again.
 probe_smart() {
   local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0
   local -a args
