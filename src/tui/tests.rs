@@ -599,3 +599,173 @@ fn ping_only_a_real_address() {
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
     assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
 }
+
+/// The lines of the Hub box, without its border.
+fn hub_box(a: &App, w: u16, h: u16) -> Vec<String> {
+    let s = screen(a, w, h);
+    let inner = |l: &str| l.split('│').nth(1).unwrap_or_default().trim().to_string();
+    s.lines().skip(4).take(3).map(inner).collect()
+}
+
+/// The problems of the hub's machine and what a HUB line says each have a line, and what doesn't
+/// fit is counted.
+#[test]
+fn nothing_is_cut_from_the_hub_box_without_a_sign() {
+    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.77.0.1", subject, detail);
+    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "sillyhub", subject, detail);
+    let waits = "old reports may look new: .waits in this computer's stix cache is a folder; move it away";
+    let mut c = testbed(None);
+    c.problems = vec![hub("times", waits), own(ProblemKind::Disk, "", "root disk 93% full")];
+    for (w, h) in [(120, 36), (150, 42)] {
+        let lines = hub_box(&app(&c), w, h);
+        assert_eq!(lines[1], "Hub problems: DISK root disk 93% full", "{w}");
+        assert!(lines[2].starts_with("old reports may look new: .waits in this computer's stix"), "{w}: {lines:?}");
+    }
+    // Too many for either line.
+    c.problems.push(hub("clock", "its clock can't be read; ages use this computer's clock"));
+    c.problems.push(hub("listing", "too many files in the folder to list them all"));
+    for i in 1..=4 {
+        let unit = format!("backup{i}.service");
+        c.problems.push(own(ProblemKind::Unit, &unit, &format!("{unit} failed")));
+    }
+    let mut a = app(&c);
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1], "Hub problems: DISK root disk 93% full +4 more");
+    assert!(lines[2].starts_with("old reports may look new:") && lines[2].ends_with("… +2 more"), "{lines:?}");
+    // A check that failed needs a line too, so the rest shares one.
+    a.error = Some("could not check: disk full".into());
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1..], ["Hub problems: DISK root disk 93% full +7 more", "could not check: disk full"]);
+    a.hub_error = Some(HubError::Unreachable("No route to host".into()));
+    let lines = hub_box(&a, 120, 36);
+    assert_eq!(lines[1..], ["No route to host", "could not check: disk full +5 hub problems"]);
+}
+
+/// The Hub box and the Problems pane agree about the hub.
+#[test]
+fn the_hub_box_says_what_a_hub_line_says() {
+    let hub_line = |a: &App| {
+        let s = screen(a, 150, 42);
+        s.lines()
+            .find_map(|l| l.split_once("Hub problems: ").map(|(_, r)| r.split('│').next().unwrap().trim().to_string()))
+    };
+    let mut c = testbed(None);
+    assert_eq!(hub_line(&app(&c)).unwrap(), "none");
+    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.77.0.1", "listing", "too many files"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files");
+    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full", "its machine first");
+    c.fetched.servers.clear();
+    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files", "without the hub's own file too");
+    // Not reached: the reason stands there in red, so "none" would be wrong.
+    let mut c = testbed(Some("No route to host"));
+    assert_eq!(hub_line(&app(&c)), None);
+    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full");
+}
+
+/// The testbed with these servers expected, and not there.
+fn with_missing(names: &[&str]) -> Check {
+    let mut c = testbed(None);
+    c.problems.extend(names.iter().map(|n| Problem::new(ProblemKind::Missing, n, "", "no file on the hub")));
+    c
+}
+
+#[test]
+fn a_missing_server_has_a_row_after_the_others() {
+    let a = app(&with_missing(&["web03", "backup09"]));
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&a, w, h);
+        assert!(s.contains("Servers (3)"), "only those with a file count: {s}");
+        let rows = ["sillyserver2 ", "backup09      no file on the hub", "web03         no file on the hub"];
+        let pane = usize::from(w) * 53 / 100;
+        let lines: Vec<String> = s.lines().map(|l| l.chars().skip(pane).collect()).collect();
+        let at = |name: &str| lines.iter().position(|l| l.contains(name));
+        assert!(rows.windows(2).all(|r| at(r[0]).unwrap() < at(r[1]).unwrap()), "{s}");
+        let row = at("backup09").unwrap();
+        for (n, want) in
+            ["   \u{2013}", "   up \u{2013}   last login: \u{2013}", "   last upgrade: \u{2013}"].iter().enumerate()
+        {
+            assert!(lines[row + 1 + n].contains(want), "{s}");
+        }
+    }
+    let none =
+        app(&Check { fetched: Fetched { servers: Vec::new(), ..testbed(None).fetched }, ..with_missing(&["web03"]) });
+    let s = screen(&none, 150, 42);
+    assert!(s.contains("Servers (0)") && s.contains("web03") && !s.contains("No server files"), "{s}");
+}
+
+#[test]
+fn a_missing_server_is_as_yellow_as_its_problem() {
+    let mut t = Terminal::new(TestBackend::new(150, 42)).unwrap();
+    t.draw(|f| draw(f, &app(&with_missing(&["web03"])))).unwrap();
+    let buf = t.backend().buffer();
+    let colour = |text: &str, from: u16| {
+        let at =
+            |x: u16, y| (0..).zip(text.chars()).all(|(i, c)| x + i < 150 && buf[(x + i, y)].symbol() == c.to_string());
+        (0..42).flat_map(|y| (from..150).map(move |x| (x, y))).find(|&(x, y)| at(x, y)).map(|p| buf[p].fg)
+    };
+    let problem = colour("MISSING", 0);
+    assert!(problem.is_some());
+    assert_eq!([colour("web03", 80), colour("no file on the hub", 80)], [problem, problem]);
+}
+
+#[test]
+fn a_missing_server_opens_nothing_and_says_why() {
+    let mut a = app(&with_missing(&["web03"]));
+    let why = Some("web03 has no file on the hub");
+    a.focus = Pane::Servers;
+    press(&mut a, &[KeyCode::Down; 9]);
+    assert_eq!(a.srv_sel, 3, "the cursor reaches it");
+    for k in [KeyCode::Enter, KeyCode::Char('d'), KeyCode::Char('p')] {
+        assert!(press(&mut a, &[k]).is_empty());
+        assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "{k:?}");
+        assert!(a.ping.is_none() && screen(&a, 120, 36).contains("web03 has no file on the hub"));
+        press(&mut a, &[KeyCode::Home]);
+        assert_eq!(a.message, None, "gone at the next key");
+        press(&mut a, &[KeyCode::Down; 9]);
+    }
+    a.focus = Pane::Problems;
+    press(&mut a, &[KeyCode::Down; 9]);
+    press(&mut a, &[KeyCode::Enter]);
+    assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "its line in Problems");
+}
+
+/// A check can end between the key and the next frame: what the key said must still be drawn.
+#[test]
+fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {
+    let missing = with_missing(&["web03"]);
+    let mut a = app(&missing);
+    a.focus = Pane::Servers;
+    a.check_started();
+    press(&mut a, &[KeyCode::Down; 9]);
+    press(&mut a, &[KeyCode::Char('p')]);
+    a.set_check(&missing);
+    assert!(screen(&a, 120, 36).contains("web03 has no file on the hub"));
+    a.check_started();
+    assert!(a.refreshing && a.message.is_none(), "so the times of the checks come back by themselves");
+    a.open(Screen::Log);
+    a.message = Some("exported to ~/a.txt".into());
+    a.check_started();
+    assert!(a.message.is_some(), "a page has no other use for that line");
+}
+
+#[test]
+fn the_selection_stays_on_a_missing_server_that_reports() {
+    let missing = with_missing(&["web02", "web03"]);
+    let mut a = app(&missing);
+    a.focus = Pane::Servers;
+    a.srv_sel = 4;
+    a.set_check(&missing);
+    assert_eq!(a.srv_sel, 4);
+    let mut c = with_missing(&["web02"]);
+    c.fetched.servers.push(cached("web03", vitals("healthy-resolute.vitals", &[]), 0));
+    press(&mut a, &[KeyCode::Enter]);
+    a.set_check(&c);
+    assert_eq!(a.servers[a.srv_sel].name, "web03");
+    press(&mut a, &[KeyCode::Enter]);
+    assert_eq!(a.detail.as_deref(), Some("web03"));
+    press(&mut a, &[KeyCode::Esc]);
+    a.set_check(&missing);
+    assert_eq!(a.srv_sel, 4, "and back");
+}

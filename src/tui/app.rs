@@ -101,7 +101,10 @@ pub struct App {
     /// The time to draw with (epoch seconds); the run loop sets it every frame.
     pub now: i64,
     pub problems: Vec<ProblemRow>,
+    /// The servers with a file on the hub, freshest first.
     pub servers: Vec<ServerRow>,
+    /// The names that belong on the list but have no file: a row each, after `servers`.
+    pub no_file: Vec<String>,
     /// The hub's reason, while it can't be reached.
     pub hub_error: Option<HubError>,
     /// When the last check ran; `None` before the first one finishes.
@@ -138,6 +141,7 @@ impl App {
             now,
             problems: Vec::new(),
             servers: Vec::new(),
+            no_file: Vec::new(),
             hub_error: None,
             checked: None,
             refreshing: false,
@@ -162,10 +166,30 @@ impl App {
         self.checked.is_none().then_some(self.error.is_none())
     }
 
+    /// The name in row `i` of the Servers pane.
+    pub fn row_name(&self, i: usize) -> Option<&str> {
+        let names = self.servers.iter().map(|s| s.name.as_str());
+        names.chain(self.no_file.iter().map(String::as_str)).nth(i)
+    }
+
+    /// How many rows the Servers pane has.
+    pub fn row_count(&self) -> usize {
+        self.servers.len() + self.no_file.len()
+    }
+
+    /// A check starts. It takes the dashboard's message away, and not the check's end: that can come
+    /// before the message was ever drawn.
+    pub fn check_started(&mut self) {
+        self.refreshing = true;
+        if self.screen == Screen::Dashboard {
+            self.message = None;
+        }
+    }
+
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
-        let keep = self.servers.get(self.srv_sel).map(|s| s.name.clone());
+        let keep = self.row_name(self.srv_sel).map(str::to_string);
         self.problems = c
             .problems
             .iter()
@@ -178,10 +202,14 @@ impl App {
         self.servers = c.fetched.servers.iter().map(|s| server_row(s, at, &c.problems)).collect();
         self.vitals = c.fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect();
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
+        // As the problem goes, so goes the row, also while the hub can't be reached.
+        let missing = c.problems.iter().filter(|p| p.kind == ProblemKind::Missing).map(|p| p.server.clone());
+        self.no_file = missing.filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
         self.error = None;
-        self.srv_sel = keep.and_then(|n| self.servers.iter().position(|s| s.name == n)).unwrap_or(0);
+        self.srv_sel = (0..self.row_count()).find(|&i| self.row_name(i) == keep.as_deref()).unwrap_or(0);
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
     }
 
@@ -192,10 +220,15 @@ impl App {
         self.servers.iter().find(|s| s.ips.contains(&self.hub) || s.name == self.hub || s.name == short)
     }
 
-    /// The problems on the hub machine itself (not HUB, which is shown on its own).
+    /// The problems with the hub: those of its machine, and what a HUB line says about a fetch
+    /// that worked. Why the hub can't be reached is shown on its own.
     pub fn hub_problems(&self) -> Vec<&Problem> {
-        let Some(h) = self.hub_server() else { return Vec::new() };
-        self.problems.iter().map(|r| &r.problem).filter(|p| p.kind != ProblemKind::Hub && p.server == h.name).collect()
+        let machine = self.hub_server().map(|h| h.name.as_str());
+        let of_hub = |p: &&Problem| match p.kind {
+            ProblemKind::Hub => self.hub_error.is_none(),
+            _ => Some(p.server.as_str()) == machine,
+        };
+        self.problems.iter().map(|r| &r.problem).filter(of_hub).collect()
     }
 
     /// The state a server is in now, from its age.
