@@ -27,8 +27,9 @@ Updating
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
   `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
-  nothing changes. `stix setup client` run again keeps these lines and your comments. In the
-  Servers pane such a server has a row of its own after the others, in yellow; it isn't counted.
+  nothing changes. `stix setup client` run again leaves these lines and your comments where they
+  are and changes only `hub=` and `user=`. In the Servers pane such a server has a row of its
+  own after the others, in yellow; it isn't counted.
 - The time beside a problem is when it began, not when stix first looked: it comes from the
   server's own reports of the last two hours, so a client that was off all night no longer says
   "since" this morning. "before 15:46" means that it was there at 15:46 already, and stix can't
