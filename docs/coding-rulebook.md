@@ -112,7 +112,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Every fixture is a real collector output, saved from a run, not hand-written.
 - One focused test that would have caught a real bug beats broad happy-path coverage. A regression test for every bug found on a real machine.
 - Poll instead of fixed sleeps. Test doubles are labelled as such.
-- The collector: `shellcheck` clean, and a run on two resolute machines before a release.
+- The collector: `shellcheck` clean. Before a release it runs on two 26.04 machines and on one with the newest interim release (26.10 today), and its readings are compared with what the machine itself shows.
 
 ## 8. Change & Extensibility
 
