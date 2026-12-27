@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::cmd;
 use crate::error::{Ctx, ErrorKind, Result};
 use crate::fetch::{read_vitals, remove_if_there, ssh_options, Config, HubError, Paths, REMOTE_DIR, SUFFIX};
-use crate::listing::{Known, Plan, CUT_OFF, NOT_REACHED};
+use crate::listing::{Known, Plan, CUT_OFF};
 use crate::setup;
 use crate::vitals::{ParseError, MAX_FILE};
 
@@ -135,26 +135,25 @@ fn failure(r: &cmd::Ran) -> Option<HubError> {
     Some(if r.status.code() == Some(255) { HubError::Unreachable(why) } else { HubError::FolderUnreadable(why) })
 }
 
-/// Sorts out a copying run the time limit stopped: every file that didn't arrive is marked
-/// [`NOT_REACHED`], and the one sftp was busy with is removed and marked [`CUT_OFF`]. That is
-/// the last one to arrive, if it isn't whole or doesn't have the hub's time yet: sftp sets
-/// the time after the last byte, so until then an old file would look fresh.
+/// Sorts out a copying run the time limit stopped: every file that didn't arrive goes to
+/// [`Plan::not_reached`], and the one sftp was busy with is removed and marked [`CUT_OFF`].
+/// That is the last one to arrive, if it isn't whole or doesn't have the hub's time yet: sftp
+/// sets the time after the last byte, so until then an old file would look fresh.
 fn stopped_midway(plan: &mut Plan, incoming: &Path, copying_from: SystemTime) -> Result<()> {
     let path = |n: &str| incoming.join(format!("{n}{SUFFIX}"));
-    let last = plan.wanted().into_iter().rfind(|n| path(n).exists()).map(str::to_string);
-    for e in plan.take.iter_mut().filter(|e| e.refused.is_none()) {
-        let file = path(&e.name);
-        if !file.exists() {
-            e.refused = Some(NOT_REACHED.to_string());
-        } else if last.as_ref() == Some(&e.name) {
-            let modified =
-                fs::metadata(&file).and_then(|m| m.modified()).ctx(|| format!("reading {}", file.display()))?;
-            if modified >= copying_from || read_vitals(&file).is_err() {
-                remove_if_there(&file)?;
+    let mut order: Vec<String> = plan.wanted().into_iter().map(str::to_string).collect();
+    let not_reached = order.split_off(order.iter().rposition(|n| path(n).exists()).map_or(0, |i| i + 1));
+    if let Some(last) = order.last() {
+        let file = path(last);
+        let modified = fs::metadata(&file).and_then(|m| m.modified()).ctx(|| format!("reading {}", file.display()))?;
+        if modified >= copying_from || read_vitals(&file).is_err() {
+            remove_if_there(&file)?;
+            for e in plan.take.iter_mut().filter(|e| e.name == *last) {
                 e.refused = Some(CUT_OFF.to_string());
             }
         }
     }
+    plan.set_not_reached(not_reached);
     Ok(())
 }
 
@@ -183,6 +182,7 @@ fn probe_name() -> String {
 mod tests {
     use super::*;
     use crate::error::Error;
+    use crate::fetch;
     use crate::listing::{Past, Turn};
     use std::cell::RefCell;
     use std::path::PathBuf;
@@ -286,7 +286,8 @@ mod tests {
         assert_eq!(vitals_in(&inc), ["a.vitals"], "the half-copied file is gone");
         let Pulled::Listed { plan, .. } = p else { panic!("listed") };
         let why: Vec<_> = plan.take.iter().map(|e| e.refused.as_deref()).collect();
-        assert_eq!(why, [None, Some(CUT_OFF), Some(NOT_REACHED)]);
+        assert_eq!(why, [None, Some(CUT_OFF)]);
+        assert_eq!(plan.not_reached, ["c"]);
         let batches = batches.into_inner();
         assert!(!batches[1].0.contains('*') && batches[1].0.lines().count() == 3, "{}", batches[1].0);
         assert!(batches[1].1 < LIMIT, "both runs share one limit");
@@ -390,7 +391,7 @@ mod tests {
         let known: Known = plan
             .take
             .iter()
-            .map(|e| (e.name.clone(), Past { turn: e.refused.as_deref().map_or(Turn::First, Turn::after), good: true }))
+            .map(|e| (e.name.clone(), Past { turn: e.refused.as_deref().map_or(Turn::Usual, Turn::after), good: true }))
             .collect();
         assert_eq!(Plan::new(&listing(&["a", "b", "c"]), "/files", false, &known).wanted(), ["a", "c", "b"]);
         fs::remove_dir_all(&d).unwrap();
@@ -410,6 +411,75 @@ mod tests {
         assert!(vitals_in(&inc).is_empty());
         let Pulled::Listed { plan, .. } = p else { panic!("listed") };
         assert_eq!(plan.take[0].refused.as_deref(), Some("file larger than 65536 bytes"));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// One whole check of a hub with `names`, over a link that copies `whole` files, then part
+    /// of the next, before the time runs out. `growing` never ends. Gives the servers copied.
+    fn check_over(d: &Path, names: &[&str], whole: usize, growing: &str) -> (Vec<String>, fetch::Fetched) {
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(d, None, None) };
+        let inc = d.join("incoming");
+        fs::create_dir_all(&inc).unwrap();
+        fs::create_dir_all(&paths.cache).unwrap();
+        let copied = RefCell::new(Vec::new());
+        let sftp = |run, batch: &str, _| {
+            if run == Run::List {
+                return Ok(ran(0, &listing(names)));
+            }
+            for l in batch.lines() {
+                let name = l.split(['/', '.']).nth(2).unwrap();
+                let file = inc.join(format!("{name}{SUFFIX}"));
+                if name == growing || copied.borrow().len() == whole {
+                    fs::write(&file, "part").unwrap();
+                    return Err(Error::new(ErrorKind::Timeout, "late"));
+                }
+                fs::write(&file, healthy()).unwrap();
+                let old = SystemTime::now() - Duration::from_secs(60);
+                fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+                copied.borrow_mut().push(name.to_string());
+            }
+            Ok(ran(0, ""))
+        };
+        let known = fetch::known_servers(&paths.cache).unwrap();
+        let p = pull_with(sftp, "/files", &inc, LIMIT, &known).unwrap();
+        let fetched = fetch::take_in(p, &paths, &inc, SystemTime::now()).unwrap();
+        fs::remove_dir_all(&inc).unwrap();
+        (copied.into_inner(), fetched)
+    }
+
+    /// Two files fit in a check, one is cut off, and there are seven: every server gets its
+    /// turn, the longest waiting first, and none is called unreadable for the slow link.
+    #[test]
+    fn a_too_slow_link_reaches_different_servers_each_time() {
+        let (d, _, _) = folders("slow");
+        let names = ["a", "b", "c", "d", "e", "f", "g"];
+        let turns: Vec<_> = (0..5).map(|_| check_over(&d, &names, 2, "")).collect();
+        let copied: Vec<String> = turns.iter().map(|(c, _)| c.concat()).collect();
+        assert_eq!(copied, ["ab", "de", "cg", "fb", "ae"]);
+        for (_, f) in &turns {
+            assert!(f.servers.iter().all(|s| s.unreadable.is_none()), "{:?}", f.servers);
+            assert_eq!(f.warnings, [fetch::Warning::Unfinished], "one line, not one per server");
+        }
+        let first = &turns[0].1;
+        assert_eq!((first.servers.len(), first.listed), (2, Some(7)), "stix status counts the files on the hub");
+        let not_judged: Vec<_> = turns[1].1.servers.iter().filter(|s| s.left_out).map(|s| s.name.as_str()).collect();
+        assert_eq!(not_judged, ["a", "b"], "their copies are old only because of the link");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_growing_file_does_not_starve_the_same_servers_twice() {
+        let (d, _, _) = folders("starve");
+        let names = ["a", "grow", "y", "z"];
+        let copied = |whole| check_over(&d, &names, whole, "grow").0.concat();
+        assert_eq!(copied(9), "a", "y and z came after it");
+        assert_eq!(copied(9), "yza");
+        assert_eq!(copied(9), "ayz");
+        // On a slow link it gets a turn too, but the others still get theirs.
+        let slow: Vec<String> = (0..12).map(|_| copied(1)).collect();
+        for name in ["a", "y", "z"] {
+            assert!(slow.iter().filter(|c| *c == name).count() >= 2, "{name}: {slow:?}");
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 }

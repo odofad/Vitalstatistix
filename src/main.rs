@@ -17,6 +17,7 @@ mod sshkey;
 mod status;
 mod tui;
 mod vitals;
+mod waits;
 
 use std::process::ExitCode;
 
@@ -104,8 +105,7 @@ fn status() -> Result<ExitCode> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
-    let servers = fetched.hub_error.is_none().then_some(fetched.servers.len());
-    cmd::out(&status::report(&problems, servers))?;
+    cmd::out(&status::report(&problems, fetched.listed))?;
     Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 

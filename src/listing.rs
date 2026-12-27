@@ -6,6 +6,7 @@
 //! a name's newline is printed raw. A name can't hold a `/`, so a line without one is the
 //! rest of a name, and the entry above it is dropped with it.
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use crate::fetch::{safe_name, MAX_SERVERS, SUFFIX};
@@ -27,15 +28,16 @@ pub struct Entry {
     pub turn: Turn,
 }
 
-/// The order files are copied in, so one that ran out the time last time can't keep the
-/// servers after it from being copied again.
+/// The order files are copied in. Those whose turn never came go first, the longest without a
+/// copy ahead, so on a link too slow for all of them every server still gets its turn; one
+/// that ran out the time goes last, so it can't hold up the same servers twice.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Turn {
+    /// The time ran out before its turn; how many checks in a row it hasn't been copied.
+    NotReached(Reverse<u32>),
     /// The last fetch was good, or this is the first.
     #[default]
-    First,
-    /// Its turn never came: another file used up the time.
-    NotReached,
+    Usual,
     /// It arrived bad, or was refused.
     Bad,
     /// It was being copied when the time ran out, or was too large.
@@ -54,17 +56,13 @@ pub struct Past {
 /// Every name in the client's cache.
 pub type Known = BTreeMap<String, Past>;
 
-/// Why a file wasn't copied: the time ran out before its turn.
-pub const NOT_REACHED: &str = "not copied before the time limit";
 /// Why a file wasn't copied: the time ran out while it was being copied.
 pub const CUT_OFF: &str = "still being copied at the time limit";
 
 impl Turn {
     /// The turn after a bad fetch with the recorded reason `why`.
     pub fn after(why: &str) -> Self {
-        if why == NOT_REACHED {
-            Self::NotReached
-        } else if why == CUT_OFF || why == ParseError::TooLarge.to_string() {
+        if why == CUT_OFF || why == ParseError::TooLarge.to_string() {
             Self::Last
         } else {
             Self::Bad
@@ -80,6 +78,8 @@ pub struct Plan {
     /// Servers beyond [`MAX_SERVERS`], and known ones a cut listing doesn't show: not
     /// copied, but not gone either.
     pub left_out: Vec<String>,
+    /// Servers the time ran out for, in the order they would have been copied.
+    pub not_reached: Vec<String>,
     /// The listing was too long to read whole.
     pub cut: bool,
 }
@@ -100,7 +100,7 @@ impl Plan {
             take.split_off(take.len().min(MAX_SERVERS)).into_iter().map(|e| e.name).collect();
         left_out.extend(unlisted);
         take.sort_by(|a, b| a.name.cmp(&b.name));
-        Self { take, left_out, cut }
+        Self { take, left_out, not_reached: Vec::new(), cut }
     }
 
     /// The names to copy, in the order to copy them.
@@ -110,9 +110,26 @@ impl Plan {
         w.into_iter().map(|e| e.name.as_str()).collect()
     }
 
+    /// The time ran out before the turn of `names`: they are not taken in after all.
+    pub fn set_not_reached(&mut self, names: Vec<String>) {
+        self.take.retain(|e| !names.contains(&e.name));
+        self.not_reached = names;
+    }
+
+    /// Whether `name` was not copied for a reason that says nothing about the server: over
+    /// the limit, or out of time.
+    pub fn is_passed_over(&self, name: &str) -> bool {
+        self.left_out.iter().chain(&self.not_reached).any(|n| n == name)
+    }
+
     /// Whether the hub no longer has `name`'s file.
     pub fn is_gone(&self, name: &str) -> bool {
-        !self.take.iter().any(|e| e.name == name) && !self.left_out.iter().any(|n| n == name)
+        !self.take.iter().any(|e| e.name == name) && !self.is_passed_over(name)
+    }
+
+    /// How many servers have a file on the hub, copied or not.
+    pub fn listed(&self) -> usize {
+        self.take.len() + self.left_out.len() + self.not_reached.len()
     }
 }
 
@@ -153,7 +170,7 @@ fn entry(attributes: &str, file: &str) -> Option<Entry> {
         // Never treated as gone: an unexpected line format must not empty the cache.
         None => Some("the hub's listing gives no size for this file".to_string()),
     };
-    Some(Entry { name: name.to_string(), refused, turn: Turn::First })
+    Some(Entry { name: name.to_string(), refused, turn: Turn::Usual })
 }
 
 #[cfg(test)]
@@ -250,6 +267,7 @@ mod tests {
         assert_eq!(p.take.len(), MAX_SERVERS);
         assert_eq!(p.take[0].name, "s000");
         assert_eq!(p.left_out, ["s500"]);
+        assert_eq!(p.listed(), MAX_SERVERS + 1);
         assert!(!p.is_gone("s500") && p.is_gone("other"));
     }
 
@@ -262,25 +280,25 @@ mod tests {
         // Junk fetched before, but never good: known by its bad-fetch record only.
         let junk = |i| (format!("aaa{i:03}"), Past { turn: Turn::Bad, good: false });
         let mut known: Known = (0..MAX_SERVERS).map(junk).collect();
-        known.insert("zeus".into(), good(Turn::First));
+        known.insert("zeus".into(), good(Turn::Usual));
         let p = Plan::new(&listing, "/files", false, &known);
         assert!(p.take.iter().any(|e| e.name == "zeus"), "junk can't push a known server out");
         assert_eq!((p.take.len(), p.left_out.as_slice()), (MAX_SERVERS, ["aaa499".to_string()].as_slice()));
     }
 
     #[test]
-    fn files_that_failed_last_time_are_copied_last() {
+    fn files_are_copied_in_order_of_turn() {
         let listing: String =
             ["a", "b", "c", "d", "e"].map(|n| line("-rw-r-----", 10, &format!("{n}.vitals"))).concat();
         let turn = |why: &str| Turn::after(why);
         let known = Known::from([
             ("a".into(), good(turn(CUT_OFF))),
             ("b".into(), good(turn("last line is not end=1 (incomplete upload)"))),
-            ("c".into(), good(turn(NOT_REACHED))),
-            ("d".into(), good(Turn::First)),
+            ("c".into(), good(Turn::NotReached(Reverse(1)))),
+            ("d".into(), good(Turn::Usual)),
         ]);
         let p = Plan::new(&listing, "/files", false, &known);
-        assert_eq!(p.wanted(), ["d", "e", "c", "b", "a"]);
+        assert_eq!(p.wanted(), ["c", "d", "e", "b", "a"]);
         assert_eq!(turn("file larger than 65536 bytes"), Turn::Last);
     }
 
@@ -290,7 +308,7 @@ mod tests {
             &format!("5 Dec 27 00:58 /files/a.vitals\n{}", line("-rw-r-----", 5, "b.vitals")),
             "/files",
             true,
-            &Known::from([("a".into(), good(Turn::First)), ("other".into(), good(Turn::First))]),
+            &Known::from([("a".into(), good(Turn::Usual)), ("other".into(), good(Turn::Usual))]),
         );
         assert_eq!(p.wanted(), ["b"]);
         assert_eq!(p.left_out, ["a", "other"]);

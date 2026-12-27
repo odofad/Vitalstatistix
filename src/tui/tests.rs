@@ -15,7 +15,7 @@ use super::view::draw;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, Fetched, HubError};
-use crate::status::{self, HubView, ServerView};
+use crate::status::{self, HubView, Problem, ProblemKind, ServerView, State};
 use crate::vitals::Vitals;
 
 /// 2026-12-19 13:46:00 UTC; the screen runs at UTC+2.
@@ -41,6 +41,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         name: name.into(),
         vitals: Some(v),
         age: Duration::from_secs(age_min * MIN),
+        ahead: Duration::ZERO,
         unreadable: None,
         duplicate: None,
         left_out: false,
@@ -75,6 +76,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
             name: &c.name,
             vitals: c.vitals.as_ref(),
             age: c.age,
+            ahead: c.ahead,
             unreadable: None,
             skew: None,
             duplicate: None,
@@ -93,6 +95,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
         hub_error: hub_failure,
         clock_offset: Some(0),
         hub_now: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        listed: None,
         warnings: Vec::new(),
     };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()) }
@@ -239,6 +242,38 @@ fn ages_tick_between_checks() {
     let s = screen(&a, 150, 42);
     assert!(s.contains("sillyserver1  stale    15:45 · 18m ago"), "{s}");
     assert_eq!(clock::ago(18 * 60), "18m");
+}
+
+/// The state shown for sillyserver1, whose copy is dated `ahead_min` in the future, with or
+/// without an open CLOCK problem.
+fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_error: Option<&str>) -> State {
+    let mut c = testbed(hub_error);
+    let s = &mut c.fetched.servers[1];
+    (s.age, s.ahead, s.left_out) = (Duration::ZERO, Duration::from_secs(ahead_min * MIN), left_out);
+    if clock_open {
+        c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "worded in any way"));
+    }
+    let a = app(&c);
+    a.state(a.servers.iter().find(|s| s.name == "sillyserver1").unwrap())
+}
+
+#[test]
+fn a_server_with_a_future_file_is_not_fresh() {
+    let away = Some("Connection timed out");
+    assert_eq!(state_of_future_file(12, true, false, None), State::Stale);
+    // It wasn't judged this time: the open problem says it was stale, and still is.
+    assert_eq!(state_of_future_file(12, true, true, None), State::Stale, "left out");
+    assert_eq!(state_of_future_file(12, true, false, away), State::Stale, "hub away");
+    // Shown as fresh before, so that stays; and a clock that is off makes no row stale.
+    assert_eq!(state_of_future_file(12, false, true, None), State::Fresh, "left out");
+    assert_eq!(state_of_future_file(0, true, false, None), State::Fresh, "the server's own clock");
+    assert_eq!(state_of_future_file(0, true, true, away), State::Fresh, "the server's own clock");
+    let mut c = testbed(None);
+    let s = &mut c.fetched.servers[1];
+    (s.age, s.ahead) = (Duration::ZERO, Duration::from_secs(12 * MIN));
+    c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "x"));
+    let s = screen(&app(&c), 150, 42);
+    assert!(s.contains("sillyserver1  stale    15:58 · 0s ago"), "its own time, not now: {s}");
 }
 
 #[test]

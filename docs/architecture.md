@@ -30,6 +30,7 @@ last line end=1              vitals                                       dashbo
 | `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
 | `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
+| `waits.rs` | how many checks each server has gone without a copy because the time ran out (`.waits`); sets the copy order |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
@@ -50,9 +51,10 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 1. Two `sftp` sessions within one 90-second limit. The first lists `/files` with sizes, and
    writes and reads back this client's probe file (its time is the hub's clock). The second
    copies, by name, the regular files of at most 64 KB into `~/.cache/stix/.incoming/`, at
-   about 1 MB/s: at most 500, servers with a good copy in the cache before the rest, and those whose
-   last fetch was bad after all the others. If the limit passes while copying, what arrived whole is used
-   and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
+   about 1 MB/s: at most 500, servers with a good copy in the cache before the rest. Those the
+   time ran out for last time are copied first, the longest without a copy ahead
+   (`~/.cache/stix/.waits`); the one that was being copied then, and any too large, last. If
+   the limit passes while copying, what arrived whole is used and one HUB line says "fetch did not finish"; it is not "unreachable". Exit 255 (no
    connection or login) is HUB "unreachable"; exit 1 (the folder can't be listed) is HUB
    "folder can't be read"; either way the cache stays as it was. Never decided by sftp's
    message text.
@@ -61,11 +63,12 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    two bad fetches in a row make that server UNREADABLE.
    Nothing over 64 KB or unfinished is taken in, and `.incoming/` is emptied.
 3. Servers the hub no longer lists are dropped from the cache. One that was listed but not
-   copied (too large, over the 500, out of time) keeps its last good copy; one over the 500
-   is not judged either, and keeps the state and problems shown last time.
+   copied (too large, over the 500, out of time) keeps its last good copy. One that was only
+   passed over (over the 500, or its turn never came) is not judged either, and keeps the
+   state and problems shown last time.
 4. Every cached server is judged: state from the file's age, problems from its values and
-   history, CLOCK from its timestamp against its arrival, DUPLICATE from its machine ids;
-   ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
+   history, CLOCK from its timestamp against its arrival (or from a file dated in the
+   future), DUPLICATE from its machine ids; ages use the hub's clock from the probe, and a client clock more than 5 minutes off gets
    its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.
@@ -88,7 +91,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
-| `~/.cache/stix/` | last good copies, `.bad`, `.ids` | client |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits` | client |
 | `~/.local/state/stix/problems.log` | the problem log | client |
 
 ## Trust boundaries

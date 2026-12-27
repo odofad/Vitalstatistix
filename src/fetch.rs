@@ -7,6 +7,7 @@
 //! hub's clock; a second one copies only the files that are small enough, by name, with
 //! the hub's modification times (`get -p`), so a cached file's age is its age on the hub.
 
+use std::cmp::Reverse;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,6 +19,7 @@ use crate::listing::{Known, Past, Plan, Turn};
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::vitals::{key, ParseError, Vitals};
+use crate::waits;
 
 /// Folder of vitals files on the hub.
 /// The vitals folder as the hub's `vitals` account sees it: the account is
@@ -82,11 +84,14 @@ pub struct Cached {
     pub vitals: Option<Vitals>,
     /// Age of the file the age is read from (the good copy, else the bad one).
     pub age: Duration,
+    /// How far that file is dated ahead of the hub's clock; zero when it isn't, or when the
+    /// hub answered and its clock is unknown. With the hub away, ahead of this client's.
+    pub ahead: Duration,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
-    /// Left out of this fetch (see [`Plan::left_out`]): its copy is old for that reason
+    /// Not copied by this fetch (see [`Plan::is_passed_over`]): its copy is old for that reason
     /// alone, so it is not judged and keeps the state and problems shown last time.
     pub left_out: bool,
 }
@@ -141,7 +146,7 @@ impl Warning {
     /// The HUB problem's detail.
     pub fn detail(self) -> String {
         match self {
-            Self::LeftOut(n) => format!("more than {MAX_SERVERS} vitals files; {n} left out, new servers first"),
+            Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
             Self::Unfinished => "fetch did not finish; servers not copied keep their last good file".to_string(),
         }
@@ -158,6 +163,8 @@ pub struct Fetched {
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
     pub hub_now: SystemTime,
+    /// How many servers have a file on the hub, by its listing; `None` when it wasn't read.
+    pub listed: Option<usize>,
     /// What the fetch had to leave out, when it worked.
     pub warnings: Vec<Warning>,
 }
@@ -223,9 +230,10 @@ pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> 
 }
 
 /// Turns what [`pull`] got into the cache and the [`Fetched`] result.
-fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<Fetched> {
+pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<Fetched> {
     let mut warnings = Vec::new();
-    let mut left_out = Vec::new();
+    let mut listed = None;
+    let mut passed_over = Plan::default();
     let (hub_error, clock_offset) = match pulled {
         Pulled::Listed { plan, hub_now, unfinished } => {
             if !plan.left_out.is_empty() {
@@ -238,7 +246,8 @@ fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> R
                 warnings.push(Warning::Unfinished);
             }
             integrate(incoming, &paths.cache, &plan)?;
-            left_out = plan.left_out;
+            listed = Some(plan.listed());
+            passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
         Pulled::Failed(why) => (Some(why), None),
@@ -246,9 +255,14 @@ fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> R
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
     for s in &mut servers {
-        s.left_out = left_out.contains(&s.name);
+        s.left_out = passed_over.is_passed_over(&s.name);
+        // Not judged by a hub whose time is unknown. With the hub away nothing is judged, and
+        // the row needs this to stay as it was.
+        if hub_error.is_none() && clock_offset.is_none() {
+            s.ahead = Duration::ZERO;
+        }
     }
-    Ok(Fetched { servers, hub_error, clock_offset, hub_now, warnings })
+    Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
 
 /// Removes a folder and what is in it; one that isn't there is fine.
@@ -331,7 +345,8 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 
 /// Takes in one fetch of the servers in `plan`. A file that parses replaces the cached
 /// copy; one that doesn't, was refused, or could not be copied counts a bad fetch and
-/// leaves the last good copy; a cached server the hub no longer lists is dropped.
+/// leaves the last good copy; a cached server the hub no longer lists is dropped. Those the
+/// time ran out for are noted, to go first next time.
 ///
 /// # Errors
 /// File-system failures only.
@@ -382,6 +397,7 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan) -> Result<()> {
             remove_if_there(&f)?;
         }
     }
+    waits::note(cache, plan);
     Ok(())
 }
 
@@ -397,18 +413,22 @@ fn cached_names(cache: &Path) -> Result<Vec<String>> {
     Ok(names)
 }
 
-/// Every name in the cache: when to copy it, from its bad-fetch record, and whether it has
-/// a good copy.
-fn known_servers(cache: &Path) -> Result<Known> {
-    cached_names(cache)?
+/// Every name in the cache: when to copy it, from the last fetch, and whether it has a good
+/// copy. A server that was never copied is here too if the time ran out for it.
+pub fn known_servers(cache: &Path) -> Result<Known> {
+    let mut known: Known = cached_names(cache)?
         .into_iter()
         .map(|name| {
             let (count, why) = read_bad(&cache.join(BAD).join(format!("{name}{COUNT}")))?;
-            let turn = if count == 0 { Turn::First } else { Turn::after(&why) };
+            let turn = if count == 0 { Turn::Usual } else { Turn::after(&why) };
             let good = read_vitals(&cache.join(format!("{name}{SUFFIX}"))).is_ok();
             Ok((name, Past { turn, good }))
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    for (name, wait) in waits::read(cache).into_iter().filter(|(_, w)| !w.reached) {
+        known.entry(name).or_default().turn = Turn::NotReached(Reverse(wait.checks));
+    }
+    Ok(known)
 }
 
 /// Every server in the cache, by name; ages against `now`, the hub's clock when known.
@@ -424,21 +444,23 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let bad_copy = bad_dir.join(format!("{name}{SUFFIX}"));
         // The age comes from the good copy, else the bad copy, else the counter (the
         // hub listed the file at the last check, so it exists now).
-        let age_from = if vitals.is_some() {
-            good
+        let (age_from, from_hub) = if vitals.is_some() {
+            (good, true)
         } else if bad_copy.exists() {
-            bad_copy
+            (bad_copy, true)
         } else {
-            bad_dir.join(format!("{name}{COUNT}"))
+            (bad_dir.join(format!("{name}{COUNT}")), false)
         };
         let (count, why) = read_bad(&bad_dir.join(format!("{name}{COUNT}")))?;
         let unreadable = (count >= UNREADABLE_AFTER).then_some(why);
         if vitals.is_none() && unreadable.is_none() {
             continue; // one bad fetch and nothing good yet: wait for the next
         }
+        // The counter's time is this client's own.
+        let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, unreadable, duplicate, left_out: false });
+        out.push(Cached { name, vitals, age, ahead, unreadable, duplicate, left_out: false });
     }
     Ok(out)
 }
@@ -559,13 +581,21 @@ fn read_bad(counter: &Path) -> Result<(u32, String)> {
 /// How old a cached file is against `now`; a time in the future reads as 0. A file that
 /// can't be read is an error, never "fresh" (audit A-M11).
 fn age_of(path: &Path, now: SystemTime) -> Result<Duration> {
-    let modified = fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))?;
-    Ok(now.duration_since(modified).unwrap_or_default())
+    Ok(now.duration_since(modified(path)?).unwrap_or_default())
+}
+
+/// How far a cached file is dated after `now`; zero when it isn't.
+fn ahead_of(path: &Path, now: SystemTime) -> Result<Duration> {
+    Ok(modified(path)?.duration_since(now).unwrap_or_default())
+}
+
+fn modified(path: &Path) -> Result<SystemTime> {
+    fs::metadata(path).and_then(|m| m.modified()).ctx(|| format!("reading {}", path.display()))
 }
 
 /// A small bookkeeping file's text; a missing file is empty. Any other failure is an
 /// error, not an answer (Magvault rulebook: a read that fails is never "nothing").
-fn read_small(path: &Path) -> Result<String> {
+pub fn read_small(path: &Path) -> Result<String> {
     match fs::read(path) {
         Ok(b) => Ok(String::from_utf8_lossy(&b).into_owned()),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
@@ -574,7 +604,7 @@ fn read_small(path: &Path) -> Result<String> {
 }
 
 /// Writes a small bookkeeping file through a temp file and a rename.
-fn write_small(path: &Path, text: &str) -> Result<()> {
+pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
     fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
@@ -592,7 +622,7 @@ pub fn remove_if_there(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listing::{Entry, NOT_REACHED};
+    use crate::listing::Entry;
     use std::fs::File;
 
     fn healthy() -> String {
@@ -616,11 +646,11 @@ mod tests {
     const MIN: Duration = Duration::from_secs(60);
 
     fn listed(name: &str) -> Entry {
-        Entry { name: name.into(), refused: None, turn: Turn::First }
+        Entry { name: name.into(), refused: None, turn: Turn::Usual }
     }
 
     /// Takes in everything that arrived, as if the hub listed exactly that.
-    fn take_in(d: &Path) {
+    fn take_all(d: &Path) {
         let inc = d.join(INCOMING);
         let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
         integrate(&inc, d, &Plan { take, ..Plan::default() }).unwrap();
@@ -652,11 +682,36 @@ mod tests {
     fn good_files_are_cached_with_hub_age() {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
-        take_in(&d);
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
         assert!(s[0].age >= 3 * MIN && s[0].age < 4 * MIN);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Only against the hub's clock: a client whose clock is behind sees no future files.
+    #[test]
+    fn a_file_ahead_of_the_hubs_clock_is_noted() {
+        let d = tmp("ahead");
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
+        let inc = d.join(INCOMING);
+        let now = SystemTime::now();
+        let ahead = |hub_now| {
+            drop_file(&inc, "a", &healthy(), Duration::ZERO);
+            let f = File::options().write(true).open(inc.join("a.vitals")).unwrap();
+            f.set_modified(now + 12 * MIN).unwrap();
+            let plan = Plan { take: vec![listed("a")], ..Plan::default() };
+            let pulled = Pulled::Listed { plan, hub_now, unfinished: false };
+            let s = take_in(pulled, &paths, &inc, now).unwrap().servers.remove(0);
+            (s.age, s.ahead.as_secs().div_ceil(60))
+        };
+        assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
+        assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
+        assert_eq!(ahead(None).1, 0, "the hub's clock is unknown");
+        let away = Pulled::Failed(HubError::Unreachable("x".into()));
+        let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
+        assert!(s.ahead > 11 * MIN, "only this client's clock is left to go by");
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -665,20 +720,20 @@ mod tests {
         let d = tmp("bad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
-        take_in(&d);
+        take_all(&d);
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        take_in(&d);
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
-        take_in(&d);
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some());
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
-        take_in(&d);
+        take_all(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
@@ -688,10 +743,10 @@ mod tests {
         let d = tmp("newbad");
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
-        take_in(&d);
+        take_all(&d);
         assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
-        take_in(&d);
+        take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some());
@@ -704,9 +759,9 @@ mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "a", &healthy(), MIN);
         drop_file(&inc, "b", &healthy(), MIN);
-        take_in(&d);
+        take_all(&d);
         drop_file(&inc, "a", &healthy(), MIN);
-        take_in(&d);
+        take_all(&d);
         let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
         fs::remove_dir_all(&d).unwrap();
@@ -734,13 +789,14 @@ mod tests {
         for n in ["big", "late", "left", "gone"] {
             drop_file(&inc, n, &healthy(), MIN);
         }
-        take_in(&d);
+        take_all(&d);
         // A bad copy an older stix kept, of any size.
         drop_file(&d.join(BAD), "big", &"x".repeat(70_000), MIN);
         let refused = |n: &str, why: &str| Entry { refused: Some(why.into()), ..listed(n) };
         let plan = Plan {
-            take: vec![refused("big", "file larger than 65536 bytes"), refused("late", NOT_REACHED)],
+            take: vec![refused("big", "file larger than 65536 bytes")],
             left_out: vec!["left".into()],
+            not_reached: vec!["late".into()],
             cut: false,
         };
         let unreadable = || {
@@ -753,13 +809,11 @@ mod tests {
         assert_eq!(unreadable(), names.clone().map(|n| (n, None)), "one bad fetch is not enough");
         assert!(!d.join(BAD).join("big.vitals").exists(), "the oversized copy is gone");
         let [big, late, left] = names.clone();
-        assert_eq!(
-            unreadable(),
-            [(big, Some("file larger than 65536 bytes".into())), (late, Some(NOT_REACHED.into())), (left, None)]
-        );
+        assert_eq!(unreadable(), [(big, Some("file larger than 65536 bytes".into())), (late, None), (left, None)]);
         // Listed and copied once, but it never parsed.
         drop_file(&inc, "junk", "garbage", MIN);
-        let plan = Plan { take: vec![listed("junk")], left_out: names.to_vec(), cut: false };
+        let plan =
+            Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out: names.to_vec(), cut: false };
         integrate(&inc, &d, &plan).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
         let [big, late, left] = names;
@@ -768,8 +822,8 @@ mod tests {
             [
                 (big, Turn::Last, true),
                 ("junk".into(), Turn::Bad, false),
-                (late, Turn::NotReached, true),
-                (left, Turn::First, true)
+                (late, Turn::NotReached(Reverse(3)), true),
+                (left, Turn::Usual, true)
             ]
         );
         fs::remove_dir_all(&d).unwrap();
