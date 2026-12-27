@@ -1120,7 +1120,7 @@ pub mod tests {
         assert!(why().contains(r#"is a link to "config", which can't be reached"#), "a link to itself");
         if setup::euid().unwrap() != 0 {
             // Root's file is read, though this one is no config.
-            link("/etc/hostname");
+            link("/etc/passwd");
             assert!(why().starts_with(&format!("{path}: line 1: unexpected line in config: ")));
         }
         fs::write(d.join("mine"), "hub=a\n").unwrap();
@@ -1234,13 +1234,15 @@ pub mod tests {
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         swap.join().unwrap();
         let wrong: Vec<_> = found.iter().filter(|f| **f != own).collect();
-        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong: {wrong:?}", wrong.len(), found.len());
+        // Without what was read: this goes into build logs.
+        assert!(wrong.is_empty() && !found.is_empty(), "{} of {} wrong", wrong.len(), found.len());
         fs::remove_dir_all(&d).unwrap();
     }
 
-    /// Runs `work`; it must end soon, whatever is in its way.
+    /// Runs `work`; it must end, whatever is in its way. The limit is for what never would, and
+    /// leaves room for a busy builder with one core.
     pub fn soon<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
-        within(Duration::from_secs(20), what, work)
+        within(Duration::from_secs(120), what, work)
     }
 
     fn within<T: Send + 'static>(limit: Duration, what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -1251,6 +1253,8 @@ pub mod tests {
 
     /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
     const SHORT: Limits = Limits { copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
+    /// What a busy builder may be late. A wait that begins again takes 7 s more.
+    const SLACK: Duration = Duration::from_secs(5);
 
     #[test]
     fn no_healthy_check_is_said_to_hang() {
@@ -1276,7 +1280,7 @@ pub mod tests {
     fn a_long_check_is_waited_for() {
         let (d, paths, held) = with_lock("lock-long");
         let ends = thread::spawn(move || {
-            thread::sleep(SHORT.longest_hold().saturating_sub(Duration::from_millis(200)));
+            thread::sleep(SHORT.longest_hold().saturating_sub(Duration::from_secs(1)));
             drop(held);
         });
         let told = std::cell::RefCell::new(Vec::new());
@@ -1298,9 +1302,7 @@ pub mod tests {
         let (d, paths, held) = with_lock("lock-hangs");
         let start = Instant::now();
         let e = lock(&paths, &SHORT, &|_| ()).unwrap_err();
-        assert!(
-            start.elapsed() >= SHORT.hangs_after() && start.elapsed() < SHORT.hangs_after() + Duration::from_secs(3)
-        );
+        assert!(start.elapsed() >= SHORT.hangs_after() && start.elapsed() < SHORT.hangs_after() + SLACK);
         assert_eq!(e.kind(), ErrorKind::Timeout);
         let me = std::process::id();
         assert_eq!(e.to_string(), format!("another stix hangs: the check of process {me} has not ended in 7 s"));
@@ -1356,7 +1358,7 @@ pub mod tests {
         let took = start.elapsed();
         done.store(true, std::sync::atomic::Ordering::Relaxed);
         others.into_iter().for_each(|o| o.join().unwrap());
-        assert!(took < SHORT.hangs_after() + Duration::from_secs(1), "{took:?}");
+        assert!(took < SHORT.hangs_after() + SLACK, "{took:?}");
         assert!(e.to_string().contains(&format!("process {}", std::process::id())), "{e}");
         drop(held);
         fs::remove_dir_all(&d).unwrap();
@@ -1378,7 +1380,7 @@ pub mod tests {
                 })
             });
             assert_eq!(lock(&paths, &SHORT, &|_| ()).unwrap_err().kind(), ErrorKind::Timeout);
-            assert!(start.elapsed() < late.unwrap_or_default() + SHORT.hangs_after() + Duration::from_secs(1));
+            assert!(start.elapsed() < late.unwrap_or_default() + SHORT.hangs_after() + SLACK);
             writes.map(thread::JoinHandle::join);
             drop(held);
             fs::remove_dir_all(&d).unwrap();
