@@ -8,7 +8,7 @@ an installed package must leave a machine exactly as that script does.
 ## The package
 
 - One binary package, `stix`, for every role (hub, node, client). Ubuntu 26.04 (resolute)
-  only. Source format `3.0 (native)`, `dh $@`, as `resolve-sync`.
+  only. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with resolute's default `rustc` and `cargo` (`rust-version` is
   1.89).
 - The only crate dependency is ratatui 0.30, which brings 81 crates in all (default features off, only `crossterm`)
@@ -43,7 +43,7 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
   release, for example from `git log -1 --format='%h %cs'`).
 - **Tests during the build.** `cargo test --release --offline --locked` (every test) must
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
-  keep them (a native package does). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
+  keep them (they must be in the orig tarball). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
   (`tests/collector_test.sh`, `tests/check_vitals_test.sh`) need only bash, awk and coreutils,
   and may run too.
 - **Third-party list.** `bash tests/third-party.sh` must pass before a release (it checks
@@ -55,8 +55,8 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 | Field | Value | Why |
 | --- | --- | --- |
 | Depends | `openssh-client`, `cron`, `util-linux`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `flock`, `runuser`, `last`; `ip` for the addresses |
-| Recommends | `iputils-ping` | the dashboard's ping (`p`) |
-| Suggests | `smartmontools`, `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
+| Recommends | `iputils-ping`, `smartmontools` | the dashboard's ping (`p`); `smartctl`, without which a failing drive is never reported (`smart=not_present`). It comes with its own service, `smartd`, which stix doesn't use. One package serves every role, so hubs and clients get it too; `--no-install-recommends` leaves it out |
+| Suggests | `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
 | Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
 
 ## Maintainer scripts

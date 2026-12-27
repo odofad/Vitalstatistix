@@ -222,7 +222,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
     // Its copy is dated in the future, and that is an open problem. A CLOCK problem alone may
     // be about the server's own clock, and that makes no row stale.
-    let in_future = status::in_future(c.ahead) && shown(ProblemKind::Clock);
+    let in_future = c.future.is_some() && shown(ProblemKind::Clock);
     let last_state = || {
         if shown(ProblemKind::Offline) {
             State::Offline

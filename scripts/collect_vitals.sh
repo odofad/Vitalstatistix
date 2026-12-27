@@ -10,12 +10,13 @@
 #     root_pct, uptime, ips, zfs, failed_units, last_login, failed_logins,
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
+#   home_pct (only when /home is a local file system of its own);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
-#     failed_logins gpu_util smart
+#     failed_logins gpu_util smart, and home_pct when there was one
 #
 # Config: /etc/default/stix (STIX_ROLE=hub|node, STIX_HUB_HOST, STIX_HUB_USER).
 # No role set means a client-only machine: exit quietly.
@@ -44,7 +45,8 @@ APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
-# if it ignores that. A tool that hangs would otherwise hold up this run and every later one.
+# if it ignores that. The client's text names the seconds: PROBE_SECONDS in src/status.rs, to
+# be changed together. A tool that hangs would otherwise hold up this run and every later one.
 PROBE_SECONDS=20
 PROBE_GRACE=2
 # The most a tool may write, in bytes. Far more than any of them has to say.
@@ -56,6 +58,8 @@ readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smart
 HUNG_FILE=""
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
+MOUNTINFO=/proc/self/mountinfo
+FSTAB=/etc/fstab
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
 SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
@@ -132,22 +136,40 @@ survivor() {
 # the same id, the boot id one from before a reboot.
 
 # is_stuck NAME SUBJECT: whether that tool is still there from an earlier run. Lines of
-# processes that are gone, or that make no sense, are dropped.
+# processes that are gone, or that make no sense, are dropped; STUCK gets the others.
+STUCK=""
 is_stuck() {
-  local file="$STATE_DIR/stuck.$1" now boot pid start subject keep="" rc=1
-  [ -f "$file" ] || return 1
+  local file="$STATE_DIR/stuck.$1" text="" now boot pid start subject rc=1
+  STUCK=""
+  if [ -L "$file" ] || [ ! -f "$file" ]; then
+    # No plain file is not ours, and reading it could hang. A folder stays, and is no record.
+    if [ -L "$file" ] || [ -e "$file" ]; then rm -f "$file" 2>/dev/null || true; fi
+    return 1
+  fi
+  # Room for dozens of lines. One cut off at the end is dropped: its subject isn't whole.
+  { IFS= read -r -N 4096 text < "$file" || true; } 2>/dev/null
+  [ "${#text}" -lt 4096 ] || text="${text%$'\n'*}"
   now=$(boot_id)
-  while read -r boot pid start subject || [ -n "$boot" ]; do
+  while read -r boot pid start subject; do
     case "$pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$boot" = "$now" ] || continue
     read_process "$pid"
-    if [ "$boot" != "$now" ] || [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
-    keep+="$boot $pid $start $subject"$'\n'
+    if [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
+    STUCK+="$boot $pid $start $subject"$'\n'
     [ "$subject" != "$2" ] || rc=0
-  done < "$file"
-  if [ -z "$keep" ]; then rm -f "$file"
-  else { printf '%s' "$keep" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+  done <<<"$text"
+  if [ -z "$STUCK" ]; then rm -f "$file" 2>/dev/null || true
+  elif [ "$STUCK" != "$text" ]; then write_stuck "$1"
   fi
   return "$rc"
+}
+
+# Writes STUCK as the record of tool $1, through a new file and a rename: never through a link.
+# That it can't be written is no reason to stop.
+write_stuck() {
+  local tmp
+  tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
+  { printf '%s' "$STUCK" > "$tmp" && mv -fT "$tmp" "$STATE_DIR/stuck.$1"; } 2>/dev/null || rm -f "$tmp"
 }
 
 boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
@@ -165,7 +187,7 @@ guarded() {
   shift 2
   if is_stuck "$name" "$subject"; then OUTCOME="hung"; return 124; fi
   limited "$@" || rc=$?
-  [ -z "$SURVIVOR" ] || { echo "$(boot_id) $SURVIVOR $subject" >> "$STATE_DIR/stuck.$name"; } 2>/dev/null || true
+  if [ -n "$SURVIVOR" ]; then STUCK+="$(boot_id) $SURVIVOR $subject"$'\n'; write_stuck "$name"; fi
   return "$rc"
 }
 
@@ -243,7 +265,8 @@ interrupted() {
 run() {
   local rc=0 name="${TOOL_NAME:-${1##*/}}"
   guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
-  [ "$OUTCOME" != hung ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
+  # Not when the file is gone: this can be a tool that nobody waited for, after the run.
+  [ "$OUTCOME" != hung ] || [ ! -e "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE" || true
   [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
 }
 
@@ -496,10 +519,51 @@ probe_zfs() {
   echo "$out"
 }
 
-probe_root_pct() {
+# How full the file system of a folder is, in percent. TOOL_SUBJECT, so that a df that is stuck
+# on /home doesn't keep the root from being asked.
+used_pct() {
   local pct
-  pct=$(run df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  pct=$(TOOL_SUBJECT="${1#/}" run df -P "$1" | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  [[ "$pct" =~ ^[0-9]+$ ]] || pct=unknown
   echo "$pct"
+}
+
+probe_root_pct() { used_pct /; }
+
+# /proc/self/mountinfo on stdin -> what is mounted on /home: `own`, a local file system that
+# isn't the root's; `other`, something to leave alone; or `nothing`. Read from the kernel's
+# list, because asking a dead network folder could hang, and asking an automounted one mounts
+# it. The last line for a place is the one on top. Same device as the root: a bind mount or a
+# btrfs subvolume, which fills up with it. Local is what sits on a block device, or ZFS.
+home_mount() {
+  awk '$5 == "/" { root = $3 }
+       $5 == "/home" {
+         dev = $3
+         for (i = 7; i < NF && $i != "-"; i++);
+         type = $(i + 1); source = $(i + 2)
+       }
+       END {
+         if (dev == "") print "nothing"
+         else if (dev != root && (type == "zfs" || (source ~ /^\/dev\// && type !~ /^fuse\./))) print "own"
+         else print "other"
+       }'
+}
+
+# /etc/fstab on stdin -> whether a local file system for /home should be mounted from boot.
+home_expected() {
+  awk '$1 !~ /^#/ && $2 ~ /^\/home\/?$/ && $4 !~ /(^|,)(noauto|bind|rbind|x-systemd\.automount)(,|$)/ {
+         if ($3 == "zfs" || $1 ~ /^(\/dev\/|(UUID|LABEL|PARTUUID|PARTLABEL|ID)=)/) found = 1
+       }
+       END { exit !found }'
+}
+
+# Nothing when /home has no local file system of its own; `unknown` when it should have a
+# value: df gave none, or it is in fstab and not mounted.
+probe_home_pct() {
+  case "$(home_mount 2>/dev/null < "$MOUNTINFO" || true)" in
+    own) used_pct /home ;;
+    nothing) if home_expected 2>/dev/null < "$FSTAB"; then echo unknown; fi ;;
+  esac
 }
 
 probe_ips() {
@@ -669,8 +733,13 @@ judge_app() {
     bad\ *) printf 'unknown\tbad registration: %s\n' "${verdict#bad }"; return ;;
   esac
   read -r _ max path <<<"$verdict"
-  [ -e "$path" ] || { printf 'problem\tnot updating\n'; return; }
-  out=$(read_health "$path"); rc=$?
+  # As root: to `nobody`, a file in a folder closed to others would look missing. Not the
+  # shell's own test: that one could hang on a dead network folder and take the run with it.
+  guarded health "$path" "$APP_READ_SECONDS" test -e "$path"; rc=$?
+  case "$rc" in
+    0) out=$(read_health "$path"); rc=$? ;;
+    1) printf 'problem\tnot updating\n'; return ;;
+  esac
   case "$rc" in
     0) ;;
     4) printf 'unknown\thealth file not readable by others\n'; return ;;
@@ -777,7 +846,7 @@ deliver_hub() {
 # --- main ----------------------------------------------------------------------
 
 main() {
-  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct
+  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
   local up_s uptime_h ips hung current history_old history_count ring
 
   load_config
@@ -795,10 +864,10 @@ main() {
   flock -n 9 || exit 0
 
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
-  HUNG_FILE="$STATE_DIR/hung"
-  rm -f "$HUNG_FILE"
   # Left by a run that was killed; the lock says that none is busy now.
-  rm -f "$STATE_DIR"/out.??????
+  # A folder with such a name is no reason to stop.
+  rm -f "$STATE_DIR"/out.?????? 2>/dev/null || true
+  HUNG_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || HUNG_FILE=""
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
   case "$host" in ''|*[!A-Za-z0-9._-]*|.*) die "unusable hostname '$host'" ;; esac
@@ -811,6 +880,7 @@ main() {
   mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
   root_pct=$(probe_root_pct)
+  home_pct=$(probe_home_pct)
   up_s=$(awk '{ print int($1) }' /proc/uptime)
   uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
   ips=$(probe_ips)
@@ -821,6 +891,7 @@ main() {
     kv load_pct "$load_pct"
     kv mem_used_pct "$mem_used_pct"
     kv root_pct "$root_pct"
+    [ -z "$home_pct" ] || kv home_pct "$home_pct"
     kv zfs "$(probe_zfs)"
     kv failed_units "$(probe_failed_units)"
     kv failed_logins "$(probe_failed_logins)"

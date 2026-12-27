@@ -40,6 +40,8 @@ check_file() {
       split("nproc load_pct mem_used_pct", ints, " ")
       for (i in ints) if ((ints[i] in val) && !int_ok(val[ints[i]])) bad(ints[i] ": " val[ints[i]])
       if ("root_pct" in val && !int_ok(val["root_pct"]) && val["root_pct"] != "unknown") bad("root_pct: " val["root_pct"])
+      # home_pct: optional, in history too.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?home_pct$/ && !int_ok(val[k]) && val[k] != "unknown") bad(k ": " val[k])
       if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
       if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
