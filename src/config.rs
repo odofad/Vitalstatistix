@@ -12,6 +12,9 @@ use crate::setup;
 
 /// The most characters of a bad line or value that a message repeats.
 const QUOTED: usize = 80;
+/// What to do about a link that is of no use.
+const FIX_LINK: &str = "remove the link or fix its target";
+const ROOT: u32 = 0;
 
 /// What [`look`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -23,33 +26,45 @@ pub enum Found {
     File(PathBuf, String),
 }
 
-/// Looks at the client's config. It can be a link to a file of the user's own.
+/// What the config is wanted for: setup writes it, everything else only reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Read,
+    Write,
+}
+
+/// Looks at the client's config. It can be a link to a file elsewhere, see [`refusal`].
 ///
 /// # Errors
-/// It is a folder with something in it, a pipe or a device, or a link to anything but the user's
-/// own file; or it can't be read.
-pub fn look(config: &Path) -> Result<Found> {
+/// It is a folder with something in it, a pipe or a device, or a link to nothing or to a file
+/// that won't do for `purpose`; or it can't be read.
+pub fn look(config: &Path, purpose: Purpose) -> Result<Found> {
     let mut path = config.to_path_buf();
     if config.is_symlink() {
-        let gone = |e: &io::Error| match e.kind() {
-            io::ErrorKind::NotFound => "isn't there".to_string(),
-            _ => format!("can't be reached ({e})"),
-        };
-        let to = || fs::read_link(config).unwrap_or_default();
-        path = config.canonicalize().map_err(|e| bad_link(config, &to(), &gone(&e)))?;
-        let meta = fs::metadata(config).map_err(|e| bad_link(config, &to(), &gone(&e)))?;
-        if !meta.is_file() {
-            return Err(private::refused(config));
-        }
-        if meta.uid() != setup::euid()? {
-            return Err(bad_link(config, &path, "isn't your file"));
-        }
+        path = config.canonicalize().map_err(|e| {
+            let why = match e.kind() {
+                io::ErrorKind::NotFound => "isn't there".to_string(),
+                _ => format!("can't be reached ({e})"),
+            };
+            bad_link(config, &fs::read_link(config).unwrap_or_default(), &format!("{why}; {FIX_LINK}"))
+        })?;
     }
+    let me = setup::euid()?;
+    let may = |owner: u32| match refusal(owner, me, purpose).filter(|_| config.is_symlink()) {
+        Some(why) => Err(bad_link(config, &path, &why)),
+        None => Ok(()),
+    };
     match private::read_text(config) {
-        Ok(Some(text)) => Ok(Found::File(path, text)),
+        // The owner of what was opened, whatever is behind the link by now.
+        Ok(Some((text, owner))) => may(owner).map(|()| Found::File(path, text)),
         Ok(None) => Err(private::refused(config)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Found::Nothing),
-        Err(e) if e.kind() != io::ErrorKind::IsADirectory => Err(unreadable(config, &e)),
+        Err(e) if e.kind() != io::ErrorKind::IsADirectory => {
+            // Whose it is says more than "Permission denied".
+            fs::metadata(config).map_or(Ok(()), |m| may(m.uid()))?;
+            Err(unreadable(config, &e))
+        }
+        Err(_) if config.is_symlink() => Err(private::refused(config)),
         Err(_) if private::full_folder(config) => {
             let msg = format!("{} is a folder, not a file, and it isn't empty; move it away first", shown(config));
             Err(Error::new(ErrorKind::BadInput, msg))
@@ -58,10 +73,23 @@ pub fn look(config: &Path) -> Result<Found> {
     }
 }
 
+/// Why a file of the user `owner`, behind a link, won't do for the user `me`; `None` when it
+/// will. Whoever owns the config says which hub is believed: that may be root, who can change
+/// everything anyway, but nobody else. Setup has to write the file, so there it must be one's own.
+fn refusal(owner: u32, me: u32, purpose: Purpose) -> Option<String> {
+    match (owner, purpose) {
+        _ if owner == me => None,
+        (ROOT, Purpose::Read) => None,
+        (ROOT, Purpose::Write) => {
+            Some("belongs to root and is managed elsewhere; setup can't write it, so change it there".to_string())
+        }
+        _ => Some(format!("isn't your file; {FIX_LINK}")),
+    }
+}
+
 /// The error for a config that is a link to `to`, which won't do for the reason `why`.
-pub fn bad_link(config: &Path, to: &Path, why: &str) -> Error {
-    let what = format!("{} is a link to {to:?}, which {why}", shown(config));
-    Error::new(ErrorKind::BadInput, format!("{what}; remove the link or fix its target"))
+fn bad_link(config: &Path, to: &Path, why: &str) -> Error {
+    Error::new(ErrorKind::BadInput, format!("{} is a link to {to:?}, which {why}", shown(config)))
 }
 
 /// A config that is there but can't be read. Setup won't replace it either, so nothing here
@@ -81,4 +109,23 @@ pub fn quoted(text: &str) -> String {
         return format!("{text:?}");
     }
     format!("{:?}", text.chars().take(QUOTED - 1).chain(['…']).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whose_file_a_link_may_lead_to() {
+        let not_yours = Some("isn't your file; remove the link or fix its target".to_string());
+        for purpose in [Purpose::Read, Purpose::Write] {
+            assert_eq!(refusal(1000, 1000, purpose), None, "one's own");
+            assert_eq!(refusal(0, 0, purpose), None, "root's own");
+            assert_eq!(refusal(1001, 1000, purpose), not_yours);
+            assert_eq!(refusal(1000, 0, purpose), not_yours, "root is no exception");
+        }
+        assert_eq!(refusal(0, 1000, Purpose::Read), None, "root's may be read");
+        let managed = refusal(0, 1000, Purpose::Write).unwrap();
+        assert!(managed.contains("belongs to root") && !managed.contains("remove the link"), "{managed}");
+    }
 }

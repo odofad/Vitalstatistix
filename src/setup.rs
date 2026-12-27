@@ -11,7 +11,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::cmd;
-use crate::config::{self, quoted, Found};
+use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, ConfigLine};
 use crate::private::{self, shown};
@@ -738,7 +738,7 @@ pub fn render_client_config(hub: &str) -> String {
 /// [`config::look`] refuses it, the folder behind a link can't be written, or [`kept_lines`]
 /// refuses the text.
 fn old_config(config: &Path) -> Result<(PathBuf, String)> {
-    let Found::File(path, text) = config::look(config)? else {
+    let Found::File(path, text) = config::look(config, Purpose::Write)? else {
         return Ok((config.to_path_buf(), String::new()));
     };
     let kept = kept_lines(&text).ctx(|| shown(config))?;
@@ -776,7 +776,7 @@ fn kept_lines(text: &str) -> Result<String> {
 /// It is there but can't be read, or is no file: that must never pass for an empty file.
 fn read_if_there(path: &Path) -> Result<Option<String>> {
     match private::read_text(path) {
-        Ok(Some(text)) => Ok(Some(text)),
+        Ok(Some((text, _))) => Ok(Some(text)),
         Ok(None) => Err(private::refused(path)),
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::IsADirectory) => Ok(None),
         Err(e) => Err(config::unreadable(path, &e)),
@@ -1112,11 +1112,11 @@ mod tests {
             refused("a link into a read-only folder", "which can't be replaced (creating ");
         }
         fs::set_permissions(dir.join("dotfiles"), fs::Permissions::from_mode(0o700)).unwrap();
-        // Someone else's: here root's, unless the tests run as root.
+        // Root's, unless the tests run as root.
         link(Path::new("/etc/hostname"));
         if euid().unwrap() != 0 {
-            let says = r#"is a link to "/etc/hostname", which isn't your file; remove the link"#;
-            refused("a link to another user's file", says);
+            let says = r#"is a link to "/etc/hostname", which belongs to root and is managed elsewhere; setup can't"#;
+            refused("a link to root's file", says);
         }
         fs::remove_dir_all(&dir).unwrap();
     }

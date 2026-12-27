@@ -3,7 +3,7 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -56,27 +56,27 @@ pub fn full_folder(path: &Path) -> bool {
     fs::read_dir(path).is_ok_and(|mut d| d.next().is_some())
 }
 
-/// The text of the file `path`; `None` when something else is there, such as a pipe. The file is
+/// The text of the file `path` and its owner; `None` when something else is there, such as a pipe. The file is
 /// opened once and what was opened is asked for its kind, so nothing can take its place in
 /// between. [`not_a_file`] comes first all the same: opening some devices does something.
 ///
 /// # Errors
 /// There is nothing, a folder (`IsADirectory`), or it can't be read.
-pub fn read_text(path: &Path) -> io::Result<Option<String>> {
+pub fn read_text(path: &Path) -> io::Result<Option<(String, u32)>> {
     if not_a_file(path) && !path.is_dir() {
         return Ok(None);
     }
     let mut f = OpenOptions::new().read(true).custom_flags(O_NONBLOCK).open(path)?;
-    let kind = f.metadata()?.file_type();
-    if kind.is_dir() {
+    let meta = f.metadata()?;
+    if meta.is_dir() {
         return Err(io::ErrorKind::IsADirectory.into());
     }
-    if !kind.is_file() {
+    if !meta.is_file() {
         return Ok(None);
     }
     let mut text = String::new();
     f.read_to_string(&mut text)?;
-    Ok(Some(text))
+    Ok(Some((text, meta.uid())))
 }
 
 /// A path as a message shows it: what would disturb the screen or start a new line is escaped.

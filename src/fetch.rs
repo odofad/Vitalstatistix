@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::clock;
-use crate::config::{self, quoted, Found};
+use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
@@ -278,7 +278,7 @@ fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
 pub fn load_config(paths: &Paths) -> Result<Config> {
     let path = shown(&paths.config);
     let not_yet = |what: &str| Err(Error::new(ErrorKind::Io, format!("{path} {what}")));
-    match config::look(&paths.config)? {
+    match config::look(&paths.config, Purpose::Read)? {
         Found::File(_, text) => parse_config(&text).ctx(|| path),
         Found::Nothing => not_yet("not found; run `stix setup client` first"),
         Found::EmptyFolder => not_yet("is an empty folder; `stix setup client` puts it right"),
@@ -888,9 +888,9 @@ pub mod tests {
         link("config");
         assert!(why().contains(r#"is a link to "config", which can't be reached"#), "a link to itself");
         if setup::euid().unwrap() != 0 {
+            // Root's file is read, though this one is no config.
             link("/etc/hostname");
-            let says = r#"is a link to "/etc/hostname", which isn't your file; remove the link or fix its target"#;
-            assert_eq!(why(), format!("{path} {says}"));
+            assert!(why().starts_with(&format!("{path}: line 1: unexpected line in config: ")));
         }
         fs::write(d.join("mine"), "hub=a\n").unwrap();
         link(d.join("mine").to_str().unwrap());
