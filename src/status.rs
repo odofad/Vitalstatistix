@@ -106,6 +106,14 @@ problem_kinds! {
     Gpu => "GPU",
 }
 
+impl ProblemKind {
+    /// Whether every problem of this kind is about something named: a unit, a tool, an app's
+    /// record. In the log a subject `-` then is that name, not "none".
+    pub fn always_has_subject(self) -> bool {
+        matches!(self, Self::Unit | Self::Check | Self::App)
+    }
+}
+
 /// One current problem. Its identity is kind + server + subject; `detail`
 /// holds the changing numbers and is not part of it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

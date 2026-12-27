@@ -58,8 +58,8 @@ version line can only change by changing that line, together with its readers an
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
   then the newest lines.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`), `appeared` or
-  `resolved`, kind, server, subject (`-` when none; a UNIT always has
-  one, so there `-` is the unit's name), detail. Open problems are found by replaying the file,
+  `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
+  APP always has one, so there `-` is its name), detail. Open problems are found by replaying the file,
   so there is no second state file.
 - **Export** (`e` on the log page): `~/stix-log-<date>-<time>.txt`, the log as the screen shows
   it, for people; not read back.
