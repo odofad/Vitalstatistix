@@ -265,7 +265,7 @@ fn split_line(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Values lose control characters and hidden format characters (rulebook §16, [`hidden`]).
-fn clean_value(v: &str) -> String {
+pub fn clean_value(v: &str) -> String {
     v.chars().filter(|c| !hidden(*c)).collect()
 }
 

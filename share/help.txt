@@ -328,8 +328,9 @@ The whole list is stale or offline at once
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
 
 The Hub box says "the check stopped"
-  A fault in stix itself. The next check starts as usual (r starts one now). If it comes back,
-  run `stix status`: it prints what went wrong. Please report that.
+  A fault in stix itself; the line says where, and what went wrong. The next check starts as
+  usual (r starts one now). If it comes back, please report that line. A line that is cut off
+  can be read whole with `stix status`, but only if the check stops there too.
 
 The dashboard says the window is too small
   Make the terminal at least 120 x 36, or use `stix status`.
