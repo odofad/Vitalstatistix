@@ -25,7 +25,7 @@ const TEXT_MAX: u64 = 1024 * 1024;
     target_arch = "sparc",
     target_arch = "sparc64"
 )))]
-const O_NONBLOCK: i32 = 0o4000;
+pub const O_NONBLOCK: i32 = 0o4000;
 
 /// Creates the folder `path` with mode 700, or takes group and others off an existing one.
 /// Folders above it are created with the usual mode: they are not only stix's.
