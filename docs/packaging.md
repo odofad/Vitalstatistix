@@ -60,10 +60,10 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 | Field | Value | Why |
 | --- | --- | --- |
-| Depends | `openssh-client`, `cron`, `iproute2` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses |
+| Depends | `openssh-client`, `cron`, `iproute2`, `procps` | `scp`/`sftp`/`ssh`; the cron job; `ip` for the addresses; `/usr/bin/kill`, with which stix stops a tool that takes too long, and what it started |
 | Recommends | `iputils-ping`, `smartmontools` | the dashboard's ping (`p`); `smartctl`, without which a failing drive is never reported (`smart=not_present`). It comes with its own service, `smartmontools` (alias `smartd`), which stix doesn't use, and which fails on a real machine without SMART disks; in a virtual machine it doesn't start. One package serves every role, so hubs and clients get it too; `--no-install-recommends` leaves it out |
 | Suggests | `zfsutils-linux`, `fail2ban`, `openssh-server` | read when present (`not_present` otherwise); the hub needs `openssh-server` |
-| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo` | |
+| Build-Depends | `debhelper-compat (= 13)`, `rustc (>= 1.89)`, `cargo`, `procps` | the tests stop tools too; `script`, which gives the terminal tests their terminal, comes with `util-linux` |
 
 Some tools the collector uses are not in the list:
 
