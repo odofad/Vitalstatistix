@@ -98,12 +98,76 @@ ended() {
   return "$rc"
 }
 
+# Sets PROC_GROUP and PROC_START, the process group and the start time in ticks since boot, for
+# process $1: fields 5 and 22 of its stat file. Both are empty when it is gone, a zombie
+# included. The command's name, in brackets before them, can hold anything, so they are
+# counted from its last bracket. No subshell: survivor reads every process.
+read_process() {
+  local stat="" f
+  PROC_GROUP="" PROC_START=""
+  { IFS= read -r -d '' stat < "/proc/$1/stat" || true; } 2>/dev/null
+  read -ra f <<<"${stat##*) }"
+  case "${f[0]:-Z}" in Z|X) return 0 ;; esac
+  PROC_GROUP="${f[2]:-}" PROC_START="${f[19]:-}"
+}
+
+# "PID START" of a process that is left in process group $1, or nothing.
+survivor() {
+  local dir
+  for dir in /proc/[0-9]*; do
+    read_process "${dir#/proc/}"
+    if [ "$PROC_GROUP" = "$1" ]; then echo "${dir#/proc/} $PROC_START"; return; fi
+  done
+}
+
+# Tools that survived being killed, so that none is started again while its old process is
+# there: they would pile up, one per run. One file per tool, `stuck.NAME` in STATE_DIR, a line
+# "BOOT PID START SUBJECT" per process. The start time tells a process from a later one with
+# the same id, the boot id one from before a reboot.
+
+# is_stuck NAME SUBJECT: whether that tool is still there from an earlier run. Lines of
+# processes that are gone, or that make no sense, are dropped.
+is_stuck() {
+  local file="$STATE_DIR/stuck.$1" now boot pid start subject keep="" rc=1
+  [ -f "$file" ] || return 1
+  now=$(boot_id)
+  while read -r boot pid start subject || [ -n "$boot" ]; do
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    read_process "$pid"
+    if [ "$boot" != "$now" ] || [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
+    keep+="$boot $pid $start $subject"$'\n'
+    [ "$subject" != "$2" ] || rc=0
+  done < "$file"
+  if [ -z "$keep" ]; then rm -f "$file"
+  else { printf '%s' "$keep" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+  fi
+  return "$rc"
+}
+
+boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
+
+# "PID START" of what the last `limited` could not kill.
+SURVIVOR=""
+
+# guarded NAME SUBJECT SECONDS TOOL...: `limited`, but 124 at once when is_stuck. NAME is ours,
+# never a tool's output: it becomes a file name.
+guarded() {
+  local name="$1" subject="$2" rc=0
+  shift 2
+  ! is_stuck "$name" "$subject" || return 124
+  SURVIVOR=""
+  limited "$@" || rc=$?
+  [ -z "$SURVIVOR" ] || { echo "$(boot_id) $SURVIVOR $subject" >> "$STATE_DIR/stuck.$name"; } 2>/dev/null || true
+  return "$rc"
+}
+
 # limited SECONDS TOOL...: run a tool (never a shell function) for at most that long, stdout
 # only. Gives its exit status, or 124 when it ran out of time.
 # `timeout` is not enough: Ubuntu's kills only the tool, whose children go on holding its
 # output, and it waits for ever for a tool that is stuck in the kernel (a dead disk or pool).
 # So the tool gets a session, and with it a process group, of its own, and the group is
-# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind.
+# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind,
+# in SURVIVOR.
 # It then holds neither the lock (9), nor cron's mail (3), nor the caller's pipe: only `cat`
 # writes to that, and cat can be stopped.
 limited() {
@@ -122,19 +186,25 @@ limited() {
     kill -KILL -- "-$pid" || true
     # What the tool wrote is still on its way; if it doesn't end, the answer isn't whole.
     ended "$relay" "$rest" || { [ "$?" -ne 124 ] || { kill "$relay" || true; rc=124; }; }
+    if [ "$rest" -eq 1 ]; then
+      SURVIVOR=$(survivor "$pid")
+      # It may only be on its way out: look again before calling it stuck.
+      [ -z "$SURVIVOR" ] || { sleep 1; SURVIVOR=$(survivor "$pid"); }
+    fi
   } 2>/dev/null
   return "$rc"
 }
 
 # A probe's tool under PROBE_SECONDS. Fails only when it ran out of time or was killed, so
 # `out=$(run tool | parser) || out=unknown` never takes half an answer for a whole one; that
-# needs pipefail, and a parser that doesn't fail itself. One that ran out of time is noted in
-# HUNG_FILE, as TOOL_NAME when that is set; one that something else killed (137, such as a
-# lack of memory) gave no answer either, but didn't hang.
+# needs pipefail, and a parser that doesn't fail itself. TOOL_NAME: its name when that isn't
+# the first word. TOOL_SUBJECT: what it is asked about, when it can hang for one and not another.
+# One that ran out of time, or is still stuck from an earlier run, is noted in HUNG_FILE; one
+# that something else killed (137, such as a lack of memory) gave no answer, but didn't hang.
 run() {
-  local rc=0
-  limited "$PROBE_SECONDS" "$@" || rc=$?
-  [ "$rc" -ne 124 ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "${TOOL_NAME:-${1##*/}}" >> "$HUNG_FILE"
+  local rc=0 name="${TOOL_NAME:-${1##*/}}"
+  guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
+  [ "$rc" -ne 124 ] || [ -z "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE"
   case "$rc" in 124|137) return 124 ;; esac
 }
 
@@ -410,8 +480,9 @@ probes_hung() {
 
 # SMART once a day; the result is kept in STATE_DIR between runs. A drive that
 # hangs is passed over, but the second one ends the round, so a hung controller costs two
-# limits and not one per drive. A hang means `unknown`, unless a drive that answered has
-# failed, and that result is not kept: the next run asks again.
+# limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
+# `unknown`, unless a drive that answered has failed, and that result is not kept: the next
+# run asks again.
 probe_smart() {
   local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0
   local -a args
@@ -425,7 +496,7 @@ probe_smart() {
     line="${line%%#*}"
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
-    verdict=$(run smartctl -H "${args[@]}" | parse_smart_health) || {
+    verdict=$(TOOL_SUBJECT="${args[*]}" run smartctl -H "${args[@]}" | parse_smart_health) || {
       hung=$((hung + 1))
       [ "$hung" -lt 2 ] || break
       continue
@@ -540,9 +611,9 @@ read_health() {
   # shellcheck disable=SC2016
   local script='test -r "$1" || exit 4; test -f "$1" || exit 5; stat -c %Y -- "$1" && head -c 4096 -- "$1"'
   if is_root; then
-    limited "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path"
+    guarded health "$path" "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path"
   else
-    limited "$APP_READ_SECONDS" sh -c "$script" sh "$path"
+    guarded health "$path" "$APP_READ_SECONDS" sh -c "$script" sh "$path"
   fi
 }
 
