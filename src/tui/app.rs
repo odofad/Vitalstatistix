@@ -177,6 +177,15 @@ impl App {
         self.servers.len() + self.no_file.len()
     }
 
+    /// A check starts. It takes the dashboard's message away, and not the check's end: that can come
+    /// before the message was ever drawn.
+    pub fn check_started(&mut self) {
+        self.refreshing = true;
+        if self.screen == Screen::Dashboard {
+            self.message = None;
+        }
+    }
+
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
@@ -201,9 +210,6 @@ impl App {
         self.checked = Some(at);
         self.error = None;
         self.srv_sel = (0..self.row_count()).find(|&i| self.row_name(i) == keep.as_deref()).unwrap_or(0);
-        if self.screen == Screen::Dashboard {
-            self.message = None;
-        }
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
     }
 

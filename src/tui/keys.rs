@@ -121,7 +121,7 @@ impl App {
             Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
         };
         if self.no_file.contains(&name) {
-            self.message = Some(format!("{name} has no file on the hub yet"));
+            self.message = Some(format!("{name} has no file on the hub"));
         }
         self.servers.iter().any(|s| s.name == name).then_some(name)
     }

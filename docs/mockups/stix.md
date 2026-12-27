@@ -520,7 +520,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                              │║                                                      ║
 │ Current problems only. Resolved ones are logged.             │║ fresh → stale → offline                              ║
 └──────────────────────────────────────────────────────────────┘╚══════════════════════════════════════════════════════╝
- ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q … web03 has no file on the hub yet
+ ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit  web03 has no file on the hub
 ```
 
 ## Hub unreachable, 120x36

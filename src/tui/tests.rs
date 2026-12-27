@@ -649,14 +649,14 @@ fn a_missing_server_is_as_yellow_as_its_problem() {
 #[test]
 fn a_missing_server_opens_nothing_and_says_why() {
     let mut a = app(&with_missing(&["web03"]));
-    let why = Some("web03 has no file on the hub yet");
+    let why = Some("web03 has no file on the hub");
     a.focus = Pane::Servers;
     press(&mut a, &[KeyCode::Down; 9]);
     assert_eq!(a.srv_sel, 3, "the cursor reaches it");
     for k in [KeyCode::Enter, KeyCode::Char('d'), KeyCode::Char('p')] {
         assert!(press(&mut a, &[k]).is_empty());
         assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "{k:?}");
-        assert!(a.ping.is_none() && screen(&a, 120, 36).contains("web03 has no file on the hub yet"));
+        assert!(a.ping.is_none() && screen(&a, 120, 36).contains("web03 has no file on the hub"));
         press(&mut a, &[KeyCode::Home]);
         assert_eq!(a.message, None, "gone at the next key");
         press(&mut a, &[KeyCode::Down; 9]);
@@ -665,6 +665,25 @@ fn a_missing_server_opens_nothing_and_says_why() {
     press(&mut a, &[KeyCode::Down; 9]);
     press(&mut a, &[KeyCode::Enter]);
     assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "its line in Problems");
+}
+
+/// A check can end between the key and the next frame: what the key said must still be drawn.
+#[test]
+fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {
+    let missing = with_missing(&["web03"]);
+    let mut a = app(&missing);
+    a.focus = Pane::Servers;
+    a.check_started();
+    press(&mut a, &[KeyCode::Down; 9]);
+    press(&mut a, &[KeyCode::Char('p')]);
+    a.set_check(&missing);
+    assert!(screen(&a, 120, 36).contains("web03 has no file on the hub"));
+    a.check_started();
+    assert!(a.refreshing && a.message.is_none(), "so the times of the checks come back by themselves");
+    a.open(Screen::Log);
+    a.message = Some("exported to ~/a.txt".into());
+    a.check_started();
+    assert!(a.message.is_some(), "a page has no other use for that line");
 }
 
 #[test]
@@ -679,7 +698,7 @@ fn the_selection_stays_on_a_missing_server_that_reports() {
     c.fetched.servers.push(cached("web03", vitals("healthy-resolute.vitals", &[]), 0));
     press(&mut a, &[KeyCode::Enter]);
     a.set_check(&c);
-    assert_eq!((a.servers[a.srv_sel].name.as_str(), a.message.as_deref()), ("web03", None));
+    assert_eq!(a.servers[a.srv_sel].name, "web03");
     press(&mut a, &[KeyCode::Enter]);
     assert_eq!(a.detail.as_deref(), Some("web03"));
     press(&mut a, &[KeyCode::Esc]);
