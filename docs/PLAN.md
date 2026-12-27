@@ -90,7 +90,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | --- | --- |
 | fresh | under 15 min |
 | stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock (this client’s when the hub’s can’t be read): it has no age to judge |
-| offline | over 35 min |
+| offline | over 35 min, or the same date in the future on its file for over 35 min |
 
 | Problem | Raised when | Cleared when |
 | --- | --- | --- |
@@ -107,17 +107,19 @@ State comes from the hub file’s modification time, which is the arrival time b
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
-| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes |
+| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes; for a file dated in the future, when one with a sane date arrives |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |
-| HUB | the client cannot fetch from the hub | a fetch works |
+| HUB | the client cannot fetch from the hub; or it can, and something about the fetch needs saying: servers not copied, or the hub's clock can't be read (`its clock can't be read; ages use this computer's clock`) | a fetch works; that no longer holds |
 
 Updates available is not a problem; it turns the node red in the Servers pane. `unknown` values show in the detail view only.
 
 **How problems combine**
 
-- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. A **stale** server shows STALE plus the problems in its last file.
+- An **offline** server shows only OFFLINE: its file's values are over 35 minutes old, so problems read from them would be guesses. One exception: a file dated in the future keeps its CLOCK line beside OFFLINE until a file with a sane date arrives, because that line says why the file's own time is no help. A **stale** server shows STALE plus the problems in its last file.
+- A **file dated in the future** has no age, so the client counts how long it has seen that same date (`~/.cache/stix/.future`, by its own clock). A server that still reports sends a new date each time and stays stale with its CLOCK line. The same date for more than 35 minutes is OFFLINE, however far ahead it is, and also once the clocks have caught up with it. The time in "no vitals for" is then counted from when the date was first seen. Only a file copied in this check starts the count, and a new date starts it afresh. So does a missing or damaged record. The client closed for a night and the same date still there is OFFLINE at once.
+- While the **hub's clock can't be read** (its folder is full, or this client's probe file can't be written), ages and future dates are measured with this client's clock and a HUB line says so; everything is judged as usual. If this client's clock is also more than 5 minutes slow, every server that just reported shows as stale with a CLOCK line, until the hub's clock can be read again.
 - While the **hub is unreachable**, stix shows HUB plus exactly the problems it showed last time (the open problems in its log), and judges nothing else: it cannot tell a dead server from a dead hub, and re-judging old copies would log changes that never happened. Only HUB appearing and resolving is logged; once the hub is back, normal judging resumes.
 - An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.

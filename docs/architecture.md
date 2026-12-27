@@ -30,6 +30,7 @@ last line end=1              vitals                                       dashbo
 | `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
 | `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
+| `future.rs` | how long each file date in the future has been seen (`.future`); the same one for 35 minutes is offline |
 | `waits.rs` | how many checks and how long each server has gone without a copy (`.waits`); sets the copy order, and when an old copy is judged by age again |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
@@ -70,8 +71,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 4. Every cached server is judged: state from the file's age, problems from its values and
    history, CLOCK from its timestamp against its arrival (or from a file dated in the
    future), DUPLICATE from its machine ids. Ages and future dates use the hub's clock from
-   the probe, or this client's when the probe could not be read; a client clock more than 5
-   minutes off gets its own CLOCK line.
+   the probe, or this client's when the probe could not be read (a HUB line says so); a
+   client clock more than 5 minutes off gets its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.
 5. Changes against the log's open problems are appended to the log.
@@ -93,7 +94,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
-| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits` | client |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits`, `.future` | client |
 | `~/.local/state/stix/problems.log` | the problem log | client |
 
 ## Trust boundaries

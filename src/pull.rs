@@ -460,6 +460,7 @@ mod tests {
         let copied = RefCell::new(Vec::new());
         let sftp = |run, batch: &str, _| {
             if run == Run::List {
+                fs::write(inc.join(".clock"), "").unwrap();
                 return Ok(ran(0, &listing(names)));
             }
             for l in batch.lines() {

@@ -15,9 +15,11 @@ use std::time::{Duration, SystemTime};
 
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
 use crate::pull::{pull, Pulled};
 use crate::setup;
+use crate::status;
 use crate::vitals::{key, ParseError, Vitals};
 use crate::waits;
 
@@ -87,6 +89,8 @@ pub struct Cached {
     /// How far that file is dated ahead of the hub's clock, or of this client's when the hub's
     /// is unknown; zero when it isn't.
     pub ahead: Duration,
+    /// Set while that file is one that was dated in the future when this client first saw it.
+    pub future: Option<status::Future>,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
@@ -133,6 +137,8 @@ pub enum Warning {
     /// The time limit passed before every file was copied: `missing` of the `of` this check
     /// was to copy didn't come, whatever the reason.
     Unfinished { missing: usize, of: usize },
+    /// This client's probe file could not be written or read back.
+    ClockUnknown,
 }
 
 impl Warning {
@@ -142,6 +148,7 @@ impl Warning {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
+            Self::ClockUnknown => "clock",
         }
     }
 
@@ -154,6 +161,7 @@ impl Warning {
                 let servers = if of == 1 { "server" } else { "servers" };
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
+            Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
         }
     }
 }
@@ -240,6 +248,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let mut listed = None;
     let mut passed_over = Plan::default();
     let mut overdue = BTreeSet::new();
+    let mut copied = None;
     let (hub_error, clock_offset) = match pulled {
         Pulled::Listed { plan, hub_now, unfinished } => {
             if !plan.left_out.is_empty() {
@@ -256,6 +265,10 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
             }
             overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
             listed = Some(plan.listed());
+            copied = Some(plan.take.iter().filter(|e| e.refused.is_none()).map(|e| e.name.clone()).collect());
+            if hub_now.is_none() {
+                warnings.push(Warning::ClockUnknown);
+            }
             passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
@@ -263,6 +276,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     };
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
+    future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
     }
@@ -470,7 +484,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, ahead, unreadable, duplicate, left_out: false });
+        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, duplicate, left_out: false });
     }
     Ok(out)
 }

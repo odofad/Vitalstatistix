@@ -178,7 +178,7 @@ mod tests {
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
         assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
         assert_eq!(f.servers[0].unreadable, None, "the link's fault is no bad fetch");
-        (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].ahead))
+        (!f.servers[0].left_out).then(|| status::state(f.servers[0].age, f.servers[0].future))
     }
 
     /// A cache with a good copy of `late`, 10 minutes old at minute 0.
