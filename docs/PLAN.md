@@ -93,7 +93,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | State | File age |
 | --- | --- |
 | fresh | under 15 min |
-| stale | 15 to 35 min (1–3 drops missed) |
+| stale | 15 to 35 min (1–3 drops missed), or dated more than 5 min ahead of the hub’s clock: it has no age to judge |
 | offline | over 35 min |
 
 | Problem | Raised when | Cleared when |
@@ -112,7 +112,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
-| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off | within 5 minutes |
+| CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
 | APP | `app_<name>=problem`; one per record (`docs/app-health.md`) | that record is gone, the app is `ok`, or its keys are gone |
 | APPS | `apps_dir=unsafe` | the key is gone |

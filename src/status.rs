@@ -52,6 +52,21 @@ pub fn state_for_age(age: Duration) -> State {
     }
 }
 
+/// The state for a file of `age`, dated `ahead` of the hub's clock. One dated in the future
+/// has no age to judge, so it is never called fresh.
+pub fn state(age: Duration, ahead: Duration) -> State {
+    if in_future(ahead) {
+        State::Stale
+    } else {
+        state_for_age(age)
+    }
+}
+
+/// Whether a file dated `ahead` of the hub's clock is further off than clocks normally are.
+pub fn in_future(ahead: Duration) -> bool {
+    ahead.as_secs() > CLOCK_OFF_OVER.unsigned_abs()
+}
+
 /// Declares [`ProblemKind`] and its names in one list, so a new kind can never be
 /// left out of reading the log back (audit A-M12).
 macro_rules! problem_kinds {
@@ -159,6 +174,8 @@ pub struct ServerView<'a> {
     pub vitals: Option<&'a Vitals>,
     /// Age of the file on the hub.
     pub age: Duration,
+    /// How far the file is dated ahead of the hub's clock.
+    pub ahead: Duration,
     /// The newest files failed to parse twice in a row, with the reason.
     pub unreadable: Option<&'a str>,
     /// The server's clock minus the hub's, in seconds: the file's `timestamp`
@@ -188,7 +205,11 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     let mut out = Vec::new();
     for s in servers {
         let minutes = s.age.as_secs() / 60;
-        match state_for_age(s.age) {
+        match state(s.age, s.ahead) {
+            State::Stale if in_future(s.ahead) => {
+                let min = s.ahead.as_secs() / 60;
+                out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("file dated {min} min in the future")));
+            }
             State::Offline => {
                 out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", silence(minutes))));
                 continue;
@@ -204,7 +225,7 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         if let Some(d) = s.duplicate {
             out.push(Problem::new(ProblemKind::Duplicate, s.name, "", d));
         }
-        if let Some(off) = s.skew.filter(|o| o.abs() > CLOCK_OFF_OVER) {
+        if let Some(off) = s.skew.filter(|o| o.abs() > CLOCK_OFF_OVER && !in_future(s.ahead)) {
             let way = if off > 0 { "ahead of" } else { "behind" };
             let min = off.abs() / 60;
             out.push(Problem::new(ProblemKind::Clock, s.name, "", format!("clock {min} min {way} the hub's")));
@@ -393,7 +414,15 @@ mod tests {
     }
 
     fn fresh<'a>(name: &'a str, v: &'a Vitals) -> ServerView<'a> {
-        ServerView { name, vitals: Some(v), age: 3 * MIN, unreadable: None, skew: None, duplicate: None }
+        ServerView {
+            name,
+            vitals: Some(v),
+            age: 3 * MIN,
+            ahead: Duration::ZERO,
+            unreadable: None,
+            skew: None,
+            duplicate: None,
+        }
     }
 
     const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
@@ -436,6 +465,20 @@ mod tests {
         let p = judge(HUB, &[offline]);
         assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
         assert_eq!(p[0].detail, "no vitals for 47 min");
+    }
+
+    #[test]
+    fn a_file_dated_in_the_future_is_stale_with_one_clock_line() {
+        let v = fixture("failed-unit.vitals");
+        let s = ServerView { ahead: 12 * MIN, skew: Some(-12 * 60), ..fresh("a", &v) };
+        let p = judge(HUB, std::slice::from_ref(&s));
+        let shown: Vec<_> = p.iter().map(ToString::to_string).collect();
+        assert_eq!(shown, ["UNIT  a  stix-fail.service failed", "CLOCK  a  file dated 12 min in the future"]);
+        assert_eq!(state(s.age, s.ahead), State::Stale);
+        // Up to 5 minutes is what clocks do: as without it.
+        let near = ServerView { ahead: 5 * MIN, ..fresh("a", &v) };
+        assert_eq!(kinds(&judge(HUB, std::slice::from_ref(&near))), [ProblemKind::Unit]);
+        assert_eq!(state(near.age, near.ahead), State::Fresh);
     }
 
     #[test]
