@@ -42,6 +42,16 @@ APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
+# Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
+# if it ignores that. A tool that hangs would otherwise hold up this run and every later one.
+PROBE_SECONDS=20
+PROBE_GRACE=2
+# The most a tool may write, in bytes. Far more than any of them has to say.
+OUTPUT_MAX=1000000
+APT_CHECK=/usr/lib/update-notifier/apt-check
+APT_HISTORY=/var/log/apt/history.log
+# The accounts stix and syncstix log in with, every few minutes or less: not people.
+SERVICE_ACCOUNTS="vitals stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
 
@@ -73,8 +83,161 @@ on_exit() {
   fi
 }
 
-# Run a command, never fail, stdout only.
-run() { "$@" 2>/dev/null || true; }
+# Wait at most $2 seconds for process $1: its exit status in ENDED, or fails when it still runs.
+# The timer is killed, not asked to stop: a child that bash has just started can lose a TERM
+# while this script has a trap set, and the run would then wait for the whole timer.
+ENDED=""
+ended() {
+  local pid="$1" timer first="" rc=0
+  sleep "$2" >/dev/null 3>&- 9>&- & timer=$!
+  wait -n -p first "$pid" "$timer" || rc=$?
+  # The timer ended first, and wait has collected it: its id may be another process by now.
+  [ "$first" != "$timer" ] || return 1
+  kill -KILL "$timer" || true
+  wait "$timer" || true
+  ENDED="$rc"
+}
+
+# Sets PROC_GROUP and PROC_START, the process group and the start time in ticks since boot, for
+# process $1: fields 5 and 22 of its stat file. Both are empty when it is gone, a zombie
+# included. The command's name, in brackets before them, can hold anything, so they are
+# counted from its last bracket. No subshell: survivor reads every process.
+read_process() {
+  local stat="" f
+  PROC_GROUP="" PROC_START=""
+  { IFS= read -r -d '' stat < "/proc/$1/stat" || true; } 2>/dev/null
+  read -ra f <<<"${stat##*) }"
+  case "${f[0]:-Z}" in Z|X) return 0 ;; esac
+  PROC_GROUP="${f[2]:-}" PROC_START="${f[19]:-}"
+}
+
+# "PID START" of a process that is left in process group $1, or nothing.
+survivor() {
+  local dir
+  for dir in /proc/[0-9]*; do
+    read_process "${dir#/proc/}"
+    if [ "$PROC_GROUP" = "$1" ]; then echo "${dir#/proc/} $PROC_START"; return; fi
+  done
+}
+
+# Tools that survived being killed, so that none is started again while its old process is
+# there: they would pile up, one per run. One file per tool, `stuck.NAME` in STATE_DIR, a line
+# "BOOT PID START SUBJECT" per process. The start time tells a process from a later one with
+# the same id, the boot id one from before a reboot.
+
+# is_stuck NAME SUBJECT: whether that tool is still there from an earlier run. Lines of
+# processes that are gone, or that make no sense, are dropped.
+is_stuck() {
+  local file="$STATE_DIR/stuck.$1" now boot pid start subject keep="" rc=1
+  [ -f "$file" ] || return 1
+  now=$(boot_id)
+  while read -r boot pid start subject || [ -n "$boot" ]; do
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    read_process "$pid"
+    if [ "$boot" != "$now" ] || [ -z "$start" ] || [ "$PROC_START" != "$start" ]; then continue; fi
+    keep+="$boot $pid $start $subject"$'\n'
+    [ "$subject" != "$2" ] || rc=0
+  done < "$file"
+  if [ -z "$keep" ]; then rm -f "$file"
+  else { printf '%s' "$keep" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+  fi
+  return "$rc"
+}
+
+boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || true; }
+
+# What the last `limited` found: OUTCOME is empty when the tool ended, else `hung` or `cut`
+# (it wrote more than OUTPUT_MAX). SURVIVOR is "PID START" of what could not be killed. Not
+# the exit status: smartctl's can be any number, 124 included.
+OUTCOME=""
+SURVIVOR=""
+
+# guarded NAME SUBJECT SECONDS TOOL...: `limited`, but hung at once when is_stuck. NAME is
+# ours, never a tool's output: it becomes a file name.
+guarded() {
+  local name="$1" subject="$2" rc=0
+  shift 2
+  if is_stuck "$name" "$subject"; then OUTCOME="hung"; return 124; fi
+  limited "$@" || rc=$?
+  [ -z "$SURVIVOR" ] || { echo "$(boot_id) $SURVIVOR $subject" >> "$STATE_DIR/stuck.$name"; } 2>/dev/null || true
+  return "$rc"
+}
+
+# Copies stdin to stdout. More than OUTPUT_MAX bytes make it fail, but not with ENDLESS_OK.
+# One process, whichever way: a child of it would outlive its kill and hold the caller's pipe.
+relay() {
+  local part="" size=0
+  [ -z "${ENDLESS_OK:-}" ] || exec cat
+  while IFS= read -r -N 65536 part || [ -n "$part" ]; do
+    size=$((size + ${#part}))
+    [ "$size" -le "$OUTPUT_MAX" ] || exit 1
+    printf '%s' "$part"
+  done
+}
+
+# limited SECONDS TOOL...: run a tool (never a shell function) for at most that long, stdout
+# only. Gives its exit status, or 124 when it hung or was cut: see OUTCOME.
+# `timeout` is not enough: Ubuntu's kills only the tool, whose children go on holding its
+# output, and it waits for ever for a tool that is stuck in the kernel (a dead disk or pool).
+# So the tool gets a session, and with it a process group, of its own, and the group is
+# killed when the tool ends or its time is up. If even that doesn't end it, it is left behind.
+# It then holds neither the lock (9), nor cron's mail (3), nor the caller's pipe: only `relay`
+# writes to that, and it can be stopped. Being on its own, the tool doesn't see Ctrl-C, so the
+# traps pass it on. (Under `set -m` setsid would fork, and none of this would work.)
+limited() {
+  local limit="$1" rc=0 out copier pid timer="" sig
+  shift
+  OUTCOME="" SURVIVOR=""
+  {
+    exec {out}> >(exec 3>&- 9>&-; relay); copier=$!
+    setsid "$@" >&"$out" {out}>&- 3>&- 9>&- & pid=$!
+    # shellcheck disable=SC2064  # these ids, now
+    for sig in INT TERM HUP; do trap "interrupted $sig $pid $copier" "$sig"; done
+    exec {out}>&-
+    if ended "$pid" "$limit"; then
+      rc="$ENDED"
+      kill -KILL -- "-$pid" || true
+      # What the tool wrote is still on its way; if that doesn't end, the answer isn't whole.
+      if ! ended "$copier" "$PROBE_GRACE"; then OUTCOME="hung"
+      elif [ "$ENDED" -eq 1 ]; then OUTCOME="cut"
+      fi
+    else
+      OUTCOME=hung
+      kill -TERM -- "-$pid" || true
+      ended "$pid" "$PROBE_GRACE" || true
+      kill -KILL -- "-$pid" || true
+      ended "$copier" 1 || true
+      SURVIVOR=$(survivor "$pid")
+      # It may only be on its way out: look again before calling it stuck.
+      [ -z "$SURVIVOR" ] || { sleep 1; SURVIVOR=$(survivor "$pid"); }
+    fi
+    kill -KILL "$copier" || true
+    trap - INT TERM HUP
+  } 2>/dev/null
+  [ -z "$OUTCOME" ] || rc=124
+  return "$rc"
+}
+
+# A signal while a tool runs: stop the tool too, then go the way the signal wants.
+interrupted() {
+  kill -KILL -- "-$2" || true
+  # Itself too, in case it has no group yet.
+  kill -KILL "$2" "$3" ${timer:+"$timer"} || true
+  trap - "$1"
+  kill -s "$1" "$BASHPID"
+}
+
+# A probe's tool under PROBE_SECONDS. Fails only when there is no whole answer: it ran out of
+# time, wrote too much or was killed (137). So `out=$(run tool | parser) || out=unknown` never
+# takes half an answer for a whole one; that needs pipefail, and a parser that doesn't fail
+# itself. TOOL_NAME: its name when that isn't the first word. TOOL_SUBJECT: what it is asked
+# about, when it can hang for one and not another. ENDLESS_OK: any amount of output is fine,
+# because the parser keeps only a line or a number of it.
+run() {
+  local rc=0
+  guarded "${TOOL_NAME:-${1##*/}}" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
+  [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ]
+}
 
 # Print key=value with the value made safe for the format.
 kv() {
@@ -125,21 +288,20 @@ parse_zfs() {
 }
 
 # `last -w --time-format iso`: "user <time as printed>" for the newest real
-# login, or nothing. The time is the first ISO field, wherever host sits. The accounts of
-# stix and syncstix log in every few minutes or less; they are not people.
+# login, or nothing. The time is the first ISO field, wherever host sits.
 parse_last_login() {
-  awk 'NF == 0 { next }
-       $1 == "stix" || $1 == "syncstix" || $1 == "vitals" || $1 == "reboot" || $1 == "shutdown" { next }
+  awk -v service=" $SERVICE_ACCOUNTS " 'NF == 0 { next }
+       index(service, " " $1 " ") || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
 }
 
 # sshd journal, newest first (`journalctl -r -o short-iso`): "user <time>" for
-# the newest accepted login that is not the monitor's own or syncstix's, or nothing.
+# the newest accepted login that is not a service account's, or nothing.
 parse_ssh_login() {
-  awk '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
+  awk -v service=" $SERVICE_ACCOUNTS " '/ Accepted (publickey|password|keyboard-interactive[^ ]*) for / {
          for (i = 1; i <= NF; i++) if ($i == "for") { u = $(i + 1); break }
-         if (u == "vitals" || u == "stix" || u == "syncstix") next
+         if (index(service, " " u " ")) next
          print u, $1; exit }'
 }
 
@@ -212,13 +374,15 @@ count_history() {
 
 probe_failed_units() {
   local out
-  out=$(run systemctl --failed --no-legend --plain | awk '{ print $1 }' | paste -sd ' ' -)
+  out=$(run systemctl --failed --no-legend --plain | awk '{ print $1 }' | paste -sd ' ' -) || out=unknown
   echo "${out:-none}"
 }
 
 probe_failed_logins() {
+  local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins
+  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o cat -t sshd -t sshd-session | parse_failed_logins) || n=unknown
+  echo "$n"
 }
 
 # /etc/machine-id: 32 lowercase hex digits, or unknown.
@@ -238,20 +402,25 @@ probe_machine_id() {
 probe_sudo() {
   local out
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  out=$(run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo)
+  out=$(ENDLESS_OK=1 run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
   echo "${out:-none}"
 }
 
 # `last` first (wtmp, includes console logins); where it is not installed, as on
-# stock 26.04 cloud images, the newest accepted SSH login from the journal.
+# stock 26.04 cloud images, the newest accepted SSH login from the journal. Both list the
+# newest first, so a login found before the time ran out stands; none found is then
+# `unknown`, not `none`, and the journal can't settle it for `last`.
 probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
-    line=$(run last -w --time-format iso | parse_last_login)
+    # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login) \
+      || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    line=$(run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session | parse_ssh_login)
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run journalctl -r --no-pager -o short-iso -t sshd -t sshd-session \
+      | parse_ssh_login) || wait "$!" || { echo unknown; return; }
   fi
   [ -n "$line" ] || { echo none; return; }
   user="${line%% *}"
@@ -259,22 +428,26 @@ probe_last_login() {
   echo "$user ${when:-unknown}"
 }
 
+# The older log only when the newer one has no upgrade.
 probe_last_upgrade() {
-  local raw when
-  raw=$( { [ -f /var/log/apt/history.log.1.gz ] && run zcat /var/log/apt/history.log.1.gz
-           [ -f /var/log/apt/history.log ] && cat /var/log/apt/history.log; } 2>/dev/null | parse_last_upgrade || true)
+  local raw="" when
+  [ -f "$APT_HISTORY" ] && raw=$(parse_last_upgrade 2>/dev/null < "$APT_HISTORY")
+  if [ -z "$raw" ] && [ -f "$APT_HISTORY.1.gz" ]; then
+    raw=$(ENDLESS_OK=1 run zcat "$APT_HISTORY.1.gz" | parse_last_upgrade) || raw=""
+  fi
   when=$(utc_iso "$raw")
   echo "${when:-unknown}"
 }
 
 probe_updates() {
   local counts n
-  if [ -x /usr/lib/update-notifier/apt-check ]; then
+  if [ -x "$APT_CHECK" ]; then
     # apt-check prints "upgrades;security" on stderr.
-    counts=$(/usr/lib/update-notifier/apt-check 2>&1 >/dev/null || true)
+    # shellcheck disable=SC2016  # "$1" is for the inner sh
+    counts=$(TOOL_NAME=apt-check run sh -c 'exec "$1" 2>&1 >/dev/null' sh "$APT_CHECK") || counts=""
     n="${counts%%;*}"
   elif command -v apt-get >/dev/null 2>&1; then
-    n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | grep -c '^Inst ' || true)
+    n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | { grep -c '^Inst ' || true; }) || n=""
   fi
   case "${n:-}" in
     ''|*[!0-9]*) echo unknown ;;
@@ -286,9 +459,9 @@ probe_updates() {
 probe_gpu() {
   local out=""
   if command -v nvidia-smi >/dev/null 2>&1; then
-    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu)
+    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu) || out=""
   elif command -v rocm-smi >/dev/null 2>&1; then
-    out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu)
+    out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
   else
     echo not_present; return
   fi
@@ -299,44 +472,68 @@ probe_fail2ban() {
   local status jail n banned=0
   command -v fail2ban-client >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  status=$(run fail2ban-client status)
+  status=$(run fail2ban-client status) || status=""
   [ -n "$status" ] || { echo unknown; return; }
   while read -r jail; do
-    n=$(run fail2ban-client status "$jail" | parse_banned)
+    n=$(run fail2ban-client status "$jail" | parse_banned) || { echo unknown; return; }
     banned=$((banned + ${n:-0}))
   done < <(printf '%s\n' "$status" | parse_jail_list)
   echo "banned $banned"
 }
 
 probe_zfs() {
+  local out
   command -v zpool >/dev/null 2>&1 || { echo not_present; return; }
-  run zpool status -x | parse_zfs
+  out=$(run zpool status -x | parse_zfs) || out=unknown
+  echo "$out"
 }
 
-# SMART once a day; the result is kept in STATE_DIR between runs.
+probe_root_pct() {
+  local pct
+  pct=$(run df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  echo "$pct"
+}
+
+probe_ips() {
+  local ips
+  ips=$(run ip -4 -o addr show | parse_ips) || ips=unknown
+  echo "$ips"
+}
+
+# SMART once a day; the result is kept in STATE_DIR between runs. A drive that
+# hangs is passed over, but the second one ends the round, so a hung controller costs two
+# limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
+# `unknown`, unless a drive that answered has failed, and that result is not kept: the next
+# run asks again.
 probe_smart() {
-  local result="$STATE_DIR/smart" line verdict checked=0 failed=0
+  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0
   local -a args
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
   if [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
     cat "$result"; return
   fi
+  drives=$(run smartctl --scan) || { echo unknown; return; }
   while read -r line; do
     line="${line%%#*}"
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
-    verdict=$(run smartctl -H "${args[@]}" | parse_smart_health)
+    verdict=$(TOOL_SUBJECT="${args[*]}" run smartctl -H "${args[@]}" | parse_smart_health) || {
+      hung=$((hung + 1))
+      [ "$hung" -lt 2 ] || break
+      continue
+    }
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
       failed) checked=$((checked + 1)); failed=1 ;;
     esac
-  done < <(run smartctl --scan)
+  done <<<"$drives"
   if [ "$failed" -eq 1 ]; then verdict=warning
+  elif [ "$hung" -gt 0 ]; then verdict=unknown
   elif [ "$checked" -gt 0 ]; then verdict=healthy
   else verdict=not_present
   fi
-  printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"
+  [ "$hung" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
   echo "$verdict"
 }
 
@@ -436,9 +633,9 @@ read_health() {
   # shellcheck disable=SC2016
   local script='test -r "$1" || exit 4; test -f "$1" || exit 5; stat -c %Y -- "$1" && head -c 4096 -- "$1"'
   if is_root; then
-    timeout "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path" 2>/dev/null
+    guarded health "$path" "$APP_READ_SECONDS" runuser -u nobody -- sh -c "$script" sh "$path"
   else
-    timeout "$APP_READ_SECONDS" sh -c "$script" sh "$path" 2>/dev/null
+    guarded health "$path" "$APP_READ_SECONDS" sh -c "$script" sh "$path"
   fi
 }
 
@@ -581,6 +778,8 @@ main() {
   flock -n 9 || exit 0
 
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+  # Left by a run that was killed; the lock says that none is busy now.
+  rm -f "$STATE_DIR"/out.??????
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
   case "$host" in ''|*[!A-Za-z0-9._-]*|.*) die "unusable hostname '$host'" ;; esac
@@ -592,10 +791,10 @@ main() {
   mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
   mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
-  root_pct=$(df -P / | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }')
+  root_pct=$(probe_root_pct)
   up_s=$(awk '{ print int($1) }' /proc/uptime)
   uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
-  ips=$(run ip -4 -o addr show | parse_ips)
+  ips=$(probe_ips)
 
   current=$(
     kv timestamp "$ts"
