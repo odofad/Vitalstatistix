@@ -15,9 +15,12 @@ use std::time::{Duration, SystemTime};
 
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
+use crate::private;
 use crate::pull::{pull, Pulled};
 use crate::setup;
+use crate::status;
 use crate::vitals::{key, ParseError, Vitals};
 use crate::waits;
 
@@ -84,9 +87,11 @@ pub struct Cached {
     pub vitals: Option<Vitals>,
     /// Age of the file the age is read from (the good copy, else the bad one).
     pub age: Duration,
-    /// How far that file is dated ahead of the hub's clock; zero when it isn't, or when the
-    /// hub answered and its clock is unknown. With the hub away, ahead of this client's.
+    /// How far that file is dated ahead of the hub's clock, or of this client's when the hub's
+    /// is unknown; zero when it isn't.
     pub ahead: Duration,
+    /// Set while that file is one that was dated in the future when this client first saw it.
+    pub future: Option<status::Future>,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
     /// Two machines write this server's file: their machine ids took turns lately.
@@ -133,6 +138,8 @@ pub enum Warning {
     /// The time limit passed before every file was copied: `missing` of the `of` this check
     /// was to copy didn't come, whatever the reason.
     Unfinished { missing: usize, of: usize },
+    /// This client's probe file could not be written or read back.
+    ClockUnknown,
 }
 
 impl Warning {
@@ -142,6 +149,7 @@ impl Warning {
             Self::LeftOut(_) => "files",
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
+            Self::ClockUnknown => "clock",
         }
     }
 
@@ -154,6 +162,7 @@ impl Warning {
                 let servers = if of == 1 { "server" } else { "servers" };
                 format!("fetch did not finish: {missing} of {of} {servers} not copied")
             }
+            Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
         }
     }
 }
@@ -220,7 +229,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// Only for local file problems; an unreachable hub is reported in
 /// [`Fetched::hub_error`] with the last good cache.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime) -> Result<Fetched> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let incoming = paths.cache.join(INCOMING);
     // A check that was killed may have left files behind.
     clear_folder(&incoming)?;
@@ -240,6 +249,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let mut listed = None;
     let mut passed_over = Plan::default();
     let mut overdue = BTreeSet::new();
+    let mut copied = None;
     let (hub_error, clock_offset) = match pulled {
         Pulled::Listed { plan, hub_now, unfinished } => {
             if !plan.left_out.is_empty() {
@@ -256,6 +266,10 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
             }
             overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
             listed = Some(plan.listed());
+            copied = Some(plan.take.iter().filter(|e| e.refused.is_none()).map(|e| e.name.clone()).collect());
+            if hub_now.is_none() {
+                warnings.push(Warning::ClockUnknown);
+            }
             passed_over = plan;
             (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
         }
@@ -263,13 +277,9 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     };
     let hub_now = clock_offset.map_or(now, |off| shift(now, off));
     let mut servers = load_cache(&paths.cache, hub_now)?;
+    future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     for s in &mut servers {
         s.left_out = passed_over.is_passed_over(&s.name) && !overdue.contains(&s.name);
-        // Not judged by a hub whose time is unknown. With the hub away nothing is judged, and
-        // the row needs this to stay as it was.
-        if hub_error.is_none() && clock_offset.is_none() {
-            s.ahead = Duration::ZERO;
-        }
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
 }
@@ -309,7 +319,7 @@ pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
 
 /// The lock file `<cache>/.lock`, created if needed, and its path.
 fn lock_file(paths: &Paths) -> Result<(fs::File, PathBuf)> {
-    fs::create_dir_all(&paths.cache).ctx(|| format!("creating {}", paths.cache.display()))?;
+    private::dir(&paths.cache)?;
     let path = paths.cache.join(".lock");
     let f = fs::OpenOptions::new()
         .create(true)
@@ -475,7 +485,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, ahead, unreadable, duplicate, left_out: false });
+        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, duplicate, left_out: false });
     }
     Ok(out)
 }
@@ -618,11 +628,28 @@ pub fn read_small(path: &Path) -> Result<String> {
     }
 }
 
-/// Writes a small bookkeeping file through a temp file and a rename.
+/// Writes a small bookkeeping file through a temp file and a rename. No temp file is left
+/// when that fails, and a folder with something in it is left alone.
 pub fn write_small(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
-    fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
+    // An empty folder in its place goes; that is all `remove_dir` can do, and it fails on a file.
+    let _ = fs::remove_dir(path);
+    let done = fs::write(&tmp, text)
+        .ctx(|| format!("writing {}", tmp.display()))
+        .and_then(|()| fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display())));
+    if done.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    done
+}
+
+/// Keeps `text` as the record `path`, or no file when there is nothing to note.
+pub fn keep_record(path: &Path, text: &str) -> Result<()> {
+    if text.is_empty() {
+        remove_if_there(path)
+    } else {
+        write_small(path, text)
+    }
 }
 
 /// Removes a file; one that is already gone is fine.
@@ -724,7 +751,7 @@ mod tests {
         };
         assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
         assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
-        assert_eq!(ahead(None).1, 0, "the hub's clock is unknown");
+        assert_eq!(ahead(None).1, 12, "the hub's clock is unknown: this client's is left to go by");
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
         let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
         assert!(s.ahead > 11 * MIN, "only this client's clock is left to go by");
@@ -879,5 +906,33 @@ mod tests {
         assert!(!valid_machine_id("0123"));
         assert!(!valid_machine_id("0123456789ABCDEF0123456789ABCDEF"));
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// What stands in the way of a record: an empty folder goes, one with something in it stays,
+    /// and either way no temp file is left (the reviewer's case).
+    #[test]
+    fn a_folder_where_a_record_belongs() {
+        for name in [".waits", ".future"] {
+            let d = std::env::temp_dir().join(format!("stix-record{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&d);
+            let path = d.join(name);
+            fs::create_dir_all(&path).unwrap();
+            keep_record(&path, "x\n").unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), "x\n", "an empty folder is replaced");
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("kept"), "y").unwrap();
+            assert!(keep_record(&path, "x\n").is_err());
+            assert!(keep_record(&path, "").is_err());
+            assert_eq!(fs::read_to_string(path.join("kept")).unwrap(), "y");
+            let left: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(left, [name], "no temp file");
+            // A link to a folder is a file here: replaced, and the folder untouched.
+            let link = d.join(".link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            keep_record(&link, "x\n").unwrap();
+            assert!(!link.is_symlink() && path.join("kept").exists());
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 }

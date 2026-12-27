@@ -264,6 +264,35 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// Any key holder can take the mode off this client's probe file on the hub, so that its
+    /// clock can't be read. A file dated in the future must not look fresh for that.
+    #[test]
+    fn a_spoiled_probe_file_hides_no_future_date() {
+        use std::os::unix::fs::PermissionsExt;
+        if !Path::new(SFTP_SERVER).exists() {
+            return;
+        }
+        let (d, hub, inc) = folders("probe");
+        let now = SystemTime::now();
+        fs::write(hub.join("a.vitals"), healthy()).unwrap();
+        let file = fs::File::options().write(true).open(hub.join("a.vitals")).unwrap();
+        file.set_modified(now + Duration::from_secs(12 * 60 + 30)).unwrap();
+        let probe = hub.join(format!(".clock-{}", probe_name()));
+        fs::write(&probe, "").unwrap();
+        fs::set_permissions(&probe, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(&probe).is_ok() {
+            return; // root can read it all the same
+        }
+        let dir = hub.to_string_lossy().into_owned();
+        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, LIMIT, &Known::new()).unwrap();
+        assert!(matches!(p, Pulled::Listed { hub_now: None, unfinished: false, .. }), "listed, its clock unknown");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        let f = fetch::take_in(p, &paths, &inc, now).unwrap();
+        assert_eq!(f.clock_offset, None);
+        assert_eq!(f.servers[0].ahead.as_secs() / 60, 12, "{:?}", f.servers[0]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     fn listing(names: &[&str]) -> String {
         names.iter().map(|n| format!("-rw-r----- ? vitals vitals 3000 Dec 27 00:58 /files/{n}.vitals\n")).collect()
     }
@@ -431,6 +460,7 @@ mod tests {
         let copied = RefCell::new(Vec::new());
         let sftp = |run, batch: &str, _| {
             if run == Run::List {
+                fs::write(inc.join(".clock"), "").unwrap();
                 return Ok(ran(0, &listing(names)));
             }
             for l in batch.lines() {
