@@ -222,6 +222,20 @@ fn server_lines(app: &App, s: &ServerRow, on: bool, focused: bool) -> Vec<Line<'
     ]
 }
 
+/// The row of a name without a file: as high as the others, with a dash for what isn't known.
+fn no_file_lines(name: &str, on: bool) -> Vec<Line<'static>> {
+    vec![
+        Line::from(vec![
+            Span::raw(format!(" {}", sel(on))),
+            Span::styled(fit(name, 14), warn()),
+            Span::styled("no file on the hub", warn()),
+        ]),
+        Line::styled("   –", dim()),
+        Line::styled("   up –   last login: –", dim()),
+        Line::styled("   last upgrade: –", dim()),
+    ]
+}
+
 fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Servers;
     let block = pane(&format!("Servers ({})", app.servers.len()), focused);
@@ -233,15 +247,19 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let fits = usize::from(inner.height).saturating_sub(2) / SERVER_ROWS;
     let top = top_for(app.srv_sel, fits);
     let mut lines = Vec::new();
-    if app.servers.is_empty() {
+    if app.row_count() == 0 {
         let msg = app.waiting().map_or("  No server files on the hub yet.", no_answer_yet);
         lines.push(Line::styled(msg, dim()));
     }
-    for (i, s) in app.servers.iter().enumerate().skip(top).take(fits) {
+    for i in (top..app.row_count()).take(fits) {
         lines.push(sep.clone());
-        lines.extend(server_lines(app, s, i == app.srv_sel, focused));
+        let on = i == app.srv_sel;
+        lines.extend(match app.servers.get(i) {
+            Some(s) => server_lines(app, s, on, focused),
+            None => no_file_lines(app.row_name(i).unwrap_or_default(), on),
+        });
     }
-    if !app.servers.is_empty() {
+    if app.row_count() > 0 {
         lines.push(sep);
     }
     let rows = usize::from(inner.height).saturating_sub(1);
@@ -249,7 +267,7 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     while lines.len() < rows {
         lines.push(Line::raw(""));
     }
-    let more = app.servers.len().saturating_sub(top + fits);
+    let more = app.row_count().saturating_sub(top + fits);
     let foot = if more > 0 {
         format!(" ↓ {more} more · fresh → stale → offline")
     } else {

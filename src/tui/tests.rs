@@ -541,3 +541,90 @@ fn ping_only_a_real_address() {
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
     assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
 }
+
+/// The testbed with these servers expected, and not there.
+fn with_missing(names: &[&str]) -> Check {
+    let mut c = testbed(None);
+    c.problems.extend(names.iter().map(|n| Problem::new(ProblemKind::Missing, n, "", "no file on the hub")));
+    c
+}
+
+#[test]
+fn a_missing_server_has_a_row_after_the_others() {
+    let a = app(&with_missing(&["web03", "backup09"]));
+    for (w, h) in [(120, 36), (150, 42)] {
+        let s = screen(&a, w, h);
+        assert!(s.contains("Servers (3)"), "only those with a file count: {s}");
+        let rows = ["sillyserver2 ", "backup09      no file on the hub", "web03         no file on the hub"];
+        let pane = usize::from(w) * 53 / 100;
+        let lines: Vec<String> = s.lines().map(|l| l.chars().skip(pane).collect()).collect();
+        let at = |name: &str| lines.iter().position(|l| l.contains(name));
+        assert!(rows.windows(2).all(|r| at(r[0]).unwrap() < at(r[1]).unwrap()), "{s}");
+        let row = at("backup09").unwrap();
+        for (n, want) in
+            ["   \u{2013}", "   up \u{2013}   last login: \u{2013}", "   last upgrade: \u{2013}"].iter().enumerate()
+        {
+            assert!(lines[row + 1 + n].contains(want), "{s}");
+        }
+    }
+    let none =
+        app(&Check { fetched: Fetched { servers: Vec::new(), ..testbed(None).fetched }, ..with_missing(&["web03"]) });
+    let s = screen(&none, 150, 42);
+    assert!(s.contains("Servers (0)") && s.contains("web03") && !s.contains("No server files"), "{s}");
+}
+
+#[test]
+fn a_missing_server_is_as_yellow_as_its_problem() {
+    let mut t = Terminal::new(TestBackend::new(150, 42)).unwrap();
+    t.draw(|f| draw(f, &app(&with_missing(&["web03"])))).unwrap();
+    let buf = t.backend().buffer();
+    let colour = |text: &str, from: u16| {
+        let at =
+            |x: u16, y| (0..).zip(text.chars()).all(|(i, c)| x + i < 150 && buf[(x + i, y)].symbol() == c.to_string());
+        (0..42).flat_map(|y| (from..150).map(move |x| (x, y))).find(|&(x, y)| at(x, y)).map(|p| buf[p].fg)
+    };
+    let problem = colour("MISSING", 0);
+    assert!(problem.is_some());
+    assert_eq!([colour("web03", 80), colour("no file on the hub", 80)], [problem, problem]);
+}
+
+#[test]
+fn a_missing_server_opens_nothing_and_says_why() {
+    let mut a = app(&with_missing(&["web03"]));
+    let why = Some("web03 has no file on the hub yet");
+    a.focus = Pane::Servers;
+    press(&mut a, &[KeyCode::Down; 9]);
+    assert_eq!(a.srv_sel, 3, "the cursor reaches it");
+    for k in [KeyCode::Enter, KeyCode::Char('d'), KeyCode::Char('p')] {
+        assert!(press(&mut a, &[k]).is_empty());
+        assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "{k:?}");
+        assert!(a.ping.is_none() && screen(&a, 120, 36).contains("web03 has no file on the hub yet"));
+        press(&mut a, &[KeyCode::Home]);
+        assert_eq!(a.message, None, "gone at the next key");
+        press(&mut a, &[KeyCode::Down; 9]);
+    }
+    a.focus = Pane::Problems;
+    press(&mut a, &[KeyCode::Down; 9]);
+    press(&mut a, &[KeyCode::Enter]);
+    assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "its line in Problems");
+}
+
+#[test]
+fn the_selection_stays_on_a_missing_server_that_reports() {
+    let missing = with_missing(&["web02", "web03"]);
+    let mut a = app(&missing);
+    a.focus = Pane::Servers;
+    a.srv_sel = 4;
+    a.set_check(&missing);
+    assert_eq!(a.srv_sel, 4);
+    let mut c = with_missing(&["web02"]);
+    c.fetched.servers.push(cached("web03", vitals("healthy-resolute.vitals", &[]), 0));
+    press(&mut a, &[KeyCode::Enter]);
+    a.set_check(&c);
+    assert_eq!((a.servers[a.srv_sel].name.as_str(), a.message.as_deref()), ("web03", None));
+    press(&mut a, &[KeyCode::Enter]);
+    assert_eq!(a.detail.as_deref(), Some("web03"));
+    press(&mut a, &[KeyCode::Esc]);
+    a.set_check(&missing);
+    assert_eq!(a.srv_sel, 4, "and back");
+}
