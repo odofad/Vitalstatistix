@@ -147,14 +147,33 @@ for line in "Connection reset by authenticating user admin $at [preauth]" "Disco
   "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" "Failed keyboard-interactive/pam for admin from $at ssh2"; do
   check "failed logins: ${line%% admin*}" 1 "$(failed "$line")"
 done
-check "failed logins: a connection counts once, however often it tried" 1 "$(failed "Failed password for admin from $at ssh2" \
-  "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
+check "failed logins: each wrong password counts, how it ended doesn't" 3 "$(failed "Failed password for admin from $at ssh2" \
+  "Failed password for admin from $at ssh2" "Failed password for admin from $at ssh2" "error: maximum authentication attempts exceeded for admin from $at ssh2 [preauth]" \
   "Disconnecting authenticating user admin $at: Too many authentication failures [preauth]")"
-check "failed logins: a slip, then in" 0 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
+check "failed logins: three wrong passwords for no one" 3 "$(failed "Invalid user nosuch from $at" "Failed password for invalid user nosuch from $at ssh2" \
+  "Failed password for invalid user nosuch from $at ssh2" "Failed password for invalid user nosuch from $at ssh2" \
+  "Connection closed by invalid user nosuch $at [preauth]")"
+check "failed logins: a password prompt left alone" 1 "$(failed "Connection closed by authenticating user admin $at [preauth]")"
+check "failed logins: a slip, then in" 1 "$(failed "Failed password for admin from $at ssh2" "Accepted password for admin from $at ssh2")"
 check "failed logins: a name that looks like a login" 1 "$(failed "Invalid user Accepted password for x from $at")"
 check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "Connection closed by authenticating user a $at [preauth]"
   conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
 check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
+
+# Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
+rule_0_1_4() { awk '/Invalid user / { n++; next }
+  /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
+old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2" "Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
+  "Failed password for invalid user nosuch from $at ssh2" "message repeated 2 times: [ Failed password for admin from $at ssh2]"
+  "message repeated 2 times: [ Invalid user nosuch from $at]" "Accepted password for admin from $at ssh2")
+for line in "${old_lines[@]}"; do
+  was=$(rule_0_1_4 <<<"$line")
+  now=$(failed "$line")
+  check "failed logins: not less than 0.1.4: ${line%% from*}" yes "$( ((now >= was)) && echo yes || echo "$now, was $was")"
+done
+check "failed logins: 0.1.4 counted 5 of these together" 5 "$(printf '%s\n' "${old_lines[@]}" | rule_0_1_4)"
+check "failed logins: and so do we, one process id for all of them" 5 "$(failed "${old_lines[@]}")"
+check "failed logins: a line without a process id" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/\[7\]//' | parse_failed_logins)"
 
 # --- parse_sudo ---
 sudo_log='2026-12-17T16:11:00+0200 gw02 sudo[1200]:    admin : TTY=pts/0 ; PWD=/home/admin ; USER=root ; COMMAND=/usr/bin/apt update

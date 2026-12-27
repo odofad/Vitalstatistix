@@ -344,19 +344,28 @@ parse_last_upgrade() {
        END { if (last != "") print last }'
 }
 
-# sshd journal lines (`-o short-iso`): the connections that named a user and didn't get in,
-# each counted once, however many keys or passwords it tried. All lines of a connection carry
-# one process id. A refused key leaves no line of its own, only how the connection ended. One
-# that never named a user (a port scan, a check whether sshd is there) doesn't count.
+# sshd journal lines (`-o short-iso`): how many logins failed. Every wrong password counts,
+# also when the right one follows. A user who doesn't exist counts once, or as often as a
+# password was tried. sshd writes no line for a refused key or an unanswered password prompt,
+# only how the connection ended: one that named a user, didn't get in and has nothing else
+# counted adds 1. All lines of a connection carry one process id. A connection that never
+# named a user (a port scan, a check whether sshd is there) doesn't count.
 parse_failed_logins() {
-  awk '!match($0, / sshd(-session)?\[[0-9]+\]: /) { next }
+  awk '!match($0, / sshd(-session)?(\[[0-9]+\])?: /) { next }
        { id = substr($0, RSTART, RLENGTH); text = substr($0, RSTART + RLENGTH) }
        text ~ /^Accepted / { in_[id] = 1; next }
-       text ~ /^Invalid user / ||
-       text ~ /^Failed (password|publickey|keyboard-interactive[^ ]*) for / ||
+       text ~ /Invalid user / { seen[id]; no_user[id]++; next }
+       text ~ /Failed (password|publickey|keyboard-interactive[^ ]*) for / {
+         seen[id]
+         if (text ~ /for invalid user/) no_user_tries[id]++; else tries[id]++
+         next }
        text ~ /^(Connection (closed|reset) by|Disconnected from|Disconnecting) (authenticating|invalid) user / ||
-       text ~ /^error: maximum authentication attempts exceeded for / { failed[id] = 1 }
-       END { for (id in failed) if (!(id in in_)) n++; print n + 0 }'
+       text ~ /^error: maximum authentication attempts exceeded for / { seen[id] }
+       END { for (id in seen) {
+               c = tries[id] + (no_user[id] > no_user_tries[id] ? no_user[id] : no_user_tries[id])
+               n += c ? c : !(id in in_)
+             }
+             print n + 0 }'
 }
 
 # sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,
