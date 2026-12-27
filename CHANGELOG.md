@@ -82,9 +82,9 @@ Using it
   changes nothing. Before, it dropped the line.
 - The client's config can be a link to a file of your own: setup writes that file and keeps the
   link. `stix status` and the dashboard also take a link to a file of root's, for a config that is
-  managed centrally. A link to nothing or to any other user's file is refused, and the message
-  names the target. A pipe, a device, a folder with files in it or a config over 1 MB is refused
-  at once, by `stix status` too.
+  managed centrally; setup leaves such a file alone. A link to nothing or to any other user's
+  file is refused, and the message names the target. A pipe, a device, a folder with files in it
+  or a config over 1 MB is refused at once, by `stix status` too.
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
@@ -104,8 +104,9 @@ Package
 - `smartmontools` is now a recommended package, so apt installs it with stix and drives are
   checked. To do without: `sudo apt install --no-install-recommends stix`; the server's details
   then say "not checked".
-- It brings a service of its own, which stix doesn't use. On a real machine without SMART disks
-  that service fails, and stix shows it as UNIT. Switch it off there:
+- It brings a service of its own, which stix doesn't use. On a server with real drives its
+  service also runs by itself and can mail root about a failing drive. On a real machine
+  without SMART disks that service fails, and stix shows it as UNIT. Switch it off there:
   `sudo systemctl disable --now smartmontools`, then
   `sudo systemctl reset-failed smartmontools`.
 
