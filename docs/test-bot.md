@@ -109,7 +109,7 @@ grep -E '^(Start-Date|Upgrade):' /var/log/apt/history.log | tail -n 6
 - `ips`: every non-loopback, non-Docker/bridge IPv4 address, `wg*` addresses first.
 - `uptime`: days and hours match `uptime -p`.
 - `root_pct`: the `Use%` of `/` without the `%`.
-- `last_login`: the newest login that is not `vitals`, `stix` or `reboot`, with its time converted to UTC (`Z`). Stock 26.04 has no `last`; then compare with the newest `Accepted` line in `journalctl -r -o short-iso -t sshd -t sshd-session` (your own SSH login is the expected value).
+- `last_login`: the newest login that is not `vitals`, `stix`, `syncstix` or `reboot`, with its time converted to UTC (`Z`). Stock 26.04 and 26.10 have no `last`; then compare with the newest session of class `user` in the journal (`journalctl -r -t systemd-logind`); your own SSH login is the expected value.
 - `last_upgrade`: the newest `Start-Date` that has an `Upgrade:` line, converted from local time to UTC. `unknown` is right only if no such entry exists in `history.log` or `history.log.1.gz`.
 - `zfs`, `gpu_util`, `fail2ban`: `not_present` when the tool is not installed. `smart`: `not_present` when `smartctl` is missing or finds no SMART-capable disk (the VMs' virtio disk has none).
 - Record any value that disagrees, with both outputs.
