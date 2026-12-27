@@ -28,6 +28,8 @@ pub const DISK_PCT_AT: f64 = 90.0;
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
 /// Failed units shown one per line; more fold into one line.
 pub const MAX_UNITS: usize = 20;
+/// How long the collector gives a tool (its `PROBE_SECONDS`), for CHECK.
+const PROBE_SECONDS: u32 = 20;
 /// Separator between app name and record in an APP problem's subject.
 const APP_SUBJECT_SEP: char = '|';
 
@@ -93,6 +95,7 @@ problem_kinds! {
     Smart => "SMART",
     Disk => "DISK",
     Unit => "UNIT",
+    Check => "CHECK",
     Apps => "APPS",
     App => "APP",
     Logins => "LOGINS",
@@ -109,7 +112,7 @@ problem_kinds! {
 pub struct Problem {
     pub kind: ProblemKind,
     pub server: String,
-    /// Stable subject: the unit for UNIT, `app|record` for APP, empty otherwise.
+    /// Stable subject: the unit for UNIT, the tool for CHECK, `app|record` for APP, empty otherwise.
     pub subject: String,
     pub detail: String,
 }
@@ -252,6 +255,10 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
             let more = all.len() - MAX_UNITS;
             out.push(Problem::new(ProblemKind::Unit, server, "+more", format!("and {more} more failed units")));
         }
+    }
+    for tool in v.probes_hung() {
+        let detail = format!("{tool} did not answer in {PROBE_SECONDS} s");
+        out.push(Problem::new(ProblemKind::Check, server, tool, detail));
     }
     if let Some(n) = v.get(key::FAILED_LOGINS).and_then(|n| n.parse::<u64>().ok()).filter(|n| *n >= LOGINS_AT) {
         out.push(Problem::new(ProblemKind::Logins, server, "", format!("{n} failed SSH logins in the last hour")));
@@ -496,6 +503,34 @@ mod tests {
             &[("failed_logins", "4"), ("fail2ban", "banned 0"), ("failed_units", "unknown")],
         );
         assert!(content_problems("s", &below).is_empty());
+    }
+
+    #[test]
+    fn a_hung_check_is_a_problem_of_its_own() {
+        let v = fixture("hung-zpool.vitals");
+        let p = judge(HUB, &[fresh("a", &v)]);
+        assert_eq!(p.iter().map(ToString::to_string).collect::<Vec<_>>(), ["CHECK  a  zpool did not answer in 20 s"]);
+        assert_eq!(p[0].identity(), (ProblemKind::Check, "a", "zpool"));
+        let offline = ServerView { age: 47 * MIN, ..fresh("a", &v) };
+        assert_eq!(kinds(&judge(HUB, &[offline])), [ProblemKind::Offline]);
+        // Beside a warning from a drive that did answer.
+        let both = edited("healthy-resolute.vitals", &[("smart", "warning"), ("probes_hung", "smartctl")]);
+        assert_eq!(kinds(&content_problems("a", &both)), [ProblemKind::Smart, ProblemKind::Check]);
+    }
+
+    /// A name the collector doesn't write is shown as it is, but a file can't flood the list.
+    #[test]
+    fn hung_checks_are_capped() {
+        let long = "x".repeat(200);
+        let many = (0..40).map(|i| format!("t{i}")).collect::<Vec<_>>().join(" ");
+        let names = |value: &str| -> Vec<String> {
+            let v = edited("healthy-resolute.vitals", &[("probes_hung", value)]);
+            content_problems("a", &v).into_iter().map(|p| p.subject).collect()
+        };
+        assert_eq!(names("zpool new-tool zpool"), ["zpool", "new-tool"]);
+        assert_eq!(names(&long)[0].len(), 120);
+        assert_eq!(names(&many).len(), 16);
+        assert!(names("").is_empty());
     }
 
     #[test]

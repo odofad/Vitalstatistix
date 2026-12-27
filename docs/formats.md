@@ -14,7 +14,7 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`).
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
@@ -26,6 +26,7 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
+- `hung`: during a run only, the tools that ran out of time, one per line (`probes_hung`).
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
