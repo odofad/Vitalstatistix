@@ -115,15 +115,81 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
                 && !(p.kind == ProblemKind::Clock && p.subject == CLIENT)
                 && fetched.servers.iter().any(|c| c.left_out && c.name == p.server)
         };
-        problems.extend(problemlog::last_shown(&paths.log)?.into_iter().filter(keep));
+        let last = problemlog::last_shown(&paths.log)?;
+        problems.extend(missing(cfg, fetched, &last));
+        problems.extend(last.into_iter().filter(keep));
         status::sort_stable(&mut problems);
     }
     Ok(problems)
 }
 
+/// The expected servers without a file on the hub. A listing that was cut off can't tell that a
+/// file isn't there, so then only those that were missing already stay.
+fn missing(cfg: &Config, fetched: &Fetched, last: &[Problem]) -> Vec<Problem> {
+    let Some(listed) = &fetched.listed else { return Vec::new() };
+    let mut out = status::missing(&cfg.expect, listed);
+    if fetched.warnings.contains(&fetch::Warning::ListingCut) {
+        out.retain(|p| last.iter().any(|l| l.identity() == p.identity()));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn config(expect: &str) -> Config {
+        fetch::parse_config(&format!("hub=10.77.0.1\n{expect}")).unwrap()
+    }
+
+    #[test]
+    fn an_expected_server_without_a_file_is_missing() {
+        let dir = std::env::temp_dir().join(format!("stix-check-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let now = SystemTime::now();
+        // What the hub lists, as `ls -ln` prints it; None when it can't be reached. No file is
+        // copied: only the listing counts.
+        let check = |expect: &str, listing: Option<&[&str]>, cut: bool| {
+            let pulled = listing.map_or_else(
+                || crate::pull::Pulled::Failed(fetch::HubError::Unreachable("away".into())),
+                |names| {
+                    let mut text = "cut off\n".to_string();
+                    for n in names {
+                        text += &format!("-rw-r----- 1 999 988 900 Dec 27 10:00 /files/{n}\n");
+                    }
+                    let mut plan = crate::listing::Plan::new(&text, "/files", cut, &crate::listing::Known::new());
+                    plan.set_not_reached(plan.take.iter().map(|e| e.name.clone()).collect());
+                    crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false }
+                },
+            );
+            let inc = dir.join("in");
+            std::fs::create_dir_all(&inc).unwrap();
+            std::fs::create_dir_all(&paths.cache).unwrap();
+            let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
+            let p = problems(&config(expect), &paths, &fetched).unwrap();
+            let logged = problemlog::record(&paths.log, &p, now).unwrap().len();
+            let of_kind = p.iter().filter(|p| p.kind == ProblemKind::Missing);
+            (of_kind.map(ToString::to_string).collect::<Vec<_>>(), logged)
+        };
+        let none: Vec<String> = Vec::new();
+        let hub = Some(&["a.vitals", "b.vitals"][..]);
+        let line = vec!["MISSING  c  no file on the hub".to_string()];
+        assert_eq!(check("", hub, false), (none.clone(), 0), "no list");
+        assert_eq!(check("expect=a\n", hub, false), (none.clone(), 0), "there, though not copied");
+        assert_eq!(check("expect=c\n", None, false).0, none, "hub away: nothing new");
+        assert_eq!(check("expect=c\n", hub, true).0, none, "cut listing: nothing new");
+        check("expect=c\n", Some(&["c.vitals"]), false);
+        assert_eq!(check("expect=a\nexpect=c\nexpect=c\n", hub, false), (line.clone(), 1), "missing, once");
+        assert_eq!(check("expect=c\n", hub, false), (line.clone(), 0), "read back from the log");
+        assert_eq!(check("expect=c\n", None, false).0, line, "hub away: stays");
+        assert_eq!(check("expect=c\n", hub, true).0, line, "cut listing: stays");
+        assert_eq!(check("expect=c\n", Some(&["c.txt", "c .vitals"]), false).0, line, "other files don't count");
+        assert_eq!(check("expect=c\n", Some(&["c.vitals"]), false).0, none, "it came");
+        assert_eq!(check("expect=c\n", Some(&[]), false).0, line, "an empty hub");
+        assert_eq!(check("", hub, false).0, none, "taken off the list");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     use crate::fetch::Warning;
     use crate::problemlog::Event;
 
@@ -134,7 +200,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stix-check-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let cfg = config("");
         let now = SystemTime::now();
         let old = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         problemlog::record(&paths.log, &[old], now).unwrap();
@@ -143,7 +209,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
-            listed: Some(1),
+            listed: Some(["a".to_string()].into()),
             warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
         let found = problems(&cfg, &paths, &fetched).unwrap();
@@ -172,7 +238,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stix-check-left-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let cfg = config("");
         let now = SystemTime::now();
         let open = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         problemlog::record(&paths.log, std::slice::from_ref(&open), now).unwrap();
@@ -191,7 +257,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
-            listed: Some(1),
+            listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
         let problems = problems(&cfg, &paths, &fetched).unwrap();
@@ -207,7 +273,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stix-check-clock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let cfg = config("");
         let now = SystemTime::now();
         let me = setup::short_hostname().unwrap();
         let own = Problem::new(ProblemKind::Clock, &me, "", "clock is 7 min ahead of the hub's");
@@ -227,7 +293,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
-            listed: Some(1),
+            listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
         assert_eq!(problems(&cfg, &paths, &fetched).unwrap(), std::slice::from_ref(&own));
@@ -247,7 +313,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stix-check-future-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+        let cfg = config("");
         let now = SystemTime::now();
         // The server's own clock is off as well, by its file's timestamp of years ago.
         let file = std::fs::read_to_string("tests/fixtures/healthy-resolute.vitals").unwrap();
@@ -269,7 +335,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: now,
-            listed: Some(1),
+            listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
         let mut lines = || {
@@ -324,7 +390,7 @@ mod tests {
             let hub_now = self.clock.then(|| at(minute));
             let pulled = crate::pull::Pulled::Listed { plan, hub_now, unfinished: false };
             let fetched = fetch::take_in(pulled, &self.paths, &inc, at(minute)).unwrap();
-            let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into() };
+            let cfg = config("");
             let p = problems(&cfg, &self.paths, &fetched).unwrap();
             let logged = problemlog::record(&self.paths.log, &p, at(minute)).unwrap().len();
             // The fixture's own problems and its old timestamp are beside the point here.
