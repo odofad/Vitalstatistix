@@ -172,9 +172,9 @@ HUB - the hub can't be reached
   Two HUB lines appear while the hub does work:
     fetch did not finish                     the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
-                                             growing. Servers not copied show their last
-                                             good file
-    more than 500 vitals files               only 500 are copied, servers you already see
+                                             growing. Servers not copied stay as stix last
+                                             showed them, and go first next time
+    not copied (over 500 files; ...)         only 500 are copied, servers you already see
                                              first. Remove files that don't belong there
 
 OFFLINE - no report for more than 35 minutes

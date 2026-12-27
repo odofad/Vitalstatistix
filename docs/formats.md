@@ -68,6 +68,9 @@ version line can only change by changing that line, together with its readers an
 - `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
+- `.waits`: `<checks> <reached|waiting> <server>` per server the last fetch ran out of time for: how
+  many checks in a row it wasn't copied, and whether its turn came. No file when all were copied. It only sets the copy order: a missing or
+  damaged one is ignored.
 - `.incoming/`: the fetch in progress.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
