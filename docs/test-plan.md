@@ -293,7 +293,11 @@ Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed 
 
 ### Phase 6 · Release (outline)
 
-Before each release the testbed installs the nightly's build from the archive's experimental component and runs the package checks in `docs/packaging.md` and an upgrade from the version before, on 26.04 and on 26.10. Only when they pass is the stable build started (`docs/PLAN.md`, "Each release"). Then real machines upgrade, and every machine keeps reporting.
+Before each release the testbed installs the nightly's build from the archive's experimental component and runs the package checks in `docs/packaging.md` and an upgrade from the version before, on 26.04 and on 26.10. Only when they pass is the stable build started (`docs/PLAN.md`, "Each release"). The package that it publishes gets P6-01, a short check of about ten minutes, not a test round. Then real machines upgrade, and every machine keeps reporting.
+
+| ID | Test | Pass when |
+|---|---|---|
+| P6-01 | The stable package itself (`silly_server1` on 26.04, `silly_2610` on 26.10) | installed from the archive's stable component as an upgrade from the previous stable version, which asks nothing and keeps the settings; `stix about` shows the release's version; one collector run ends with exit 0 and prints nothing; `stix status` lists the server count as before, exit 0 or 1. A failure goes to the owner at once, because real machines can already see the package |
 
 ## Rules
 

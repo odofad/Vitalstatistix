@@ -104,7 +104,8 @@ Some tools the collector uses are not in the list:
 
 The testbed bot can run these against the package as it ran them against the git build. The
 testbed installs it from the archive's experimental component, before the stable build is
-started (`docs/PLAN.md`, "Each release"):
+started (`docs/PLAN.md`, "Each release"). The stable package itself then gets only the short
+check P6-01 (`docs/test-plan.md`):
 
 1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
    lists 81 crates.

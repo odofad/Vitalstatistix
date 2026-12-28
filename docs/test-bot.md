@@ -1682,6 +1682,37 @@ When the list has only `nfs-kernel-server` and what it brought: `xargs -r sudo N
 
 Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the machines: no `fake-web.vitals`, no `/etc/stix/web_addresses`, no `*stixtest*` file, no account or group `webt*`, `stixsync` or `stixtest`, and nothing under `/srv/webtest` should remain.
 
+## Phase 6 · Release
+
+The checks before the stable build are those of `docs/packaging.md`, with the package from the experimental component. After it there is one short step.
+
+#### 6.1 · P6-01 · The stable package itself (`silly_server1`, then `silly_2610`)
+
+Run it as soon as the stable build has published, before any real machine upgrades. It takes about ten minutes. Both VMs are nodes and clients of `silly_hub`; if `silly_server1` isn't a client yet, set it up as in 3.9, and say so in the report.
+
+**If anything here fails, stop and tell the owner at once,** before you write the report: real machines can already see the package.
+
+`NEW` is the package version of the release for this Ubuntu, `OLD` the previous stable one, both as `apt-cache madison stix` lists them.
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get update -qq; apt-cache madison stix; apt-cache policy stix
+NEW=<version> OLD=<version>
+sums() { sudo sh -c 'find /etc/default/stix /etc/stix -type f -exec md5sum {} + | sort -k 2'; md5sum ~/.config/stix/*; }
+sudo NEEDRESTART_MODE=l apt-get install -y --allow-downgrades stix="$OLD"; stix --version
+sums > /tmp/stixtest-sums
+sudo NEEDRESTART_MODE=l apt-get install -y stix="$NEW"; echo "rc=$?"
+sums | diff /tmp/stixtest-sums - && echo same; rm /tmp/stixtest-sums
+dpkg-query -W -f='${Version}\n' stix; stix about | grep -i version; stix --version
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+stix status; echo "rc=$?"
+```
+
+Pass when `apt-cache policy` offers `NEW` from the stable component; the upgrade ends with `rc=0`, without a question, and says `same`; the version is that of the release in all three places, with a commit and not `unknown`; the collector prints only `rc=0`; and `stix status` ends with its count of servers, `rc=0`, or `rc=1` with problems that were there before.
+
+Where there is no previous stable version for this Ubuntu (26.10 before 0.1.5), leave out the lines with `OLD` and `sums` and report the upgrade as not run. Where the previous one is only on Launchpad, get `OLD` from there: add the PPA as the README says, and remove it again after the step.
+
+Both VMs keep the new package. Put the result in `<YYYY-MM-DD>_stable_<version>/REPORT.md`; one table is enough.
+
 ## Report
 
 Write one Markdown file per run, `<YYYY-MM-DD>_phase<N>_<commit>/REPORT.md`, with any captures or logs beside it. The folder goes under `Vitalstatistix/` in the `odofad/test-evidence` repo, never into this repo. Use this layout:
