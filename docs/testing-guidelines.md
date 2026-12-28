@@ -13,6 +13,7 @@ cargo test                                  # unit tests, draw tests, the mockup
 shellcheck scripts/*.sh tests/*.sh tools/*.sh
 bash tests/collector_test.sh                # collector functions, 2 to 3 minutes because of its
                                             # wide time limits; run once as root too
+bash tests/web_pages_test.sh                # the search for web pages, with made-up settings (not as root)
 bash tests/check_vitals_test.sh             # the vitals checker against every fixture
 bash tests/collector_run_test.sh            # a full collector run in a temp folder (not as root)
 bash tests/third-party.sh                   # share/third-party.txt matches Cargo.lock

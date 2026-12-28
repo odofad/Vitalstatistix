@@ -61,6 +61,33 @@ for k in {,history_1_}{root_pct,mem_used_pct,gpu_util,home_pct}; do for v in 0 1
 done; done
 sed 's/^load_pct=.*/load_pct=250/' "$base" > "$tmp/load.vitals"
 bash "$here/check_vitals.sh" "$tmp/load.vitals" >/dev/null || { echo "FAIL load_pct=250 rejected"; fail=1; }
+# Web pages: a name, an address or the note "unknown", and no gap in the numbers.
+# web KEYS: the checker's answer for a good file with these lines.
+web() { { sed '/^end=1$/d' "$base"; printf '%s\n' "$@" end=1; } > "$tmp/web.vitals"; bash "$here/check_vitals.sh" "$tmp/web.vitals"; }
+one=(web_1_name=Forgejo web_1_addr=http://10.0.0.5:3000)
+out=$(web "${one[@]}" web_2_name=CUPS web_2_addr=http://localhost:631 web_2_note=local "web_3_name=Photo box" web_3_addr= web_3_note=unknown \
+  web_4_name=x "web_4_addr=https://[fd00::5]:8443/a/b.c" web_4_note=hand) || { echo "FAIL web pages: good ones rejected: $out"; fail=1; }
+while read -r want lines; do
+  # shellcheck disable=SC2086  # one word per line of the file
+  grep -q "$want" <<<"$(web "${one[@]}" $lines)" || { echo "FAIL web pages: accepted: $lines"; fail=1; }
+done <<'EOF'
+no.web_2 web_3_name=x web_3_addr=http://a
+needs.a.name web_2_name=x
+needs.a.name web_2_addr=http://a
+needs.a.name web_2_note=local
+unknown.key web_21_name=x web_21_addr=http://a
+unknown.key web_02_name=x
+unknown.key web_2_user=x
+web_2_name: web_2_name= web_2_addr=http://a
+web_2_name: web_2_name=123456789012345678901234567890123 web_2_addr=http://a
+web_2_note: web_2_name=x web_2_addr=http://a web_2_note=open
+note.unknown web_2_name=x web_2_addr=
+note.unknown web_2_name=x web_2_addr=http://a web_2_note=unknown
+web_2_addr: web_2_name=x web_2_addr=ftp://a
+web_2_addr: web_2_name=x web_2_addr=http://ann:x@a
+web_2_addr: web_2_name=x web_2_addr=http://a/?q
+web_2_addr: web_2_name=x web_2_addr=http://a/#q
+EOF
 # In history too, load_pct is a whole number.
 for v in 250 x 5.5 ""; do
   sed "s/^history_1_load_pct=.*/history_1_load_pct=$v/" "$base" > "$tmp/load.vitals"

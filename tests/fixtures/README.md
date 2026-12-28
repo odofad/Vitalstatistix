@@ -26,3 +26,5 @@ sudo cp /var/server-status/files/<host>.vitals tests/fixtures/<name>.vitals   # 
 The repository is public: redact hostnames, IP addresses, the `last_login` user and `sudo_recent` before committing, as `docs/test-bot.md` step 1.16 describes. Check every fixture with `bash tests/check_vitals.sh tests/fixtures/*.vitals`.
 
 Prolonged-high CPU, memory and GPU are tested by editing the history values in a copy of a real file; note that in the test that uses it.
+
+`web_pages.txt` is no sample but a list: which addresses and names of web pages are taken and which are not. The collector's test and the client's both read it, so a change of the form is made there first.

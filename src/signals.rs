@@ -29,8 +29,9 @@ const LAST_TRY: Duration = Duration::from_millis(500);
 pub struct Signals(Arc<AtomicI32>);
 
 impl Signals {
-    /// For the dashboard. The first signal stops the tools and is noted, for the dashboard to end. Should that not
-    /// work, the next one after [`SAME_END`] ends stix at once, and so does [`PATIENCE`].
+    /// For the dashboard. The first signal stops the tools and is noted, for the dashboard to end.
+    /// Should that not work, the next one after [`SAME_END`] ends stix at once, and so does
+    /// [`PATIENCE`].
     ///
     /// # Errors
     /// The system refusing it.

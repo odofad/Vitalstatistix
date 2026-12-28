@@ -82,6 +82,20 @@ check_file() {
       }
       for (k in val) if (k ~ /^app_[a-z0-9_]+_problems$/ && !(substr(k, 1, length(k) - 9) in val)) bad(k " has no state key")
 
+      # Web pages: optional, web_1_ to web_20_ without a gap; an address, or the note "unknown".
+      for (k in val) if (k ~ /^web_/) {
+        n = k; sub(/^web_/, "", n); sub(/_.*/, "", n)
+        if (k !~ /^web_[1-9][0-9]?_(name|addr|note)$/ || n + 0 > 20) { bad("unknown key " k); continue }
+        if (!(("web_" n "_name") in val) || !(("web_" n "_addr") in val)) bad("web_" n " needs a name and an addr")
+        if (n > 1 && !(("web_" n - 1 "_name") in val)) bad("no web_" n - 1 " before web_" n)
+        if (k ~ /_name$/ && (val[k] == "" || length(val[k]) > 32 || val[k] ~ /[^ -~]/)) bad(k ": " val[k])
+        if (k ~ /_note$/ && !oneof(val[k], "local unknown hand")) bad(k ": " val[k])
+        if (k ~ /_addr$/) {
+          if ((val[k] == "") != (val["web_" n "_note"] == "unknown")) bad(k ": an address, or the note unknown")
+          else if (val[k] != "" && (length(val[k]) > 200 || val[k] !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/)) bad(k ": " val[k])
+        }
+      }
+
       hc = val["history_count"]
       # Force a number: values from substr() are strings, and "8" > "12" as strings.
       if (int_ok(hc)) hc = hc + 0

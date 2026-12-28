@@ -16,7 +16,8 @@ last line end=1              vitals                                       dashbo
 
 - **Collector** (bash, root, every server): gathers the vitals, keeps 12 samples of history in
   `/var/lib/stix/history`, writes the file through a temp file, and delivers it. Quiet on
-  success; one stderr line on failure. Reads app health files as `nobody`.
+  success; one stderr line on failure. Reads app health files as `nobody`, and the settings of
+  programs with a web page as the account that runs them.
 - **Hub**: a folder and a locked-down account. It judges nothing.
 - **Client** (Rust, the user): fetches, judges, logs and shows. `stix` and `stix status` run the
   same check, so they always agree.
@@ -99,7 +100,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 | `/etc/default/stix` | the machine's role and hub | `stix setup` |
 | `/etc/stix/node_key`, `known_hosts` | a node's key and the hub's host key | `stix setup node` |
 | `/etc/stix/apps.d/` | app health registrations | other packages, root |
-| `/var/lib/stix/` | the collector's history, daily SMART result, and which tools are stuck (`stuck.<tool>`) | collector |
+| `/etc/stix/web_addresses` | the server's own list of web pages, if it has one | an admin, by hand |
+| `/var/lib/stix/` | the collector's history, daily SMART result, which tools are stuck (`stuck.<tool>`), and which own list of web pages the journal was told about | collector |
 | `/var/server-status/files/` | every server's file (hub) | `vitals` account |
 | `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |

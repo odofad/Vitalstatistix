@@ -60,7 +60,8 @@ older ones, which some documents still name as `docs/tests/<report>.md`, are the
 
     cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
     shellcheck scripts/*.sh tests/*.sh tools/*.sh
-    bash tests/collector_test.sh && bash tests/check_vitals_test.sh && bash tests/third-party.sh
+    bash tests/collector_test.sh && bash tests/web_pages_test.sh
+    bash tests/check_vitals_test.sh && bash tests/third-party.sh
 
 `tests/collector_run_test.sh` runs the collector end to end as a normal user
 (`docs/testing-guidelines.md`).

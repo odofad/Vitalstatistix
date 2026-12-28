@@ -23,6 +23,27 @@ mkdir -m 755 "$T/apps.d"
 printf 'format: app-health/1\nstate: problem\nproblem: demo is broken\n' > "$T/demo.health"
 printf 'health=%s\nmax_age_minutes=5\n' "$T/demo.health" > "$T/apps.d/demo"
 chmod 644 "$T/demo.health" "$T/apps.d/demo"
+# Programs with a web page: their settings are made up, and stand-ins answer for this machine's
+# own services, accounts and snaps, so that nothing of them is read here. A marker stands for the
+# secrets in those files.
+mkdir -p "$T/root/etc/forgejo" "$T/root/etc/stix" "$T/root/home/ann/.config/syncthing" "$T/web"
+printf 'SECRET_KEY = MARKER-SECRET\n[server]\nHTTP_ADDR = 10.0.0.5\nLFS_JWT_SECRET = MARKER-SECRET\n' > "$T/root/etc/forgejo/app.ini"
+printf '<configuration><gui enabled="true" tls="true">\n<address>127.0.0.1:8384</address>\n<apikey>MARKER-SECRET</apikey></gui></configuration>\n' \
+  > "$T/root/home/ann/.config/syncthing/config.xml"
+printf 'Photo box = http://10.0.0.9/photos\nBad = http://ann:MARKER-SECRET@10.0.0.9\n' > "$T/root/etc/stix/web_addresses"
+echo 'ann:x:1000:1000::/home/ann:/bin/sh' > "$T/root/etc/passwd"
+chmod 755 "$T/root" "$T/root/etc" "$T/root/etc/stix"; chmod 644 "$T/root/etc/stix/web_addresses"
+stand_in() { printf '#!/bin/bash\n%s\n' "$2" > "$T/web/$1"; chmod +x "$T/web/$1"; }
+stand_in systemctl "[ \"\$1\" = show ] || exec $(type -P systemctl) \"\$@\"
+printf 'Id=forgejo.service\nLoadState=loaded\nUser=$(id -un)\nGroup=\n\n'"
+# shellcheck disable=SC2016  # expanded by the stand-in
+known='case "$3" in ann) echo "ann:x:1000:1000::/home/ann:/bin/sh" ;; *) echo "$3:x:990:990::/:/bin/sh" ;; esac'
+stand_in getent "$known"
+stand_in ip "case \"\$*\" in '-o addr') echo '2: eth0    inet 10.0.0.5/24 scope global eth0' ;; *) exec $(type -P ip) \"\$@\" ;; esac"
+stand_in snap 'exit 1'
+stand_in syncthing ''
+stand_in systemd-cat "printf '%s\n' \"\$*\" >> '$T/journal'"
+export PATH="$T/web:$PATH" STIX_WEB_ROOT="$T/root" STIX_WEB_LIST="$T/root/etc/stix/web_addresses"
 export STIX_CONFIG="$T/stix" STIX_STATE_DIR="$T/state" STIX_HUB_DIR="$T/out" STIX_LOCK="$T/lock" STIX_APPS_DIR="$T/apps.d"
 
 fail=0
@@ -40,6 +61,17 @@ check "file written" yes "$([ -f "$file" ] && echo yes || echo no)"
 check "file passes check_vitals" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 check "history_count after two runs" "history_count=1" "$(grep '^history_count=' "$file")"
 check "app health keys" $'app_demo=problem\napp_demo_problems=demo is broken' "$(grep '^app_demo' "$file")"
+check "web pages" "web_1_name=Forgejo
+web_1_addr=http://10.0.0.5:3000
+web_2_name=Syncthing (ann)
+web_2_addr=https://127.0.0.1:8384
+web_2_note=local
+web_3_name=Photo box
+web_3_addr=http://10.0.0.9/photos
+web_3_note=hand" "$(grep '^web_' "$file")"
+check "a bad line of the own list: in the journal, once in two runs" \
+  "-t stix -p warning printf %s\\n $STIX_WEB_LIST: line 2: address with a user name or password" "$(cat "$T/journal")"
+check "no secret in the file, the state or the journal" "" "$(grep -rl MARKER-SECRET "$T/out" "$T/state" "$T/journal")"
 check "no temp files left" "" "$(find "$T/state" -name 'out.*' -o -name 'history.tmp')"
 check "no hidden temp in hub dir" "" "$(find "$T/out" -name '.*.tmp')"
 check "no temp left beside the hub dir" "" "$(find "$T" -maxdepth 1 -name '.*.tmp')"
@@ -63,6 +95,16 @@ check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" 
 check "hung tool: the value" "zfs=unknown" "$(grep '^zfs=' "$file")"
 check "hung tool: named" yes "$(grep -qE '^probes_hung=([a-z0-9-]+ )*zpool( |$)' "$file" && echo yes || echo no)"
 check "no list left behind" "" "$(find "$T/state" -name 'out.*' -o -name 'hung*')"
+# A search for web pages that hangs: no CHECK, the run ends well and prints nothing.
+stand_in getent 'sleep 30'
+# shellcheck disable=SC2016  # expanded by the inner shell
+output=$(bash -c '. "$1"; PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh" 2>&1)
+check "hung web search: prints nothing" "" "$output"
+check "hung web search: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
+check "hung web search: what hung is unknown, the rest stays" "Forgejo Syncthing (ann) unknown Photo box" \
+  "$(sed -n 's/^web_[0-9]*_name=//p; s/^web_2_note=//p' "$file" | paste -sd ' ')"
+check "hung web search: not named" "" "$(grep '^probes_hung=' "$file")"
+stand_in getent 'exit 0'
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
 hung_in() {

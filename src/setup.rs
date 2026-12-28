@@ -20,6 +20,8 @@ use crate::sshkey::{self, Label, PublicKey};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
+/// A machine's own list of web pages (`WEB_LIST` in the collector).
+const WEB_LIST: &str = "/etc/stix/web_addresses";
 const DEFAULT_FILE: &str = "/etc/default/stix";
 /// The `vitals` account's chroot: root-owned, so the account sees nothing else.
 const CHROOT: &str = "/var/server-status";
@@ -240,6 +242,7 @@ pub fn setup_hub() -> Result<()> {
     write_atomic(Path::new(DEFAULT_FILE), "STIX_ROLE=hub\n", 0o644)?;
     say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
     run_collector_once()?;
+    say_web_list_faults();
     let host = short_hostname()?;
     if Path::new(HUB_DIR).join(format!("{host}.vitals")).exists() {
         say(&format!("the hub's own file {HUB_DIR}/{host}.vitals is written"));
@@ -501,6 +504,9 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     if let Some(hint) = (role == Role::Node).then(smart::hint).flatten() {
         say(hint);
     }
+    if role == Role::Node {
+        say_web_list_faults();
+    }
     let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
     if opts.no_ssh {
         say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
@@ -663,6 +669,21 @@ fn registration_failure(login_failed: bool, admin: &str) -> Vec<String> {
             "Otherwise everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
         ]
     }
+}
+
+/// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
+/// that list is a directory, so a check that fails says nothing either.
+fn say_web_list_faults() {
+    if let Ok(r) = cmd::capture(COLLECTOR, &["--check-web-list"], None, cmd::SHORT) {
+        web_list_faults(&r.stdout).iter().for_each(|line| say(line));
+    }
+}
+
+/// What to say for the collector's answer: one line per fault, `line 3: REASON` or `ignored: REASON`.
+/// It never holds the text of a line, which could be a password in the wrong place.
+fn web_list_faults(answer: &str) -> Vec<String> {
+    let skipped = |fault: &str| if fault.starts_with("line ") { " (line skipped)" } else { "" };
+    answer.lines().map(|fault| format!("{WEB_LIST}: {fault}{}", skipped(fault))).collect()
 }
 
 fn prove_delivery() -> Result<()> {
@@ -1021,6 +1042,18 @@ mod tests {
             }
         );
         assert_eq!(parse_join_opts(&[]).unwrap(), JoinOpts::default());
+    }
+
+    #[test]
+    fn faults_of_the_web_list_name_the_file() {
+        assert!(web_list_faults("").is_empty());
+        assert_eq!(
+            web_list_faults("line 2: no name\nignored: not owned by root\n"),
+            [
+                "/etc/stix/web_addresses: line 2: no name (line skipped)",
+                "/etc/stix/web_addresses: ignored: not owned by root"
+            ]
+        );
     }
 
     #[test]
