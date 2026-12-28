@@ -36,7 +36,7 @@ ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
 
 It doesn't start by itself with its host. It has no clean backup and is not part of the reset below: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
 
-**Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources, with the archive's keyring package installed. The details are kept outside this public repo; ask if you don't have them. A reset takes it away again, so add it after the reset. Then:
+**Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources. The README says how to add the archive with its key and the stable component; for the experimental one, ask. A reset takes it away again, so add it after the reset. Then:
 
 ```bash
 sudo NEEDRESTART_MODE=l apt-get update -qq; apt-cache policy stix      # which version, from which component
@@ -1709,7 +1709,7 @@ stix status; echo "rc=$?"
 
 Pass when `apt-cache policy` offers `NEW` from the stable component; the upgrade ends with `rc=0`, without a question, and says `same`; the version is that of the release in all three places, with a commit and not `unknown`; the collector prints only `rc=0`; and `stix status` ends with its count of servers, `rc=0`, or `rc=1` with problems that were there before.
 
-Where there is no previous stable version for this Ubuntu (26.10 before 0.1.5), leave out the lines with `OLD` and `sums` and report the upgrade as not run. Where the previous one is only on Launchpad, get `OLD` from there: add the PPA as the README says, and remove it again after the step.
+From 0.1.5 on, both Ubuntu releases have a stable version in the archive, so `OLD` comes from there. Where the archive doesn't list the previous one, get it from Launchpad: add the PPA as the README says, and remove it again after the step. For 0.1.5 that was 0.1.4 on both: the package built for 26.04, `0.1.4-1~resolute1`, which Launchpad offers for 26.10 too.
 
 Both VMs keep the new package. Put the result in `<YYYY-MM-DD>_stable_<version>/REPORT.md`; one table is enough.
 

@@ -531,13 +531,13 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                      │
 │  Getting started                                                                                                     │
 │                                                                                                                      │
-│  1. Install stix on every machine:                                                                                   │
-│       sudo add-apt-repository ppa:odofad/stable                                                                      │
-│       sudo apt install stix                                                                                          │
-│     Upgrades come with the normal `sudo apt upgrade`.                                                                │
+│  1. Install stix on every machine. There are two places to get the package from. Use one of them.                    │
 │                                                                                                                      │
-│     To build from the source instead (as your normal user):                                                          │
-│       sudo apt install git cargo rustc                                                                               │
+│     Our own archive, for Ubuntu 26.04 and 26.10 (amd64). Needs `curl`:                                               │
+│       curl -fsSL https://ppa.painteddog.tv/painteddog-archive-keyring.gpg \                                          │
+│         | sudo tee /usr/share/keyrings/painteddog-archive-keyring.gpg > /dev/null                                    │
+│       sudo chmod 644 /usr/share/keyrings/painteddog-archive-keyring.gpg                                              │
+│                                                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  ↑↓ scroll   PgDn next page   a about stix   Esc back
 ```

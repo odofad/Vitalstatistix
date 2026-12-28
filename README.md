@@ -9,7 +9,8 @@ out of the Problems list, but every server is always listed in the Servers pane.
 No database, no agents, no list of servers to keep: SSH keys, cron and scp. A server appears
 when it sends its first file.
 
-Ubuntu 26.04 (resolute). Terminal first (ratatui). Open source, Apache 2.0.
+Ubuntu 26.04 (resolute) for the hub and the servers; 26.04 or 26.10 (stonking) for desktops.
+Terminal first (ratatui). Open source, Apache 2.0.
 
 ## How it works
 
@@ -54,10 +55,37 @@ machine inside the network can still reach the others.
 
 ## Install
 
+There are two places to get the package from. Use one of them, on every machine.
+
+**Our own archive**, for Ubuntu 26.04 and 26.10 (amd64). Needs `curl`:
+
+```bash
+curl -fsSL https://ppa.painteddog.tv/painteddog-archive-keyring.gpg \
+  | sudo tee /usr/share/keyrings/painteddog-archive-keyring.gpg > /dev/null
+sudo chmod 644 /usr/share/keyrings/painteddog-archive-keyring.gpg
+
+sudo tee /etc/apt/sources.list.d/painteddog.sources > /dev/null <<EOF
+Types: deb
+URIs: https://ppa.painteddog.tv
+Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+Components: main
+Signed-By: /usr/share/keyrings/painteddog-archive-keyring.gpg
+EOF
+
+sudo apt update
+sudo apt install stix
+```
+
+**Launchpad:**
+
 ```bash
 sudo add-apt-repository ppa:odofad/stable
 sudo apt install stix
 ```
+
+A new version can take a little longer to appear there. To move a machine from Launchpad to our
+archive, run `sudo add-apt-repository --remove ppa:odofad/stable`, then the lines for the archive.
+Its settings, keys and history stay.
 
 One package for every role. Then set the machines up, hub first:
 
