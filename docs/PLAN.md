@@ -410,7 +410,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.5~rc1: the nightly of 28 December 2026 built it from `dev` (`7a336a1`) for 26.04 and 26.10 and published both to the experimental component; both installed cleanly
 - [x] 0.1.5: released on 28 December 2026. `dev` at `2ba104e`, the `main` branch at `824e4ae`; `0.1.5-1~resolute1` and `0.1.5-1~stonking1` are in the archive's stable component, the first stable build there
 - [ ] 0.1.5 on Launchpad: uploaded to `ppa:odofad/stable`; the builds have to finish
-- [ ] 0.1.5: the short check of the stable package (P6-01)
+- [x] 0.1.5: the short check of the stable package (P6-01), with the upgrade from 0.1.4, on 26.04 and 26.10. Passed 2026-12-28 (`Vitalstatistix/2026-12-28_stable_0.1.5/REPORT.md` in the `odofad/test-evidence` repo)
 - [ ] 0.1.5: the tag `debian/0.1.5-1`
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
