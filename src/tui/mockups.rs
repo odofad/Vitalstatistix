@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
-use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::layout::Rect;
-use ratatui::widgets::{Paragraph, Widget};
 
 use super::app::{App, Pane};
+use super::look::Depth;
+use super::pulse::Art;
+use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
 use crate::clock::Local;
@@ -38,7 +38,7 @@ fn server(name: &str, age_min: u64, ips: &str, login: &str, edits: &[(&str, &str
 }
 
 /// Nine placeholder servers with most kinds of problem.
-fn sample() -> Check {
+pub(super) fn sample() -> Check {
     let servers = vec![
         server("hub01", 1, "10.8.0.1", "admin 2026-12-17T07:05:00Z", &[]),
         server(
@@ -52,7 +52,7 @@ fn sample() -> Check {
                 ("updates_available", "yes"),
                 ("uptime", "14d 3h"),
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_magvault_problems", "zmag-02 drive EXAMPLE0001 failing"),
             ],
         ),
         server(
@@ -124,6 +124,7 @@ fn sample() -> Check {
     let listed: BTreeSet<_> = servers.iter().map(|c| c.name.clone()).collect();
     problems.extend(status::missing(&["web03".to_string()].into(), &listed));
     status::sort_stable(&mut problems);
+    status::serious_first(&mut problems);
     let since: BTreeMap<_, _> = problems
         .iter()
         .map(|p| {
@@ -179,32 +180,50 @@ fn sample_log() -> Vec<Entry> {
     ]
 }
 
-fn sample_app() -> App {
+/// One whole check, as the loop runs it.
+pub(super) fn checked(a: &mut App, c: &Check) {
+    a.check_started();
+    a.set_check(c);
+    a.refreshing = false;
+}
+
+pub(super) fn sample_app() -> App {
     let mut a = App::new("10.8.0.1", Local { offset: 7200 }, NOW);
-    a.set_check(&sample());
+    a.machine = "laptop-1".into();
+    checked(&mut a, &sample());
     a
 }
 
-/// Every screen in the file: heading, then the drawing.
-fn screens() -> Vec<(String, String)> {
+/// A heading, what is drawn under it, and in what size.
+pub(super) type Drawing = (String, App, u16, u16);
+
+/// Every screen in the file.
+pub(super) fn screens() -> Vec<Drawing> {
     let mut out = Vec::new();
     for (w, h) in [(150, 42), (120, 36)] {
         let mut a = sample_app();
-        a.prob_sel = 5;
-        out.push((format!("Dashboard, {w}x{h}"), screen(&a, w, h)));
+        a.prob_sel = 3;
+        out.push((format!("Dashboard, {w}x{h}"), a.clone(), w, h));
         a.focus = Pane::Servers;
         a.srv_sel = 2;
         a.on_key(key(KeyCode::Enter));
-        out.push((format!("Server detail (Enter or d), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Server detail (Enter or d), {w}x{h}"), a.clone(), w, h));
         a.on_key(key(KeyCode::Esc));
         a.on_key(key(KeyCode::Char('l')));
         a.log = sample_log();
-        out.push((format!("Full log (l), {w}x{h}"), screen(&a, w, h)));
+        out.push((format!("Full log (l), {w}x{h}"), a.clone(), w, h));
         a.on_key(key(KeyCode::Char('c')));
         if w == 150 {
-            out.push((format!("Clear the log (c on the log screen), {w}x{h}"), screen(&a, w, h)));
+            out.push((format!("Clear the log (c on the log screen), {w}x{h}"), a.clone(), w, h));
         }
     }
+    let mut a = sample_app();
+    a.focus = Pane::Servers;
+    a.srv_sel = 1;
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Server detail with an app and hardware problems, 120x36".into(), a.clone(), 120, 36));
+    a.detail = Some("nas01".into());
+    out.push(("Server detail of an offline server, 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.focus = Pane::Servers;
     a.srv_sel = 2;
@@ -226,29 +245,33 @@ fn screens() -> Vec<(String, String)> {
         .map(|l| (*l).to_string())
         .collect::<Vec<_>>();
     }
-    out.push(("Ping (p), 150x42".into(), screen(&a, 150, 42)));
+    out.push(("Ping (p), 150x42".into(), a.clone(), 150, 42));
     let mut a = sample_app();
     a.on_key(key(KeyCode::F(1)));
-    out.push(("Help (F1 or ?), 120x36, first page".into(), screen(&a, 120, 36)));
+    out.push(("Help (F1 or ?), 120x36, first page".into(), a.clone(), 120, 36));
     a.on_key(key(KeyCode::Char('a')));
-    out.push(("About (a in help), 120x36".into(), screen(&a, 120, 36)));
+    out.push(("About (a in help), 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.focus = Pane::Servers;
     a.srv_sel = a.row_count() - 1;
     a.on_key(key(KeyCode::Enter));
-    out.push(("Enter on an expected server without a file, 120x36".into(), screen(&a, 120, 36)));
+    out.push(("Enter on an expected server without a file, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
         HubError::Unreachable("ssh: connect to host 10.8.0.1 port 22: No route to host; Connection closed".into());
     let hub = status::judge(HubView { address: "10.8.0.1", error: Some(&failure.detail()) }, &[]);
     c.problems = status::with_last_shown(hub, c.problems.clone());
+    status::serious_first(&mut c.problems);
     c.since.insert((ProblemKind::Hub, "10.8.0.1".into(), String::new()), Since::parse("2026-12-17T15:31:00Z").unwrap());
     c.fetched.hub_error = Some(failure);
     let mut a = sample_app();
-    a.set_check(&c);
-    out.push(("Hub unreachable, 120x36".into(), screen(&a, 120, 36)));
-    out.push(("Terminal too small".into(), screen(&a, 100, 12)));
+    checked(&mut a, &c);
+    out.push(("Hub unreachable, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    a.depth = Depth::NoColour;
+    out.push(("Dashboard in a terminal without colours, 120x36".into(), a.clone(), 120, 36));
+    out.push(("Terminal too small".into(), a.clone(), 100, 12));
     out
 }
 
@@ -258,36 +281,54 @@ const HEAD: &str = "\
 > **Drawn by the code.** Every screen below is the real dashboard drawn into ratatui's test
 > backend with placeholder servers (`src/tui/mockups.rs`); a test fails when the code and this
 > file differ. After a deliberate change: `STIX_WRITE_MOCKUPS=1 cargo test mockups`.
-> Colours do not show here: problems and offline servers are red, stale servers and warnings
-> yellow, fresh servers and resolved log lines green, the updates line red when updates wait.
+> Colours do not show here. The marks carry the same: ✓ is green, ● blue, ! yellow, ✖ red, ○ and
+> — grey. Values are bright, labels and times grey, borders dark. The pane in use has a blue border
+> and title, or a double border in a terminal without colours, as in the last drawing. The selected
+> row stands on a bar.
 
 Behaviour source of truth is `docs/PLAN.md`; the help text is `share/help.txt`. Exception-only:
 the Problems list shows only what is wrong; every server stays visible in the Servers pane.
 
 ## Layout
 
-- **Top row:** the local time, and the program name and version.
-- **Hub:** reachable or not (with ssh's reason when not), the age of the hub's own file (the
-  server whose IPs include the hub address), and problems on the hub machine itself.
-- **Problems:** current problems only, ordered by kind, then server; an app's lines in the
-  app's own order. \"since\" (from the problem log) shows in the wide layout only; \"before\" a time
-  when no older sample says that it wasn't there yet.
-- **Servers:** every server with a file, freshest first; four lines each between `=` rules.
-  After them, in yellow and not counted, the expected servers without one, by name.
+- **Header**, on every page: the page and what is open on it, on the dashboard with how many
+  problems are serious (✖) and how many are warnings (!); then this computer's name, whether the
+  hub can be reached, and when stix last checked and checks next. After a check that failed it
+  shows the time of the last good one.
+- **Foot line**, on every page: the keys that do something right now, the likeliest first. A
+  message takes its place until the next key.
+- **Hub:** the age of the hub's own file (the server whose IPs include the hub address), the
+  problems of the hub machine itself, and what the HUB lines say. When the hub can't be reached
+  or the check failed: why, that the last reports are still shown, and what to do.
+- **Problems:** current problems only, the serious ones (✖) first, each group by kind, then
+  server; an app's lines in the app's own order. SINCE is a time, or a date after 24 hours;
+  \"<16:45\" and \"by 16 Dec\" when no older sample says that it wasn't there yet. Without a
+  problem: how many servers reported.
+- **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
+  After them, with a ! and not counted, the expected servers without one, by name.
+- In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
-  recent sudo use (who and when, never the command) and its current problems.
-- **Log** (l or L): the last noticed first, in local time; a problem found late can carry an
+  recent sudo use (who and when, never the command) and its current problems, each in a pane. A
+  value that is a problem has the mark of that problem. The values of a server that is offline,
+  can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
+  text. When it is higher than the screen, the last row counts the lines that don't show.
+- **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
+  The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
-  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
+  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`, with -2, -3 …
+  after the time when that is there.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
-- **Help** (F1 or ?) and **About** (a in help), as in Magvault.
-- Below 120x36 the screen says so instead of drawing.
+- **Help** (F1 or ?) and **About** (a in help).
+- **Splash:** the first screen, for about 3 seconds or until any key, which does nothing else. The
+  first check runs behind it. It shows once per login of the user, and never tells of a failure.
+- Below 120x36 the screen says so instead of drawing, and only q and Ctrl-C do anything.
 
 ## Keys
 
 | Key | Meaning |
 |-----|---------|
 | Esc | Back (detail, log, help, about); any key closes the ping overlay |
+| Ctrl-C | Quit, from every page and window |
 | q | Quit (dashboard only) |
 | Up / Down / Home | Move in the focused pane; scroll a page (also PgUp / PgDn / End) |
 | Tab / Left / Right | Switch panes |
@@ -301,36 +342,31 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 /// Stands for the version, so that a new version, or a nightly's own, changes no drawing.
 const VERSION: &str = "X.Y.Z";
 
-/// `line` as it is with [`VERSION`]. Only a line that is drawn as it should be with the real one
-/// changes, so that a header off centre still differs from the file.
+/// The About page's line as it is with [`VERSION`]; the frame stays where it is.
 fn without_version(line: &str) -> String {
-    let real = env!("CARGO_PKG_VERSION");
-    let header = |part: &str| {
-        let drawn = |version: &str| {
-            let area = Rect::new(0, 0, part.chars().count() as u16, 1);
-            let mut buf = Buffer::empty(area);
-            Paragraph::new(format!("Vitalstatistix  ·  stix {version}")).centered().render(area, &mut buf);
-            buf.content.iter().map(|c| c.symbol().to_string()).collect::<String>()
-        };
-        if part == drawn(real) {
-            drawn(VERSION)
-        } else {
-            part.to_string()
-        }
-    };
-    let line = line.split('│').map(header).collect::<Vec<_>>().join("│");
     let about = |version: &str| format!("Version    {version}, built from commit ");
-    let Some((start, end)) = line.split_once(&about(real)) else { return line };
-    // The frame stays where it is.
-    let Some(end) = end.strip_suffix('║') else { return line.clone() };
+    let parts = line.split_once(&about(env!("CARGO_PKG_VERSION")));
+    let Some((start, end)) = parts.and_then(|(start, end)| Some((start, end.strip_suffix('│')?))) else {
+        return line.to_string();
+    };
     let text = format!("{start}{}{}", about(VERSION), end.trim_end());
-    format!("{text:<w$}║", w = line.chars().count() - 1)
+    format!("{text:<w$}│", w = line.chars().count() - 1)
 }
 
 fn document() -> String {
     let mut doc = HEAD.to_string();
-    for (title, s) in screens() {
+    for (title, a, w, h) in screens() {
+        let s = screen(&a, w, h);
         let s = s.split('\n').map(without_version).collect::<Vec<_>>().join("\n");
+        doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
+    }
+    for (title, art, w, h) in [
+        ("Splash, 120x36, while the hub is asked", Art::Braille, 120, 36),
+        ("Splash, 150x42", Art::Braille, 150, 42),
+        ("Splash on the Linux console, 120x36", Art::HalfBlocks, 120, 36),
+        ("Splash without UTF-8, 120x36", Art::None, 120, 36),
+    ] {
+        let s = splash_tests::screen(&asking(), art, w, h);
         doc.push_str(&format!("\n## {title}\n\n```text\n{s}\n```\n"));
     }
     doc

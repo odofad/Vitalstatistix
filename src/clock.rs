@@ -59,6 +59,8 @@ fn parse_offset(s: &str) -> Option<i64> {
     Some(sign * (h * 3600 + m * 60))
 }
 
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 /// Local time, given the UTC offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Local {
@@ -66,16 +68,10 @@ pub struct Local {
 }
 
 impl Local {
-    /// `YYYY-MM-DD HH:MM`.
+    /// `YYYY-MM-DD HH:MM`, for files and command output.
     pub fn date_time(self, t: i64) -> String {
         let (y, m, d, hh, mm, _) = parts(t + self.offset);
         format!("{y:04}-{m:02}-{d:02} {hh:02}:{mm:02}")
-    }
-
-    /// `YYYY-MM-DD`.
-    pub fn date(self, t: i64) -> String {
-        let (y, m, d, ..) = parts(t + self.offset);
-        format!("{y:04}-{m:02}-{d:02}")
     }
 
     /// `HH:MM`.
@@ -84,21 +80,50 @@ impl Local {
         format!("{hh:02}:{mm:02}")
     }
 
-    /// `MM-DD`.
-    pub fn month_day(self, t: i64) -> String {
+    /// `7 Dec`, for the screens.
+    pub fn day_month(self, t: i64) -> String {
         let (_, m, d, ..) = parts(t + self.offset);
-        format!("{m:02}-{d:02}")
+        let month = usize::try_from(m).ok().and_then(|m| MONTHS.get(m.checked_sub(1)?)).unwrap_or(&"?");
+        format!("{d} {month}")
+    }
+
+    /// `7 Dec 2026`, for the screens.
+    pub fn day(self, t: i64) -> String {
+        format!("{} {}", self.day_month(t), parts(t + self.offset).0)
+    }
+
+    /// `7 Dec 17:22` in the year of `now`, and `7 Dec 2025` before it, for a narrow column.
+    pub fn day_time_near(self, t: i64, now: i64) -> String {
+        if parts(t + self.offset).0 == parts(now + self.offset).0 {
+            format!("{} {}", self.day_month(t), self.time(t))
+        } else {
+            self.day(t)
+        }
+    }
+
+    /// `7 Dec 2026 17:22`, for the screens.
+    pub fn day_time(self, t: i64) -> String {
+        format!("{} {}", self.day(t), self.time(t))
     }
 }
 
-/// A duration in seconds as `45s`, `12m`, `3h 5m` or `2d 4h`.
+/// A length of time in minutes: minutes up to two hours, then hours, then days.
+pub fn span(minutes: u64) -> String {
+    match minutes {
+        0..=119 => format!("{minutes} min"),
+        120..=2879 => format!("{} h", minutes / 60),
+        _ => format!("{} days", minutes / 1440),
+    }
+}
+
+/// How long ago something was, in words, from its age in seconds. Clocks differ by a little, so
+/// a time just ahead is now.
 pub fn ago(secs: i64) -> String {
-    let s = secs.max(0);
-    match s {
-        0..=59 => format!("{s}s"),
-        60..=3599 => format!("{}m", s / 60),
-        3600..=86_399 => format!("{}h {}m", s / 3600, s % 3600 / 60),
-        _ => format!("{}d {}h", s / 86_400, s % 86_400 / 3600),
+    const LITTLE: i64 = -5 * 60;
+    match u64::try_from(secs / 60) {
+        Err(_) if secs < LITTLE => "in the future".to_string(),
+        Err(_) | Ok(0) => "just now".to_string(),
+        Ok(minutes) => format!("{} ago", span(minutes)),
     }
 }
 
@@ -155,9 +180,14 @@ mod tests {
         let l = Local { offset: 7200 };
         let t = parse_utc_iso("2026-12-17T22:30:00Z").unwrap();
         assert_eq!(l.date_time(t), "2026-12-18 00:30");
-        assert_eq!(l.date(t), "2026-12-18");
+        assert_eq!(l.day(t), "18 Dec 2026");
+        assert_eq!(l.day_time(t), "18 Dec 2026 00:30");
         assert_eq!(l.time(t), "00:30");
-        assert_eq!(l.month_day(t), "12-18");
+        assert_eq!(l.day_month(t), "18 Dec");
+        assert_eq!(l.day_time_near(t, t + 86_400), "18 Dec 00:30");
+        assert_eq!(l.day_time_near(t, t + 30 * 86_400), "18 Dec 2026", "last year");
+        let first = |iso: &str| l.day(parse_utc_iso(iso).unwrap());
+        assert_eq!([first("2026-01-01T00:00:00Z"), first("2024-02-29T00:00:00Z")], ["1 Jan 2026", "29 Feb 2024"]);
         assert_eq!(parse_offset("+0200"), Some(7200));
         assert_eq!(parse_offset("-0530"), Some(-19_800));
         assert_eq!(parse_offset("0200"), None);
@@ -165,10 +195,19 @@ mod tests {
 
     #[test]
     fn ago_forms() {
-        assert_eq!(ago(-5), "0s");
-        assert_eq!(ago(59), "59s");
-        assert_eq!(ago(120), "2m");
-        assert_eq!(ago(3 * 3600 + 5 * 60), "3h 5m");
-        assert_eq!(ago(2 * 86_400 + 4 * 3600), "2d 4h");
+        for (secs, says) in [
+            (-301, "in the future"),
+            (-300, "just now"),
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 min ago"),
+            (119 * 60 + 59, "119 min ago"),
+            (3 * 3600 + 5 * 60, "3 h ago"),
+            (47 * 3600, "47 h ago"),
+            (2 * 86_400 + 4 * 3600, "2 days ago"),
+        ] {
+            assert_eq!(ago(secs), says, "{secs}");
+        }
+        assert_eq!([span(47), span(119), span(900), span(3 * 1440 + 5)], ["47 min", "119 min", "15 h", "3 days"]);
     }
 }

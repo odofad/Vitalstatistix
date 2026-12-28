@@ -45,7 +45,7 @@ last line end=1              vitals                                       dashbo
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
 | `error.rs` | error kinds and context |
 | `about.rs` | the About page and `stix about` |
-| `tui/` | the dashboard: `app` (state), `keys`, `view` (dashboard), `pages` (detail, log, help, About, overlays), `run` (terminal loop, background check and ping), `widgets`, `mockups` and `tests` |
+| `tui/` | the dashboard: `app` (state), `splash` (the first screen) and `pulse` (its drawing), `keys`, `frame` (header and foot line), `view` (dashboard) and `servers` (its Servers pane), `server_page` (one server), `pages` (log, help, About, overlays), `run` (terminal loop, background check and ping), `look` (colours), `marks`, `words` (what screens say for stored values), `widgets`, `mockups` and the tests |
 
 The help text is `share/help.txt` and the crate list `share/third-party.txt`; both are compiled
 into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`).

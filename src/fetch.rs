@@ -104,6 +104,9 @@ pub struct Cached {
     pub future: Option<status::Future>,
     /// Why the newest files failed, once they have failed [`UNREADABLE_AFTER`] times.
     pub unreadable: Option<String>,
+    /// With `unreadable`: how many seconds ago the newest of those files was written, by the hub's
+    /// clock; below zero when it is dated ahead. `None` where stix has no copy of it.
+    pub broken_ago: Option<i64>,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
     /// Not copied by this fetch (see [`Plan::is_passed_over`]), so that its copy is old for that
@@ -296,11 +299,19 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`.
-pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, limit: Duration) -> Result<Fetched> {
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`; before it,
+/// `copies_read` is told that the copies in the cache are read.
+pub fn refresh(
+    cfg: &Config,
+    paths: &Paths,
+    now: SystemTime,
+    limit: Duration,
+    copies_read: &dyn Fn(),
+) -> Result<Fetched> {
     private::dir(&paths.cache)?;
     let incoming = download_folder(&paths.cache)?;
     let known = known_servers(&paths.cache)?;
+    copies_read();
     let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
@@ -386,6 +397,7 @@ fn without_copy(name: &str) -> Cached {
         ahead: Duration::ZERO,
         future: None,
         unreadable: Some(format!("{name}{SUFFIX} in this computer's stix cache is a folder; move it away")),
+        broken_ago: None,
         duplicate: None,
         left_out: false,
     }
@@ -797,15 +809,17 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let bad_copy = bad_dir.join(format!("{name}{SUFFIX}"));
         // The age comes from the good copy, else the bad copy, else the counter (the
         // hub listed the file at the last check, so it exists now).
+        let broken = bad_copy.is_file().then(|| modified(&bad_copy)).transpose()?;
         let (age_from, from_hub) = if vitals.is_some() {
             (good, true)
-        } else if bad_copy.is_file() {
+        } else if broken.is_some() {
             (bad_copy, true)
         } else {
             (bad_dir.join(format!("{name}{COUNT}")), false)
         };
         let (count, why) = read_bad(&bad_dir.join(format!("{name}{COUNT}")))?;
         let unreadable = (count >= UNREADABLE_AFTER).then_some(why);
+        let broken_ago = broken.filter(|_| unreadable.is_some()).map(|t| clock::epoch(now) - clock::epoch(t));
         if vitals.is_none() && unreadable.is_none() {
             continue; // one bad fetch and nothing good yet: wait for the next
         }
@@ -813,7 +827,7 @@ pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
         let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, duplicate, left_out: false });
+        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, broken_ago, duplicate, left_out: false });
     }
     Ok(out)
 }
@@ -1300,7 +1314,7 @@ pub mod tests {
         let told = std::cell::RefCell::new(Vec::new());
         let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
         let start = Instant::now();
-        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now));
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now), &|| ());
         assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
         assert_eq!(told.take(), [true, false]);
         match check {
@@ -1639,10 +1653,16 @@ pub mod tests {
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
-        drop_file(&inc, "a", &truncated, Duration::ZERO);
+        assert_eq!(s[0].broken_ago, None);
+        let now = SystemTime::now();
+        drop_file(&inc, "a", &truncated, 3 * MIN);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, now).unwrap();
         assert!(s[0].vitals.is_some());
+        assert!((179..=181).contains(&s[0].broken_ago.unwrap()), "of the broken file: {:?}", s[0].broken_ago);
+        assert!(s[0].age < 2 * MIN, "of the good copy: {:?}", s[0].age);
+        let before = load_cache(&d, now - 10 * MIN).unwrap()[0].broken_ago.unwrap();
+        assert!((-421..=-419).contains(&before), "dated ahead of the hub: {before}");
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
         take_all(&d);
@@ -1661,7 +1681,12 @@ pub mod tests {
         take_all(&d);
         let s = load_cache(&d, SystemTime::now()).unwrap();
         assert_eq!(s.len(), 1);
-        assert!(s[0].vitals.is_none() && s[0].unreadable.is_some());
+        assert!(s[0].vitals.is_none() && s[0].unreadable.is_some() && s[0].broken_ago.is_some());
+        // Refused before it was copied: stix knows nothing of when it was written.
+        let refused = Entry { refused: Some("too large".into()), ..listed("b") };
+        integrate(&inc, &d, &Plan { take: vec![refused], ..Plan::default() }, 0).unwrap();
+        let s = load_cache(&d, SystemTime::now()).unwrap();
+        assert_eq!((s[0].unreadable.as_deref(), s[0].broken_ago), (Some("too large"), None));
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1688,9 +1713,8 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(
-            refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20)).map_or(true, |f| f.hub_error.is_some())
-        );
+        assert!(refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20), &|| ())
+            .map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
         fs::remove_dir_all(&d).unwrap();
     }

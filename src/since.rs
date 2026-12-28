@@ -43,26 +43,31 @@ impl Since {
         Some(Self { at: clock::parse_utc_iso(time.unwrap_or(s))?, or_earlier: time.is_some() })
     }
 
-    /// For a narrow column: "since 22:30" or "before 22:30" for up to a day, also across
-    /// midnight. After that a date has to do; "before 12-26" would leave out that day, so "by".
+    /// For a narrow column under "since": "22:30", or "<22:30" for before that, for up to a day,
+    /// also across midnight. After that a date has to do; "<26 Dec" would leave out that day, so
+    /// "by".
     pub fn narrow(self, local: Local, now: i64) -> String {
         match (self.or_earlier, now - self.at < DAY) {
-            (false, true) => format!("since {}", local.time(self.at)),
-            (false, false) => format!("since {}", local.month_day(self.at)),
-            (true, true) => format!("before {}", local.time(self.at)),
-            (true, false) => format!("by {}", local.month_day(self.at)),
+            (false, true) => local.time(self.at),
+            (false, false) => local.day_month(self.at),
+            (true, true) => format!("<{}", local.time(self.at)),
+            (true, false) => format!("by {}", local.day_month(self.at)),
         }
     }
 
-    /// Where there is room: the date and time, or "before" it. For `today`, a time of the same
-    /// day, "before 22:30" is enough.
-    pub fn full(self, local: Local, today: Option<i64>) -> String {
-        let time = local.date_time(self.at);
-        match today {
-            _ if !self.or_earlier => time,
-            Some(now) if local.date(now) == local.date(self.at) => format!("before {}", local.time(self.at)),
-            _ => format!("before {time}"),
+    /// Where a screen has room: the date and time, or "before" it. On the day of `now`,
+    /// "before 22:30" is enough.
+    pub fn full(self, local: Local, now: i64) -> String {
+        match self.or_earlier {
+            false => local.day_time(self.at),
+            true if local.day(now) == local.day(self.at) => format!("before {}", local.time(self.at)),
+            true => format!("before {}", local.day_time(self.at)),
         }
+    }
+
+    /// For a file, which is read on other days: `2026-12-26 22:30`, or "before" it.
+    pub fn in_file(self, local: Local) -> String {
+        format!("{}{}", if self.or_earlier { "before " } else { "" }, local.date_time(self.at))
     }
 
     /// This start for a check at `now`, of a problem that was last resolved at `resolved`: it
@@ -238,16 +243,16 @@ pub(crate) mod tests {
         let now = clock::parse_utc_iso("2026-12-26T22:10:00Z").unwrap();
         let ago = |minutes: i64, or_earlier| {
             let s = Since { at: now - minutes * 60, or_earlier };
-            [s.narrow(local, now), s.full(local, Some(now)), s.full(local, None)]
+            [s.narrow(local, now), s.full(local, now), s.in_file(local)]
         };
-        assert_eq!(ago(5, true), ["before 00:05", "before 00:05", "before 2026-12-27 00:05"]);
-        assert_eq!(ago(100, true), ["before 22:30", "before 2026-12-26 22:30", "before 2026-12-26 22:30"], "midnight");
-        assert_eq!(ago(1439, true)[0], "before 00:11", "just under 24 hours");
-        assert_eq!(ago(1440, true)[..2], ["by 12-26", "before 2026-12-26 00:10"], "24 hours");
-        assert_eq!(ago(1441, true)[0], "by 12-26");
-        assert_eq!(ago(5, false), ["since 00:05", "2026-12-27 00:05", "2026-12-27 00:05"]);
-        assert_eq!(ago(100, false), ["since 22:30", "2026-12-26 22:30", "2026-12-26 22:30"], "midnight");
-        assert_eq!([ago(1439, false)[0].as_str(), &ago(1440, false)[0]], ["since 00:11", "since 12-26"], "24 hours");
+        assert_eq!(ago(5, true), ["<00:05", "before 00:05", "before 2026-12-27 00:05"]);
+        assert_eq!(ago(100, true), ["<22:30", "before 26 Dec 2026 22:30", "before 2026-12-26 22:30"], "midnight");
+        assert_eq!(ago(1439, true)[0], "<00:11", "just under 24 hours");
+        assert_eq!(ago(1440, true)[..2], ["by 26 Dec", "before 26 Dec 2026 00:10"], "24 hours");
+        assert_eq!(ago(1441, true)[0], "by 26 Dec");
+        assert_eq!(ago(5, false), ["00:05", "27 Dec 2026 00:05", "2026-12-27 00:05"]);
+        assert_eq!(ago(100, false), ["22:30", "26 Dec 2026 22:30", "2026-12-26 22:30"], "midnight");
+        assert_eq!([ago(1439, false)[0].as_str(), &ago(1440, false)[0]], ["00:11", "26 Dec"], "24 hours");
     }
 
     #[test]

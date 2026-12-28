@@ -22,7 +22,8 @@ Updating
   then don't start. Update a client before you add such lines, and take them out before you go
   back to an older version.
 - Going back to 0.1.4 is safe for the problem log.
-- If a script reads the output of `stix status`: it has a new last line (see "Using it").
+- If a script reads the output of `stix status`: it has a new last line, and the problems have a
+  new order (see "Using it").
 
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
@@ -32,7 +33,7 @@ Watching
   own after the others, in yellow; it isn't counted.
 - The time beside a problem is when it began, not when stix first looked: it comes from the
   server's own reports of the last two hours, so a client that was off all night no longer says
-  "since" this morning. "before 15:46" means that it was there at 15:46 already, and stix can't
+  "since" this morning. "<15:46" means that it was there at 15:46 already, and stix can't
   tell how long. This goes for ZFS, SMART, DISK, UNIT, LOGINS, CPU, MEM and GPU. In the log, a
   line can now have an earlier time than the one above it.
 - New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
@@ -77,6 +78,32 @@ Watching
   is shown as unknown.
 
 Using it
+- The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
+  the pane in use has a blue border. Every state has a mark in front of its word, such as
+  `✓ fresh`, `! stale` or `✖ offline`, so it reads the same without colours. It uses as many
+  colours as the terminal has, and none when `NO_COLOR` is set.
+- Problems is a table with heads, and shows since when in every window size. Servers has its
+  figures in columns that line up, without the lines of `=`, and says how many servers are
+  above and below. An offline server no longer says how long it has been up. Ages are in words:
+  `3 min ago`, `2 days ago`.
+- When nothing is wrong, the dashboard says so, and how many servers reported in the last
+  15 minutes.
+- When the hub can't be reached or a check fails, the Hub box says why in whole sentences, that
+  the last reports are still shown, and where the help says what to do.
+- A server's page has its readings, logins, sudo use, apps and problems in panes of their own. A
+  reading that is a problem has that problem's mark and colour, long texts go on in the next
+  line, and all addresses, failed services and app records show. If they don't fit, the last
+  line says how many lines there are below.
+- When a server is offline, can't be read or was left out of a check, its readings are all grey,
+  under a line such as "as of its last report, 27 Dec 2026 16:45". The state of one that can't be
+  read is "unreadable", with the time its newest file arrived, and no longer "fresh".
+- The problem log is a table with heads that stay when it scrolls, and long lines are no longer
+  cut. An exported log is unchanged. A second export within the same minute no longer fails: its
+  file has `-2` after the time.
+- In the help every key stands out. Lines of ping are whole in a narrow window.
+- "updates waiting" is yellow, not red, because it is no problem.
+- The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`
+  are unchanged.
 - `l` opens the log as well as `L`.
 - Half a key sequence, such as Alt and `[` together, or a key that the dashboard doesn't know no
   longer stops the clock, the running check and the next checks until another key is pressed.
@@ -85,6 +112,9 @@ Using it
   such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
   server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
   The exit codes are the same.
+- Serious problems (✖) come before those that need a look (!), on every screen, in `stix status`
+  and so in a mail from cron. Before, MISSING and STALE stood above ZFS, for example. The problem
+  log is written in the same order as before.
 - A server's details say "not checked" when nothing watches its drives (before: "not present"),
   and keep long app names apart from their state.
 - `stix setup client` stops at a line in the config that it doesn't know, says which line, and
@@ -101,15 +131,26 @@ Using it
 - When something is in the way of stix's own lock file, "could not check" says what: "it is a
   folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
   program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
-- While another stix checks, the dashboard says "waiting for another stix", not "refreshing".
+- While another stix checks, the dashboard says "waiting for another stix".
 - Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
   could say "could not check: clearing …".
 - If a check stops because of a fault in stix, the Hub box says where and why, and the next
   check runs as usual. Before, the dashboard could say "refreshing" for ever.
 - The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
   "+2 more" counts what doesn't fit.
-- A message in the dashboard's bottom line goes away at the next key or check.
-- The About screen is centred, and it and `stix about` no longer have a Family line.
+- Every page has the same top line: where you are, with the number of serious problems and of
+  warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
+  last checked and checks next. After a check that failed it shows the time of the last good one.
+  The boxes with the time and the version are gone; the version is in About.
+- The bottom line shows only the keys that do something right now. F1 still lists them all. A
+  message takes its place until the next key, on every page.
+- The first start after you log in opens with the name of stix and what it is doing, for about 3
+  seconds. The first check runs meanwhile. Any key skips it and does nothing else.
+- Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on
+  the log page it asked whether to clear the log. In a window that is too small `q` now quits
+  whatever is open, as the message there says, and every other key but Ctrl-C is ignored.
+- The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
+  Family line.
 
 Security
 - The client's copies of the reports and its problem log can be read only by the user who runs

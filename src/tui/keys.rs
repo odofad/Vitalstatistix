@@ -1,9 +1,10 @@
 //! Keys, one handler per screen (README "Keys", the same as Magvault's: Esc back,
-//! q quit on the main screen only, F1 or ? help).
+//! q quit on the main screen only, F1 or ? help). Ctrl-C quits from everywhere; `run` sees to that.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
+use super::marks::Mark;
 
 /// Rows a PgUp / PgDn moves.
 const PAGE: usize = 20;
@@ -11,6 +12,7 @@ const PAGE: usize = 20;
 impl App {
     /// Handles one key press.
     pub fn on_key(&mut self, k: KeyEvent) -> Option<Action> {
+        self.message = None;
         // The ping overlay sits on top of everything: any key closes it.
         if self.ping.is_some() {
             self.ping = None;
@@ -57,7 +59,6 @@ impl App {
     }
 
     fn dashboard_key(&mut self, k: KeyEvent) -> Option<Action> {
-        self.message = None;
         match k.code {
             KeyCode::Char('q') => Some(Action::Quit),
             KeyCode::Char('r') => Some(Action::Refresh),
@@ -113,26 +114,24 @@ impl App {
         None
     }
 
-    /// The server under the cursor: the selected server, or the selected problem's server.
-    /// For one without a file there is nothing to open or ping, and the bottom line says so.
+    /// The server under the cursor. For one without a file there is nothing to open or ping, and
+    /// the last line says so.
     fn selected_server(&mut self) -> Option<String> {
-        let name = match self.focus {
-            Pane::Servers => self.row_name(self.srv_sel)?.to_string(),
-            Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
-        };
+        let name = self.selected()?.to_string();
         if self.no_file.contains(&name) {
-            self.message = Some(format!("{name} has no file on the hub"));
+            self.message = Some(Message::new(Mark::Look, format!("{name} has no file on the hub")));
         }
-        self.servers.iter().any(|s| s.name == name).then_some(name)
+        self.has_file(&name).then_some(name)
     }
 
-    /// Ping the selected server's first address. The address comes from a vitals file
-    /// (untrusted, rulebook §16), so only a real IP address is passed to ping.
+    /// Ping the selected server's first address.
     fn ping_selected(&mut self) -> Option<Action> {
         let name = if self.screen == Screen::Detail { self.detail.clone()? } else { self.selected_server()? };
-        let row = self.servers.iter().find(|s| s.name == name)?;
-        let Some(ip) = row.ips.iter().find_map(|i| i.parse::<std::net::IpAddr>().ok()) else {
-            self.message = Some(format!("{name} reports no address to ping"));
+        if !self.has_file(&name) {
+            return None;
+        }
+        let Some(ip) = self.address(&name) else {
+            self.message = Some(Message::new(Mark::Look, format!("{name} reports no address to ping")));
             return None;
         };
         self.ping = Some(super::app::Ping { target: format!("{name} {ip}"), lines: Vec::new(), done: false });

@@ -82,37 +82,61 @@ itself, and setup refuses. To watch from the hub, run `stix setup client` there.
 
 ## The dashboard
 
-The screen has four parts.
+The top line is on every page. On the left is where you are, such as "Servers > gw02"; on the
+dashboard it counts the problems instead, the serious ones (✖) and the warnings (!). On the
+right are this computer's name, whether the hub can be reached, when stix last checked and when
+it checks next. When a check fails, the time stays that of the last good one.
 
-  Time       the local date and time.
+Below it are three panes.
 
-  Hub        whether the hub can be reached, and how old the hub's own file is.
-             Problems on the hub machine itself, and what a HUB line says, are listed here too.
-             "+2 more" counts those that don't fit; the Problems list has them all.
-             If the hub can't be reached, the reason is shown in red.
+  Hub        how old the hub's own file is, and the problems of the hub machine itself. What a
+             HUB line says is listed here too. "+2 more" counts those that don't fit; the
+             Problems list has them all.
+             If the hub can't be reached or the check failed, the box says why instead.
 
-  Problems   what is wrong right now, one line each: the kind of problem, the server,
-             what is wrong, and (in a wide window) since when. "before 15:46" means that it
-             was there at 15:46 already, and stix can't tell how long; after a day it says
-             "by 12-26".
+  Problems   what is wrong right now, one line each: the kind of problem, the server, what is
+             wrong, and since when. "<15:46" means that it was there at 15:46 already, and stix
+             can't tell how long. After a day it gives the date, "26 Dec" or "by 26 Dec".
+             The serious ones (✖) come first, then what needs a look (!); so in `stix status`.
+             A line that ends in "…" can be read whole in the details (Enter).
              A fixed problem disappears here and is written to the log as resolved.
 
   Servers    every server, the most recently heard from first. For each:
                line 1  name, state (fresh, stale or offline), when it last reported
-               line 2  its addresses, WireGuard first
-               line 3  how long it has been up, and the last person who logged in
-               line 4  when it was last upgraded, and "updates waiting" in red when there are
+               line 2  its addresses, WireGuard first; "+2 more" when they don't all fit
+               line 3  how long it has been up (a dash when it is offline: nobody knows), and
+                       the last person who logged in
+               line 4  when it was last upgraded, and "updates waiting" when there are
              A server you expect that has no file on the hub (see MISSING below) comes after
-             the others, in yellow, with dashes. The number at the top doesn't count it, and it
+             the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
 
-The bottom line lists the keys, when stix last checked, and when it checks next.
+Enter opens the page of a server with everything it reported. A reading that is a problem has the
+mark of that problem there, and its problems are listed with all their text. When the server is
+offline or its newest report can't be read, all its readings are grey, under a line that says when
+they were taken.
 
-Colours: red is serious (offline, hardware, hub unreachable), yellow is a warning (stale,
-failed service, high load), green is fine.
+The bottom line lists the keys that do something right now, the likeliest first; F1 shows them
+all. A message takes its place until you press a key.
+
+Marks, each in front of the word it belongs to:
+  ✓  green    fine, or done
+  ●  blue     happening now (green in "hub reachable")
+  ○  grey     not yet
+  !  yellow   needs a look: stale, a failed service, high load
+  ✖  red      failed or refused: offline, hardware, hub unreachable
+  ▶           the selected row
+  —  grey     no value
+Values are bright, labels and times grey. The pane you are in has a blue border. stix uses as
+many colours as the terminal has. With NO_COLOR set, or in a terminal without colours, it uses
+none, and the pane you are in has a double border.
+
+The first time you start stix after logging in, it shows its name for about 3 seconds while it
+reads its settings and saved copies and asks the hub. Any key skips that and does nothing else
+(Ctrl-C quits).
 
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
-instead; make the window bigger.
+instead, and there only `q` and Ctrl-C do anything; make the window bigger.
 
 ## Keys
 
@@ -125,11 +149,13 @@ instead; make the window bigger.
     r                    check the hub now
     F1 or ?              this help
     q                    quit
+    Ctrl-C               quit, from every page and window too
 
   On the details, log, help and About pages
     Up, Down, PgUp, PgDn, Home, End   scroll
     Esc                  go back
     p                    ping this server (details page)
+    r                    check the hub now
     c                    clear the log (log page; asks first)
     e                    export the log to a file (log page)
     a                    About stix (help page)
@@ -139,9 +165,9 @@ instead; make the window bigger.
 ## How checking works
 
 stix checks the hub when it starts, every 10 minutes after that, and whenever you press r.
-The check runs in the background, so the screen never freezes; the bottom line says
-"refreshing" while it runs, or "waiting for another stix" while another one checks. The "ago"
-times count up every second in between.
+The check runs in the background, so the screen never freezes; the top line says
+"checking" while it runs, or "waiting for another stix" while another one checks. The "ago"
+times go on in between.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
@@ -165,7 +191,7 @@ machine: if its own clock is off, you see one line saying so, and nothing else c
 ## Problems, and what to do about them
 
 HUB - the hub can't be reached
-  The red line in the Hub box says why:
+  The Hub box says why:
     No route to host, Connection timed out   the hub is down, or WireGuard is not connected
     Permission denied (publickey)            this machine's key is not on the hub:
                                              run `stix setup client` again. If every
@@ -216,9 +242,10 @@ STALE - no report for 15 to 35 minutes
   OFFLINE if it lasts.
 
 UNREADABLE - the server's file arrived broken twice in a row
-  stix keeps showing the last good copy. A full disk or an interrupted copy are the usual
-  causes. Run the collector by hand on the server to see. "file larger than 65536 bytes" is
-  not a stix report: something else wrote that file on the hub.
+  stix keeps showing the last good copy; the server's page says when the newest file arrived.
+  A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
+  server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
+  that file on the hub.
 
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give
@@ -357,7 +384,7 @@ The whole list is stale or offline at once
 `stix` says "config not found; run `stix setup client` first"
   This machine (or this user) is not set up as a client yet. Run `stix setup client`.
 
-`stix status` says "could not check"
+`stix status` or the Hub box says "could not check"
   The rest of the line says why: usually the client is not set up, or a file in
   ~/.config/stix, ~/.cache/stix or ~/.local/state/stix can't be read.
   "another stix hangs": a second dashboard, or a `stix status` run by cron, has been in one
@@ -404,7 +431,8 @@ Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.
-  e  export   saves the log as shown to ~/stix-log-DATE-TIME.txt. Never overwrites a file.
+  e  export   saves the log as shown to ~/stix-log-DATE-TIME.txt, or with -2, -3 and so on at the
+              end of the name when that file is there. Never overwrites a file.
 
 ## App health (for program authors)
 

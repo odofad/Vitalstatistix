@@ -130,6 +130,14 @@ check.
 - Never written through a link: a symbolic or hard link in its place is removed first. A folder
   stays, also an empty one, and stix says to move it away.
 
+## Splash marker — `$XDG_RUNTIME_DIR/stix-splash-shown`
+
+- **Writer and reader:** the dashboard (`src/tui/splash.rs`). An empty file, mode 600: this user
+  has seen the splash since logging in. It is made once the splash was drawn, so a start in a
+  window too small for it makes none. The system clears the folder when the user logs out.
+- Made without following a link, and only in a private folder of the user. Without such a folder,
+  or with anything but a file in its place, nothing is written and every start shows the splash.
+
 ## App health — health file and registration
 
 - **Health file:** written by the program; first line `format: app-health/1`, then

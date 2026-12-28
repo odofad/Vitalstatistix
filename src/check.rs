@@ -75,19 +75,30 @@ fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
 /// # Errors
 /// Local file problems, or another stix that hangs; an unreachable hub is a HUB problem, not an error.
 pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
-    run_within(cfg, paths, &fetch::LIMITS, &|_| ())
+    run_within(cfg, paths, &fetch::LIMITS, &|_| (), &|| ())
 }
 
 /// [`run`] within these limits; `waiting` is told when this check begins to wait for another
-/// stix, and when it no longer does.
-pub fn run_within(cfg: &Config, paths: &Paths, limits: &fetch::Limits, waiting: &dyn Fn(bool)) -> Result<Check> {
+/// stix, and when it no longer does; `copies_read` once the copies in the cache are read.
+pub fn run_within(
+    cfg: &Config,
+    paths: &Paths,
+    limits: &fetch::Limits,
+    waiting: &dyn Fn(bool),
+    copies_read: &dyn Fn(),
+) -> Result<Check> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log.
     let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let fetched = fetch::refresh(cfg, paths, now, limits.copying)?;
-    let problems = problems(cfg, paths, &fetched)?;
+    judged(cfg, paths, fetch::refresh(cfg, paths, now, limits.copying, copies_read)?, now)
+}
+
+/// Judges what a fetch gave, and records it.
+fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
+    let mut problems = problems(cfg, paths, &fetched)?;
     problemlog::record(&paths.log, &problems, &starts(&fetched, &problems), now)?;
     let since = problemlog::open_since(&paths.log)?;
+    status::serious_first(&mut problems);
     Ok(Check { fetched, problems, since, at: now })
 }
 
@@ -214,6 +225,56 @@ mod tests {
     }
     use crate::fetch::Warning;
     use crate::problemlog::Event;
+
+    /// What everyone reads has the serious problems first; the log has them as they are judged.
+    #[test]
+    fn serious_problems_come_first() {
+        use ProblemKind::{Hub, Logins, Missing, Offline, Smart, Unit, Zfs};
+        let dir = std::env::temp_dir().join(format!("stix-check-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let now = SystemTime::now();
+        // With the hub away these stay as they are in the log.
+        let open = [(Unit, "a"), (Smart, "b"), (Logins, "a"), (Smart, "a"), (Missing, "c"), (Offline, "z"), (Zfs, "b")];
+        let open: Vec<Problem> = open.iter().map(|(k, s)| Problem::new(*k, s, "", "x")).collect();
+        problemlog::record(&paths.log, &open, &Starts::new(), now).unwrap();
+        let fetched = Fetched {
+            servers: Vec::new(),
+            hub_error: Some(fetch::HubError::Unreachable("away".into())),
+            clock_offset: None,
+            hub_now: now,
+            listed: None,
+            warnings: Vec::new(),
+        };
+        let check = judged(&config(""), &paths, fetched, now).unwrap();
+        let shown: Vec<_> = check.problems.iter().map(|p| (p.kind, p.server.as_str())).collect();
+        let serious = [(Hub, "10.77.0.1"), (Offline, "z"), (Zfs, "b"), (Smart, "a"), (Smart, "b")];
+        assert_eq!(shown, [&serious[..], &[(Missing, "c"), (Unit, "a"), (Logins, "a")]].concat());
+        assert!(status::report(&check.problems, None).starts_with("HUB      10.77.0.1  "), "and so the text");
+        // The log goes by kind alone: MISSING is noticed before ZFS.
+        std::fs::remove_file(&paths.log).unwrap();
+        let samples = since::tests::file(key::ZFS, &[(0, "not_healthy")], &[]);
+        let server = Cached {
+            name: "a".into(),
+            vitals: Some(samples),
+            age: std::time::Duration::ZERO,
+            ahead: std::time::Duration::ZERO,
+            future: None,
+            unreadable: None,
+            broken_ago: None,
+            duplicate: None,
+            left_out: false,
+        };
+        let listed = Some(["a".to_string()].into());
+        let fetched = Fetched { servers: vec![server], hub_error: None, listed, ..check.fetched };
+        let check = judged(&config("expect=c\n"), &paths, fetched, now).unwrap();
+        let kinds: Vec<_> = check.problems.iter().map(|p| p.kind).filter(|k| *k != ProblemKind::Clock).collect();
+        assert_eq!(kinds, [Zfs, Missing]);
+        let log = problemlog::entries(&paths.log).unwrap();
+        let logged: Vec<_> = log.iter().map(|e| e.kind).filter(|k| *k != ProblemKind::Clock).collect();
+        assert_eq!(logged, [Missing, Zfs]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A fetch that worked only in part is judged as usual: its HUB lines never lead to
     /// "keep the last problems, judge nothing", and each is logged as a problem of its own.
@@ -382,6 +443,7 @@ mod tests {
             ahead: std::time::Duration::ZERO,
             future: None,
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: true,
         };
@@ -420,6 +482,7 @@ mod tests {
                 ahead: std::time::Duration::ZERO,
                 future: None,
                 unreadable: None,
+                broken_ago: None,
                 duplicate: None,
                 left_out: true,
             }],
@@ -460,6 +523,7 @@ mod tests {
                 seen_for: std::time::Duration::ZERO,
             }),
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: false,
         };
@@ -496,6 +560,7 @@ mod tests {
             ahead: std::time::Duration::ZERO,
             future: None,
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: false,
         };

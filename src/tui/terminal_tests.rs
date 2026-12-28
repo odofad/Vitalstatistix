@@ -10,11 +10,14 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use super::app::{App, Screen};
+use super::pulse::Art;
 use super::run;
+use super::splash::Marker;
 use super::tests::screen;
 use crate::clock::Local;
 use crate::cmd;
 use crate::fetch::{self, Config, Paths};
+use crate::setup;
 
 const ROLE: &str = "STIX_TERMINAL_TEST";
 /// In place of the 10 minutes between two checks.
@@ -91,12 +94,13 @@ impl Sitting {
         let dir = std::env::temp_dir().join(format!("stix-terminal-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let sftp = dir.join("sftp");
-        fs::write(&sftp, "#!/bin/sh\necho x >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
+        fs::write(&sftp, "#!/bin/sh\necho $$ >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
         fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
         let exe = std::env::current_exe().unwrap();
         let line = format!(
-            "{before} stty rows {ROWS} cols {COLS}; stty -g > before; '{}' --exact {} --nocapture; \
+            "tty > tty; stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
              echo $? > code; stty -g > after",
             exe.display(),
             "tui::terminal_tests::the_dashboard_itself",
@@ -129,12 +133,29 @@ impl Sitting {
         self.keys.flush().unwrap();
     }
 
+    /// Makes the window whole again, after a `before` that made it small.
+    fn enlarge(&self) {
+        let tty = fs::read_to_string(self.dir.join("tty")).unwrap();
+        let rows = ROWS.to_string();
+        assert!(Command::new("stty").args(["-F", tty.trim(), "rows", &rows]).status().unwrap().success());
+    }
+
+    /// Whether stix noted that the splash was seen.
+    fn marked(&self) -> bool {
+        self.dir.join("stix-splash-shown").exists()
+    }
+
     fn screen(&self) -> String {
         self.seen.lock().unwrap().text()
     }
 
     fn checks(&self) -> usize {
         fs::read_to_string(self.dir.join("checks")).map_or(0, |t| t.lines().count())
+    }
+
+    /// The process of the last copying that began.
+    fn copying(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join("checks")).ok()?.lines().last().map(str::to_string)
     }
 
     /// Waits until `there`; the screen is shown when that takes too long.
@@ -195,7 +216,14 @@ fn the_dashboard_itself() {
             thread::sleep(Duration::from_millis(300));
             panic!("on purpose");
         }
-        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY)
+        let marker = Marker::in_folder(&dir, setup::euid().ok());
+        // Only the tests of the splash have one: longer than any of them waits, or gone soon.
+        let splash = match role.as_str() {
+            "splash" => Some((Art::Braille, 5 * WAIT, marker)),
+            "brief" => Some((Art::Braille, Duration::from_millis(500), marker)),
+            _ => None,
+        };
+        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY, splash)
     });
     cmd::stop_all();
     if let Err(e) = ended {
@@ -215,16 +243,16 @@ fn wait_for(file: &Path) {
 
 /// Half a key sequence, or one that nobody knows: the library that reads the keys then waits for
 /// the next byte. Until now the whole dashboard waited with it, for as long as nobody pressed a
-/// key: "refreshing" stayed, and no check started any more.
+/// key: the running check stayed on the screen, and no check started any more.
 #[test]
 fn half_a_key_holds_up_only_the_keys() {
     let sit = |(tag, half): (&str, &'static [u8])| {
         let mut s = Sitting::down(tag, "dashboard", "");
-        s.until("the first check's end", |s| s.screen().contains("checked "));
+        s.until("the first check's end", |s| s.screen().contains("   next "));
         s.press(b"r");
-        s.until("a check", |s| s.checks() == 2 && s.screen().contains("refreshing"));
+        s.until("a check", |s| s.checks() == 2 && s.screen().contains("● checking"));
         s.press(half);
-        s.until("that check's end", |s| s.screen().contains("checked "));
+        s.until("that check's end", |s| s.screen().contains("   next "));
         s.until("two more checks, by themselves", |s| s.checks() >= 4);
         // The first ends what was begun, whatever that was; the next is read as always.
         s.press(b"~");
@@ -252,13 +280,14 @@ fn a_crash_gives_the_terminal_back_while_half_a_key_waits() {
 #[test]
 fn no_key_is_lost() {
     let mut s = Sitting::down("many", "dashboard", "");
-    s.until("the dashboard", |s| s.screen().contains("checked "));
-    // What the screen shows, line for line, says how many keys were taken.
+    s.until("the dashboard", |s| s.screen().contains("   next "));
+    // What the screen shows, line for line, says how many keys were taken; only its first line
+    // also shows the checks.
     let mut help = App { screen: Screen::Help, ..App::new("10.77.0.1", Local { offset: 0 }, 0) };
     let mut down = |s: &Sitting, n: usize| {
         help.scroll = n;
         let want = screen(&help, COLS as u16, ROWS as u16);
-        s.until(&format!("{n} lines down"), |s| s.screen().lines().map(str::trim_end).eq(want.lines()));
+        s.until(&format!("{n} lines down"), |s| s.screen().lines().skip(1).map(str::trim_end).eq(want.lines().skip(1)));
     };
     let (up, dn) = (&b"\x1b[A"[..], &b"\x1b[B"[..]);
     s.press(b"?");
@@ -271,9 +300,113 @@ fn no_key_is_lost() {
     s.press(&up.repeat(109));
     down(&s, 1);
     s.press(b"\x1b");
-    s.until("the dashboard again", |s| s.screen().contains("checked ") || s.screen().contains("refreshing"));
+    s.until("the dashboard again", |s| s.screen().contains("╭─ Servers "));
     s.press(b"q");
     assert_eq!(s.end(), "0");
+}
+
+/// The key that skips the splash is used up, `q` and F1 (three bytes) too: the dashboard opens,
+/// and the next key is its first. The check began behind the splash.
+#[test]
+fn any_key_skips_the_splash_and_does_nothing_else() {
+    let sit = |(tag, key): (&str, &'static [u8])| {
+        let mut s = Sitting::down(tag, "splash", "");
+        s.until("the splash", |s| s.screen().contains("● asking the hub"));
+        s.until("the first check", |s| s.checks() == 1 && s.screen().contains("✓ saved copies"));
+        s.press(key);
+        s.until("the dashboard", |s| s.screen().contains("╭─ Servers "));
+        s.until("the check's end", |s| s.screen().contains("   next "));
+        assert!(!s.screen().contains("Servers > "), "{tag}\n{}", s.screen());
+        s.press(b"q");
+        assert_eq!(s.end(), "0", "{tag}");
+    };
+    let keys: [(&str, &[u8]); 3] = [("skip-q", b"q"), ("skip-f1", b"\x1bOP"), ("skip-r", b"r")];
+    let all: Vec<_> = keys.into_iter().map(|k| thread::spawn(move || sit(k))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// Without a key it ends by itself, and doesn't wait for the hub.
+#[test]
+fn the_splash_makes_way_for_the_running_check() {
+    let mut s = Sitting::down("brief", "brief", "");
+    s.until("the dashboard, checking", |s| s.screen().contains("╭─ Servers ") && s.screen().contains("● checking"));
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+}
+
+/// Ctrl-C ends stix from everywhere, as `q` does on the dashboard: the terminal is as it was, and
+/// the copying that runs is stopped.
+#[test]
+fn ctrl_c_quits_from_everywhere() {
+    // How stix is started, the keys before it, and what shows then.
+    let sit = |(tag, role, keys, shows): (&str, &str, &'static [u8], &str)| {
+        let mut s = Sitting::down(tag, role, "");
+        let waits = role == "waits";
+        s.until("the start", |s| {
+            let begun = if waits { s.screen().contains("waiting for another stix") } else { s.checks() == 1 };
+            begun && s.screen().contains(if role == "splash" { "asking the hub" } else { "╭─ Servers " })
+        });
+        s.press(keys);
+        s.until(shows, |s| s.screen().contains(shows));
+        s.press(b"\x03");
+        let copying = s.copying();
+        assert_eq!(s.end(), "0", "{tag}");
+        assert_eq!(copying.is_none(), waits, "{tag}");
+        assert!(copying.is_none_or(|id| !Path::new(&format!("/proc/{id}")).exists()), "{tag}: sftp goes on");
+    };
+    let all: [(&str, &str, &[u8], &str); 6] = [
+        ("c-splash", "splash", b"", "asking the hub"),
+        ("c-dashboard", "dashboard", b"", "╭─ Servers "),
+        ("c-page", "dashboard", b"?", "Servers > Help"),
+        ("c-log", "dashboard", b"l", "Servers > Problem log"),
+        ("c-window", "dashboard", b"lc", "Clear the problem log?"),
+        ("c-waits", "waits", b"", "waiting for another stix"),
+    ];
+    let all: Vec<_> = all.into_iter().map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// In a window that is too small only the message about it shows, and `q` does what it says.
+#[test]
+fn q_quits_where_the_window_is_too_small() {
+    let mut s = Sitting::down("small", "dashboard", "stty rows 10;");
+    let says = |s: &Sitting| s.screen().contains("press q to quit");
+    s.until("the message", says);
+    s.press(b"q");
+    assert_eq!(s.end(), "0");
+}
+
+/// Every other key is ignored there: once the window is large enough, the dashboard is as it was,
+/// and a splash that nobody could see is still to come.
+#[test]
+fn the_keys_do_nothing_where_the_window_is_too_small() {
+    let sit = |(tag, role, shows): (&str, &str, &str)| {
+        let mut s = Sitting::down(tag, role, "stty rows 10;");
+        s.until("the message", |s| s.screen().contains("press q to quit"));
+        s.press(b"lc");
+        thread::sleep(Duration::from_millis(600));
+        assert!(!s.marked(), "{tag}: nobody saw it");
+        s.enlarge();
+        s.until(shows, |s| s.screen().contains(shows));
+        assert!(!s.screen().contains("Problem log"), "{tag}\n{}", s.screen());
+        if role == "splash" {
+            s.until("the note that it was seen", Sitting::marked);
+            s.press(b"l");
+            s.until("the dashboard", |s| s.screen().contains("╭─ Servers "));
+        }
+        assert_eq!(s.marked(), role == "splash", "{tag}");
+        s.press(b"q");
+        assert_eq!(s.end(), "0", "{tag}");
+    };
+    let all = [("small-keys", "dashboard", "╭─ Servers "), ("small-splash", "splash", "asking the hub")];
+    let all: Vec<_> = all.into_iter().map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
 }
 
 /// Another stix is checking, and this one waits for it: the keys work, and `q` ends it at once.
@@ -282,9 +415,11 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
     let mut s = Sitting::down("waits", "waits", "");
     s.until("the wait", |s| s.screen().contains("waiting for another stix"));
     s.press(b"?");
-    s.until("the help", |s| !s.screen().contains("waiting for another stix"));
+    s.until("the help", |s| s.screen().contains("Servers > Help"));
     s.press(b"\x1b");
-    s.until("the wait again", |s| s.screen().contains("waiting for another stix"));
+    s.until("the wait again", |s| {
+        s.screen().contains("╭─ Servers ") && s.screen().contains("waiting for another stix")
+    });
     assert_eq!(s.checks(), 0, "nothing is copied meanwhile");
     let from = Instant::now();
     s.press(b"q");
@@ -296,7 +431,7 @@ fn a_dashboard_that_waits_for_another_stix_can_be_left() {
 #[test]
 fn it_ends_when_the_terminal_is_gone() {
     let mut s = Sitting::down("gone", "dashboard", "trap '' HUP;");
-    s.until("the dashboard", |s| s.screen().contains("checked "));
+    s.until("the dashboard", |s| s.screen().contains("   next "));
     s.script.kill().unwrap();
     s.script.wait().unwrap();
     s.until("the end", |s| s.dir.join("after").exists());

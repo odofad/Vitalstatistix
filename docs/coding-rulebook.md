@@ -44,7 +44,7 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, keys, view, pages, run, widgets, mockups, tests
+  tui/             # ratatui dashboard: app, splash, pulse, keys, view, pages, run, look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in
@@ -200,7 +200,8 @@ Keyboard first, the same keys as Magvault where they overlap:
 | Key | Meaning |
 |-----|---------|
 | Esc | Back / close detail, log, or ping overlay |
-| q | Quit (main screen only) |
+| q | Quit (main screen only, and where the window is too small; there every other key but Ctrl-C is ignored) |
+| Ctrl-C | Quit, from every page, window and the splash; not in the foot line |
 | ↑↓ | Move in the focused list |
 | Tab / ←→ | Switch panes |
 | Enter / d | Open detail |
@@ -212,8 +213,21 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 - One shared set of widgets. Popups sized from their wrapped lines.
 - Every TUI action has a CLI equivalent, or is listed as a gap in `docs/tui-cli-parity.md`. `stix status` prints the current problems and exits non-zero if there are any.
-- Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
-- Hub state always visible at the top; a key line at the bottom of every screen, with the last and next check on the dashboard.
+- Colours are named for what they are for, only in `look.rs`: text (values and names, the brightest), quiet (labels, hints, units, times), line (borders and rules, never text), accent (where you are, what runs now, the program's name; little of it), good, look (needs a look) and stop (failed or refused; rare), on one ground, and a bar behind the selected row. There is no setting for any of it.
+- `NO_COLOR`, `TERM` and `COLORTERM` decide how many colours the terminal gets: exact, 256, 16 or none. Every screen says the same without colours; there the pane in use has a double border.
+- Marks, only in `marks.rs`, each with its word: ✓ done or checked, ● happening now (in the good colour for a link that is up, `Mark::Live`), ○ not yet, `!` needs a look, ✖ failed or refused, ▶ the selected row, — no value. A state that fits none is a question for the design, not a new mark.
+- A stored value reaches a screen only through the table in `words.rs`.
+- Tables: heads in quiet capitals, columns as wide as their content needs up to a limit, the same in every row. The free text gets the rest; only that and a very long name end in `…`. What a list leaves out is counted (`+2 more`, `3 more below`), and the selected row is always whole on the screen.
+- On a server's page a reading takes its mark from `status::content_problems`, the rule that lists the problem; the page has no limits of its own. Readings from before (the server is offline, can't be read or was left out) are all quiet, marks too, under a line with their time. The state of a server whose files can't be read is ✖ unreadable, never ✓ fresh, unless it is offline. A label is quiet, its value in one column with the others, and what is too long goes on under it (`widgets::flow`).
+- Pages cut nothing: they scroll, and where the panes of a page are higher than the screen, the last row counts the lines that don't show. The heads of a table stay.
+- A pane in which nothing can be selected is never the one in use, and has no ▶.
+- An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.
+- Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
+- Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.
+- The splash (`splash.rs`, its drawing alone in `pulse.rs`) is the first screen of the dashboard, never of a command: 3 seconds, or until a key, which does nothing else but Ctrl-C, which quits. It holds nothing up: the first check starts before it. It ticks only what really is done, and never tells of a failure. It counts as seen once it was drawn, not in a window too small for it. Nothing in it blinks or moves but the ticks and the line under them.
+- The header, one line on every page and an empty line under it (`frame.rs`): the program's name, the page, and what is open on it after `>`, on the dashboard the number of serious problems and of warnings instead; then this computer's name, the hub's state, and the last and next check. It claims nothing before the first check ends, and after one that failed the time is that of the last good one. When it is too long, the computer's name is cut first, then the name of what is open.
+- The foot line, one on every page: only keys that do something right now, the likeliest first, six at most, three spaces apart. `frame::next` alone decides which, and a test presses each of them. A message takes the line's place, with its mark, until the next key; one about a check goes when the next check starts; nothing else stands there.
+- Panes have a rounded border with the title in it and the count after the title (`Problems 14`). The border and title of the one in use are in the accent colour; that is the window, while one is open.
 - No mouse required.
 
 ## 21. Checklist Before Merging

@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::time::Duration;
 
+use crate::clock;
 use crate::vitals::{key, value, AppState, Vitals};
 
 /// Under this age a file is fresh.
@@ -33,7 +34,7 @@ pub const MAX_UNITS: usize = 20;
 /// together), for CHECK.
 const PROBE_SECONDS: u32 = 20;
 /// The subject of a DISK problem about `/home`; the root disk has none.
-const HOME_DISK: &str = "home";
+pub const HOME_DISK: &str = "home";
 /// The subject of the UNIT line for the units past [`MAX_UNITS`].
 const MORE_UNITS: &str = "+more";
 /// Separator between app name and record in an APP problem's subject.
@@ -82,7 +83,8 @@ pub fn in_future(ahead: Duration) -> bool {
 /// left out of reading the log back (audit A-M12).
 macro_rules! problem_kinds {
     ($($kind:ident => $name:literal),+ $(,)?) => {
-        /// Kinds of problem, in the order the Problems list shows them.
+        /// Kinds of problem. A list has the serious ones first, each group in this order (see
+        /// [`serious_first`]).
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum ProblemKind {
             $($kind),+
@@ -134,6 +136,12 @@ problem_kinds! {
 }
 
 impl ProblemKind {
+    /// Whether it is serious; the others are warnings. On the screens, ✖ and !.
+    pub fn is_serious(self) -> bool {
+        use ProblemKind::{Disk, Duplicate, Hub, Offline, Smart, Unreadable, Zfs};
+        matches!(self, Hub | Offline | Unreadable | Duplicate | Zfs | Smart | Disk)
+    }
+
     /// Whether every problem of this kind is about something named: a unit, a tool, an app's
     /// record. In the log a subject `-` then is that name, not "none".
     pub fn always_has_subject(self) -> bool {
@@ -207,7 +215,7 @@ pub struct HubView<'a> {
     pub error: Option<&'a str>,
 }
 
-/// Every current problem, sorted for display.
+/// Every current problem, by kind and server.
 pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     if let Some(err) = hub.error {
         // Nothing new is known while the hub is unreachable; the caller adds
@@ -219,16 +227,26 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.future.map_or(s.age, |f| f.seen_for).as_secs() / 60;
         if let Some(f) = s.future {
             // Beside OFFLINE too: it says why the file's own time is no help.
-            let detail = format!("file dated {} in the future", span(f.ahead.as_secs() / 60));
+            let detail = format!("file dated {} in the future", clock::span(f.ahead.as_secs() / 60));
             out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
         }
         match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Offline,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
                 continue;
             }
             State::Stale if s.future.is_none() => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Stale,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
             }
             State::Stale | State::Fresh => {}
         }
@@ -271,13 +289,10 @@ pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
-/// A length of time, given in minutes: minutes up to two hours, then hours, then days.
-fn span(minutes: u64) -> String {
-    match minutes {
-        0..=119 => format!("{minutes} min"),
-        120..=2879 => format!("{} h", minutes / 60),
-        _ => format!("{} days", minutes / 1440),
-    }
+/// Puts the serious problems first; within each group the order stays. The one order for people,
+/// on every screen and in `stix status`. The log is written before this, as it always was.
+pub fn serious_first(p: &mut [Problem]) {
+    p.sort_by_key(|p| !p.kind.is_serious());
 }
 
 /// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history
@@ -580,11 +595,11 @@ mod tests {
     fn app_records_keep_the_apps_order() {
         let v = edited(
             "healthy-resolute.vitals",
-            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive 314AKTRKFWCC failing")],
+            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive EXAMPLE0001 failing")],
         );
         let p = judge(HUB, &[fresh("a", &v)]);
         let details: Vec<&str> = p.iter().map(|x| x.detail.as_str()).collect();
-        assert_eq!(details, vec!["serve not accepting commits", "drive 314AKTRKFWCC failing"]);
+        assert_eq!(details, vec!["serve not accepting commits", "drive EXAMPLE0001 failing"]);
     }
 
     #[test]
@@ -726,7 +741,7 @@ mod tests {
             "healthy-resolute.vitals",
             &[
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "serve down|zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_magvault_problems", "serve down|zmag-02 drive EXAMPLE0001 failing"),
                 ("app_resolve_sync", "unknown"),
                 ("app_resolve_sync_problems", "unknown format"),
                 ("apps_dir", "unsafe"),
@@ -734,7 +749,7 @@ mod tests {
         );
         let p = content_problems("serval", &v);
         assert_eq!(kinds(&p), vec![ProblemKind::Apps, ProblemKind::App, ProblemKind::App]);
-        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing");
+        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive EXAMPLE0001 failing");
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
         assert!(content_problems("serval", &ok).is_empty());
@@ -776,14 +791,6 @@ mod tests {
         assert!(judge(HUB, &[ok]).is_empty(), "collection takes a minute or two");
         let dup = ServerView { duplicate: Some("two machines report as s"), ..fresh("s", &v) };
         assert_eq!(kinds(&judge(HUB, &[dup])), vec![ProblemKind::Duplicate]);
-    }
-
-    #[test]
-    fn span_reads_in_minutes_hours_or_days() {
-        assert_eq!(span(47), "47 min");
-        assert_eq!(span(119), "119 min");
-        assert_eq!(span(900), "15 h");
-        assert_eq!(span(3 * 1440 + 5), "3 days");
     }
 
     #[test]
