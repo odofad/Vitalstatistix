@@ -292,7 +292,7 @@ pub fn one_line(text: &str) -> String {
 const ONE_LINE_MAX: usize = 300;
 
 /// Most bytes kept from one output stream: the last [`CAPTURE_MAX`], so a tool that floods
-/// its output can't fill memory before its time limit (audit A-M17). The pipe is still
+/// its output can't fill memory before its time limit. The pipe is still
 /// read to the end, so the tool never blocks on it.
 const CAPTURE_MAX: usize = 1024 * 1024;
 

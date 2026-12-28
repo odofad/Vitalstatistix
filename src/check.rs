@@ -43,7 +43,7 @@ pub fn paths_from_env() -> Result<Paths> {
 
 /// The server's clock minus the hub's: the file's `timestamp` against when it
 /// arrived on the hub (its modification time, kept by `-get -p`). `hub_now` is the hub's
-/// clock, so this client's clock plays no part (audit A-M2). Only for a good, current
+/// clock, so this client's clock plays no part. Only for a good, current
 /// copy: an unreadable server's age is from another file.
 fn skew(c: &Cached, hub_now: HubTime) -> Option<i64> {
     if c.unreadable.is_some() {

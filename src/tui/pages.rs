@@ -64,7 +64,7 @@ pub fn max_scroll(app: &App, area: Rect) -> usize {
 }
 
 /// Where a page's text goes in `body`: the same rectangle [`draw_page`] uses, so End
-/// leaves no dead line (audit A-M13).
+/// leaves no dead line.
 fn page_inner(body: Rect) -> Rect {
     pane("", InUse::Yes, Depth::Exact).inner(body)
 }

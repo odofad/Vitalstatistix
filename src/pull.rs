@@ -40,8 +40,7 @@ pub enum Pulled {
 /// 1. list the folder with sizes, write the clock probe and read its time back (the hub's clock);
 /// 2. copy, by name, only the files [`Plan`] wants.
 ///
-/// Decided by sftp's exit code and by what arrived, never by its message text (audit A-M1,
-/// A-S2, A-M2):
+/// Decided by sftp's exit code and by what arrived, never by its message text:
 /// - 255: no connection or no login: the hub is unreachable;
 /// - 1: connected, but the folder can't be listed (missing, unreadable);
 /// - 0: listed. A listed file that didn't arrive is a bad fetch for that server only.

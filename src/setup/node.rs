@@ -118,7 +118,7 @@ mod tests {
         assert!(is_hub(&def, &conf), "the lock-down alone is enough");
         assert_eq!(node_of(&def).unwrap(), None);
         fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert_eq!(node_of(&def).unwrap().as_deref(), Some("10.77.0.1"), "setup hub refuses on a node (A-M4)");
+        assert_eq!(node_of(&def).unwrap().as_deref(), Some("10.77.0.1"), "setup hub refuses on a node");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

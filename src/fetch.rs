@@ -36,7 +36,7 @@ pub const REMOTE_DIR: &str = "/files";
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 /// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
-/// `<name>.vitals`, so no name's counter is another name's copy (audit A-S4).
+/// `<name>.vitals`, so no name's counter is another name's copy.
 const COUNT: &str = ".count";
 /// Per server: when its `machine_id` changed, to spot two machines writing one file.
 const IDS: &str = ".ids";
@@ -45,7 +45,7 @@ const DUPLICATE_WINDOW: i64 = 24 * 3600;
 /// Changes kept per server.
 const IDS_KEPT: usize = 10;
 pub const SUFFIX: &str = ".vitals";
-/// The most servers one fetch takes in; a warning says how many were left out (audit A-S3).
+/// The most servers one fetch takes in; a warning says how many were left out.
 pub const MAX_SERVERS: usize = 500;
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
@@ -295,7 +295,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// Copies the hub's vitals files into the cache and reads them back.
 ///
 /// The caller holds [`lock`] for the whole check, so two checks (the dashboard and a
-/// cron `stix status`) never share the download folder (audit A-M3).
+/// cron `stix status`) never share the download folder.
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
@@ -520,7 +520,7 @@ impl Limits {
     }
 }
 
-/// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+/// Holds the client's check lock until dropped: one check at a time per user.
 /// `waiting` is told when another stix has it, and when that is over. As long as others take
 /// turns, this one waits for its own; the lock has no queue.
 ///
@@ -734,7 +734,7 @@ fn shift(t: SystemTime, secs: i64) -> SystemTime {
 }
 
 /// The ssh options every connection to the hub uses: our key only, the hub's host key
-/// only from our own file (audit A-S5), no questions.
+/// only from our own file, no questions.
 pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
     [
         "-i".to_string(),
@@ -1003,13 +1003,13 @@ pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
 fn read_bad(counter: &Path) -> Result<(u32, String)> {
     let text = read_small(counter)?;
     let mut lines = text.lines();
-    // A counter file exists only after a bad fetch, so an unreadable count is 1 (audit L3).
+    // A counter file exists only after a bad fetch, so an unreadable count is 1.
     let n = lines.next().and_then(|l| l.parse().ok()).unwrap_or(if text.is_empty() { 0 } else { 1 });
     Ok((n, lines.next().unwrap_or_default().to_string()))
 }
 
 /// How old a cached file is against `now`; a time in the future reads as 0. A file that
-/// can't be read is an error, never "fresh" (audit A-M11).
+/// can't be read is an error, never "fresh".
 fn age_of(path: &Path, now: SystemTime) -> Result<Duration> {
     Ok(now.duration_since(modified(path)?).unwrap_or_default())
 }

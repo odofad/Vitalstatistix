@@ -128,7 +128,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
     };
     // A client's label names its user too, so two users on one machine don't replace
-    // each other's key (audit A-M8).
+    // each other's key.
     let label = match role {
         Role::Node => Label::parse(&format!("node-{}", short_hostname()?))?,
         Role::Client => Label::parse(&format!("client-{}-{}", short_hostname()?, current_user()?))?,
@@ -302,7 +302,7 @@ fn manual_step(hub_cmd: &str, role: Role) -> String {
 
 /// Whether stix itself runs in a terminal.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Terminal {
+enum Terminal {
     Ours,
     None,
 }
@@ -310,7 +310,7 @@ pub enum Terminal {
 /// The `ssh` arguments for registering a key. `-t` (a terminal on the hub, so
 /// `sudo` can prompt) only when we have a terminal ourselves; without one, `ssh`
 /// would warn and `sudo` could not prompt anyway.
-pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, terminal: Terminal) -> Vec<String> {
+fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, terminal: Terminal) -> Vec<String> {
     let mut args = Vec::new();
     if terminal == Terminal::Ours {
         args.push("-t".to_string());
@@ -329,7 +329,7 @@ pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, termin
 }
 
 /// The `ssh-ed25519` lines of `ssh-keyscan` output, newline-terminated.
-pub fn keyscan_lines(out: &str) -> String {
+fn keyscan_lines(out: &str) -> String {
     out.lines()
         .filter(|l| !l.starts_with('#'))
         .filter(|l| l.split_whitespace().nth(1) == Some("ssh-ed25519"))

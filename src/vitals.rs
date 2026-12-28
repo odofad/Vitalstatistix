@@ -238,7 +238,7 @@ impl Vitals {
     ///
     /// The collector's limits apply here too (docs/app-health.md): at most [`MAX_APPS`]
     /// apps and [`MAX_RECORDS`] records each, records cut to [`MAX_RECORD_CHARS`], so a
-    /// hand-made file can't flood every client (audit A-S3).
+    /// hand-made file can't flood every client.
     pub fn apps(&self) -> Vec<AppHealth> {
         self.values
             .iter()
@@ -300,7 +300,7 @@ pub fn clean_value(v: &str) -> String {
 /// Characters that would hide or rearrange text on screen: control characters, and
 /// the invisible and direction-changing format characters (zero-width spaces and joiners,
 /// bidi marks, embeddings, overrides and isolates, the byte-order mark). Untrusted text
-/// from a server never carries them to the screen or the log (audit A-S7).
+/// from a server never carries them to the screen or the log.
 pub fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(c,

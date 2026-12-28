@@ -230,7 +230,7 @@ fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
 
 /// Writes `content` to `path` with `mode`, through a temp file beside it and a rename. The temp name is unlinked
 /// first and then created new, so a file or symlink planted there is never
-/// written through (audit S1).
+/// written through.
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     if path.is_dir() {
         // A folder where the file belongs. An empty one is removed, which is
@@ -240,7 +240,7 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     }
     let (mut f, tmp) = temp_beside(path, mode)?;
     f.write_all(content.as_bytes()).ctx(|| format!("writing {}", shown(&tmp)))?;
-    // On disk before the rename, so a power cut can't leave an empty key list (audit A-S6).
+    // On disk before the rename, so a power cut can't leave an empty key list.
     f.sync_all().ctx(|| format!("syncing {}", shown(&tmp)))?;
     drop(f);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", shown(&tmp)))?;

@@ -21,7 +21,7 @@ use crate::status::{Problem, ProblemKind};
 
 /// First line of every problem log.
 pub const HEADER: &str = "# stix-problems/1";
-/// The log is shortened when it grows past this, keeping every open problem (audit A-S3).
+/// The log is shortened when it grows past this, keeping every open problem.
 pub const MAX_LOG: usize = 1024 * 1024;
 const NO_SUBJECT: &str = "-";
 
@@ -185,7 +185,7 @@ pub fn open_since(path: &Path) -> Result<Starts> {
 
 /// The log's text. A missing log is empty; any other failure is an error, and so is a
 /// file that is not a `stix-problems/1` log, so a damaged log is never mistaken for an
-/// empty one and everything logged again on every check (audit A-M5).
+/// empty one and everything logged again on every check.
 fn read_log(path: &Path) -> Result<String> {
     if private::not_a_file(path) {
         return Err(not_a_log(path));
@@ -524,7 +524,7 @@ mod tests {
         dir.join("problems.log")
     }
 
-    /// Regression for audit A-M5: a cut multi-byte character at the end must not make
+    /// A cut multi-byte character at the end must not make
     /// the log look empty and everything be logged again on every check.
     #[test]
     fn a_damaged_ending_is_not_an_empty_log() {
@@ -569,7 +569,7 @@ mod tests {
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
-    /// Audit A-S3: the log is shortened past MAX_LOG and keeps every open problem.
+    /// The log is shortened past MAX_LOG and keeps every open problem.
     #[test]
     fn a_large_log_is_shortened_keeping_open_problems() {
         let path = temp_log("big");

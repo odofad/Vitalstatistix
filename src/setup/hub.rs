@@ -21,7 +21,7 @@ const HUB_DIR: &str = "/var/server-status/files";
 #[cfg(test)]
 const REMOTE_DIR: &str = fetch::REMOTE_DIR;
 const VITALS_HOME: &str = "/var/lib/vitals";
-/// Root-owned key list for `vitals` (audit S1/S2: the account must not own it).
+/// Root-owned key list for `vitals` (the account must not own it).
 const KEYS_DIR: &str = "/etc/stix/authorized_keys";
 const SSHD: &str = "/usr/sbin/sshd";
 const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
@@ -56,7 +56,7 @@ pub fn setup_hub() -> Result<()> {
 fn make_hub(on: &Machine) -> Result<()> {
     let default_file = on.at(DEFAULT_FILE);
     if let Some(hub) = node_of(&default_file)? {
-        // A node turned hub stops reporting to the real hub (audit A-M4).
+        // A node turned hub stops reporting to the real hub.
         return Err(Error::new(
             ErrorKind::BadInput,
             format!(
@@ -233,7 +233,7 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
         return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
     }
     if name.starts_with("node-") || name.starts_with("client-") {
-        // A label, not a server name: `forget client-x` would revoke a client (audit A-M7).
+        // A label, not a server name: `forget client-x` would revoke a client.
         return Err(Error::new(
             ErrorKind::BadInput,
             format!("give the server's name as the Servers pane shows it, not a key label ({name})"),
@@ -253,7 +253,7 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
             format!("no file and no key node-{name} on this hub; check the name as the Servers pane shows it"),
         )),
         (true, None) => {
-            // After a rename, setup already moved the key to the new name (audit A-M7).
+            // After a rename, setup already moved the key to the new name.
             say(&format!("removed {HUB_DIR}/{name}.vitals"));
             say(&format!(
                 "no key node-{name} is left: if {name} was renamed, its key moved with it and nothing more \
@@ -480,7 +480,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         }
     }
 
-    /// Regression for audit S1: a symlink planted at the temp name must not be
+    /// A symlink planted at the temp name must not be
     /// written through, and the key list ends up a plain 644 file.
     #[test]
     fn add_key_never_writes_through_a_planted_temp() {

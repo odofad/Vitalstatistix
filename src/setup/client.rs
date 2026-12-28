@@ -14,7 +14,7 @@ pub(super) fn client_config() -> Result<PathBuf> {
 }
 
 /// One real check with the new config: the same fetch, lock and folders as `stix`
-/// and `stix status` use (audit A-M10).
+/// and `stix status` use.
 pub(super) fn test_pull() -> Result<()> {
     let paths = crate::check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
