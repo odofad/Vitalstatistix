@@ -70,6 +70,13 @@ check_file() {
       if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
+      # smart_warning: optional, in a sample too; the words of a drive that warns while none is failing, or empty.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_warning$/) {
+        rd = k; sub(/_warning$/, "", rd)
+        if (val[rd] != "warning") bad(k " without " rd "=warning")
+        if (length(val[k]) > 40 || val[k] !~ /^[A-Za-z0-9 .,:\/()%+-]*$/) bad(k ": " val[k])
+      }
+
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")

@@ -1,6 +1,6 @@
 //! The problems that one server's file tells about: every rule about a value in it.
 
-use super::problem::{Problem, ProblemKind, APP_SUBJECT_SEP};
+use super::problem::{Problem, ProblemKind, APP_SUBJECT_SEP, DRIVE_WARNS};
 use crate::vitals::{key, value, AppState, Vitals, MAX_RECORD_CHARS};
 
 /// LOGINS is raised at this many failed logins in the collector's window.
@@ -139,7 +139,12 @@ pub(super) fn of_sample(server: &str, v: &Vitals, n: u32) -> Vec<Problem> {
         out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
     }
     if then(ProblemKind::Smart, "") {
-        out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
+        let detail = match v.drive_warning(n) {
+            None => "a drive reports a SMART failure".to_string(),
+            Some("") => DRIVE_WARNS.to_string(),
+            Some(words) => format!("{DRIVE_WARNS}: {words}"),
+        };
+        out.push(Problem::new(ProblemKind::Smart, server, "", detail));
     }
     for (subject, disk) in [("", "root"), (HOME_DISK, HOME_DISK)] {
         if let Some(pct) = v.sample(n, disk_key(subject)).filter(|_| then(ProblemKind::Disk, subject)) {

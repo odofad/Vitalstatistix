@@ -336,13 +336,15 @@ DUPLICATE - two machines are using the same name
 ZFS - a ZFS pool is not healthy
   On the server: `zpool status -x` shows which pool and why.
 
-SMART - a drive says it is failing
+SMART - a drive says it is failing, or warns
   On the server: `sudo smartctl -H /dev/sdX` for each drive. Plan to replace the failing
   one soon. SMART is checked once a day, and only where `smartctl` is installed. If a
   server's details say "not checked" and it has real drives, run
   `sudo apt install smartmontools` there. If it is installed, smartctl can't read those drives: the
   same `sudo smartctl -H /dev/sdX` says why. A drive that it has never been able to read is left
   out, and the others are still checked.
+  "a drive reports a warning" isn't a failure: a SAS drive says that something is not as it should
+  be, such as its temperature, often in its own words after it. Look at its cooling and its power.
 
 DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),

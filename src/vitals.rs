@@ -23,6 +23,8 @@ pub mod key {
     pub const FAILED_LOGINS: &str = "failed_logins";
     pub const GPU_UTIL: &str = "gpu_util";
     pub const SMART: &str = "smart";
+    /// Optional: `smart` is `warning` because a drive warns, and none is failing. Its words, or empty.
+    pub const SMART_WARNING: &str = "smart_warning";
     pub const UPTIME: &str = "uptime";
     pub const IPS: &str = "ips";
     pub const LAST_LOGIN: &str = "last_login";
@@ -160,6 +162,8 @@ pub const MAX_RECORDS: usize = 5;
 pub const MAX_HUNG: usize = 16;
 /// The most readings without an answer taken from one sample: more than there are, with the apps.
 const MAX_NO_ANSWERS: usize = 40;
+/// The longest words of a drive that warns (`SMART_WORDS_MAX` in `collect_vitals.sh`).
+const MAX_DRIVE_WORDS: usize = 40;
 /// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;
 
@@ -223,6 +227,16 @@ impl Vitals {
         } else {
             self.history(n, key)
         }
+    }
+
+    /// The words of a drive that warns while none is failing, in sample `n`; empty when it has none, or none
+    /// that may be shown. `None` when no drive warns, or one is failing.
+    pub fn drive_warning(&self, n: u32) -> Option<&str> {
+        let words =
+            self.sample(n, key::SMART_WARNING).filter(|_| self.sample(n, key::SMART) == Some(value::WARNING))?;
+        // As the collector's `drive_words`. The words go to every screen and into the log.
+        let plain = |c: char| c.is_ascii_alphanumeric() || " .,:/()%+-".contains(c);
+        Some(if words.len() <= MAX_DRIVE_WORDS && words.chars().all(plain) { words.trim() } else { "" })
     }
 
     /// How many history samples the file holds.
@@ -353,6 +367,27 @@ pub fn hidden(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only plain words of at most 40 characters, and only beside `smart=warning`.
+    #[test]
+    fn the_words_of_a_drive_that_warns() {
+        let with = |smart: &str, words: &str| {
+            let text =
+                healthy().replacen("\nsmart=not_present\n", &format!("\nsmart={smart}\nsmart_warning={words}\n"), 1);
+            Vitals::parse(&text).unwrap().drive_warning(0).map(str::to_string)
+        };
+        let long = "x".repeat(40);
+        for words in ["power loss expected", "a, b. (c) 1:2/3 +4-5 %", "", &long] {
+            assert_eq!(with("warning", words).as_deref(), Some(words));
+        }
+        for odd in ["a|b", "a;b", "é", "<a>", "\"a\"", "a=b", "a\u{202E}b;", &format!("{long}x"), " "] {
+            assert_eq!(with("warning", odd).as_deref(), Some(""), "{odd}");
+        }
+        for other in ["healthy", "unknown", "not_present"] {
+            assert_eq!(with(other, "power loss expected"), None, "{other}");
+        }
+        assert_eq!(Vitals::parse(&healthy()).unwrap().drive_warning(0), None);
+    }
     use std::fs;
     use std::path::PathBuf;
 

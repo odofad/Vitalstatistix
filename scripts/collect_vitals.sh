@@ -11,6 +11,7 @@
 #     sudo_recent, last_upgrade, updates_available, gpu_util, fail2ban, smart
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
 #   home_pct (only when /home is a local file system of its own);
+#   smart_warning (only when smart=warning means that a drive warns and none is failing: its words, or empty);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   probes_failed (the readings that were asked for and got no answer, READING:TOOL, or none);
 #   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
@@ -19,7 +20,7 @@
 #   web_N_name, web_N_addr and web_N_note for N = 1 .. 20: the programs with a web page.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
-#     failed_logins gpu_util smart fail2ban, home_pct when there was one, and probes_failed
+#     failed_logins gpu_util smart fail2ban, home_pct and smart_warning when there was one, and probes_failed
 #     when one of these or an app got no answer
 #
 # Config: /etc/default/stix (STIX_ROLE=hub|node|desktop, STIX_HUB_HOST, STIX_HUB_USER). A desktop
@@ -72,6 +73,7 @@ APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 HISTORY_FILE_MAX=1000000
 DRIVE_GONE_MAX=$((30 * 24 * 3600))
+SMART_WORDS_MAX=40
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
 # if it ignores that. The client's text names the seconds: PROBE_SECONDS in
 # src/status/rules.rs, to be changed together. A tool that hangs would otherwise hold up this run and every later one.
@@ -671,14 +673,31 @@ parse_banned() {
 }
 
 # `smartctl -H`: ok, failed, `none` for a drive without SMART, with SMART switched off, or that smartctl has
-# no way to ask, `unclear` for a warning of a SAS drive that doesn't say that it will fail (such as its
-# temperature), or nothing when it gave no verdict. A SAS drive that will fail says asc=5d; "(false)" is a test.
+# no way to ask, `warns` and the drive's words when a SAS drive warns of something else than its failure, such as
+# its temperature (asc=b), `unclear` for any other word of one, or nothing when it gave no verdict. A SAS drive
+# that will fail says asc=5d; "(false)" is a test.
 parse_smart_health() {
   awk '/FAILED/ || /SMART Health Status: .*\[asc=5d,/ && !/\(false\)/ { v = "failed"; exit }
        /PASSED|SMART Health Status: OK/ { v = "ok" }
+       v == "" && /SMART Health Status: .*\[asc=b,/ {
+         v = $0; sub(/.*SMART Health Status: */, "", v); sub(/ *\[asc=b,.*/, "", v); sub(/^Warning( - )?/, "", v)
+         v = v == "" ? "warns" : "warns " v
+       }
        v == "" && /SMART Health Status: ./ { v = "unclear" }
        v == "" && /SMART support is: +(Unavailable|Disabled)|SMART Disabled|Unable to detect device type|Unknown USB bridge|please try adding .-d / { v = "none" }
        END { if (v != "") print v }'
+}
+
+# A drive's words as the report may carry them: letters, digits, spaces and simple punctuation, at most
+# SMART_WORDS_MAX characters, cut after a whole word. Nothing when there is anything else in them. The client
+# checks the same (`drive_warning` in src/vitals.rs).
+drive_words() {
+  local words="$1"
+  [[ "$words" =~ ^[A-Za-z0-9\ .,:/()%+-]*$ ]] || return 0
+  while [ "${#words}" -gt "$SMART_WORDS_MAX" ]; do
+    case "$words" in *" "*) words="${words% *}" ;; *) return 0 ;; esac
+  done
+  printf '%s\n' "$words"
 }
 
 # The lasting names of the drive that these arguments of `smartctl` stand for, one a line. LINKS: what links to
@@ -1075,9 +1094,11 @@ judged_failed() {
 # `unknown`, unless a drive that answered has failed, and that result is not kept: the next
 # run asks again. So does an error from a drive that has given a verdict before. One that never did may have
 # none to give, whatever the error says, and the others decide. `answered.smart` holds the drives that did, also
-# those that --scan doesn't list now, which say nothing until they are back. Without it, as after an upgrade, the kept result doesn't count.
+# those that --scan doesn't list now, which say nothing until they are back.
+# A drive that warns, while none is failing and all have answered, makes it `warning` too, with a second line: `warns`
+# and the words of the first one that has any. Without that file, as after an upgrade, the kept result doesn't count.
 probe_smart() {
-  local result="$STATE_DIR/smart" line drives verdict links before known="" checked=0 failed=0 hung=0 silent=0
+  local result="$STATE_DIR/smart" line drives verdict links before known="" warns="" checked=0 failed=0 hung=0 silent=0
   local -a args names
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
@@ -1101,6 +1122,9 @@ probe_smart() {
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
       failed) checked=$((checked + 1)); failed=1 ;;
+      warns*)
+        verdict=$(drive_words "${verdict#warns}"); verdict="warns${verdict:+ ${verdict# }}"
+        [ "${warns:-warns}" != warns ] || warns="$verdict" ;;
       unclear) silent=1 ;;
       none) continue ;;
       *) [ -z "$before" ] || silent=1; continue ;;
@@ -1110,12 +1134,20 @@ probe_smart() {
   those_answered smart "$known$(gone_drives "$known")"
   if [ "$failed" -eq 1 ]; then verdict=warning
   elif [ "$((hung + silent))" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
+  elif [ -n "$warns" ]; then verdict=warning$'\n'"$warns"
   elif [ "$checked" -gt 0 ]; then verdict=healthy
   else verdict=not_present
   fi
   # Kept only when every drive has answered; else they are asked again in the next run.
   [ "$((hung + silent))" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
   echo "$verdict"
+}
+
+# What probe_smart gave -> its lines in the report.
+smart_lines() {
+  local words="${1#*$'\n'warns}"
+  kv smart "${1%%$'\n'*}"
+  [ "$words" = "$1" ] || kv smart_warning "${words# }"
 }
 
 # --- app health (docs/app-health.md) ------------------------------------------
@@ -2349,7 +2381,7 @@ main() {
     kv failed_units "$FAILED"
     kv failed_logins "$(probe_failed_logins)"
     kv gpu_util "$(probe_gpu)"
-    kv smart "$(probe_smart)"
+    smart_lines "$(probe_smart)"
   )
 
   history_old=""

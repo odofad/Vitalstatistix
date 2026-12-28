@@ -107,7 +107,7 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
     if waiting.is_some() {
         return Vec::new();
     }
-    let kinds = || problems.iter().map(|r| words::kind(r.problem.kind));
+    let kinds = || problems.iter().map(|r| words::level(r.problem.is_serious()));
     let mut counts = Vec::new();
     for mark in [Mark::Stop, Mark::Look] {
         let n = kinds().filter(|m| *m == mark).count();

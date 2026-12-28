@@ -77,7 +77,12 @@ pub fn event(e: Event) -> &'static str {
 
 /// How bad a problem of this kind is.
 pub fn kind(k: ProblemKind) -> Mark {
-    if k.is_serious() {
+    level(k.is_serious())
+}
+
+/// How bad a problem is.
+pub fn level(serious: bool) -> Mark {
+    if serious {
         Mark::Stop
     } else {
         Mark::Look

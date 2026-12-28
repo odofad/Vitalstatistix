@@ -302,7 +302,13 @@ fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
     // Only a desktop has such a list; these have failed too, and nobody needs to look.
     let ignored = v.get(key::FAILED_UNITS_IGNORED).unwrap_or_default().split_whitespace();
     units.extend(ignored.map(|unit| vec![plain(unit), quiet(" ignored")]));
-    let mut smart = vec![says(key::SMART)];
+    let mut smart = match v.drive_warning(0) {
+        None => vec![says(key::SMART)],
+        Some(words) => {
+            let words = Some(words).filter(|w| !w.is_empty()).map(|w| vec![plain(w)]);
+            [vec![Mark::Look.with(status::DRIVE_WARNS)]].into_iter().chain(words).collect()
+        }
+    };
     if matches!(v.get(key::SMART), Some(s) if s != value::NOT_PRESENT && s != value::UNKNOWN) {
         smart.push(vec![quiet("checked daily")]);
     }
@@ -433,7 +439,7 @@ fn problems(app: &App, mine: &[&ProblemRow], w: usize) -> Vec<Line<'static>> {
     let since_head = right("SINCE", since_w);
     let mut l = vec![heads(&[("  KIND", kind_col), ("PROBLEM", text_w), (&since_head, since_w)])];
     for p in mine {
-        let mark = words::kind(p.problem.kind);
+        let mark = words::level(p.problem.is_serious());
         let label = wrap(&p.problem.label(), kind_w, usize::MAX).into_iter().enumerate();
         let label = label.map(|(i, s)| if i == 0 { mark.with(&s) } else { mark.goes_on(&s) }).collect();
         let unknown = p.problem.unknown_since(app.local, app.now).unwrap_or_default();

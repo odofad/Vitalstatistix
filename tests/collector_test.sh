@@ -426,8 +426,20 @@ done <<'END'
 failed|Failure prediction threshold exceeded [asc=5d, ascq=0]
 failed|Hardware impending failure general hard drive failure [asc=5d, ascq=10]
 unclear|Failure prediction threshold exceeded (false) [asc=5d, ascq=ff]
-unclear|Warning - specified temperature exceeded [asc=b, ascq=1]
+warns specified temperature exceeded|Warning - specified temperature exceeded [asc=b, ascq=1]
+warns high critical temperature limit exceeded|Warning - high critical temperature limit exceeded [asc=b, ascq=a]
+warns|Warning [asc=b, ascq=0]
+unclear|Something new [asc=c, ascq=1]
 END
+for words in "" "power loss expected" "a, b. (c) 1:2/3 +4-5 %"; do check "drive words: $words" "$words" "$(drive_words "$words")"; done
+check "drive words: 40 characters" "$(printf 'x%.0s' {1..40})" "$(drive_words "$(printf 'x%.0s' {1..40})")"
+check "drive words: one long word" "" "$(drive_words "$(printf 'x%.0s' {1..41})")"
+check "drive words: cut after a word" "microcode digital signature validation" "$(drive_words "microcode digital signature validation failure")"
+for words in 'a|b' 'a=b' 'a;b' $'a\tb' $'a\e[1mb' 'é' '"a"' '<a>'; do check "drive words: not $words" "" "$(drive_words "$words")"; done
+check "smart lines: healthy" "smart=healthy" "$(smart_lines healthy)"
+check "smart lines: failing" "smart=warning" "$(smart_lines warning)"
+check "smart lines: words" "smart=warning smart_warning=power loss expected" "$(smart_lines $'warning\nwarns power loss expected' | paste -sd' ')"
+check "smart lines: no words" "smart=warning smart_warning=" "$(smart_lines $'warning\nwarns' | paste -sd' ')"
 check "smart, a verdict after a remark" ok \
   "$(parse_smart_health <<<"${no_verdict[4]}"$'\n''SMART overall-health self-assessment test result: PASSED')"
 # Which drive it is, by names that last: the links in /dev/disk/by-id, made up here.
@@ -904,8 +916,30 @@ odd_drives "$good" "$fails" first
 check "smart: a drive fails" "warning, kept warning, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
 check "smart: a day later it only gives errors" "unknown, kept warning, noted smart:smartctl" "$(one_smart)"
-odd_drives "$good" "SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]" first
-check "smart: a warning is no failure, and not well" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
+odd_drives "$good" "SMART Health Status: Something new [asc=c, ascq=1]" first
+check "smart: a word that nobody knows" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
+hot="SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]"
+bare="SMART Health Status: Warning [asc=b, ascq=0]" power="SMART Health Status: Warning - power loss expected [asc=b, ascq=8]"
+kept_words() { echo "$(probe smart | paste -sd,), kept $(kept | paste -sd,), noted $(noted)"; }
+warned() { : > "$hang/hung"; kept_words; }
+odd_drives "$good" "$hot" first; one="warning,warns specified temperature exceeded"
+check "smart: a drive warns" "$one, kept $one, noted " "$(warned)"
+stub smartctl 'exit 1'
+check "smart: it is kept for the day, words and all" "$one, kept $one, noted " "$(warned)"
+odd_drives "$good" "$bare" first
+check "smart: a drive warns without a word" "warning,warns, kept warning,warns, noted " "$(warned)"
+odd_drives "$bare" "$power" first
+check "smart: two warn, and the first has no words" "warning,warns power loss expected, kept warning,warns power loss expected, noted " "$(warned)"
+odd_drives "$hot" "$power" first
+check "smart: two warn, and the first one's words count" "$one, kept $one, noted " "$(warned)"
+odd_drives "$hot" "$fails" first
+check "smart: one warns and one fails" "warning, kept warning, noted " "$(warned)"
+odd_drives "$good" "$hot"
+check "smart: it only warns now" "$one, kept $one, noted " "$(warned)"
+odd_drives "$lost" "$hot"
+check "smart: one warns and one is lost" "unknown, kept $one, noted smart:smartctl" "$(warned)"
+odd_drives "$good" "$good"
+check "smart: all is well again" "healthy, kept healthy, noted " "$(warned)"
 # The result of an older stix, which didn't note the drives, doesn't keep them from being asked.
 odd_drives "$good" "$good" first; echo healthy > "$hang/smart"; stub smartctl 'exit 1'
 check "smart: after an upgrade the drives are asked at once" "unknown" "$(probe smart)"
