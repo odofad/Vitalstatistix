@@ -519,7 +519,12 @@ mod tests {
         }
         fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
         assert!(cmd::capture("mkfifo", &[on.at(DEFAULT_FILE).to_str().unwrap()], None, cmd::SHORT).unwrap().ok());
-        assert!(may(&SERVERS).unwrap_err().contains("no file that can be read"), "a pipe is not waited for");
+        assert!(
+            may(&SERVERS)
+                .unwrap_err()
+                .contains("is not a regular file; move it away and run setup again; nothing was changed"),
+            "a pipe is not waited for"
+        );
         fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
         script(&on.tool(COLLECTOR), "exit 0");
         assert!(may(&SERVERS).unwrap_err().contains("of another version"), "one that doesn't know the question");

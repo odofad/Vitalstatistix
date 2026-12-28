@@ -38,7 +38,8 @@ Desktops (the dashboard doesn't show them yet)
   reported with still works. One whose role can't be read, such as with `export` in front, is no longer
   passed over in silence: the collector says what is wrong, also in the journal, and setup changes
   nothing. Nor does it when the file names no role at all on a machine that has the key of a server
-  or a desktop: it shows the file.
+  or a desktop: it shows the file. A folder or something else in the place of that file, and one that
+  can't be read, each have a message of their own.
 - `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
   the steps to change over.
 

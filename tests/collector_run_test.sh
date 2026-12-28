@@ -256,7 +256,8 @@ rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(asked)"
 ln -s /dev/null "$T/stix"; check "settings: a link to /dev/null" $'role=\nhub=' "$(asked)"; rm "$T/stix"
 check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a asked)"
 
-# refused WHAT: a run and `--settings` say one and the same line, and nothing goes out. The journal has it
+# refused WHAT: a run and `--settings` say one and the same line, which in a run ends with "nothing was
+# sent", and nothing goes out. The journal has it
 # from the first of two runs.
 refused() {
   local run asked
@@ -264,7 +265,7 @@ refused() {
   asked=$(asked) && echo "settings took it"
   [ ! -e "$T/journal" ] || echo "a question is in the journal"
   for _ in 1 2; do run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"; done
-  [ "$run" = "$asked" ] || echo "differ: $run / $asked"
+  [ "$run" = "$asked; nothing was sent" ] || echo "differ: $run / $asked"
   [ "$(wc -l <<<"$run")" -eq 1 ] || echo "more than a line"
   [ ! -e "$T/sent" ] || echo sent
   [ "collect_vitals: $(sed 's/^-t stix -p warning printf %s.n //' "$T/journal")" = "$run" ] || echo "journal: $(cat "$T/journal")"
@@ -296,10 +297,18 @@ printf 'STIX_ROLE=node\r\nSTIX_HUB_HOST=10.0.0.1\r\n' > "$T/stix"
 # shellcheck disable=SC2016  # its backticks
 fix=$(asked | sed 's/.*`sudo //; s/`.*//'); bash -c "$fix"
 check "what it says to run puts it right" "vitals@10.0.0.1:/files/$host.vitals" "$(deliver)"
-rm "$T/stix"; mkfifo "$T/stix"; check "settings: a pipe is refused, not waited for" "" "$(refused "no file that can be read")"
-rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" "" "$(refused "no file that can be read")"
-rm "$T/stix"; mkdir "$T/stix"; check "settings: a folder" "" "$(refused "no file that can be read")"
+other="$T/stix is not a regular file; move it away and run setup again"
+rm "$T/stix"; mkfifo "$T/stix"; check "settings: a pipe is refused, not waited for" "" "$(refused "$other")"
+rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" "" "$(refused "$other")"
+rm "$T/stix"; ln -s /dev/zero "$T/stix"; check "settings: a device that never ends" "" "$(refused "$other")"
+rm "$T/stix"; mkdir "$T/stix"
+check "settings: a folder" "" "$(refused "$T/stix is a folder, not a file; move it away (for example to $T/stix.old) and run setup again")"
 rmdir "$T/stix"
+if [ "$(id -u)" -ne 0 ]; then
+  echo 'STIX_ROLE=node' > "$T/stix"; chmod 200 "$T/stix"
+  check "settings: a file that can't be read" "" "$(refused "$T/stix can't be read (owner and rights: $(id -un):$(id -gn) 200)")"
+  rm "$T/stix"
+fi
 
 # A desktop's own list of units whose failure is no problem.
 report() { STIX_NODE_KEY="$T/node_key" STIX_IGNORED_UNITS="$T/root/etc/stix/ignored_units" said bash "$here/../scripts/collect_vitals.sh"; }
