@@ -302,13 +302,7 @@ fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
     // Only a desktop has such a list; these have failed too, and nobody needs to look.
     let ignored = v.get(key::FAILED_UNITS_IGNORED).unwrap_or_default().split_whitespace();
     units.extend(ignored.map(|unit| vec![plain(unit), quiet(" ignored")]));
-    let mut smart = match v.drive_warning(0) {
-        None => vec![says(key::SMART)],
-        Some(words) => {
-            let words = Some(words).filter(|w| !w.is_empty()).map(|w| vec![plain(w)]);
-            [vec![Mark::Look.with(status::DRIVE_WARNS)]].into_iter().chain(words).collect()
-        }
-    };
+    let mut smart = drives(app, v);
     if matches!(v.get(key::SMART), Some(s) if s != value::NOT_PRESENT && s != value::UNKNOWN) {
         smart.push(vec![quiet("checked daily")]);
     }
@@ -322,6 +316,16 @@ fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
         l.extend(row("Apps", vec![says(key::APPS_DIR)], w));
     }
     l
+}
+
+/// What SMART says. A drive that only warns has its own words, one that is gone the last day it was there.
+fn drives(app: &App, v: &Vitals) -> Vec<Part> {
+    let (says, more) = match (v.drive_gone(0), v.drive_warning(0)) {
+        (Some(day), _) => (status::DRIVE_GONE, day.map(|t| format!("last seen {}", app.local.day(t)))),
+        (None, Some(words)) => (status::DRIVE_WARNS, Some(words.to_string()).filter(|w| !w.is_empty())),
+        (None, None) => return vec![vec![words::says(key::SMART, v.get(key::SMART))]],
+    };
+    [vec![Mark::Look.with(says)]].into_iter().chain(more.map(|m| vec![plain(&m)])).collect()
 }
 
 /// Each registered app: its state, and what it says about it.

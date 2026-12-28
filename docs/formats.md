@@ -14,10 +14,10 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `home_pct`, `smart_warning`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `home_pct`, `smart_warning`, `smart_last_seen`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
-- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`
-  and `smart_warning` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
+- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`,
+  `smart_warning` and `smart_last_seen` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
 - **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
 
@@ -27,11 +27,13 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours. When a drive only warns, a second line: `warns`, a space and the drive's words, if any.
+  When one that was failing is gone: `gone` and the last day it was there.
 - `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
   error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
-  use, its place on the PCI bus; `answered.smart` the names of each drive that has given a verdict, those in
-  `/dev/disk/by-id` where there are any, and is there, perhaps empty, once the drives were asked. A drive that is gone has the time when it was first
-  missed after its name (a tab, then seconds since 1970), and is dropped after 30 days. The others
+  use, its place on the PCI bus. `answered.smart` has one for each drive, and is there once the drives were asked. Its fields
+  have tabs between them: `-` while the drive is listed, else when it was first missed (seconds since 1970; dropped
+  after 30 days); `ok`, `failed DAY` with the last day it was listed, or `seen` when it never gave a verdict; then
+  its names, those in `/dev/disk/by-id` where there are any. `?` is a drive that 0.1.5 saw failing. The others
   are empty. The one for `zfs` goes when there are no pools any more. An admin
   can delete one, for what is no longer in use. `answered.history`: they have been filled once from
   the samples of an older version.
@@ -193,7 +195,7 @@ version line can only change by changing that line, together with its readers an
   so there is no second state file.
 - The lines are in the order things were noticed. An `appeared` time comes from the samples in the
   server's file where they tell it (docs/PLAN.md), so it can be earlier than the line before it.
-  A SMART problem that goes from a drive that fails to one that only warns, or back, stays one problem: it gets
+  A SMART problem that goes from a drive that fails to one that only warns or is gone, or back, stays one problem: it gets
   one more `appeared` line, with the new text and the start that it had.
   A line whose time can't be read is skipped, like any other foreign line.
 - stix 0.1.4 and older read a `<=` line as an open problem too, but show no "since" for it, and

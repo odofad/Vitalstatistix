@@ -63,6 +63,14 @@ grep -q smart_warning <<<"$(failed smart_warning hot -e 's/^smart=.*/smart=healt
 for v in 'a|b' '12345678901234567890123456789012345678901'; do
   grep -q smart_warning <<<"$(failed smart_warning "$v" -e 's/^smart=.*/smart=warning/')" || { echo "FAIL smart_warning=$v accepted"; fail=1; }
 done
+# smart_last_seen: optional, beside smart=warning only and without smart_warning; a day, in history too.
+out=$(failed smart_last_seen 2026-12-28 -e 's/^smart=.*/smart=warning/') || { echo "FAIL smart_last_seen rejected: $out"; fail=1; }
+out=$(failed history_1_smart_last_seen 2026-12-28 -e 's/^history_1_smart=.*/history_1_smart=warning/') || { echo "FAIL history_1_smart_last_seen rejected: $out"; fail=1; }
+for v in '' yesterday 2026-12-28T10:00:00Z; do
+  grep -q smart_last_seen <<<"$(failed smart_last_seen "$v" -e 's/^smart=.*/smart=warning/')" || { echo "FAIL smart_last_seen=$v accepted"; fail=1; }
+done
+grep -q smart_last_seen <<<"$(failed smart_last_seen 2026-12-28 -e 's/^smart=.*/smart=healthy/')" || { echo "FAIL smart_last_seen beside healthy accepted"; fail=1; }
+grep -q smart_last_seen <<<"$(failed smart_last_seen 2026-12-28 -e 's/^smart=.*/smart=warning\nsmart_warning=hot/')" || { echo "FAIL smart_last_seen beside smart_warning accepted"; fail=1; }
 # home_pct: optional; a number or unknown, in history too.
 for k in home_pct history_1_home_pct; do for v in 7 unknown x; do sed "s/^root_pct=.*/&\n$k=$v/" "$base" > "$tmp/$k-$v.vitals"; done; done
 for f in "$tmp"/*home_pct-{7,unknown}.vitals; do
