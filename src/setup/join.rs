@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 
 use super::account::{Account, DESKTOPS, SERVERS};
 use super::client::{client_config, has_own_lines, old_config, render_client_config, test_pull, Desktops};
-use super::node::{prove_delivery, render_default, say_web_list_faults, set_up_as, SetUpAs, COLLECTOR};
+use super::node::{
+    prove_delivery, render_default, say_list_faults, set_up_as, SetUpAs, COLLECTOR, IGNORED_UNITS, WEB_LIST,
+};
 use super::{
     ask, confirm, current_user, ensure_dir, fingerprint_of, home, hostname_of, require, run_ok, say, scp_host,
     short_hostname, usage, validate_fingerprint, validate_host, validate_user, write_atomic, Machine, RunBy,
@@ -144,7 +146,10 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     write_role_config(role, &hub)?;
     if role != Role::Client {
         smart::hint().into_iter().for_each(say);
-        say_web_list_faults(&Machine::this());
+        say_list_faults(&Machine::this(), &WEB_LIST);
+        if role == Role::Desktop {
+            say_list_faults(&Machine::this(), &IGNORED_UNITS);
+        }
     }
     let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
     if opts.no_ssh {

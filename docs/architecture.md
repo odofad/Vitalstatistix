@@ -108,6 +108,7 @@ is judged, and the cache, its records and the log stay as they are.
 | `/etc/stix/node_key`, `known_hosts` | a node's or desktop's key and the hub's host key | `stix setup node`, `stix setup desktop` |
 | `/etc/stix/apps.d/` | app health registrations | other packages, root |
 | `/etc/stix/web_addresses` | the server's own list of web pages, if it has one | an admin, by hand |
+| `/etc/stix/ignored_units` | a desktop's failed units that are no problem, if it has any | an admin, by hand |
 | `/var/lib/stix/` | the collector's history, daily SMART result, which tools are stuck (`stuck.<tool>`), and which own list of web pages the journal was told about | collector |
 | `/var/server-status/files/` | every server's file (hub) | `vitals` account |
 | `/var/desktop-status/files/` | every desktop's file (hub) | `vitals-desktops` account |

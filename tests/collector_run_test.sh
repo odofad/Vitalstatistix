@@ -292,6 +292,61 @@ rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" 
 rm "$T/stix"; mkdir "$T/stix"; check "settings: a folder" "" "$(refused "no file that can be read")"
 rmdir "$T/stix"
 
+# A desktop's own list of units whose failure is no problem.
+report() { STIX_NODE_KEY="$T/node_key" STIX_IGNORED_UNITS="$T/root/etc/stix/ignored_units" said bash "$here/../scripts/collect_vitals.sh"; }
+role() { printf 'STIX_ROLE=%s\nSTIX_HUB_HOST=10.0.0.1\n' "$1" > "$T/stix"; }
+stand_in scp "cp \"\${@: -2:1}\" '$T/got'"
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; printf '%s\n' 'cups.service loaded failed failed CUPS' 'cups.socket loaded failed failed CUPS' 'web.service loaded failed failed Web'"
+units() { grep '^failed_units' "$T/got"; }
+list="$T/root/etc/stix/ignored_units"
+check_list() { STIX_IGNORED_UNITS="$list" bash "$here/../scripts/collect_vitals.sh" --check-ignored-units; }
+role desktop; : > "$T/journal"
+check "desktop, no list: says nothing" "" "$(report)"
+check "desktop, no list" "failed_units=cups.service cups.socket web.service" "$(units)"
+printf '%s\n' '# the printer' cups 'web*' gone.service > "$list"; chmod 644 "$list"
+check "desktop, a list: says nothing" "" "$(report; report)"
+check "desktop, a list" $'failed_units=cups.socket web.service\nfailed_units_ignored=cups.service' "$(units)"
+check "desktop, a list: the report is good" "OK $T/got" "$(bash "$here/check_vitals.sh" "$T/got")"
+check "desktop, a list: history has what counts" "history_1_failed_units=cups.socket web.service" "$(grep '^history_1_failed_units' "$T/got")"
+told="$list: line 3: a pattern; only whole names count"
+check "desktop: a bad line is in the journal, once" "$told" "$(grep -F ignored_units "$T/journal" | sed 's/.*%s\\n //')"
+check "desktop: and setup names it" "line 3: a pattern; only whole names count" "$(check_list)"
+role node; report
+check "a server doesn't read that list" "failed_units=cups.service cups.socket web.service" "$(units)"
+role desktop
+printf '%s\n' cups cups.socket web > "$list"; report
+check "desktop, all of them ignored" $'failed_units=none\nfailed_units_ignored=cups.service cups.socket web.service' "$(units)"
+check "desktop, all of them ignored: the report is good" "OK $T/got" "$(bash "$here/check_vitals.sh" "$T/got")"
+chmod 666 "$list"; report
+check "desktop, a list that others can write: every unit counts" "failed_units=cups.service cups.socket web.service" "$(units)"
+check "desktop, a list that others can write: told" yes "$(tail -n 1 "$T/journal" | grep -q 'ignored_units: ignored: .*; every failed unit counts$' && echo yes || echo no)"
+chmod 644 "$list"
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac"; report
+check "desktop, nothing failed" "failed_units=none" "$(units)"
+# A file that doesn't answer: every unit counts, and the report goes out.
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; echo 'cups.service loaded failed failed CUPS'"
+stand_in dd "case \"\$*\" in *ignored_units*) sleep 30 ;; esac; exec $(type -P dd) \"\$@\""
+check "desktop, a list that hangs: says nothing" "" "$(report)"
+check "desktop, a list that hangs" "failed_units=cups.service" "$(units)"
+rm "$T/web/dd"; mv "$list" "$T/list_before"
+
+# A desktop that can't reach its hub is quiet, a server isn't, and nor is a desktop with another failure.
+fails() { stand_in scp "printf '%s\r\n' $(printf '%q ' "$@") 'scp: Connection closed' >&2; exit 255"; }
+fails 'ssh: connect to host 10.0.0.1 port 22: No route to host'
+role desktop; output=$(report); rc=$?
+check "desktop, no hub: quiet, with a status of its own" "75 " "$rc $output"
+check "desktop, no hub: nothing is left" "" "$(find "$T/state" -name 'out.*')"
+before=$(grep -c '^history_1_timestamp' "$T/state/history")
+check "desktop, no hub: the sample is kept" 1 "$before"
+role node; output=$(report); rc=$?
+check "server, no hub: one line, as ever" "1 collect_vitals: scp to vitals@10.0.0.1 failed: ssh: connect to host 10.0.0.1 port 22: No route to host" \
+  "$rc ${output%%; scp: *}"
+check "server, no hub: one line" 1 "$(wc -l <<<"$output")"
+fails 'vitals-desktops@10.0.0.1: Permission denied (publickey).'
+role desktop; output=$(report); rc=$?
+check "desktop, key refused: one line" "1 1 yes" "$rc $(wc -l <<<"$output") $(grep -q 'Permission denied' <<<"$output" && echo yes)"
+rm "$T/node_key"
+
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.
 printf '' > "$T/stix"

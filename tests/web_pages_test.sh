@@ -687,7 +687,7 @@ check "a signal before the search has begun: it doesn't begin" "143 0" "$rc $(le
 
 # What `stix setup` asks has the same limit, whatever stalls.
 stub awk 'trap "" HUP TERM; for _ in {1..30}; do sleep 1; done'
-now from; found=$(WEB_SECONDS=2 WEB_ENDING_SECONDS=1; check_web_list); now to
+now from; found=$(WEB_SECONDS=2 WEB_ENDING_SECONDS=1; check_list web_list web_list_faults); now to
 away "$B/awk"; hash -r
 check "a stalled check of the own list: it ends, and nothing is left" " yes 0" "$found $([ $((to - from)) -lt 9000 ] && echo yes || echo $((to - from))) $(left_over)"
 

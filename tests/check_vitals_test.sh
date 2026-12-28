@@ -88,6 +88,19 @@ web_2_addr: web_2_name=x web_2_addr=http://ann:x@a
 web_2_addr: web_2_name=x web_2_addr=http://a/?q
 web_2_addr: web_2_name=x web_2_addr=http://a/#q
 EOF
+# A desktop's ignored units: names, and none that counts as well.
+ignored() { sed "s/^failed_units=.*/failed_units=$1\nfailed_units_ignored=$2/" "$base" > "$tmp/units.vitals"; bash "$here/check_vitals.sh" "$tmp/units.vitals"; }
+ignored none a.service > /dev/null || { echo "FAIL ignored unit rejected"; fail=1; }
+ignored b.service 'a.service c.timer' > /dev/null || { echo "FAIL ignored units rejected"; fail=1; }
+while IFS='|' read -r units ignored; do
+  ignored "$units" "$ignored" > /dev/null && { echo "FAIL accepted: failed_units=$units failed_units_ignored=$ignored"; fail=1; }
+done <<'EOF'
+none|
+none|none
+none|a.service  b.service
+unknown|a.service
+b.service a.service|a.service
+EOF
 # In history too, load_pct is a whole number.
 for v in 250 x 5.5 ""; do
   sed "s/^history_1_load_pct=.*/history_1_load_pct=$v/" "$base" > "$tmp/load.vitals"

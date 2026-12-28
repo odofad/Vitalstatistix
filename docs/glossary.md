@@ -53,6 +53,9 @@ apart (DUPLICATE).
 **Desktop** — a computer that people work at, watched like a server but reporting to the hub's
 `vitals-desktops` account. Set up with `stix setup desktop`.
 
+**Ignored unit** — a unit named in a desktop's `/etc/stix/ignored_units`: when it has failed, that is
+in the report but is no problem.
+
 **Expected server** — a name on an `expect=` line of a client's config. With no file on the hub
 it is MISSING, and has a row of its own after the others in the Servers pane, not counted as a
 server.

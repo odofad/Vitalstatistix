@@ -9,8 +9,20 @@ use crate::error::{Error, ErrorKind, Result};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
+/// The collector's exit status when a desktop can't reach the hub (`NOT_REACHED` there). It prints
+/// nothing then, since a desktop is often away from its hub.
+const NOT_REACHED: i32 = 75;
+
+/// A list that the machine's admin writes, and how the collector is asked what is wrong in it.
+pub(super) struct OwnList {
+    file: &'static str,
+    check: &'static str,
+}
+
 /// A machine's own list of web pages (`WEB_LIST` in the collector).
-const WEB_LIST: &str = "/etc/stix/web_addresses";
+pub(super) const WEB_LIST: OwnList = OwnList { file: "/etc/stix/web_addresses", check: "--check-web-list" };
+/// A desktop's list of units whose failure is no problem (`UNIT_LIST` in the collector).
+pub(super) const IGNORED_UNITS: OwnList = OwnList { file: "/etc/stix/ignored_units", check: "--check-ignored-units" };
 
 /// What this machine is set up as.
 #[derive(Debug, PartialEq, Eq)]
@@ -56,28 +68,38 @@ pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
     }
 }
 
-/// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
-/// that list is a directory, so a check that fails says nothing either.
-pub(super) fn say_web_list_faults(on: &Machine) {
-    if let Ok(r) = cmd::capture(&on.tool(COLLECTOR), &["--check-web-list"], None, cmd::SHORT) {
-        web_list_faults(&r.stdout).iter().for_each(|line| say(line));
+/// Says which lines of this machine's own list are skipped, and why. No reason to stop: without them
+/// the report only says more, so a check that fails says nothing either.
+pub(super) fn say_list_faults(on: &Machine, list: &OwnList) {
+    if let Ok(r) = cmd::capture(&on.tool(COLLECTOR), &[list.check], None, cmd::SHORT) {
+        list_faults(list, &r.stdout).iter().for_each(|line| say(line));
     }
 }
 
 /// What to say for the collector's answer: one line per fault, `line 3: REASON` or `ignored: REASON`.
 /// It never holds the text of a line, which could be a password in the wrong place.
-fn web_list_faults(answer: &str) -> Vec<String> {
+fn list_faults(list: &OwnList, answer: &str) -> Vec<String> {
     let skipped = |fault: &str| if fault.starts_with("line ") { " (line skipped)" } else { "" };
-    answer.lines().map(|fault| format!("{WEB_LIST}: {fault}{}", skipped(fault))).collect()
+    answer.lines().map(|fault| format!("{}: {fault}{}", list.file, skipped(fault))).collect()
 }
 
 pub(super) fn prove_delivery() -> Result<()> {
     let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
     if !r.ok() {
-        return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {}", r.stderr_line())));
+        let why = not_delivered(r.status.code(), r.stderr_line());
+        return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {why}")));
     }
     say("first delivery to the hub worked; cron sends a new file every 10 minutes");
     Ok(())
+}
+
+/// Why the collector delivered nothing: `said`, or what its exit status means where it is silent.
+fn not_delivered(status: Option<i32>, said: String) -> String {
+    if status == Some(NOT_REACHED) {
+        "the hub can't be reached; cron tries again every 10 minutes".to_string()
+    } else {
+        said
+    }
 }
 
 /// `/etc/default/stix` for a machine that reports: the role `node` or `desktop`.
@@ -110,14 +132,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn faults_of_the_web_list_name_the_file() {
-        assert!(web_list_faults("").is_empty());
+    fn faults_of_a_list_name_its_file() {
+        assert!(list_faults(&WEB_LIST, "").is_empty());
         assert_eq!(
-            web_list_faults("line 2: no name\nignored: not owned by root; entries that it hides may show\n"),
+            list_faults(&WEB_LIST, "line 2: no name\nignored: not owned by root; entries that it hides may show\n"),
             [
                 "/etc/stix/web_addresses: line 2: no name (line skipped)",
                 "/etc/stix/web_addresses: ignored: not owned by root; entries that it hides may show"
             ]
         );
+        assert_eq!(
+            list_faults(&IGNORED_UNITS, "line 1: not a unit name\n"),
+            ["/etc/stix/ignored_units: line 1: not a unit name (line skipped)"]
+        );
+    }
+
+    #[test]
+    fn the_collector_and_setup_agree() {
+        let collector = include_str!("../../scripts/collect_vitals.sh");
+        assert!(collector.contains(&format!("\nreadonly NOT_REACHED={NOT_REACHED}\n")));
+        for list in [WEB_LIST, IGNORED_UNITS] {
+            assert!(collector.contains(&format!(":-{}}}\"\n", list.file)), "{}", list.file);
+            assert!(collector.contains(&format!("\n    {}) check_list ", list.check)), "{}", list.check);
+        }
+        assert!(not_delivered(Some(NOT_REACHED), String::new()).starts_with("the hub can't be reached"));
+        assert_eq!(not_delivered(Some(1), "key refused".into()), "key refused");
     }
 }
