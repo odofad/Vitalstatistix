@@ -6,6 +6,7 @@
 //! `server_page` (one server), `pages` (Log, Help, About and the overlays), `splash` (the first
 //! screen) with `pulse` (its drawing), `run` (the
 //! terminal loop, checks and ping in background threads, the log's Clear and Export),
+//! `signals` (ending properly on `kill`),
 //! `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the
 //! screens say for what is stored), `tests`.
 
@@ -19,6 +20,7 @@ mod pulse;
 mod run;
 mod server_page;
 mod servers;
+mod signals;
 mod splash;
 mod view;
 mod widgets;

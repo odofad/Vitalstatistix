@@ -167,13 +167,12 @@ fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
     lines
 }
 
-/// The server's state in a word. Files that arrive but can't be read are no good news, however new
-/// they are; a server that is offline is that first, as in its problems.
+/// The server's state in a word; for one that can't be read, also when its newest file arrived.
 fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
-    let state = app.state(s);
-    if s.unreadable.is_none() || state == State::Offline {
-        let (mark, word) = words::state(state);
-        return vec![vec![mark.with(word)]];
+    let (mark, word) = app.condition(s);
+    let word = vec![mark.with(word)];
+    if !app.is_unreadable(s) {
+        return vec![word];
     }
     let day = |t| app.local.day(t);
     let arrived = s.broken.map(|t| match day(t) == day(app.now) {
@@ -181,7 +180,7 @@ fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
         false => app.local.day_time_near(t, app.now),
     });
     let arrived = arrived.map(|when| vec![quiet(&format!("file arrived {when}"))]);
-    [vec![words::kind(ProblemKind::Unreadable).with("unreadable")]].into_iter().chain(arrived).collect()
+    [word].into_iter().chain(arrived).collect()
 }
 
 /// How the server is, and since when; its readings come after this.

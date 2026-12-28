@@ -96,7 +96,8 @@ Using it
   line says how many lines there are below.
 - When a server is offline, can't be read or was left out of a check, its readings are all grey,
   under a line such as "as of its last report, 27 Dec 2026 16:45". The state of one that can't be
-  read is "unreadable", with the time its newest file arrived, and no longer "fresh".
+  read is "unreadable", with the time its newest file arrived, and no longer "fresh"; the
+  Servers pane and the Hub box say the same.
 - The problem log is a table with heads that stay when it scrolls, and long lines are no longer
   cut. An exported log is unchanged. A second export within the same minute no longer fails: its
   file has `-2` after the time.
@@ -149,6 +150,9 @@ Using it
 - Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on
   the log page it asked whether to clear the log. In a window that is too small `q` now quits
   whatever is open, as the message there says, and every other key but Ctrl-C is ignored.
+- When something else ends the dashboard, such as `kill` or closing the terminal's window, it now
+  gives the terminal back as it was and stops the copying first. Before, the shell showed nothing
+  of what you typed until `reset`.
 - The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
   Family line.
 

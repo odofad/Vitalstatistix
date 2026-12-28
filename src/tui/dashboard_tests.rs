@@ -115,6 +115,32 @@ fn the_selected_row_is_always_whole() {
     assert!(pane(&a, "Problems", 120, 36).concat().contains(" 15 more above "));
 }
 
+/// One state for each server: a file that can't be read is no fresh one, and offline comes first.
+#[test]
+fn a_server_that_cant_be_read_has_one_state() {
+    let mut a = app(&many(3, |i| format!("web{i}")));
+    for (i, age) in [(0, 1), (1, 20), (2, 900)] {
+        a.servers[i].unreadable = Some("x".into());
+        a.servers[i].seen = a.now - age * 60;
+    }
+    let s = pane(&a, "Servers", 150, 42).concat();
+    for row in ["web0         ✖ unreadable       1 min ago ", "web1         ✖ unreadable       20 min ago "] {
+        assert!(s.contains(row), "{row}: {s}");
+    }
+    assert!(s.contains("web2         ✖ offline  02:32   15 h ago "), "{s}");
+    // The Hub box, when it is the hub's own.
+    for (i, says) in [(0, "✖ unreadable   1 min ago"), (1, "✖ unreadable   20 min ago"), (2, "✖ offline   15 h ago")]
+    {
+        a.hub = format!("web{i}");
+        let s = pane(&a, "Hub", 150, 42).concat();
+        assert!(s.contains(says) && !s.contains("fresh"), "{says}: {s}");
+    }
+    // And it is none of those that reported.
+    a.problems.clear();
+    let s = pane(&a, "Problems", 150, 42).concat();
+    assert!(s.contains("0 of 3 servers reported"), "{s}");
+}
+
 /// Names get what they need up to a limit, and end with a sign past it; the columns line up.
 #[test]
 fn long_names_keep_the_columns() {
@@ -144,7 +170,8 @@ fn long_names_keep_the_columns() {
         assert!(servers[2].contains("10.8.0.1  10.8.0.2  ") && servers[2].contains(" more "), "{servers:?}");
         assert!(!servers[2].contains('…'), "only whole addresses: {servers:?}");
         assert!(servers.iter().any(|l| l.contains("Login  someb") && l.contains("17 Dec 17:32")), "{servers:?}");
-        assert!(servers.iter().any(|l| l.contains("✓ fresh    ✖ unreadable  1 min ago ")), "{servers:?}");
+        let unreadable = servers.iter().find(|l| l.contains("✖ unreadable       1 min ago ")).unwrap();
+        assert!(!unreadable.contains("fresh"), "{servers:?}");
         assert!(servers.iter().any(|l| l.contains("Upgraded     — unknown ")), "{servers:?}");
     }
 }

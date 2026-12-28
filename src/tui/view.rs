@@ -6,7 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::app::{App, Pane, ProblemRow, Screen};
+use super::app::{App, Pane, ProblemRow, Screen, ServerRow};
 use super::look;
 use super::marks::{self, selected, Mark};
 use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap, GAP};
@@ -113,7 +113,7 @@ fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     let label = |text: &str| quiet(&format!(" {}{GAP}", fit(text, label_w - GAP.len())));
     let mut lines = vec![match app.hub_server() {
         Some(s) => {
-            let (mark, word) = words::state(app.state(s));
+            let (mark, word) = app.condition(s);
             // Of a long name the end goes, and "file" stays.
             let name = cut(&s.name, label_w - GAP.len() - " file".len());
             let age = quiet(&format!("   {}", clock::ago(app.now - s.seen)));
@@ -226,7 +226,8 @@ fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     let all = app.servers.len();
     let minutes = FRESH_UNDER.as_secs() / 60;
     // By its age now: a check that left a server out, or none lately, says nothing about it.
-    let reported = app.servers.iter().filter(|s| s.held.is_none() && app.state(s) == State::Fresh).count();
+    let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
+    let reported = app.servers.iter().filter(fresh).count();
     let servers = match (reported, all) {
         (_, 0) => "No server has a file on the hub yet.".to_string(),
         (1, 1) => format!("The one server reported in the last {minutes} minutes."),

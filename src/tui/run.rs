@@ -18,6 +18,7 @@ use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
 use super::pulse::Art;
+use super::signals::Signals;
 use super::splash::{self, Marker, Splash};
 use super::view::{draw, fits};
 use super::REFRESH;
@@ -45,11 +46,22 @@ pub fn run() -> Result<()> {
             "the dashboard needs a terminal; `stix status` gives the same answer as text",
         ));
     }
-    in_terminal(|terminal| {
-        let marker = Marker::of_this_sitting();
-        let splash = (!marker.is_there()).then(|| (Art::from_env(), splash::LASTS, marker));
-        event_loop(terminal, &mut app, &cfg, &paths, REFRESH, splash)
-    })
+    let marker = Marker::of_this_sitting();
+    let splash = (!marker.is_there()).then(|| (Art::from_env(), splash::LASTS, marker));
+    dashboard(&mut app, &cfg, &paths, REFRESH, splash)
+}
+
+/// The splash, if there is one: which drawing, for how long, and where to note that it was seen.
+pub(super) type First = Option<(Art, Duration, Marker)>;
+
+/// The dashboard in its terminal, which is as before at the end, also when a signal ends stix.
+pub(super) fn dashboard(app: &mut App, cfg: &Config, paths: &Paths, every: Duration, splash: First) -> Result<()> {
+    let signals = Signals::listen()?;
+    let done = in_terminal(|terminal| event_loop(terminal, app, cfg, paths, every, splash, &signals));
+    // A check or a ping may still be at work.
+    cmd::stop_all();
+    signals.follow();
+    done
 }
 
 /// Takes the terminal for `show`, and gives it back after it, also when it panics.
@@ -307,16 +319,16 @@ fn quits(k: KeyEvent, area: Rect) -> bool {
     }
 }
 
-/// Draws, takes keys and starts a check `every` so often, until `q` or Ctrl-C. Before the
-/// dashboard comes the splash, if there is one: which drawing, for how long, and where to note that
-/// it was seen.
-pub(super) fn event_loop(
+/// Draws, takes keys and starts a check `every` so often, until `q`, Ctrl-C or a signal. Before the
+/// dashboard comes the splash.
+fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     cfg: &Config,
     paths: &Paths,
     every: Duration,
-    splash: Option<(Art, Duration, Marker)>,
+    splash: First,
+    signals: &Signals,
 ) -> Result<()> {
     let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
@@ -342,6 +354,9 @@ pub(super) fn event_loop(
             unseen.take().iter().for_each(Marker::leave);
         }
         let input = next_event(&keys, left.map_or(TICK, |left| left.min(TICK)))?;
+        if signals.came().is_some() {
+            return Ok(());
+        }
         // Here, so that it can't take away a message that a key set and nobody saw yet.
         if pending.is_none() && last_start.elapsed() >= every {
             pending = Some(start(app, cfg, paths));

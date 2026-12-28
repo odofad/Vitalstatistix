@@ -22,7 +22,6 @@ const ROWS: usize = 5;
 const LABEL_W: usize = 13;
 const STATE_W: usize = 11;
 const TIME_W: usize = 8;
-const UNREADABLE_W: usize = 14;
 const UP_W: usize = 10;
 const DATE_W: usize = 14;
 const LOGIN: &str = "Login  ";
@@ -75,8 +74,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
 /// its room.
 fn name_column(app: &App, w: usize) -> usize {
     let longest = (0..app.row_count()).filter_map(|i| app.row_name(i)).map(width).max().unwrap_or(0);
-    let middle = if app.servers.iter().any(|s| s.unreadable.is_some()) { UNREADABLE_W } else { TIME_W };
-    let most = w.saturating_sub(1 + marks::WIDTH + STATE_W + middle + AGE_W + 1);
+    let most = w.saturating_sub(1 + marks::WIDTH + STATE_W + TIME_W + AGE_W + 1);
     (longest + 1).clamp(LABEL_W, most.max(LABEL_W))
 }
 
@@ -109,13 +107,14 @@ fn server_lines(
     user_w: usize,
 ) -> Vec<Line<'static>> {
     let state = app.state(s);
-    let (mark, word) = words::state(state);
-    first.extend(filled(mark.with(word), STATE_W));
-    // The mark says more than the clock time, which the age repeats.
-    first.extend(match s.unreadable {
-        Some(_) => filled(words::kind(ProblemKind::Unreadable).with("unreadable"), UNREADABLE_W),
-        None => filled(quiet(&app.local.time(s.seen)), TIME_W),
-    });
+    let (mark, word) = app.condition(s);
+    if app.is_unreadable(s) {
+        // It needs the room of the clock time, which the age repeats.
+        first.extend(filled(mark.with(word), STATE_W + TIME_W));
+    } else {
+        first.extend(filled(mark.with(word), STATE_W));
+        first.extend(filled(quiet(&app.local.time(s.seen)), TIME_W));
+    }
     first.push(quiet(&clock::ago(app.now - s.seen)));
     if s.no_vitals {
         let indent = Span::raw(" ".repeat(1 + marks::WIDTH));

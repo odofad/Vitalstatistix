@@ -12,7 +12,8 @@ must leave a machine exactly as that script does.
   Ubuntu 26.04 (resolute); the nightly builds for 26.04 and 26.10 (stonking). Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
   1.89).
-- The only crate dependency is ratatui 0.30, which brings 81 crates in all (default features off, only `crossterm`)
+- The crates are those of ratatui 0.30, 81 in all (default features off, only `crossterm`);
+  `Cargo.toml` also names `signal-hook`, which is one of them
   (`share/third-party.txt`). The build is
   `cargo build --release --offline --locked`, so the source must have them vendored
   (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`). Neither is in git.
