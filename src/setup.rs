@@ -19,6 +19,7 @@ mod account;
 mod client;
 mod hub;
 mod join;
+mod login;
 mod node;
 
 pub use hub::{hub_add_key, hub_forget, setup_hub};
@@ -295,6 +296,20 @@ fn usage(msg: impl Into<String>) -> Error {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Writes a shell script and makes it one to run. By another process: while this one has it open, a
+    /// tool that another test starts could inherit that, and then it can't be run ("Text file busy").
+    pub(super) fn script(path: &str, does: &str) {
+        let write = ["-c", r#"cat > "$0" && chmod 755 "$0""#, path];
+        let text = format!("#!/bin/sh\n{does}\n");
+        assert!(cmd::capture("sh", &write, Some(&text), cmd::SHORT).unwrap().ok());
+    }
+
+    /// Hands a question to the collector itself, about the machine that `on` stands for.
+    pub(super) fn real_collector(on: &Machine) -> String {
+        let collector = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/collect_vitals.sh");
+        format!("export STIX_CONFIG='{}'\nexec bash '{collector}' \"$@\"", on.at(DEFAULT_FILE).display())
+    }
 
     pub const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
 

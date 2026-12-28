@@ -46,13 +46,4 @@ impl Account {
     pub fn role(&self) -> &'static str {
         self.label.trim_end_matches('-')
     }
-
-    /// The other of the two.
-    pub fn other(&self) -> &'static Account {
-        if self.user == SERVERS.user {
-            &DESKTOPS
-        } else {
-            &SERVERS
-        }
-    }
 }

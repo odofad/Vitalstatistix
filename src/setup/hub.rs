@@ -5,7 +5,8 @@ use std::io;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
-use super::node::{reports_to, run_collector_once, say_web_list_faults};
+use super::login::{login_of, Login};
+use super::node::{run_collector_once, say_web_list_faults, set_up_as, SetUpAs};
 use super::{
     fingerprint_of, hostname_of, read_if_there, require, run_ok, say, usage, write_atomic, Machine, RunBy,
     DEFAULT_FILE, NODE_DIR, SSHD_CONF,
@@ -15,11 +16,15 @@ use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch;
 use crate::sshkey::{self, Label, PublicKey};
 
-const SSHD: &str = "/usr/sbin/sshd";
+pub(super) const SSHD: &str = "/usr/sbin/sshd";
+/// What the label of a client's key starts with.
+const CLIENT: &str = "client-";
+/// What a label can start with.
+const KINDS: [&str; 3] = [SERVERS.label, DESKTOPS.label, CLIENT];
 const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 
 /// The sshd blocks that limit both accounts to SFTP (docs/PLAN.md, "Hub").
-const SSHD_CONF_TEXT: &str = include_str!("stix.conf");
+pub(super) const SSHD_CONF_TEXT: &str = include_str!("stix.conf");
 
 /// `sudo stix setup hub`: the two accounts with their folders and key lists, the sshd blocks, the
 /// role. On a hub that is set up already it adds what is missing.
@@ -33,8 +38,7 @@ pub fn setup_hub() -> Result<()> {
 
 /// The work of [`setup_hub`].
 fn make_hub(on: &Machine) -> Result<()> {
-    let default_file = on.at(DEFAULT_FILE);
-    if let Some((account, hub)) = reports_to(&default_file)? {
+    if let SetUpAs::Reporter(account, hub) = set_up_as(on)? {
         // A machine turned hub stops reporting to the real hub.
         return Err(Error::new(
             ErrorKind::BadInput,
@@ -55,10 +59,10 @@ fn make_hub(on: &Machine) -> Result<()> {
         if !ensure_key_list(on, account)? && set_up {
             lost.push(account);
         }
-        say(&format!("{} account and {} ready", account.user, account.files));
+        say(&format!("{} account and {} are in place", account.user, account.files));
     }
     install_sshd_conf(on)?;
-    write_atomic(&default_file, "STIX_ROLE=hub\n", 0o644)?;
+    write_atomic(&on.at(DEFAULT_FILE), "STIX_ROLE=hub\n", 0o644)?;
     say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
     run_collector_once(on)?;
     say_web_list_faults(on);
@@ -68,8 +72,10 @@ fn make_hub(on: &Machine) -> Result<()> {
         say(&format!("the hub's own file {own} is written"));
     }
     let fp = local_fingerprint(on)?;
+    let logins = [login_of(on, &SERVERS, &host)?, login_of(on, &DESKTOPS, &host)?];
+    let ready = if logins == [Login::Works, Login::Works] { "Hub ready. " } else { "" };
     say("");
-    say(&format!("Hub ready. Host key fingerprint: {fp}"));
+    say(&format!("{ready}Host key fingerprint: {fp}"));
     say("Nodes and clients will show this fingerprint and ask you to confirm it.");
     for account in &lost {
         say(&format!("The key list {} was missing, so a new, empty one was made.", account.keys()));
@@ -79,7 +85,19 @@ fn make_hub(on: &Machine) -> Result<()> {
     say("on each server:   sudo stix setup node --hub <this hub's address>");
     say("on each desktop:  sudo stix setup desktop --hub <this hub's address>");
     say("on each client:   stix setup client --hub <this hub's address>");
-    Ok(())
+    let [servers, desktops] = logins;
+    if let Login::ShutOut(why) | Login::Unknown(why) = desktops {
+        say(&format!("\nWarning: {why}"));
+    }
+    match servers {
+        Login::Works => Ok(()),
+        Login::Unknown(why) => {
+            say(&format!("\nWarning: {why}"));
+            Ok(())
+        }
+        // Without the servers' account there is no hub.
+        Login::ShutOut(why) => Err(Error::new(ErrorKind::Command, why)),
+    }
 }
 
 /// Makes the account's key list when there is none; returns whether there was one.
@@ -208,8 +226,9 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     add_key(&Machine::this(), &key, &label)
 }
 
-/// The work of [`hub_add_key`]. A server's key goes only in the servers' list and a desktop's only
-/// in the desktops'; a client reads both, so its key goes in both.
+/// The work of [`hub_add_key`]. A key is a server's, a desktop's or a client's, and only one of them:
+/// where it is another's already, nothing is changed. A server's goes only in the servers' list and a
+/// desktop's only in the desktops'; a client reads both, so its key goes in both.
 fn add_key(on: &Machine, key: &PublicKey, label: &Label) -> Result<()> {
     let accounts: &[&Account] = match of_label(label) {
         Some(DESKTOPS) => &[&DESKTOPS],
@@ -224,9 +243,7 @@ fn add_key(on: &Machine, key: &PublicKey, label: &Label) -> Result<()> {
         let msg = format!("no key list for {}s here; run `sudo stix setup hub` first", account.machine);
         return Err(Error::new(ErrorKind::Command, msg));
     }
-    if let [account] = accounts {
-        not_on_the_other_side(on, account, key)?;
-    }
+    not_anothers(on, key, of_label(label).as_ref())?;
     let mut replaced = false;
     for account in accounts {
         replaced |= add_key_to(&on.at(&account.keys()), key, label)?;
@@ -243,23 +260,37 @@ fn of_label(label: &Label) -> Option<Account> {
     [SERVERS, DESKTOPS].into_iter().find(|a| label.as_str().starts_with(a.label))
 }
 
-/// A machine that was set up as the other kind keeps its key. It must not be able to write on both
-/// sides.
-fn not_on_the_other_side(on: &Machine, account: &Account, key: &PublicKey) -> Result<()> {
-    let other = account.other();
-    let text = read_if_there(&on.at(&other.keys()))?.unwrap_or_default();
-    let name = match sshkey::label_for(&text, key) {
-        None => return Ok(()),
-        Some(client) if client.starts_with("client-") => return Ok(()),
-        // A bare label is from before they were checked.
-        Some(there) => there.strip_prefix(other.label).unwrap_or(there),
+/// Refuses a key that is in a list as another kind: `account`'s machines, or clients for `None`. A
+/// machine that was set up as the other kind keeps its key, and no machine may write on both sides.
+fn not_anothers(on: &Machine, key: &PublicKey, account: Option<&Account>) -> Result<()> {
+    let mut there = Vec::new();
+    for list in [&SERVERS, &DESKTOPS] {
+        let text = read_if_there(&on.at(&list.keys()))?.unwrap_or_default();
+        if let Some(label) = sshkey::label_for(&text, key) {
+            // A bare label is from before they were checked: a machine's of that list.
+            let kind = if label.starts_with(CLIENT) { None } else { Some(list) };
+            if kind != account {
+                there.push((list, kind, label.to_string()));
+            }
+        }
+    }
+    let Some((list, kind, label)) = there.first() else { return Ok(()) };
+    let lists = there.iter().map(|(list, ..)| list.keys()).collect::<Vec<_>>().join(" ");
+    let first = match kind {
+        _ if label.is_empty() => format!("take its line out of {lists}"),
+        // `hub forget` is for machines.
+        None => format!("run `sudo sed -i '/ stix:{}$/d' {lists}`", label.replace('.', "\\.")),
+        Some(_) => {
+            let name = label.strip_prefix(list.label).unwrap_or(label);
+            format!("run `sudo stix hub forget {name} --{}`", list.machine)
+        }
     };
-    let first = if name.is_empty() {
-        format!("take its line out of {}", other.keys())
-    } else {
-        format!("run `sudo stix hub forget {name} --{}`", other.machine)
-    };
-    let msg = format!("this key is in the list of the {}s already; {first} first, then add it again", other.machine);
+    let whose = kind.map_or("client", |a| a.machine);
+    let named = if label.is_empty() { String::new() } else { format!(", as {label}") };
+    let msg = format!(
+        "this key is a {whose}'s already{named} (in {lists}); nothing was changed. \
+         To use it here, {first} first, then add it again"
+    );
     Err(Error::new(ErrorKind::BadInput, msg))
 }
 
@@ -271,7 +302,7 @@ fn not_on_the_other_side(on: &Machine, account: &Account, key: &PublicKey) -> Re
 /// [`ErrorKind::BadInput`] for any other label.
 fn registration_label(s: &str) -> Result<Label> {
     let label = Label::parse(s)?;
-    let known = ["node-", "desktop-", "client-"].iter().find_map(|kind| label.as_str().strip_prefix(kind));
+    let known = KINDS.iter().find_map(|kind| label.as_str().strip_prefix(kind));
     if known.is_none_or(str::is_empty) {
         return Err(Error::new(
             ErrorKind::BadInput,
@@ -313,12 +344,14 @@ fn forget_args(args: &[String]) -> Result<(&str, Option<&'static Account>)> {
     if !fetch::safe_name(name) {
         return Err(Error::new(ErrorKind::BadInput, format!("bad name {name:?}")));
     }
-    if name.starts_with("node-") || name.starts_with("client-") {
-        // A label, not a server name: `forget client-x` would revoke a client. A machine's own name
-        // can well start with "desktop-".
+    if account.is_none() && (name.starts_with("node-") || name.starts_with(CLIENT)) {
+        // Most likely a label, not a name. A machine's own name can well start with "desktop-".
         return Err(Error::new(
             ErrorKind::BadInput,
-            format!("give the machine's name as stix shows it, not a key label ({name})"),
+            format!(
+                "give the machine's name as stix shows it, not a key label ({name}); \
+                 if {name} is its name, add --server or --desktop"
+            ),
         ));
     }
     Ok((name, account))
@@ -369,7 +402,7 @@ fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
 
 fn nobody_of(name: &str, account: Option<&Account>) -> Error {
     let machine = account.map_or("server or desktop", |a| a.machine);
-    let label = name.strip_prefix(DESKTOPS.label).filter(|rest| !rest.is_empty());
+    let label = [&SERVERS, &DESKTOPS].iter().find_map(|a| name.strip_prefix(a.label)).filter(|rest| !rest.is_empty());
     let hint = label.map_or(String::new(), |rest| format!(" ({name} is the label of the key of {rest})"));
     let msg = format!("no {machine} {name} on this hub, no file and no key; check the name as stix shows it{hint}");
     Error::new(ErrorKind::BadInput, msg)
@@ -379,7 +412,8 @@ fn nobody_of(name: &str, account: Option<&Account>) -> Error {
 /// before `add-key` checked labels.
 fn labels_of(account: &Account, name: &str) -> Vec<String> {
     let mut labels = vec![format!("{}{name}", account.label)];
-    if *account == SERVERS {
+    // A machine can be called node-red or client-room. As a label that is another one's.
+    if *account == SERVERS && !KINDS.iter().any(|kind| name.starts_with(kind)) {
         labels.push(name.to_string());
     }
     labels
@@ -432,6 +466,7 @@ fn add_key_to(auth: &Path, key: &PublicKey, label: &Label) -> Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{real_collector, script};
     use super::*;
     use std::env;
     use std::os::unix::fs::PermissionsExt;
@@ -447,31 +482,36 @@ mod tests {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
         let on = Machine { root: root.display().to_string() };
+        let collector = format!(
+            r#"case "$1" in
+--settings) {} ;;
+'') printf 'ips=10.77.0.1 10.0.0.1\nend=1\n' > "$R/var/server-status/files/thishub.vitals" ;;
+esac"#,
+            real_collector(&on)
+        );
+        // What the real one answers with the lock-down; `sshd_adds` holds the admin's lines.
+        let sshd = r#"if [ "$1" = -T ]; then
+  who="${3#user=}"; who="${who%%,*}"
+  awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = tolower($1); print }' "$R/etc/ssh/sshd_config.d/stix.conf"
+  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; exit
+fi
+cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#;
         for (tool, does) in [
-            ("id", r#"[ -e "$R/var/users/$2" ]"#),
+            ("id", r#"[ "$1" != -Gn ] || echo "$2"; [ -e "$R/var/users/$2" ]"#),
             ("useradd", r#"for name; do :; done; : > "$R/var/users/$name""#),
             ("install", r#"shift 5; mode="$2"; shift 2; mkdir -p "$@" && chmod "$mode" "$@""#),
-            // What it would read, as it is then.
-            (
-                "sshd",
-                r#"cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#,
-            ),
+            ("sshd", sshd),
             ("systemctl", ""),
             ("hostname", "echo thishub"),
             ("ssh-keygen", "echo '256 SHA256:abc root@thishub (ED25519)'"),
-            ("collect_vitals.sh", r#"[ $# -gt 0 ] || echo end=1 > "$R/var/server-status/files/thishub.vitals""#),
+            ("collect_vitals.sh", collector.as_str()),
         ] {
             // `stop_at` holds the number of the call that fails.
             let note = format!(
                 r#"echo "{tool} $*" >> "$R/calls"
 [ ! -e "$R/stop_at" ] || [ "$(wc -l < "$R/calls")" -lt "$(cat "$R/stop_at")" ] || exit 1"#
             );
-            let path = root.join("bin").join(tool);
-            // Written by another process: while this one has it open, a tool that another test starts
-            // could inherit that, and then it can't be run ("Text file busy").
-            let text = format!("#!/bin/sh\nR='{}'\n{note}\n{does}\n", on.root);
-            let write = ["-c", r#"cat > "$0" && chmod 755 "$0""#, path.to_str().unwrap()];
-            assert!(cmd::capture("sh", &write, Some(&text), cmd::SHORT).unwrap().ok());
+            script(&on.tool(tool), &format!("R='{}'\n{note}\n{does}", on.root));
         }
         on
     }
@@ -492,6 +532,7 @@ mod tests {
     }
 
     const MADE: &str = "\
+collect_vitals.sh --settings
 id -u vitals
 useradd -r -m -d /var/lib/vitals -s /usr/sbin/nologin vitals
 install -d -o root -g vitals -m 750 /var/server-status
@@ -508,6 +549,10 @@ collect_vitals.sh
 collect_vitals.sh --check-web-list
 hostname -s
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+sshd -T -C user=vitals,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=22
+id -Gn vitals
+sshd -T -C user=vitals-desktops,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=22
+id -Gn vitals-desktops
 ";
 
     #[test]
@@ -579,7 +624,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
     fn a_setup_that_was_stopped_is_finished_by_the_next() {
         let on = scratch("stopped");
         // The lines of MADE that make something: each first of its kind, and all that sshd is about.
-        for step in [2, 4, 7, 9, 11, 12, 13] {
+        for step in [3, 5, 8, 10, 12, 13, 14] {
             for old in ["etc/stix", "var/server-status", "var/desktop-status", "var/users", "etc/default"] {
                 let _ = fs::remove_dir_all(on.at("/").join(old));
             }
@@ -627,6 +672,24 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::remove_dir_all(&on.root).unwrap();
     }
 
+    /// The admin's own lines can keep an account out, and stay as they are. Only without the servers'
+    /// account does setup fail.
+    #[test]
+    fn a_hub_whose_ssh_settings_keep_an_account_out() {
+        let on = scratch("shut");
+        fs::write(on.at("/sshd_adds"), "allowusers admin\nallowusers vitals\n").unwrap();
+        make_hub(&on).unwrap();
+        assert_eq!(login_of(&on, &SERVERS, "thishub").unwrap(), Login::Works);
+        let desktops = login_of(&on, &DESKTOPS, "thishub").unwrap();
+        assert!(matches!(&desktops, Login::ShutOut(why) if why.contains("let vitals-desktops log in")), "{desktops:?}");
+        fs::write(on.at("/sshd_adds"), "allowusers admin\n").unwrap();
+        let why = make_hub(&on).unwrap_err().to_string();
+        assert!(why.contains("do not let vitals log in (AllowUsers or a similar line)"), "{why}");
+        // Everything is in place all the same, so the next setup finds only that line to ask about.
+        assert_eq!(text(&on, DEFAULT_FILE), "STIX_ROLE=hub\n");
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
     /// An older layout kept the files beside the present folder: they go, a link itself and not
     /// what it points to, but a folder that nobody expects stops it. A node is never made a hub.
     #[test]
@@ -653,7 +716,13 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
         assert!(why.contains("a server reporting to 10.77.0.1"), "{why}");
-        assert_eq!(calls(&on), "", "nothing was done");
+        assert_eq!(calls(&on), "collect_vitals.sh --settings\n", "nothing was done");
+        // Nor is a file that can't be read in one way written over.
+        fs::write(on.at(DEFAULT_FILE), "export STIX_ROLE=node\n").unwrap();
+        let why = make_hub(&on).unwrap_err().to_string();
+        assert!(why.contains("'export STIX_ROLE=node'") && why.contains("nothing was changed"), "{why}");
+        assert_eq!(calls(&on), "collect_vitals.sh --settings\n");
+        assert_eq!(text(&on, DEFAULT_FILE), "export STIX_ROLE=node\n");
         fs::remove_dir_all(&on.root).unwrap();
     }
 
@@ -748,6 +817,30 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
             add(&on, KEY2, "client-laptop-ann").unwrap();
             assert_eq!(labels(&on), [vec!["client-laptop-ann"], vec!["desktop-web01", "client-laptop-ann"]]);
         }
+        // A machine's key is no client's, nor a client's a machine's: each order, each side.
+        for label in ["node-pc9", "desktop-pc9"] {
+            let why = add(&on, KEY2, label).unwrap_err();
+            assert!(why.contains("a client's already, as client-laptop-ann"), "{why}");
+            let remove = "`sudo sed -i '/ stix:client-laptop-ann$/d' \
+                          /etc/stix/authorized_keys/vitals /etc/stix/authorized_keys/vitals-desktops`";
+            assert!(why.contains(remove), "{why}");
+        }
+        let why = add(&on, KEY, "client-pc1-ann").unwrap_err();
+        assert!(why.contains("as desktop-web01") && why.contains("`sudo stix hub forget web01 --desktop`"), "{why}");
+        assert_eq!(labels(&on), [vec!["client-laptop-ann"], vec!["desktop-web01", "client-laptop-ann"]]);
+        forget(&on, "web01", None).unwrap();
+        add(&on, KEY, "node-web01").unwrap();
+        let why = add(&on, KEY, "client-pc1-ann").unwrap_err();
+        assert!(why.contains("as node-web01") && why.contains("`sudo stix hub forget web01 --server`"), "{why}");
+        assert_eq!(labels(&on), [vec!["client-laptop-ann", "node-web01"], vec!["client-laptop-ann"]]);
+        // That command does what it says.
+        for list in [&SERVERS, &DESKTOPS] {
+            let file = on.at(&list.keys()).display().to_string();
+            let sed = ["-i", "/ stix:client-laptop-ann$/d", &file];
+            assert!(cmd::capture("sed", &sed, None, cmd::SHORT).unwrap().ok());
+        }
+        assert_eq!(labels(&on), [vec!["node-web01"], vec![]]);
+        add(&on, KEY2, "desktop-pc9").unwrap();
         // Keys from before labels were checked, and one without any.
         fs::write(on.at(&DESKTOPS.keys()), "").unwrap();
         for (line, says) in
@@ -831,6 +924,27 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::remove_dir_all(&on.root).unwrap();
     }
 
+    /// A name that looks like a label is that machine's own, never the label of another one's key.
+    #[test]
+    fn forget_a_machine_whose_name_looks_like_a_label() {
+        let on = scratch("looks");
+        make_hub(&on).unwrap();
+        let gone = |name: &str, account| forget(&on, name, account).map_err(|e| e.to_string());
+        add(&on, KEY, "node-red").unwrap();
+        add(&on, KEY2, "client-room-ann").unwrap();
+        let before = labels(&on);
+        let why = gone("node-red", Some(&SERVERS)).unwrap_err();
+        assert!(why.contains("the label of the key of red"), "{why}");
+        assert!(gone("client-room-ann", Some(&SERVERS)).is_err() && labels(&on) == before);
+        gone("red", None).unwrap();
+        add(&on, KEY, "desktop-client-room").unwrap();
+        gone("client-room", Some(&DESKTOPS)).unwrap();
+        add(&on, KEY, "node-node-red").unwrap();
+        gone("node-red", Some(&SERVERS)).unwrap();
+        assert_eq!(labels(&on), [vec!["client-room-ann"], vec!["client-room-ann"]]);
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
     #[test]
     fn forget_arguments() {
         let parse = |args: &[&str]| {
@@ -846,6 +960,10 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         for bad in ["../x", "node-web01", "client-laptop-ann"] {
             assert_eq!(parse(&[bad]), Err(ErrorKind::BadInput), "{bad}");
         }
+        // With the kind said, the name is taken as it is.
+        assert_eq!(parse(&["node-red", "--server"]), Ok(("node-red".into(), Some("server"))));
+        assert_eq!(parse(&["client-room", "--desktop"]), Ok(("client-room".into(), Some("desktop"))));
+        assert_eq!(parse(&["../x", "--desktop"]), Err(ErrorKind::BadInput));
     }
 
     #[test]

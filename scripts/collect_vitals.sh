@@ -464,7 +464,7 @@ parse_failed_logins() {
 
 # sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,
 # "user UTC-time" records "|"-separated, or nothing. Command lines are left out:
-# any vitals key can read every file on the hub (audit M5).
+# any vitals key can read every file on the hub.
 parse_sudo() {
   local t user out=""
   while read -r t _ _ user _; do
@@ -739,7 +739,7 @@ probe_smart() {
 # App names: 1-32 of [a-z0-9-], starting with a letter or digit.
 valid_app_name() {
   # Not ending in -problems: app_<name>_problems is the problems key of app <name>, so
-  # such an app would hide itself or clash with another (audit A-M6).
+  # such an app would hide itself or clash with another.
   [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] && [[ "$1" != *-problems ]]
 }
 
@@ -1495,25 +1495,43 @@ probe_web() {
 
 # --- config and delivery -------------------------------------------------------
 
-# Read STIX_* settings without executing the file.
+# Read STIX_* settings without executing the file. This is the one rule for what a machine is:
+# `stix setup` asks for it here (`--settings`). The role can be read in one way only, or the file is
+# refused with one line: a file that says something else must never pass for one that isn't there.
 load_config() {
-  local k v
+  local line v role="" says=""
   STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
-  if [ -f "$CONFIG_FILE" ]; then
-    while IFS='=' read -r k v; do
-      v="${v%\"}"; v="${v#\"}"
-      case "$k" in
-        STIX_ROLE) STIX_ROLE="$v" ;;
-        STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
-        STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+  if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+    if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then die "$CONFIG_FILE is no file that can be read"; fi
+    while IFS= read -r line || [ -n "$line" ]; do
+      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+      says=yes
+      v="${line#*=}"; v="${v%\"}"; v="${v#\"}"
+      case "$line" in
+        STIX_HUB_HOST=*) STIX_HUB_HOST="$v" ;;
+        STIX_HUB_USER=*) STIX_HUB_USER="$v" ;;
+        STIX_ROLE=hub|STIX_ROLE=node|STIX_ROLE=desktop|'STIX_ROLE="hub"'|'STIX_ROLE="node"'|'STIX_ROLE="desktop"')
+          case "$role" in ''|"$v") ;; *) die "$CONFIG_FILE has two roles, $role and $v; leave one" ;; esac
+          role="$v" ;;
+        *[Ss][Tt][Ii][Xx]_[Rr][Oo][Ll][Ee]*)
+          die "$CONFIG_FILE: no role in the line '$(one_line "${line:0:80}")'; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, and nothing else" ;;
       esac
-    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+    done < "$CONFIG_FILE"
+    [ -z "$role" ] || STIX_ROLE="$role"
+    if [ -n "$says" ] && [ -z "$STIX_ROLE" ]; then die "$CONFIG_FILE has settings but no STIX_ROLE; run stix setup again without that file"; fi
   fi
   # Not said. An empty one is a mistake, which deliver_node tells.
   case "$STIX_HUB_USER $STIX_ROLE" in
     '- desktop') STIX_HUB_USER=vitals-desktops ;;
     '- '*) STIX_HUB_USER=vitals ;;
   esac
+}
+
+# For `stix setup`: what this machine is and reports to, by its file alone.
+say_settings() {
+  STIX_ROLE="" STIX_HUB_HOST=""
+  load_config
+  printf 'role=%s\nhub=%s\n' "$STIX_ROLE" "$STIX_HUB_HOST"
 }
 
 deliver_node() {
@@ -1539,8 +1557,8 @@ deliver_hub() {
   local file="$1" host="$2" tmp
   # The temp file goes in the folder above, which only root can write (the chroot,
   # /var/server-status). In $HUB_DIR the vitals account could swap it for a symlink
-  # between install's chown and chmod, and root would chmod the link's target
-  # (audit A-S1). The rename into $HUB_DIR replaces a link, never follows one.
+  # between install's chown and chmod, and root would chmod the link's target.
+  # The rename into $HUB_DIR replaces a link, never follows one.
   tmp="${HUB_DIR%/*}/.${host}.tmp"
   if is_root; then
     install -o vitals -g vitals -m 640 "$file" "$tmp" 2>/dev/null \
@@ -1658,6 +1676,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
     # For `stix setup node`: what is wrong in the machine's own list of web pages, if anything.
     --check-web-list) WEB_END=$((SECONDS + WEB_SECONDS)); web_list | web_list_faults ;;
+    --settings) say_settings ;;
     *) main "$@" ;;
   esac
 fi

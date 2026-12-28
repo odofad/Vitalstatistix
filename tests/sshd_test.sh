@@ -40,5 +40,14 @@ for other in admin vitals-desktop vitals-desktops2 vitals2; do
   check "$other: not locked in" "none none" "$(setting "$other" chrootdirectory) $(setting "$other" forcecommand)"
 done
 
+# How sshd puts the lists of users and groups, which `stix setup hub` reads (src/setup/login.rs), and
+# that it answers for each kind of Match line that a hub may have.
+{ echo 'AllowUsers admin vitals'; echo 'AllowGroups ssh-users'; cat "$T/sshd_config"
+  printf 'Match LocalPort 2222\n    PermitTTY no\nMatch LocalAddress 10.0.0.9\n    PermitTTY no\nMatch Host x Address 10.0.0.9\n    DenyUsers vitals\n'; } > "$T/more"
+more() { "$sshd" -T -f "$T/more" -C 'user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=22' 2>&1; }
+check "a line for each user" $'allowusers admin\nallowusers vitals' "$(more | grep '^allowusers')"
+check "a line for each group" "allowgroups ssh-users" "$(more | grep '^allowgroups')"
+check "a list that isn't set has no line" "" "$(more | grep '^deny')"
+
 [ "$fail" -eq 0 ] && echo "sshd_test: passed"
 exit "$fail"

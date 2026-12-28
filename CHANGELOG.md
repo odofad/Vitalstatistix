@@ -37,6 +37,13 @@ Desktops (the hub's part; the dashboard doesn't show them yet)
   then `stix setup client` again on each client that is to see them.
 - `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
   asks for `--server` or `--desktop`.
+- A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
+  another kind, and gives the command that takes it out there.
+- `sudo stix setup hub` says so when the hub's own ssh settings, such as `AllowUsers`, keep one of the
+  two accounts out. For the servers' account it then ends with an error.
+- `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
+- When the role in `/etc/default/stix` can't be read in one way, such as with `export` in front or two
+  different ones, setup refuses and the collector says so in one line. What stix wrote is fine.
 - `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
   the steps to change over.
 

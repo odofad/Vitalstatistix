@@ -1,10 +1,9 @@
 //! A machine that reports, which the hub does too: its role, the collector, its list of web pages.
 
-use std::fs;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
-use super::{read_if_there, say, Machine};
+use super::{say, Machine};
 use crate::cmd;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -13,26 +12,44 @@ pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
 /// A machine's own list of web pages (`WEB_LIST` in the collector).
 const WEB_LIST: &str = "/etc/stix/web_addresses";
 
-/// The side of the hub that this machine reports to, and the hub, when `default_file` says that it
-/// is a server or a desktop.
-///
-/// # Errors
-/// The file exists but can't be read.
-pub(super) fn reports_to(default_file: &Path) -> Result<Option<(&'static Account, String)>> {
-    let text = read_if_there(default_file)?.unwrap_or_default();
-    let of = |key: &str| text.lines().find_map(|l| Some(l.trim().strip_prefix(key)?.trim_matches('"').to_string()));
-    let account = match of("STIX_ROLE=").as_deref() {
-        Some("node") => &SERVERS,
-        Some("desktop") => &DESKTOPS,
-        _ => return Ok(None),
-    };
-    Ok(Some((account, of("STIX_HUB_HOST=").unwrap_or_else(|| "its hub".to_string()))))
+/// What this machine is set up as.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SetUpAs {
+    Nothing,
+    Hub,
+    /// A server or a desktop, and the hub that it reports to.
+    Reporter(&'static Account, String),
 }
 
-/// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
-pub(super) fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
-    let role_hub = fs::read_to_string(default_file).is_ok_and(|t| t.lines().any(|l| l.trim() == "STIX_ROLE=hub"));
-    role_hub || sshd_conf.exists()
+/// What /etc/default/stix makes of this machine. The collector reads it, so that setup and the report
+/// always see the same.
+///
+/// # Errors
+/// The collector isn't installed, or the file can't be read in one way: that is never taken for a
+/// machine that isn't set up, and nothing may be changed then.
+pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
+    let collector = on.tool(COLLECTOR);
+    if !Path::new(&collector).exists() {
+        return Err(not_installed());
+    }
+    let r = cmd::capture(&collector, &["--settings"], None, cmd::SHORT)?;
+    if !r.ok() {
+        let why = r.stderr_line();
+        let why = why.strip_prefix("collect_vitals: ").unwrap_or(&why);
+        return Err(Error::new(ErrorKind::BadInput, format!("{why}; nothing was changed")));
+    }
+    let of = |key: &str| r.stdout.lines().find_map(|l| l.strip_prefix(key));
+    let hub = of("hub=").filter(|h| !h.is_empty()).unwrap_or("its hub").to_string();
+    match of("role=") {
+        Some("") => Ok(SetUpAs::Nothing),
+        Some("hub") => Ok(SetUpAs::Hub),
+        Some("node") => Ok(SetUpAs::Reporter(&SERVERS, hub)),
+        Some("desktop") => Ok(SetUpAs::Reporter(&DESKTOPS, hub)),
+        _ => Err(Error::new(
+            ErrorKind::Command,
+            format!("{COLLECTOR} is of another version than stix; install both again. Nothing was changed"),
+        )),
+    }
 }
 
 /// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
@@ -87,7 +104,6 @@ pub(super) fn not_installed() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
 
     #[test]
     fn faults_of_the_web_list_name_the_file() {
@@ -99,27 +115,5 @@ mod tests {
                 "/etc/stix/web_addresses: ignored: not owned by root"
             ]
         );
-    }
-
-    #[test]
-    fn a_hub_is_recognised_by_its_role_or_its_sshd_block() {
-        let dir = env::temp_dir().join(format!("stix-is-hub-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let (def, conf) = (dir.join("stix"), dir.join("stix.conf"));
-        assert!(!is_hub(&def, &conf), "nothing set up");
-        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert!(!is_hub(&def, &conf));
-        fs::write(&def, "STIX_ROLE=hub\n").unwrap();
-        assert!(is_hub(&def, &conf));
-        fs::write(&def, "").unwrap();
-        fs::write(&conf, "Match User vitals\n").unwrap();
-        assert!(is_hub(&def, &conf), "the lock-down alone is enough");
-        assert_eq!(reports_to(&def).unwrap(), None);
-        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert_eq!(reports_to(&def).unwrap(), Some((&SERVERS, "10.77.0.1".to_string())), "setup hub refuses there");
-        fs::write(&def, "STIX_ROLE=\"desktop\"\nSTIX_HUB_HOST=hub\n").unwrap();
-        assert_eq!(reports_to(&def).unwrap(), Some((&DESKTOPS, "hub".to_string())), "with quotes, as the collector");
-        fs::remove_dir_all(&dir).unwrap();
     }
 }

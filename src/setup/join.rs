@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use super::account::{Account, DESKTOPS, SERVERS};
 use super::client::{client_config, has_own_lines, old_config, render_client_config, test_pull, Desktops};
-use super::node::{is_hub, not_installed, prove_delivery, render_default, reports_to, say_web_list_faults, COLLECTOR};
+use super::node::{prove_delivery, render_default, say_web_list_faults, set_up_as, SetUpAs, COLLECTOR};
 use super::{
     ask, confirm, current_user, ensure_dir, fingerprint_of, home, hostname_of, require, run_ok, say, scp_host,
     short_hostname, usage, validate_fingerprint, validate_host, validate_user, write_atomic, Machine, RunBy,
@@ -138,6 +138,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     // A client's folder is private. /etc/stix stays 755: it also holds the hub's key
     // lists on a hub, which sshd reads as the account; the key of this machine itself is 600.
     ensure_dir(&paths.dir, if role == Role::Client { 0o700 } else { 0o755 })?;
+    let new_key = !paths.key.exists();
     let key = ensure_key(&paths.key, &label)?;
     trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
     write_role_config(role, &hub)?;
@@ -149,8 +150,15 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     if opts.no_ssh {
         say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
         say(&manual_step(&hub_cmd, role));
-        // The second time, the key may be there already.
-        return if role == Role::Client { note_desktops(&hub, &paths) } else { Ok(()) };
+        if role != Role::Client {
+            return Ok(());
+        }
+        // A new key can't be on the hub yet; an older one may be.
+        if new_key || !opens(&SERVERS, &hub, &paths)? {
+            say("Once that line has run, run this setup again: only then can it see whether the hub takes desktops.");
+            return Ok(());
+        }
+        return note_desktops(&hub, &paths);
     }
     register(role, &hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd)?;
     if role == Role::Client {
@@ -169,10 +177,9 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
 /// The collector isn't installed, this is the hub, or it reports as the other kind: then it says how
 /// to change over. Nothing was changed.
 fn may_report(on: &Machine, account: &Account) -> Result<()> {
-    if !Path::new(&on.tool(COLLECTOR)).exists() {
-        return Err(not_installed());
-    }
-    if is_hub(&on.at(DEFAULT_FILE), &on.at(SSHD_CONF)) {
+    let now = set_up_as(on)?;
+    // Its role says so, or the hub's lock-down is here.
+    if now == SetUpAs::Hub || on.at(SSHD_CONF).exists() {
         // Turning the hub into a node would lock every machine out.
         return Err(Error::new(
             ErrorKind::BadInput,
@@ -180,8 +187,8 @@ fn may_report(on: &Machine, account: &Account) -> Result<()> {
              to watch from here, run `stix setup client` as your normal user",
         ));
     }
-    match reports_to(&on.at(DEFAULT_FILE))? {
-        Some((now, hub)) if now != account => {
+    match now {
+        SetUpAs::Reporter(now, hub) if now != account => {
             let name = hostname_of(on)?;
             change_over(now, account, &hub, &name).iter().for_each(|line| say(line));
             let msg =
@@ -343,14 +350,19 @@ fn registration_failure(refused: RefusedBy, role: Role, admin: &str) -> Vec<Stri
     lines
 }
 
+/// Whether this client's key opens that side of the hub.
+fn opens(account: &Account, hub: &str, paths: &Paths) -> Result<bool> {
+    let mut args = fetch::ssh_options(&paths.key, &paths.known_hosts);
+    args.extend(["-b".into(), "-".into(), format!("{}@{}", account.user, scp_host(hub))]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let list = format!("ls {}\n", fetch::REMOTE_DIR);
+    Ok(cmd::capture("sftp", &args, Some(&list), cmd::NETWORK)?.ok())
+}
+
 /// Whether this client's key opens the desktops' side of the hub too: then its config says so. It is
 /// asked and not taken for granted, because an older hub registers the key for the servers only.
 fn note_desktops(hub: &str, paths: &Paths) -> Result<()> {
-    let mut args = fetch::ssh_options(&paths.key, &paths.known_hosts);
-    args.extend(["-b".into(), "-".into(), format!("{}@{}", DESKTOPS.user, scp_host(hub))]);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let list = format!("ls {}\n", fetch::REMOTE_DIR);
-    if !cmd::capture("sftp", &args, Some(&list), cmd::NETWORK)?.ok() {
+    if !opens(&DESKTOPS, hub, paths)? {
         say("This client sees no desktops on that hub. Once the hub takes them (`sudo stix setup hub` there), run this again.");
         return Ok(());
     }
@@ -412,7 +424,7 @@ fn keyscan_lines(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::FP;
+    use super::super::tests::{real_collector, script, FP};
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -462,7 +474,7 @@ mod tests {
             fs::create_dir_all(Path::new(&on.root).join(dir)).unwrap();
         }
         assert!(may(&DESKTOPS).unwrap_err().contains("install the stix package"));
-        fs::write(on.tool(COLLECTOR), "").unwrap();
+        script(&on.tool(COLLECTOR), &real_collector(&on));
         std::os::unix::fs::symlink("/usr/bin/hostname", on.tool("hostname")).unwrap();
         assert!(may(&SERVERS).is_ok() && may(&DESKTOPS).is_ok(), "nothing set up yet");
         for (role, same, other) in [("node", &SERVERS, &DESKTOPS), ("desktop", &DESKTOPS, &SERVERS)] {
@@ -475,6 +487,23 @@ mod tests {
         }
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=hub\n").unwrap();
         assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"));
+        // What can't be read in one way is refused, with its line, and stays as it is.
+        for text in ["STIX_ROLE=Desktop\n", "export STIX_ROLE=node\n", "STIX_ROLE=node\nSTIX_ROLE=desktop\n"] {
+            fs::write(on.at(DEFAULT_FILE), text).unwrap();
+            for account in [&SERVERS, &DESKTOPS] {
+                let why = may(account).unwrap_err();
+                assert!(why.contains("/etc/default/stix") && why.ends_with("; nothing was changed"), "{why}");
+                assert!(!why.contains("collect_vitals: "), "{why}");
+                assert_eq!(fs::read_to_string(on.at(DEFAULT_FILE)).unwrap(), text);
+            }
+        }
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        assert!(cmd::capture("mkfifo", &[on.at(DEFAULT_FILE).to_str().unwrap()], None, cmd::SHORT).unwrap().ok());
+        assert!(may(&SERVERS).unwrap_err().contains("no file that can be read"), "a pipe is not waited for");
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        script(&on.tool(COLLECTOR), "exit 0");
+        assert!(may(&SERVERS).unwrap_err().contains("of another version"), "one that doesn't know the question");
+        script(&on.tool(COLLECTOR), &real_collector(&on));
         fs::write(on.at(DEFAULT_FILE), "").unwrap();
         fs::write(on.at(SSHD_CONF), "").unwrap();
         assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"), "by its lock-down");

@@ -42,6 +42,9 @@ first file, and a retired one is removed with one command on the hub.
    its folder and its key list, and the same for desktops (`vitals-desktops`). It also makes
    the hub report on itself.
 
+   If other lines of the hub's own ssh settings keep one of these accounts out, such as
+   AllowUsers, it says so at the end. Add the account there, reload ssh and run setup again.
+
    At the end it prints the hub's host key fingerprint, for example
      SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM
    Write it down: every node and client will ask you to confirm it.
@@ -347,7 +350,8 @@ Retire a server or a desktop
   On the hub: `sudo stix hub forget NAME`. Its file and its key are removed, so it leaves
   every client at their next check and can't report again. If it finds no key for NAME it
   says so and exits with an error, because the server could still report. When a server and a
-  desktop have the same name, it asks which: add `--server` or `--desktop`.
+  desktop have the same name, it asks which: add `--server` or `--desktop`. Add one of them
+  also for a name that starts with node- or client-, which looks like a key's label.
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its
@@ -387,7 +391,8 @@ A server is missing from the list
   It has never delivered a file, or the file was removed. Run
   `sudo /usr/lib/stix/collect_vitals.sh` on it and read the line it prints. If it prints
   nothing, check /etc/default/stix: it must say STIX_ROLE=node (STIX_ROLE=desktop on a
-  desktop) and give the hub's address. If not, run its setup again.
+  desktop) and give the hub's address. If not, run its setup again. If the role there can't be
+  read in one way, the line says so and setup refuses: correct it, or remove that file first.
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
   `stix setup client` run again keeps these lines and your comments (lines starting with #).

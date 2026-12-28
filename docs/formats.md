@@ -45,8 +45,15 @@ version line can only change by changing that line, together with its readers an
 - `STIX_ROLE=hub`, `STIX_ROLE=node` or `STIX_ROLE=desktop`; the last two also have
   `STIX_HUB_HOST=<address>` and may have `STIX_HUB_USER=<user>` (default `vitals` for a node,
   `vitals-desktops` for a desktop). A stix from before the role `desktop` says so and stops.
-  Missing file or no role: the collector does nothing, unless `/etc/stix/node_key` is there.
-  Then the settings were lost: one line says to run `setup node` again, exit 1.
+  Missing file, or one with only blank lines and `#` comments: the collector does nothing, unless
+  `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node`
+  again, exit 1.
+- The role stands on a line of its own, exactly like that or in double quotes (`STIX_ROLE="node"`);
+  twice only when both say the same. Anything else that names `STIX_ROLE` (`export`, blanks, capitals,
+  another word), settings without a role, or something that is no file is refused: the collector
+  prints one line and sends nothing, and `stix setup` changes nothing. Every form that stix wrote,
+  from 0.1.1 on, is good. Other lines are passed over.
+- `collect_vitals.sh --settings` prints what it read, `role=` and `hub=`; that is how setup reads it.
 
 ## A server's own list of web pages — `/etc/stix/web_addresses`
 

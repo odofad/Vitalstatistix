@@ -376,6 +376,8 @@ fn colours_and_marks_are_written_in_one_place() {
             for (n, line) in code_of(&text) {
                 let place = format!("{name}:{}: {line}", n + 1);
                 let (colour, mark) = (colour_in(line), mark_in(line));
+                // There `!` is sshd's sign for "not" in a pattern, never on the screen.
+                let mark = mark.filter(|_| name != "setup/login.rs");
                 assert!(colour.is_none() || name == "tui/look.rs", "the colour {colour:?} in {place}");
                 assert!(mark.is_none() || name == "tui/marks.rs", "the mark {mark:?} in {place}");
             }

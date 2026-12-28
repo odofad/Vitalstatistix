@@ -75,7 +75,7 @@ check "no secret in the file, the state or the journal" "" "$(grep -rl MARKER-SE
 check "no temp files left" "" "$(find "$T/state" -name 'out.*' -o -name 'history.tmp')"
 check "no hidden temp in hub dir" "" "$(find "$T/out" -name '.*.tmp')"
 check "no temp left beside the hub dir" "" "$(find "$T" -maxdepth 1 -name '.*.tmp')"
-# A-S1: the temp file is written in the folder above the hub dir, never inside it.
+# The temp file is written in the folder above the hub dir, never inside it.
 # shellcheck disable=SC2016  # the pattern is the script's own text, not to be expanded
 check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$here/../scripts/collect_vitals.sh" && echo yes || echo no)"
 
@@ -149,6 +149,53 @@ check "where a server and a desktop report" "vitals@10.0.0.1:/files/$host.vitals
   "$(paste -sd ' ' "$T/sent")"
 check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER in $T/stix" "$(cat "$T/refused")"
 rm "$T/node_key"
+
+# What the machine is, by its settings file. Every form that `stix setup` ever wrote, from 0.1.1 on, reads
+# as before; one that can be read in two ways is refused, in one line, and nothing is sent.
+settings() { printf '%b' "$1" > "$T/stix"; timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1; }
+for role in node hub desktop; do
+  hub=10.77.0.1; [ "$role" != hub ] || hub=""
+  text="STIX_ROLE=$role\n${hub:+STIX_HUB_HOST=$hub\n}"
+  check "settings: $role" "role=$role"$'\n'"hub=$hub" "$(settings "$text")"
+  check "settings: $role, with more by hand" "role=$role"$'\n'"hub=$hub" "$(settings "# mine\n\n  # STIX_ROLE=other\nSTIX_HUB_USER=vitals\nLANG=C\n$text")"
+  check "settings: $role, in quotes and twice the same" "role=$role"$'\n'"hub=" "$(settings "STIX_ROLE=\"$role\"\nSTIX_ROLE=$role")"
+done
+check "settings: nothing in the file" $'role=\nhub=' "$(settings '\n# STIX_ROLE=node\n')"
+rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1)"
+check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1)"
+rm -f "$T/sent"
+# refused WHAT: a run and `--settings` say one and the same line, and nothing goes out.
+refused() {
+  local run asked
+  asked=$(timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1) && echo "settings took it"
+  run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"
+  [ "$run" = "$asked" ] || echo "differ: $run / $asked"
+  [ "$(wc -l <<<"$run")" -eq 1 ] || echo "more than a line"
+  [ ! -e "$T/sent" ] || echo sent
+  case "$run" in *"$1"*) ;; *) echo "said: $run" ;; esac
+}
+while IFS='|' read -r text says; do
+  printf '%b' "$text" > "$T/stix"
+  check "settings: refused: $text" "" "$(refused "$says")"
+done <<'EOF'
+STIX_ROLE=node\nSTIX_ROLE=hub\n|two roles, node and hub
+STIX_ROLE=Desktop\nSTIX_HUB_HOST=10.0.0.1\n|no role in the line 'STIX_ROLE=Desktop'
+export STIX_ROLE=node\n|no role in the line 'export STIX_ROLE=node'
+ STIX_ROLE=node\n|no role in the line
+STIX_ROLE = node\n|no role in the line
+STIX_ROLE=node \n|no role in the line
+STIX_ROLE=node\r\n|no role in the line 'STIX_ROLE=node'
+STIX_ROLE='node'\n|no role in the line
+STIX_ROLE="node\n|no role in the line
+STIX_ROLE=\n|no role in the line
+stix_role=node\n|no role in the line
+STIX_ROLE=node\nexport STIX_ROLE=node\n|no role in the line 'export
+STIX_HUB_HOST=10.0.0.1\n|settings but no STIX_ROLE
+EOF
+rm "$T/stix"; mkfifo "$T/stix"; check "settings: a pipe is refused, not waited for" "" "$(refused "no file that can be read")"
+rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" "" "$(refused "no file that can be read")"
+rm "$T/stix"; mkdir "$T/stix"; check "settings: a folder" "" "$(refused "no file that can be read")"
+rmdir "$T/stix"
 
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.

@@ -43,7 +43,7 @@ last line end=1              vitals                                       dashbo
 | `web.rs` | the web pages in a server's file, checked again, and what `stix web` prints |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
 | `setup.rs` | what the setup commands share: questions, checks of names, writing a file as root |
-| `setup/` | `hub` (`setup hub`, `hub add-key`, `hub forget`), `account` (the hub's two accounts, for servers and for desktops), `stix.conf` (the sshd text for them), `join` (what `setup node`, `setup desktop` and `setup client` share: the key, the hub's fingerprint, registering), `node` (a node or a desktop) and `client` (what each writes) |
+| `setup/` | `hub` (`setup hub`, `hub add-key`, `hub forget`), `account` (the hub's two accounts, for servers and for desktops), `stix.conf` (the sshd text for them), `login` (whether the hub's ssh settings let both in), `join` (what `setup node`, `setup desktop` and `setup client` share: the key, the hub's fingerprint, registering), `node` (a node or a desktop) and `client` (what each writes) |
 | `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
