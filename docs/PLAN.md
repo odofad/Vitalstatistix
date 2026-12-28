@@ -69,8 +69,8 @@ The file is the only interface between the collector and the client, so it is fr
 | apps\_dir | `unsafe`, only when `/etc/stix/apps.d` failed its check; optional | `apps_dir=unsafe` |
 | probes\_hung | space-separated names of the tools that didn’t answer the collector within 20 seconds in this run, from a fixed list; only when there are any; optional | `zpool` |
 | machine\_id | `/etc/machine-id` (32 lowercase hex digits) or `unknown`; optional | `0123456789abcdef0123456789abcdef` |
-| web\_&lt;N&gt;\_name | a program with a web page, `Syncthing (<account>)` for that of an account, or the name from the server's own list: up to 32 plain characters. N from 1 to 20, without a gap; optional | `web_1_name=Forgejo` |
-| web\_&lt;N&gt;\_addr | its address: `http://` or `https://`, up to 200 characters; no user name, password, query or fragment. Empty when it isn't known | `http://10.8.0.12:3000` |
+| web\_&lt;N&gt;\_name | a program with a web page, `Syncthing (<account>)` for that of an account, or the name from the server's own list: up to 32 plain characters, without `=`, `@`, `://` or two spaces in a row. N from 1 to 20, without a gap; optional | `web_1_name=Forgejo` |
+| web\_&lt;N&gt;\_addr | its address: `http://` or `https://`, a host, a port from 1 to 65535 or none, and a path or none (`docs/formats.md`), up to 200 characters; no user name, password, query or fragment. Empty when it isn't known | `http://10.8.0.12:3000` |
 | web\_&lt;N&gt;\_note | `local` (only this machine can open it), `unknown` (no address, because the settings can’t be read or say something stix doesn’t know), `hand` (from the server's own list); otherwise not there | `local` |
 
 A percentage is a whole number from 0 to 100. The client reads anything else in `mem_used_pct`, `root_pct`, `home_pct` or `gpu_util`, in the history too, as `unknown`: it raises no problem, and the file is still good. `load_pct` can be over 100.

@@ -63,14 +63,15 @@ version line can only change by changing that line, together with its readers an
   CUPS    = hide
   ```
 
-- **Name:** 1 to 32 plain characters (ASCII) without `=`, `|`, `@` and `://`; capitals don't matter. The name of
-  a program that stix found takes the place of what it found; any other name adds an entry; `hide`
-  leaves the entry out. Each name once. The name is the one that stix shows, so for Syncthing with
+- **Name:** 1 to 32 plain characters (ASCII) without `=`, `|`, `@` and `://`, and never
+  two spaces in a row; capitals don't matter. The name of a program that stix found takes the place
+  of what it found; any other name adds an entry; `hide` leaves the entry out. Each name once. The name is the one that stix shows, so for Syncthing with
   its account: `Syncthing (ann)`.
 - A Syncthing whose settings are in a home on a network, FUSE or automount file system isn't found:
   add it here.
-- **Address:** `http://` or `https://`, a name or an address (IPv6 in brackets), a port if it needs
-  one, and a path of letters, digits and `/ . _ ~ -`; at most 200 characters. No user name or
+- **Address:** `http://` or `https://`; a name of letters, digits, `.` and `-`, or an address (IPv6 in
+  brackets); a port from 1 to 65535 if it needs one; and a path that starts with `/`, of letters,
+  digits and `/ . _ ~ -`; at most 200 characters. No user name or
   password, and nothing after `?` or `#`.
 - At most 20 addresses. These have room first; what stix finds gets the rest.
 - A line that doesn't fit is skipped. `stix setup node` names it, and so does the journal

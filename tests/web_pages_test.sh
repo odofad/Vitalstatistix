@@ -145,6 +145,7 @@ check "list: the same name twice" "bad|2|name is there already" "$(list 'A = hid
 bad() { check "list: $1 ($2)" "bad|1|$1" "$(list "$2")"; }
 bad "not NAME = ADDRESS or NAME = hide" "x http://a"
 bad "no name" "= http://a"
+bad "name with more than one space in a row" "Photo  box = http://a"
 bad "name longer than 32 characters" "$(printf 'x%.0s' $(seq 33)) = http://a"
 for n in 'a|b' é $'a\e[31m' $'a\tb'; do bad "name with a character other than plain letters, digits and signs" "$n = http://a"; done
 for n in "http://ann:$SECRET@10.0.0.1/?a" ann@web https://photos.example.org; do bad "name that looks like an address" "$n = http://a"; done
@@ -157,6 +158,19 @@ bad "address longer than 200 characters" "x = http://a/$(printf 'x%.0s' $(seq 20
 for a in http://a:0 http://a:70000 http://a:x 'http://a b' http:// 'http://[zz]' http://-a $'http://a\e[31m'; do bad "no such host or port" "x = $a"; done
 for a in http://a/b=c http://a/%41 'http://a/b c'; do bad "path with a character other than letters, digits and / . _ ~ -" "x = $a"; done
 check "list: 20 at most" "20 bad|21|more than 20 addresses" "$(for i in $(seq 21); do echo "p$i = http://a"; done | parse_web_list | awk '/^add/ { n++; next } { print n, $0 }')"
+
+# The client reads the same file (src/web.rs), so that both keep to one form.
+lines=0
+while read -r what kind text; do
+  case "$what" in
+    address) line="x = $text" ;;
+    name) line="$text = http://a" ;;
+    *) continue ;;
+  esac
+  lines=$((lines + 1))
+  check "the same form as the client: $what $kind: $text" "$kind" "$(case "$(list "$line")" in add*) echo good ;; bad*) echo bad ;; esac)"
+done < "$here/fixtures/web_pages.txt"
+check "the same form as the client: all lines read" yes "$([ "$lines" -ge 70 ] && echo yes || echo "$lines")"
 
 # --- the whole search, with stand-ins --------------------------------------------
 
