@@ -44,7 +44,8 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, splash, pulse, keys, view, pages, run, signals, look, marks, words, widgets, mockups, tests
+  tui/             # ratatui dashboard: app, splash, pulse, keys, frame, view, servers, server_page, pages, run,
+                   # signals, look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in

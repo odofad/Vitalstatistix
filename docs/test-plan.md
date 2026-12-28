@@ -151,15 +151,15 @@ The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder ser
 |---|---|---|
 | P5-01 | Rust checks | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (the `mockups` test included) and `tests/third-party.sh` pass |
 | P5-02 | Version and About | `stix --version` prints `stix <version> (<commit>)` with the version in `Cargo.toml` and the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
-| P5-03 | Dashboard at 150×42 | against the live hub: `● reachable`, `sillyhub file: fresh`, `Servers (3)` with the three testbed servers freshest first, `No problems.`, the bottom line `checked HH:MM · next HH:MM`; the layout as the mockup (titles, borders, columns) |
-| P5-04 | 120×36 and too small | 120×36 draws the same panes without the "since" column; 119×36 shows `stix needs at least 120×36` |
-| P5-05 | A problem and its detail | a failed unit on `silly_server1`, then `r`: a `UNIT  sillyserver1  stix-fail.service failed` line with `since HH:MM`; Enter on it opens `Detail · sillyserver1` with `failed units   stix-fail.service` and `Current problems (1)`; Esc returns |
-| P5-06 | Log, Export and Clear | `l` (or `L`) shows the UNIT line as APPEARED; `e` writes `~/stix-log-<date>-<time>.txt` holding it; `c` then `n` keeps the log; `c` then `y` keeps only the open UNIT line; after the unit is reset and `r`, the log shows it RESOLVED |
-| P5-07 | Ping | Servers pane, `sillyserver1`, `p`: the overlay shows 4 packets to `10.77.0.2` with 0% loss; any key closes it |
-| P5-08 | Help, About, quit | F1 opens `Help · stix`; PgDn scrolls; `a` opens `About stix` with the same commit as `--version`; Esc twice returns to the dashboard; `q` exits with status 0 and the tmux pane shows the shell again |
-| P5-09 | Hub unreachable | with the config at an unused address: the Hub block shows `● unreachable` and ssh's reason, the Problems pane `HUB`; F1 pressed during the check still opens help (the screen does not freeze) |
-| P5-10 | Refreshes by itself | left open 11 minutes with no key: the bottom line's `checked` time has moved on by about 10 minutes |
-| P5-11 | `stix status` agrees | after P5-05, `stix status` lists the same problems as the Problems pane |
+| P5-03 | Dashboard at 150×42 | against the live hub: the top line has `Servers ✓ no problems`, `sillyclient`, `● hub reachable`, `✓ checked HH:MM` and `next HH:MM`; the Hub box `sillyhub file` with `✓ fresh` and its age, and `Hub problems   none`; `Problems 0` with `✓ Nothing needs attention` and `All 3 servers reported in the last 15 minutes.`; `Servers 3` with the three testbed servers freshest first, each `✓ fresh`; the bottom line only keys: `Tab servers   l log   r check now   F1 all keys   q quit`; the layout as the mockup (titles, borders, columns), every date like `27 Dec 2026` |
+| P5-04 | 120×36 and too small | 120×36 draws the same panes; 119×36 shows only `The terminal is 119×36; stix needs at least 120×36. Make the window larger, or press q to quit.`, where `l` does nothing and `q` quits |
+| P5-05 | A problem and its detail | a failed unit on `silly_server1`, then `r`: under Problems a line `! UNIT  sillyserver1  stix-fail.service failed`, with `HH:MM` or `<HH:MM` under SINCE, and `! 1` in the top line; Enter on it opens a page with `Servers > sillyserver1` in the top line, `Failed units    ! stix-fail.service` under Health, and `Problems 1` with the same problem; Esc returns |
+| P5-06 | Log, Export and Clear | `l` (or `L`) shows the UNIT line as `! APPEARED`; `e` writes `~/stix-log-<date>-<time>.txt` holding it, and a second `e` in the same minute one with `-2` after the time; `c` then `n` keeps the log; `c` then `y` keeps only the open UNIT line; after the unit is reset and `r`, the log shows it as `✓ RESOLVED` |
+| P5-07 | Ping | Servers pane, `sillyserver1`, `p`: the window `Ping sillyserver1 10.77.0.2` shows `4 packets transmitted, 4 received, 0% packet loss`; any key closes it |
+| P5-08 | Help, About, quit | F1 opens the page `Help` (`Servers > Help` in the top line); PgDn scrolls; `a` opens `About stix` with the same commit as `--version`; Esc twice returns to the dashboard; `q` exits with status 0 and the tmux pane shows the shell again |
+| P5-09 | Hub unreachable | with the config at an unused address: the top line shows `✖ hub unreachable`; the Hub box says `✖ The hub 10.77.0.250 can't be reached.`, ssh's reason, and `F1 says under HUB what to do. r checks again.`; the Problems pane has `✖ HUB`; F1 pressed during the check still opens help (the screen does not freeze) |
+| P5-10 | Refreshes by itself | left open 11 minutes with no key: the time after `checked` in the top line has moved on by about 10 minutes |
+| P5-11 | `stix status` agrees | after P5-05, `stix status` lists the same problems as the Problems pane, in the same order |
 
 **Gate:** P5-01 to P5-11 pass.
 
@@ -218,32 +218,35 @@ command again; nothing from a file or an argument is executed.
 | MU-23 | A flooding file (audit A-S3) | a generated server file near 64 KB with 300 failed units and 30 apps of 10 long records: at most 20 UNIT lines plus one "and N more", at most 80 APP lines; the log grows by a bounded amount per check |
 | MU-24 | A damaged log (audit A-M5) | `printf 'x\xc3' >> ~/.local/state/stix/problems.log`, two checks: no second header, nothing logged twice; then cause one new problem: its line is on a line of its own and `stix` shows it in the log; a log whose first line is replaced: `stix status` rc 3 naming the file, the file untouched |
 | MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
-| MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`since` or `before` a time); stop the load: it clears on the next report |
+| MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`HH:MM` or `<HH:MM` under SINCE); stop the load: it clears on the next report |
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
 ### Additions after 0.1.4
 
-MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins and search for the last login (`docs/PLAN.md`). Run on the state phase 3 leaves, with every machine built from the commit under test.
+MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and search for the last login, and what is new in the dashboard (`docs/PLAN.md`). Run on the state phase 3 leaves, with every machine built from the commit under test.
 
 | ID | Test | Pass when |
 |---|---|---|
-| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` has a row in the Servers pane after the servers with a file: its name and `no file on the hub` in the same yellow, a dash for everything else, and not counted in the pane's title; Enter, `d` and `p` on it open nothing and say `ghost1 has no file on the hub`; `expect=sillyserver1`, which has a file, adds nothing |
+| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard it is `! MISSING`, and `ghost1` has a row in the Servers pane after the servers with a file: its name and `! no file on the hub`, a dash (`—`) for everything else, and not counted in the pane's title; Enter, `d` and `p` on it open nothing, and the bottom line says `! ghost1 has no file on the hub`; `expect=sillyserver1`, which has a file, adds nothing |
 | AD-02 | MISSING resolves and comes back (`silly_hub`, `silly_client`) | once `ghost1.vitals` is on the hub the line is gone and the log has one `resolved` MISSING line; after the file is removed MISSING is back |
 | AD-03 | `setup client` again (`silly_client`) | on a client already set up, whose config has comments, `expect=` lines, a blank line and indents around `hub=` and `user=`, and other values for those two: exit 0, `kept its comments and expect= lines`; only the values of `hub=` and `user=` have changed, where they stand, and every other line is as it was |
-| AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (yellow on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
+| AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (`! CHECK` on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
 | AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
 | AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
-| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, red like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
 | AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
 | AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
 | AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
 | AD-11 | Last login without `last` (`silly_2610`) | `last_login` is the newest session of a person in the login journal, with its time in UTC; a later login of `syncstix` doesn't change it |
 | AD-12 | A config line setup doesn't know (`silly_client`) | on a client already set up, with `Expect=web01` as line 3 of the config: `stix setup client` exits 1 with `stix: nothing was changed: PATH: line 3: unexpected line in config: "Expect=web01"` (PATH is the config's full path), and the config is the same as before; `stix status` names the same line, exit 3 |
+| AD-13 | The splash (`silly_client`) | the first start after a login shows `V I T A L S T A T I S T I X` and what stix is doing for about 3 seconds, then the dashboard; the next start shows none; any key skips it and does nothing else |
+| AD-14 | Ctrl-C (`silly_client`) | it quits from the dashboard, a server's page, the log, the question about clearing it, help, About, ping, the splash and a window that is too small, each time with exit status 0 and a shell that works as before; the log is not cleared |
+| AD-15 | Serious problems first (`silly_hub`, `silly_client`) | with a DISK and a MISSING problem found by the same check, `stix status` (and so a mail from cron) has DISK above MISSING, and the dashboard `✖ DISK` above `! MISSING`, with `✖ 1 ! 1` in the top line; the log has MISSING first, its order by kind |
 
 A network `/home` is not tested: no machine here has one.
 
-**Gate:** AD-01 to AD-12 pass.
+**Gate:** AD-01 to AD-15 pass.
 
 ### Phase 6 · Release (outline)
 
