@@ -320,6 +320,56 @@ pub fn refresh(
     Ok(fetched)
 }
 
+/// A server's newest file that can be read.
+#[derive(Debug, Clone)]
+pub struct Report {
+    pub name: String,
+    pub vitals: Vitals,
+    /// When it was sent, by this client's clock, in epoch seconds.
+    pub sent: i64,
+}
+
+/// The newest reports, for a command that only shows something of them: no check. It copies like
+/// [`refresh`], under the same lock and limits, but leaves the cache and all its records as they
+/// are, so nothing here counts for UNREADABLE, the order of copying or any other rule of a check. A
+/// file that didn't come or can't be read is taken from the cache; so are all with the hub
+/// unreachable, and then the reason comes too.
+///
+/// # Errors
+/// Local file problems, or another stix that hangs.
+pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<(Vec<Report>, Option<HubError>)> {
+    let _lock = lock(paths, limits, &|_| ())?;
+    let incoming = download_folder(&paths.cache)?;
+    let now = SystemTime::now();
+    let found = known_servers(&paths.cache)
+        .and_then(|known| pull(cfg, paths, &incoming, limits.copying, &known))
+        .and_then(|pulled| newest(pulled, &paths.cache, &incoming, now));
+    // Whatever happened, nothing downloaded stays behind.
+    let cleared = clear_folder(&incoming);
+    let found = found?;
+    cleared?;
+    Ok(found)
+}
+
+/// What [`pull`] got, and the cached copy of what it didn't get. Reads only.
+fn newest(pulled: Pulled, cache: &Path, incoming: &Path, now: SystemTime) -> Result<(Vec<Report>, Option<HubError>)> {
+    let (names, offset, hub_error) = match pulled {
+        Pulled::Listed { plan, hub_now, .. } => {
+            (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h) - clock::epoch(now)), None)
+        }
+        Pulled::Failed(why) => (cached_names(cache)?.into_iter().collect(), 0, Some(why)),
+    };
+    let read = |name: String| {
+        let file = |dir: &Path| {
+            let path = dir.join(format!("{name}{SUFFIX}"));
+            Some((read_vitals(&path).ok()?, modified(&path).ok()?))
+        };
+        let (vitals, written) = file(incoming).or_else(|| file(cache))?;
+        Some(Report { name, vitals, sent: clock::epoch(written) - offset })
+    };
+    Ok((names.into_iter().filter_map(read).collect(), hub_error))
+}
+
 /// Turns what [`pull`] got into the cache and the [`Fetched`] result.
 pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<Fetched> {
     let mut warnings = Vec::new();
@@ -1701,6 +1751,60 @@ pub mod tests {
         take_all(&d);
         let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Everything in the folder `d` but the download folders: names, contents and times.
+    fn state(d: &Path) -> Vec<(PathBuf, Vec<u8>, SystemTime)> {
+        let mut out = Vec::new();
+        for path in fs::read_dir(d).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() && !path.starts_with(d.join(INCOMING)) {
+                out.extend(state(&path));
+            } else if path.is_file() {
+                out.push((path.clone(), fs::read(&path).unwrap(), modified(&path).unwrap()));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The newest of each, and not a trace of it in the cache: no copy, no bad fetch, no order.
+    #[test]
+    fn newest_reports_are_read_and_nothing_is_kept() {
+        let d = tmp("newest");
+        let inc = d.join(INCOMING);
+        for n in ["bad", "gone", "late", "new"] {
+            drop_file(&inc, n, &healthy(), 60 * MIN);
+        }
+        take_all(&d);
+        let before = state(&d);
+        drop_file(&inc, "new", &healthy(), 3 * MIN);
+        drop_file(&inc, "first", &healthy(), 3 * MIN);
+        drop_file(&inc, "bad", "garbage", MIN);
+        drop_file(&inc, "junk", "garbage", MIN);
+        let now = SystemTime::now();
+        let listing = || Plan {
+            take: ["bad", "first", "junk", "new"].map(listed).into(),
+            not_reached: vec!["late".into()],
+            ..Plan::default()
+        };
+        let minutes = |pulled| {
+            let (found, error) = newest(pulled, &d, &inc, now).unwrap();
+            let age = |f: &Report| (f.name.clone(), (clock::epoch(now) - f.sent + 30).div_euclid(60));
+            (found.iter().map(age).collect::<Vec<_>>(), error.is_some())
+        };
+        let want = |ages: &[(&str, i64)]| ages.iter().map(|(n, m)| ((*n).to_string(), *m)).collect::<Vec<_>>();
+        let whole = |hub_now| Pulled::Listed { plan: listing(), hub_now, unfinished: true };
+        let ages = want(&[("bad", 60), ("first", 3), ("late", 60), ("new", 3)]);
+        assert_eq!(minutes(whole(Some(now))), (ages.clone(), false), "a bad or late one from the cache");
+        assert_eq!(minutes(whole(None)), (ages, false), "the hub's clock is unknown");
+        let (ahead, _) = minutes(whole(Some(now + 10 * MIN)));
+        assert_eq!(ahead[1], ("first".to_string(), 13), "by this client's clock");
+        fs::remove_dir_all(&inc).unwrap();
+        let away = Pulled::Failed(HubError::Unreachable("x".into()));
+        let all = want(&[("bad", 60), ("gone", 60), ("late", 60), ("new", 60)]);
+        assert_eq!(minutes(away), (all, true), "the last reports");
+        assert_eq!(state(&d), before);
         fs::remove_dir_all(&d).unwrap();
     }
 

@@ -3,10 +3,8 @@
 //!
 //! The collector's limits are checked again, because any key holder can write any file.
 
-use std::time::SystemTime;
-
-use crate::clock::{self, Local};
-use crate::fetch::Cached;
+use crate::clock::Local;
+use crate::fetch::Report;
 use crate::vitals::{key, value, Vitals};
 
 /// The most entries of one server, as the collector.
@@ -58,12 +56,11 @@ fn is_address(a: &str) -> bool {
 /// What `stix web` prints: one line for each web page, with the columns aligned: the server, the
 /// name, the address, when the server reported it, and a note where there is one. With `only`,
 /// that server's.
-pub fn report(servers: &[Cached], only: Option<&str>, at: SystemTime, local: Local) -> String {
-    let secs = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(0);
+pub fn report(servers: &[Report], only: Option<&str>, local: Local) -> String {
     let mut rows: Vec<[String; 5]> = Vec::new();
     for s in servers.iter().filter(|s| only.is_none_or(|name| s.name == name)) {
-        let reported = format!("reported {}", local.date_time(clock::epoch(at) - secs(s.age) + secs(s.ahead)));
-        for p in s.vitals.iter().flat_map(pages) {
+        let reported = format!("reported {}", local.date_time(s.sent));
+        for p in pages(&s.vitals) {
             let address = p.address.unwrap_or_else(|| NO_ADDRESS.to_string());
             rows.push([s.name.clone(), p.name, address, reported.clone(), p.note.unwrap_or_default().to_string()]);
         }
@@ -83,7 +80,6 @@ pub fn report(servers: &[Cached], only: Option<&str>, at: SystemTime, local: Loc
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, UNIX_EPOCH};
 
     /// A good file with these lines too.
     fn with(lines: &[&str]) -> Vitals {
@@ -152,27 +148,16 @@ mod tests {
         assert_eq!(names.into_iter().map(|p| p.name).collect::<Vec<_>>(), want);
     }
 
-    fn server(name: &str, age: u64, lines: &[&str]) -> Cached {
-        Cached {
-            name: name.into(),
-            vitals: Some(with(lines)),
-            age: Duration::from_secs(age * 60),
-            ahead: Duration::ZERO,
-            future: None,
-            unreadable: None,
-            broken_ago: None,
-            duplicate: None,
-            left_out: false,
-        }
+    /// Sent this many minutes before 2026-12-27 08:41 UTC.
+    fn server(name: &str, age: i64, lines: &[&str]) -> Report {
+        Report { name: name.into(), vitals: with(lines), sent: 1_798_360_860 - age * 60 }
     }
 
     #[test]
     fn the_list_has_aligned_columns_and_iso_dates() {
-        // 2026-12-27 08:41 UTC.
-        let at = UNIX_EPOCH + Duration::from_secs(1_798_360_860);
         let web = ["web_1_name=Forgejo", "web_1_addr=http://10.8.0.12:3000", "web_2_name=CUPS"];
         let more = ["web_2_addr=http://localhost:631", "web_2_note=local", "web_3_name=x", "web_3_addr="];
-        let mut servers = vec![
+        let servers = [
             server("web01", 1, &[&web[..], &more[..], &["web_3_note=unknown"]].concat()),
             server("gw02", 1501, &["web_1_name=Open WebUI", "web_1_addr=http://a", "web_1_note=hand"]),
             server("nas01", 1, &[]),
@@ -185,13 +170,12 @@ mod tests {
             "web01  x           port unknown           reported 2026-12-27 10:40\n",
             gw,
         ];
-        assert_eq!(report(&servers, None, at, local), all.concat());
+        assert_eq!(report(&servers, None, local), all.concat());
         assert_eq!(
-            report(&servers, Some("gw02"), at, local),
+            report(&servers, Some("gw02"), local),
             "gw02  Open WebUI  http://a  reported 2026-12-26 09:40  added by hand\n"
         );
-        assert_eq!(report(&servers, Some("nas01"), at, local), "no web pages reported by nas01\n");
-        servers[2].vitals = None;
-        assert_eq!(report(&servers[2..], None, at, local), "no web pages reported\n");
+        assert_eq!(report(&servers, Some("nas01"), local), "no web pages reported by nas01\n");
+        assert_eq!(report(&servers[2..], None, local), "no web pages reported\n");
     }
 }

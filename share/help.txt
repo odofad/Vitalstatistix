@@ -422,13 +422,14 @@ be reached. Then it exits with:
 
 ## stix web
 
-`stix web` checks with the hub, as `stix status` does, and lists the web pages of all servers, one
-line each: the server, the program, its address, when that was reported, and a note.
-`stix web SERVER` lists those of one server. It exits with:
-  0   listed, also when there are none
-  1   no server of that name has sent a report, or the hub can't be reached (the list is then from
-      the last reports)
-  3   could not check, as `stix status`
+`stix web` copies the reports from the hub and lists the web pages of all servers, one line each:
+the server, the program, its address, when that was reported, and a note. `stix web SERVER` lists
+those of one server. It is no check: it judges nothing and writes nothing to the problem log, and
+problems don't change how it exits:
+  0   listed, also when there are none (a line says so)
+  1   there is no readable report from a server of that name, or the hub can't be reached (the
+      list is then from the last reports)
+  3   could not check, for the same reasons as `stix status`
 
 ## The problem log
 

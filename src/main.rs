@@ -120,35 +120,37 @@ fn run(args: &[String]) -> Result<()> {
 /// `stix status`: fetch, judge, record changes in the problem log, print.
 /// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
 fn status() -> Result<ExitCode> {
-    let check::Check { fetched, problems, .. } = checked()?;
+    let check::Check { fetched, problems, .. } = stoppable(check::run)?;
     cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
     Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
-/// `stix web`: the same check, and then the web pages that the servers report, or one of them.
-/// Exit 1 without such a server, and when the hub gave nothing: then the list is from before.
+/// `stix web`: the web pages that the servers report, or one of them. No check: nothing is judged
+/// or recorded, and no problem changes the exit code. Exit 1 without such a server, and when the
+/// hub gave nothing: then the list is from the last reports.
 fn web(only: Option<&str>) -> Result<ExitCode> {
-    let check::Check { fetched, at, .. } = checked()?;
-    if let Some(e) = &fetched.hub_error {
+    let (servers, hub_error) = stoppable(|cfg, paths| fetch::reports(cfg, paths, &fetch::LIMITS))?;
+    if let Some(e) = &hub_error {
         cmd::err_line(&format!("stix: hub {}; the web pages are those of the last reports", e.detail()));
     }
-    if let Some(name) = only.filter(|name| !fetched.servers.iter().any(|s| s.name == *name)) {
-        cmd::err_line(&format!("stix: no report from a server named {}", cmd::one_line(name)));
+    if let Some(name) = only.filter(|name| !servers.iter().any(|s| s.name == *name)) {
+        cmd::err_line(&format!("stix: no readable report from a server named {}", cmd::one_line(name)));
         return Ok(ExitCode::from(1));
     }
-    cmd::out(&web::report(&fetched.servers, only, at, clock::Local { offset: clock::local_offset() }))?;
-    Ok(if fetched.hub_error.is_none() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+    cmd::out(&web::report(&servers, only, clock::Local { offset: clock::local_offset() }))?;
+    Ok(if hub_error.is_none() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
-/// One check for a command. A signal ends it as ever, but stops its copying first.
-fn checked() -> Result<check::Check> {
+/// The work of a command that copies from the hub. A signal ends it as ever, but stops its copying
+/// first.
+fn stoppable<T>(work: impl FnOnce(&fetch::Config, &fetch::Paths) -> Result<T>) -> Result<T> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
-    // Without it the check is as good, only an end from outside isn't.
+    // Without it the work is as good, only an end from outside isn't.
     let signals = signals::Signals::stop_the_tools().ok();
-    let checked = check::run(&cfg, &paths);
+    let done = work(&cfg, &paths);
     signals.iter().for_each(signals::Signals::follow);
-    checked
+    done
 }
 
 #[cfg(test)]
