@@ -86,9 +86,11 @@ Watching
   were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
 
 - Readings that said "fine" when they could not be taken are "unknown" now: SMART when a drive can't be
-  opened or read, and then it is asked again in the next run and not a day later; the last logins, failed
-  logins and sudo use when a journal file is cut off or damaged that could have newer ones; fail2ban
-  and `nvidia-smi` when their answer isn't whole.
+  read any more that could be read before, and then it is asked again in the next run and not a day later;
+  the last logins, failed logins and sudo use when a journal file can't be read that could have newer
+  ones; fail2ban when its answer isn't whole; and the GPU when a card doesn't tell its use any more.
+- A SAS drive that says it is going to fail is a SMART problem now. Only the words of other drives were
+  understood before.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
   "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
   check any more, such as after a tool was removed.

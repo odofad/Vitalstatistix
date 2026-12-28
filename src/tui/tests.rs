@@ -560,7 +560,7 @@ fn detail_says_when_smart_is_not_checked() {
     press(&mut a, &[KeyCode::Enter]);
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        assert!(s.contains("│ SMART           — not checked: no smartctl or no disk "), "{w}x{h}: {s}");
+        assert!(s.contains("│ SMART           — not checked: no disk smartctl can read "), "{w}x{h}: {s}");
     }
 }
 
