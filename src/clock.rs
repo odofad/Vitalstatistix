@@ -16,9 +16,9 @@ pub fn epoch(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)
 }
 
-/// `YYYY-MM-DDTHH:MM:SSZ` for a time.
-pub fn utc_iso(t: SystemTime) -> String {
-    let (y, m, d, hh, mm, ss) = parts(epoch(t));
+/// `YYYY-MM-DDTHH:MM:SSZ` for a time in epoch seconds.
+pub fn utc_iso(t: i64) -> String {
+    let (y, m, d, hh, mm, ss) = parts(t);
     format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
 }
 
@@ -84,15 +84,10 @@ impl Local {
         format!("{hh:02}:{mm:02}")
     }
 
-    /// `HH:MM` when `t` is on the same local day as `now`, else `MM-DD`.
-    pub fn short(self, t: i64, now: i64) -> String {
-        let day = |x: i64| (x + self.offset).div_euclid(86_400);
-        if day(t) == day(now) {
-            self.time(t)
-        } else {
-            let (_, m, d, ..) = parts(t + self.offset);
-            format!("{m:02}-{d:02}")
-        }
+    /// `MM-DD`.
+    pub fn month_day(self, t: i64) -> String {
+        let (_, m, d, ..) = parts(t + self.offset);
+        format!("{m:02}-{d:02}")
     }
 }
 
@@ -142,13 +137,12 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn utc_round_trip() {
         for s in ["1970-01-01T00:00:00Z", "2000-02-29T23:59:59Z", "2026-12-17T14:22:00Z", "2100-03-01T00:00:00Z"] {
             let t = parse_utc_iso(s).unwrap();
-            let back = utc_iso(UNIX_EPOCH + Duration::from_secs(u64::try_from(t).unwrap()));
+            let back = utc_iso(t);
             assert_eq!(back, s);
         }
         for bad in ["", "2026-12-17 14:22:00Z", "2026-13-01T00:00:00Z", "2026-12-17T14:22:00", "abcd-12-17T14:22:00Z"] {
@@ -163,8 +157,7 @@ mod tests {
         assert_eq!(l.date_time(t), "2026-12-18 00:30");
         assert_eq!(l.date(t), "2026-12-18");
         assert_eq!(l.time(t), "00:30");
-        assert_eq!(l.short(t, t + 3600), "00:30");
-        assert_eq!(l.short(t, t + 86_400), "12-18");
+        assert_eq!(l.month_day(t), "12-18");
         assert_eq!(parse_offset("+0200"), Some(7200));
         assert_eq!(parse_offset("-0530"), Some(-19_800));
         assert_eq!(parse_offset("0200"), None);

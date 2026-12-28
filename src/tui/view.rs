@@ -1,5 +1,7 @@
 //! Drawing the dashboard (docs/mockups/stix.md). Pure: it reads the [`App`] only.
 
+use std::sync::atomic::Ordering;
+
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -18,7 +20,9 @@ use crate::status::{ProblemKind, State};
 const SERVER_ROWS: usize = 5;
 /// The Problems pane shows "since" from this inner width (the 150×42 layout).
 const SINCE_FROM: usize = 70;
-const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · L log · r refresh · F1 help · q quit";
+/// `before 15:46`, or `since 15:46`.
+const SINCE_W: usize = 12;
+const HINT: &str = " ←→ / Tab pane · ↑↓ move · Enter/d detail · p ping · l log · r refresh · F1 help · q quit";
 
 pub fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
@@ -66,11 +70,40 @@ fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     draw_hint(f, app, hint);
 }
 
+/// A pane's text before the first answer; not "checking" once a check was lost.
+fn no_answer_yet(running: bool) -> &'static str {
+    if running {
+        "  checking …"
+    } else {
+        "  not checked yet"
+    }
+}
+
+/// These in one line of `w` characters, and "+2 more" for those that don't fit: nothing goes
+/// missing without a sign. The first is always there, cut if it has to be.
+fn as_many_as_fit(items: &[String], w: usize) -> String {
+    let mut n = items.len();
+    loop {
+        let more = items.len() - n;
+        let tail = if more > 0 { format!(" +{more} more") } else { String::new() };
+        let text = items[..n].join("; ");
+        if n <= 1 || text.chars().count() + tail.len() <= w {
+            return cut(&text, w.saturating_sub(tail.len())) + &tail;
+        }
+        n -= 1;
+    }
+}
+
 fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
     let w = usize::from(area.width.saturating_sub(4));
     let mut lines = Vec::new();
-    if app.checked.is_none() {
-        lines.push(Line::styled(format!(" ○ checking {} …", app.hub), dim()));
+    if let Some(running) = app.waiting() {
+        let text = if running {
+            format!(" ○ checking {} …", app.hub)
+        } else {
+            format!(" ○ not checked yet   {}", app.hub)
+        };
+        lines.push(Line::styled(text, dim()));
     } else if let Some(err) = &app.hub_error {
         let head = match err {
             HubError::Unreachable(_) => " ● unreachable",
@@ -88,15 +121,35 @@ fn draw_hub(f: &mut Frame, app: &App, area: Rect) {
         };
         lines.push(Line::from(vec![Span::styled(" ● reachable", good()), Span::raw(format!("   {own}"))]));
     }
-    let hp = app.hub_problems();
-    if hp.is_empty() {
+    let rows = usize::from(area.height.saturating_sub(2));
+    let room = rows.saturating_sub(lines.len() + usize::from(app.error.is_some()));
+    let (hub, machine): (Vec<_>, Vec<_>) = app.hub_problems().into_iter().partition(|p| p.kind == ProblemKind::Hub);
+    let mut groups = [
+        machine.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect(),
+        hub.iter().map(|p| p.detail.clone()).collect(),
+    ];
+    if room < 2 {
+        groups = [groups.concat(), Vec::new()];
+    }
+    let mut unshown = 0;
+    let mut title = " Hub problems: ";
+    for group in groups.iter().filter(|g| !g.is_empty()) {
+        if room == 0 {
+            unshown = group.len();
+            continue;
+        }
+        lines.push(Line::styled(
+            format!("{title}{}", as_many_as_fit(group, (w + 1).saturating_sub(title.len()))),
+            warn(),
+        ));
+        title = " ";
+    }
+    if groups.iter().all(Vec::is_empty) && app.hub_error.is_none() {
         lines.push(Line::raw(" Hub problems: none"));
-    } else {
-        let text: Vec<String> = hp.iter().map(|p| format!("{} {}", p.label(), p.detail)).collect();
-        lines.push(Line::styled(format!(" Hub problems: {}", cut(&text.join("; "), w.saturating_sub(15))), warn()));
     }
     if let Some(e) = &app.error {
-        lines.push(Line::styled(format!(" {}", cut(e, w)), bad()));
+        let tail = if unshown > 0 { format!(" +{unshown} hub problems") } else { String::new() };
+        lines.push(Line::styled(format!(" {}{tail}", cut(e, w.saturating_sub(tail.len()))), bad()));
     }
     f.render_widget(Paragraph::new(lines).block(pane("Hub", false)), area);
 }
@@ -122,21 +175,22 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let w = usize::from(inner.width);
     let rows = usize::from(inner.height).saturating_sub(1);
     let mut lines = Vec::new();
-    if app.checked.is_none() {
-        lines.push(Line::styled("  checking …", dim()));
+    if let Some(running) = app.waiting() {
+        lines.push(Line::styled(no_answer_yet(running), dim()));
     } else if app.problems.is_empty() {
         lines.push(Line::styled("  No problems.", good()));
     }
     let lw = app.problems.iter().map(|r| r.problem.label().chars().count()).max().unwrap_or(0).clamp(8, 12);
     let sw = app.problems.iter().map(|r| r.problem.server.chars().count()).max().unwrap_or(0).clamp(6, 14);
     // The narrow layout drops "since" so the detail keeps its room (as in the 120×36 mockup).
-    let since_w = if w >= SINCE_FROM { 12 } else { 0 };
+    let wide = w >= SINCE_FROM;
     // " ▶ " + label + 2 + server + 2 + detail + (2 + since) + one space before the border.
-    let dw = w.saturating_sub(3 + lw + 2 + sw + 2 + if since_w > 0 { 2 + since_w } else { 0 } + 1);
+    let room = w.saturating_sub(3 + lw + 2 + sw + 2 + 1);
     let top = top_for(app.prob_sel, rows);
     for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
         let on = i == app.prob_sel;
-        let since = r.since.map(|t| format!("since {}", app.local.short(t, app.now))).unwrap_or_default();
+        let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
+        let dw = room.saturating_sub(if wide { 2 + SINCE_W } else { 0 });
         let mut row_style = Style::default();
         if on && focused {
             row_style = row_style.add_modifier(Modifier::BOLD);
@@ -146,8 +200,8 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(fit(&r.problem.label(), lw), kind_style(r.problem.kind)),
             Span::styled(format!("  {}  {}", fit(&r.problem.server, sw), fit(&r.problem.detail, dw)), row_style),
         ];
-        if since_w > 0 {
-            spans.push(Span::styled(format!("  {since:>since_w$}"), dim()));
+        if wide {
+            spans.push(Span::styled(format!("  {since:>SINCE_W$}"), dim()));
         }
         lines.push(Line::from(spans));
     }
@@ -208,6 +262,20 @@ fn server_lines(app: &App, s: &ServerRow, on: bool, focused: bool) -> Vec<Line<'
     ]
 }
 
+/// The row of a name without a file: as high as the others, with a dash for what isn't known.
+fn no_file_lines(name: &str, on: bool) -> Vec<Line<'static>> {
+    vec![
+        Line::from(vec![
+            Span::raw(format!(" {}", sel(on))),
+            Span::styled(fit(name, 14), warn()),
+            Span::styled("no file on the hub", warn()),
+        ]),
+        Line::styled("   –", dim()),
+        Line::styled("   up –   last login: –", dim()),
+        Line::styled("   last upgrade: –", dim()),
+    ]
+}
+
 fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Servers;
     let block = pane(&format!("Servers ({})", app.servers.len()), focused);
@@ -219,15 +287,19 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let fits = usize::from(inner.height).saturating_sub(2) / SERVER_ROWS;
     let top = top_for(app.srv_sel, fits);
     let mut lines = Vec::new();
-    if app.servers.is_empty() {
-        let msg = if app.checked.is_none() { "  checking …" } else { "  No server files on the hub yet." };
+    if app.row_count() == 0 {
+        let msg = app.waiting().map_or("  No server files on the hub yet.", no_answer_yet);
         lines.push(Line::styled(msg, dim()));
     }
-    for (i, s) in app.servers.iter().enumerate().skip(top).take(fits) {
+    for i in (top..app.row_count()).take(fits) {
         lines.push(sep.clone());
-        lines.extend(server_lines(app, s, i == app.srv_sel, focused));
+        let on = i == app.srv_sel;
+        lines.extend(match app.servers.get(i) {
+            Some(s) => server_lines(app, s, on, focused),
+            None => no_file_lines(app.row_name(i).unwrap_or_default(), on),
+        });
     }
-    if !app.servers.is_empty() {
+    if app.row_count() > 0 {
         lines.push(sep);
     }
     let rows = usize::from(inner.height).saturating_sub(1);
@@ -235,7 +307,7 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     while lines.len() < rows {
         lines.push(Line::raw(""));
     }
-    let more = app.servers.len().saturating_sub(top + fits);
+    let more = app.row_count().saturating_sub(top + fits);
     let foot = if more > 0 {
         format!(" ↓ {more} more · fresh → stale → offline")
     } else {
@@ -249,7 +321,8 @@ fn draw_hint(f: &mut Frame, app: &App, area: Rect) {
     let status = if let Some(m) = &app.message {
         format!("{m} ")
     } else if app.refreshing {
-        "refreshing … ".to_string()
+        let waits = app.waits_for_other.load(Ordering::Relaxed);
+        if waits { "waiting for another stix … " } else { "refreshing … " }.to_string()
     } else if let Some(t) = app.checked {
         let next = t + i64::try_from(REFRESH.as_secs()).unwrap_or(600);
         format!("checked {} · next {} ", app.local.time(t), app.local.time(next))

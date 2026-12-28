@@ -25,6 +25,8 @@ servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
 - It reports problems such as failed services, full disks, ZFS and SMART trouble, failed
   logins, a wrong clock, and load, memory or GPU busy for half an hour. Other programs can
   report their own problems through a health file (`docs/app-health.md`).
+- List the servers you expect in the client's config, if you like, and stix also tells you
+  when one of them has no file on the hub (see the help, "Troubleshooting").
 - The hub's `vitals` account can only copy files in one folder: no shell, no forwarding, and
   it can't change its own keys. stix never handles a password.
 
@@ -52,7 +54,7 @@ To build from source instead (developers, or before the package reaches you):
 
 ## Using it
 
-- `stix` — the dashboard: hub, Problems, Servers, details (Enter), the problem log (L),
+- `stix` — the dashboard: hub, Problems, Servers, details (Enter), the problem log (l),
   ping (p), help (F1), About (`a` in help). At least 120 x 36.
 - `stix status` — the same answer as text. Exit 0: no problems; 1: problems; 3: could not
   check. Handy for cron mail (see the help, "Everyday tasks").

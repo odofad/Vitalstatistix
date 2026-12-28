@@ -1,6 +1,6 @@
 # Stix app health specification
 
-Status: **locked**, 18 December 2026, agreed with the Magvault side. The collector side is built and tested: AH-01 to AH-10 passed on 19 December 2026 at `c77c696` (`docs/tests/app-health-c77c696-20261219.md`). The client's APP and APPS rules are part of phase 4 (`src/status.rs`) and passed P4-10; APP lines keep the app's own order (retested at `6a085d3`).
+Status: **locked**, 18 December 2026, agreed with the Magvault side. The collector side is built and tested: AH-01 to AH-10 passed on 19 December 2026 at `c77c696` (report `app-health-c77c696-20261219.md`, kept with the project's test evidence). The client's APP and APPS rules are part of phase 4 (`src/status.rs`) and passed P4-10; APP lines keep the app's own order (retested at `6a085d3`).
 
 ## Summary
 
@@ -66,7 +66,7 @@ max_age_minutes=5
 | --- | --- |
 | File name | The app’s name: 1–32 characters of `[a-z0-9-]`, starting with a letter or digit, and not ending in `-problems` (its key would be another app’s problems key). No dots, so `magvault.dpkg-old` and editor backups are ignored |
 | Owner and mode | A regular file owned by `root`, not writable by group or others (mode `644`) |
-| `health=` | Required. An absolute path of `[A-Za-z0-9._/-]` with no `..`. The file can live anywhere; `/run/<app>/health` is suggested |
+| `health=` | Required. An absolute path of `[A-Za-z0-9._/-]`, at most 1,024 characters, with no `..`. The file can live anywhere; `/run/<app>/health` is suggested |
 | `max_age_minutes=` | Optional, whole minutes from 2 to 2880 (48 hours); default 15. A nightly tool uses about `1560` (26 hours) |
 | Other lines | Blank lines and lines starting `#` are ignored; anything else makes the registration invalid |
 | Folder | `/etc/stix/apps.d/` owned by `root`, not writable by group or others (mode `755`) |
@@ -79,7 +79,7 @@ The collector trusts only what root set up, and reads each app’s file with no 
 1. **Find registrations.** List `/etc/stix/apps.d/` in name order. No folder means no apps and no keys.
 2. **Check the folder.** It must be owned by root and not writable by group or others. If not, no registration is read and the collector writes `apps_dir=unsafe`.
 3. **Check each registration.** A name that breaks the naming rule is ignored with no key. A registration that is not a regular file, not owned by root, writable by group or others, or invalid is reported as `unknown` with its reason (`skipped: registration not owned by root`, `bad registration: health= missing`). Past 16 apps, each extra one is `unknown` with `skipped: more than 16 apps`.
-4. **Check the health file exists**, as root (no contents are read). Missing means `problem` with the record `not updating`.
+4. **Check the health file exists**, as root (no contents are read), under a 5-second limit of its own: on a dead network folder the answer is `unknown`, and the file is left alone until the stuck process is gone. Missing means `problem` with the record `not updating`.
 5. **Read it as `nobody`**, under a 5-second limit: the file’s modification time and at most its first 4 KB, only if it is a regular file. Because `nobody` can read only what anyone can, a health file replaced by a link to `/etc/shadow` or any private file yields nothing; no link checks are needed and there is no race between checking and reading. Not readable by `nobody`, not a regular file, or too slow gives `unknown` with the reason.
 6. **Judge the age.** Older than `max_age_minutes` means `problem` with `not updating`.
 7. **Judge the contents.** A first line other than `format: app-health/1` gives `unknown` (`unknown format`). `state: ok` gives `ok` and `none`. `state: problem` gives `problem` and the cleaned `problem:` lines; with none, the record is `problem reported, no details`. A missing or other `state:` gives `unknown` (`no state`).

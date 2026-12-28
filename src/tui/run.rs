@@ -1,9 +1,13 @@
-//! The terminal loop: draw, read keys, and run checks in a background thread so a
-//! slow or unreachable hub (up to the fetch's timeout) never freezes the screen.
+//! The terminal loop: draw, take keys, and run checks. Keys are read and checks run in
+//! background threads, so neither half a key sequence nor a slow or unreachable hub (up to the
+//! fetch's timeout) freezes the screen.
 
-use std::sync::mpsc::{self, Receiver};
+use std::cell::Cell;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use std::{io, panic};
 
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 
@@ -15,7 +19,7 @@ use crate::check::{self, Check};
 use crate::clock::{self, Local};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
-use crate::{cmd, problemlog};
+use crate::{cmd, problemlog, vitals};
 
 /// `stix`: the dashboard, until `q`.
 ///
@@ -32,40 +36,102 @@ pub fn run() -> Result<()> {
             "the dashboard needs a terminal; `stix status` gives the same answer as text",
         ));
     }
-    let mut terminal = ratatui::try_init().map_err(|e| term_err(&e))?;
-    let res = event_loop(&mut terminal, &mut app, &cfg, &paths);
-    ratatui::restore();
-    res
+    in_terminal(|terminal| event_loop(terminal, &mut app, &cfg, &paths, REFRESH))
 }
 
-fn term_err(e: &std::io::Error) -> Error {
+/// Takes the terminal for `show`, and gives it back after it, also when it panics.
+pub(super) fn in_terminal(show: impl FnOnce(&mut ratatui::DefaultTerminal) -> Result<()>) -> Result<()> {
+    let mut terminal = ratatui::try_init().map_err(|e| term_err(&e))?;
+    keep_the_screen_when_a_thread_stops();
+    let res = show(&mut terminal);
+    // `ratatui::restore` prints its error, and so does dropping `terminal`. With the terminal
+    // gone, that print panics.
+    let back = ratatui::try_restore().map_err(|e| term_err(&e));
+    if back.is_err() {
+        std::mem::forget(terminal);
+    }
+    res.and(back)
+}
+
+fn term_err(e: &io::Error) -> Error {
     Error::new(ErrorKind::Io, format!("terminal: {e}"))
 }
 
-fn start(cfg: &Config, paths: &Paths) -> Receiver<Result<Check>> {
+/// ratatui gives the terminal back when any thread panics. In a background thread that would
+/// wreck a dashboard that goes on, so only the calling thread's panics do that and are printed;
+/// the dashboard says itself when a check or a ping was lost. What the thread's panic said is
+/// kept in [`LAST_WORDS`] for that.
+fn keep_the_screen_when_a_thread_stops() {
+    let screen = thread::current().id();
+    let hook = panic::take_hook();
+    panic::set_hook(Box::new(move |info| {
+        if thread::current().id() == screen {
+            hook(info);
+            return;
+        }
+        let what = info.payload();
+        let what = what.downcast_ref::<String>().map(String::as_str).or_else(|| what.downcast_ref::<&str>().copied());
+        let place = info.location().map_or(String::new(), |l| place(l.file(), l.line()));
+        LAST_WORDS.set(last_words(&place, what.unwrap_or_default()));
+    }));
+}
+
+thread_local! {
+    /// What this thread's panic said, and where.
+    static LAST_WORDS: Cell<String> = const { Cell::new(String::new()) };
+}
+
+/// `src/pull.rs:7`. Of a long path, like one into a crate, the last three parts.
+fn place(file: &str, line: u32) -> String {
+    let parts: Vec<&str> = file.split('/').collect();
+    format!("{}:{line}", parts[parts.len().saturating_sub(3)..].join("/"))
+}
+
+/// Stands in for a panic without a text.
+const NO_MESSAGE: &str = "no message";
+
+/// One line for the screen. A panic can quote anything, a server's text included, so it is
+/// cleaned and cut like a value from a file.
+fn last_words(place: &str, what: &str) -> String {
+    let what = vitals::clean_value(&what.replace('\n', " "));
+    let what = match what.trim() {
+        "" => NO_MESSAGE,
+        said => said,
+    };
+    format!("({place}): {}", what.chars().take(vitals::MAX_RECORD_CHARS).collect::<String>())
+}
+
+/// What a background thread did: its answer, or why it stopped without one.
+type Answer<T> = std::result::Result<T, String>;
+
+/// Runs `work` in a thread of its own; what it gives, or the panic that ended it, is sent once.
+fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Receiver<Answer<T>> {
     let (tx, rx) = mpsc::channel();
-    let (cfg, paths) = (cfg.clone(), paths.clone());
     thread::spawn(move || {
-        let _ = tx.send(check::run(&cfg, &paths));
+        let done = panic::catch_unwind(panic::AssertUnwindSafe(work));
+        let _ = tx.send(done.map_err(|_| LAST_WORDS.take()));
     });
     rx
 }
 
+fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
+    app.check_started();
+    let (cfg, paths, waits) = (cfg.clone(), paths.clone(), app.waits_for_other.clone());
+    background(move || check::run_within(&cfg, &paths, &fetch::LIMITS, &|now| waits.store(now, Ordering::Relaxed)))
+}
+
 /// `ping` in the background: 4 packets, 2 s each at most; its output, or why it failed.
-fn start_ping(ip: std::net::IpAddr) -> Receiver<Vec<String>> {
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
+fn start_ping(ip: std::net::IpAddr) -> Receiver<Answer<Vec<String>>> {
+    background(move || {
         let ip = ip.to_string();
-        let lines = match cmd::capture("ping", &["-n", "-c", "4", "-W", "2", &ip], None, cmd::SHORT) {
+        match cmd::capture("ping", &["-n", "-c", "4", "-W", "2", &ip], None, cmd::SHORT) {
             Ok(r) => {
                 let text = if r.stdout.trim().is_empty() { r.stderr } else { r.stdout };
                 text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
             }
             Err(e) => vec![format!("ping could not run: {e}")],
-        };
-        let _ = tx.send(lines);
-    });
-    rx
+        }
+    })
 }
 
 /// Export: the log as shown, to `~/stix-log-<date>-<time>.txt` (local time), never
@@ -103,7 +169,7 @@ fn load_log(app: &mut App, paths: &Paths) {
 }
 
 /// Does what a key asked for that needs files or tools.
-fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<Vec<String>>>) {
+fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<Answer<Vec<String>>>>) {
     match a {
         Action::LoadLog => load_log(app, paths),
         Action::ClearLog => {
@@ -129,50 +195,105 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<V
     }
 }
 
-fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Config, paths: &Paths) -> Result<()> {
-    let mut ping: Option<Receiver<Vec<String>>> = None;
-    let mut pending = Some(start(cfg, paths));
-    app.refreshing = true;
+/// What a [`background`] thread sent, once; `None` while it works. The receiver is gone after either, so the next one can start.
+fn finished<T>(rx: &mut Option<Receiver<Answer<T>>>) -> Option<Answer<T>> {
+    let sent = match rx.as_ref()?.try_recv() {
+        Ok(sent) => sent,
+        Err(TryRecvError::Disconnected) => Err("without an answer".to_string()),
+        Err(TryRecvError::Empty) => return None,
+    };
+    *rx = None;
+    Some(sent)
+}
+
+/// Shows the check that finished, or one line saying why there is none.
+fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Receiver<Answer<Result<Check>>>>) {
+    let Some(done) = finished(pending) else { return };
+    match done {
+        Ok(Ok(c)) => {
+            app.set_check(&c);
+            if app.screen == super::app::Screen::Log {
+                load_log(app, paths);
+            }
+        }
+        Ok(Err(e)) => app.error = Some(format!("could not check: {e}")),
+        Err(why) => app.error = Some(format!("the check stopped {why}")),
+    }
+    app.local = Local { offset: clock::local_offset() };
+    app.refreshing = false;
+}
+
+/// Shows what ping printed.
+fn take_ping(app: &mut App, ping: &mut Option<Receiver<Answer<Vec<String>>>>) {
+    let Some(done) = finished(ping) else { return };
+    if let Some(p) = &mut app.ping {
+        p.lines = done.unwrap_or_else(|why| vec![format!("ping stopped {why}")]);
+        p.done = true;
+    }
+}
+
+/// How long the screen stays as it is when no key comes: the clock and a check that ended show
+/// within that time.
+const TICK: Duration = Duration::from_millis(250);
+/// How many keys wait while the screen is drawn; more wait in the terminal.
+const KEYS: usize = 64;
+
+/// Reads the terminal in a thread of its own, the only one that may: `event::poll` and
+/// `event::read` hold on to it until a whole event is there. After half a key sequence, or one
+/// they don't know, that takes until the next key, whatever time limit they were given.
+/// (`Terminal::clear` asks the terminal too, for its cursor, and would wait for this thread.)
+///
+/// The thread ends with the first error, which it sends, or when nobody listens any more. It may
+/// still wait for a key when stix ends; nothing waits for it.
+pub(super) fn read_keys() -> Receiver<io::Result<Event>> {
+    let (tx, rx) = mpsc::sync_channel(KEYS);
+    thread::spawn(move || loop {
+        let read = event::read();
+        let failed = read.is_err();
+        if tx.send(read).is_err() || failed {
+            return;
+        }
+    });
+    rx
+}
+
+/// The next thing that the terminal sent; `None` after [`TICK`] without one.
+fn next_event(keys: &Receiver<io::Result<Event>>) -> Result<Option<Event>> {
+    match keys.recv_timeout(TICK) {
+        Ok(read) => read.map(Some).map_err(|e| term_err(&e)),
+        Err(RecvTimeoutError::Timeout) => Ok(None),
+        Err(RecvTimeoutError::Disconnected) => {
+            Err(Error::new(ErrorKind::Io, "terminal: the keys can't be read any more"))
+        }
+    }
+}
+
+/// Draws, takes keys and starts a check `every` so often, until `q`.
+pub(super) fn event_loop(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    cfg: &Config,
+    paths: &Paths,
+    every: Duration,
+) -> Result<()> {
+    let keys = read_keys();
+    let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
+    let mut pending = Some(start(app, cfg, paths));
     let mut last_start = Instant::now();
     loop {
-        if let Some(rx) = &pending {
-            if let Ok(done) = rx.try_recv() {
-                match done {
-                    Ok(c) => {
-                        app.set_check(&c);
-                        if app.screen == super::app::Screen::Log {
-                            load_log(app, paths);
-                        }
-                    }
-                    Err(e) => app.error = Some(format!("could not check: {e}")),
-                }
-                app.local = Local { offset: clock::local_offset() };
-                app.refreshing = false;
-                pending = None;
-            }
-        }
-        if pending.is_none() && last_start.elapsed() >= REFRESH {
-            pending = Some(start(cfg, paths));
-            app.refreshing = true;
-            last_start = Instant::now();
-        }
-        if let Some(rx) = &ping {
-            if let Ok(lines) = rx.try_recv() {
-                if let Some(p) = &mut app.ping {
-                    p.lines = lines;
-                    p.done = true;
-                }
-                ping = None;
-            }
-        }
+        take_check(app, paths, &mut pending);
+        take_ping(app, &mut ping);
         app.now = clock::epoch(SystemTime::now());
         let size = terminal.size().map_err(|e| term_err(&e))?;
         app.scroll = app.scroll.min(pages::max_scroll(app, ratatui::layout::Rect::new(0, 0, size.width, size.height)));
         terminal.draw(|f| draw(f, app)).map_err(|e| term_err(&e))?;
-        if !event::poll(Duration::from_millis(250)).map_err(|e| term_err(&e))? {
-            continue;
+        let input = next_event(&keys)?;
+        // Here, so that it can't take away a message that a key set and nobody saw yet.
+        if pending.is_none() && last_start.elapsed() >= every {
+            pending = Some(start(app, cfg, paths));
+            last_start = Instant::now();
         }
-        let Event::Key(k) = event::read().map_err(|e| term_err(&e))? else { continue };
+        let Some(Event::Key(k)) = input else { continue };
         if k.kind != KeyEventKind::Press {
             continue;
         }
@@ -180,13 +301,128 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, app: &mut App, cfg: &Conf
             Some(Action::Quit) => return Ok(()),
             Some(Action::Refresh) => {
                 if pending.is_none() {
-                    pending = Some(start(cfg, paths));
-                    app.refreshing = true;
+                    pending = Some(start(app, cfg, paths));
                     last_start = Instant::now();
                 }
             }
             Some(a) => perform(app, paths, a, &mut ping),
             None => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::app::Ping;
+    use super::*;
+
+    fn dashboard() -> (App, Paths) {
+        let paths = Paths::under(&std::env::temp_dir().join("stix-run-none"), None, None);
+        (App { refreshing: true, ..App::new("10.77.0.1", Local { offset: 0 }, 0) }, paths)
+    }
+
+    /// The check's thread died: until now "refreshing" stayed for ever and no check started again.
+    #[test]
+    fn a_lost_check_makes_room_for_the_next() {
+        let (mut app, paths) = dashboard();
+        let (tx, rx) = mpsc::channel::<Answer<Result<Check>>>();
+        let mut pending = Some(rx);
+        take_check(&mut app, &paths, &mut pending);
+        assert!(pending.is_some() && app.refreshing && app.error.is_none(), "still working");
+        drop(tx);
+        take_check(&mut app, &paths, &mut pending);
+        assert!(pending.is_none() && !app.refreshing);
+        assert_eq!(app.error.as_deref(), Some("the check stopped without an answer"));
+    }
+
+    #[test]
+    fn last_words_are_cleaned_and_cut() {
+        assert_eq!(place("src/tui/run.rs", 7), "src/tui/run.rs:7");
+        assert_eq!(place("/home/x/.cargo/registry/a-1.0/src/lib.rs", 7), "a-1.0/src/lib.rs:7");
+        assert_eq!(last_words("a.rs:7", "one\ntwo\u{1b}[31m\u{202e}"), "(a.rs:7): one two[31m");
+        assert_eq!(last_words("a.rs:7", &format!("{}left == right\n", "\n \t".repeat(200))), "(a.rs:7): left == right");
+        assert_eq!(last_words("a.rs:7", "\n"), "(a.rs:7): no message");
+        assert_eq!(last_words("a.rs:7", &"é".repeat(500)).chars().count(), 10 + vitals::MAX_RECORD_CHARS);
+    }
+
+    const HOOK_TEST: &str = "STIX_HOOK_TEST";
+
+    /// The hook belongs to the whole process, so this test runs in one of its own: itself again,
+    /// with [`HOOK_TEST`] set.
+    #[test]
+    fn a_threads_panic_is_shown_and_leaves_the_screen_alone() {
+        if std::env::var_os(HOOK_TEST).is_none() {
+            let me = "tui::run::tests::a_threads_panic_is_shown_and_leaves_the_screen_alone";
+            let exe = std::env::current_exe().unwrap();
+            let out = std::process::Command::new(exe)
+                .args(["--exact", me, "--nocapture"])
+                .env(HOOK_TEST, "1")
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && text.contains("1 passed"),
+                "{text}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        // Stands in for ratatui's hook, which gives the terminal back.
+        static GIVEN_BACK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let given_back = || GIVEN_BACK.load(std::sync::atomic::Ordering::SeqCst);
+        panic::set_hook(Box::new(|_| {
+            GIVEN_BACK.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        keep_the_screen_when_a_thread_stops();
+        let (mut app, paths) = dashboard();
+        let mut pending = Some(background(|| panic!("no {} here", "disk")));
+        while pending.is_some() {
+            take_check(&mut app, &paths, &mut pending);
+            thread::sleep(Duration::from_millis(5));
+        }
+        let error = app.error.unwrap();
+        assert!(
+            error.starts_with("the check stopped (src/tui/run.rs:") && error.ends_with("): no disk here"),
+            "{error}"
+        );
+        assert_eq!(given_back(), 0, "the dashboard goes on");
+        assert!(panic::catch_unwind(|| panic!("the screen's own")).is_err());
+        assert_eq!(given_back(), 1);
+    }
+
+    #[test]
+    fn a_failed_check_says_why() {
+        let (mut app, paths) = dashboard();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(Err(Error::new(ErrorKind::Io, "disk full")))).unwrap();
+        let mut pending = Some(rx);
+        take_check(&mut app, &paths, &mut pending);
+        assert!(pending.is_none() && !app.refreshing);
+        assert!(app.error.unwrap().starts_with("could not check: "));
+    }
+
+    #[test]
+    fn keys_that_can_no_longer_be_read_end_the_dashboard() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Ok(Event::FocusGained)).unwrap();
+        tx.send(Err(io::Error::other("gone"))).unwrap();
+        assert_eq!(next_event(&rx).unwrap(), Some(Event::FocusGained));
+        assert_eq!(next_event(&rx).unwrap_err().to_string(), "terminal: gone");
+        assert_eq!(next_event(&rx).unwrap(), None, "none yet");
+        drop(tx);
+        assert!(next_event(&rx).unwrap_err().to_string().contains("can't be read"));
+    }
+
+    #[test]
+    fn a_lost_ping_ends_too() {
+        let (mut app, _) = dashboard();
+        app.ping = Some(Ping { target: "a".into(), lines: Vec::new(), done: false });
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        let mut ping = Some(rx);
+        take_ping(&mut app, &mut ping);
+        let p = app.ping.unwrap();
+        assert!(ping.is_none() && p.done);
+        assert_eq!(p.lines, ["ping stopped without an answer"]);
     }
 }

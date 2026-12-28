@@ -2,8 +2,9 @@
 //! "How problems combine").
 //!
 //! Format (rulebook §17): a first line `# stix-problems/1`, then one line per
-//! event, tab-separated: UTC time, `appeared` or `resolved`, kind, server,
-//! subject (or `-`), detail. The open problems are found by replaying the log,
+//! event, tab-separated: UTC time (`<=` before it: then or earlier), `appeared` or `resolved`,
+//! kind, server, subject (or `-`), detail. The lines are in the order things were noticed; an
+//! `appeared` time can be earlier than the line before it. The open problems are found by replaying the log,
 //! so no second state file can drift out of step with it.
 
 use std::collections::BTreeMap;
@@ -12,9 +13,10 @@ use std::io::Write;
 use std::path::Path;
 use std::time::SystemTime;
 
-use crate::clock::utc_iso;
-
+use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::private;
+use crate::since::{Since, Starts};
 use crate::status::{Problem, ProblemKind};
 
 /// First line of every problem log.
@@ -42,7 +44,7 @@ impl Event {
 /// One line of the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
-    pub at: String,
+    pub at: Since,
     pub event: Event,
     pub kind: ProblemKind,
     pub server: String,
@@ -62,14 +64,15 @@ impl Entry {
     /// fields become spaces, so a line always splits back into six fields.
     pub fn to_line(&self) -> String {
         let subject = if self.subject.is_empty() { NO_SUBJECT } else { &self.subject };
-        [self.at.as_str(), self.event.as_str(), self.kind.as_str(), &self.server, subject, &self.detail]
+        [self.at.to_string().as_str(), self.event.as_str(), self.kind.as_str(), &self.server, subject, &self.detail]
             .iter()
             .map(|f| field(f))
             .collect::<Vec<_>>()
             .join("\t")
     }
 
-    /// Reads one log line; `None` for the header, blank or foreign lines.
+    /// Reads one log line; `None` for the header, blank or foreign lines, and one whose time
+    /// can't be read: the next check then writes it again.
     pub fn from_line(line: &str) -> Option<Self> {
         let f: Vec<&str> = line.split('\t').collect();
         let [at, event, kind, server, subject, detail] = f.as_slice() else {
@@ -80,12 +83,14 @@ impl Entry {
             "resolved" => Event::Resolved,
             _ => return None,
         };
+        let kind = ProblemKind::from_name(kind)?;
+        let none = *subject == NO_SUBJECT && !kind.always_has_subject();
         Some(Self {
-            at: (*at).to_string(),
+            at: Since::parse(at)?,
             event,
-            kind: ProblemKind::from_name(kind)?,
+            kind,
             server: (*server).to_string(),
-            subject: if *subject == NO_SUBJECT { String::new() } else { (*subject).to_string() },
+            subject: if none { String::new() } else { (*subject).to_string() },
             detail: (*detail).to_string(),
         })
     }
@@ -97,18 +102,32 @@ fn field(s: &str) -> String {
 
 /// The problems a log says are open, by identity.
 pub fn open_problems(log: &str) -> BTreeMap<Key, Entry> {
-    let mut open = BTreeMap::new();
-    for e in log.lines().filter_map(Entry::from_line) {
+    replay(log).0.into_iter().map(|(k, (_, e))| (k, e)).collect()
+}
+
+/// The open problems in the order of their lines, which is not always that of their times.
+fn open_in_order(log: &str) -> Vec<Entry> {
+    let mut open: Vec<(usize, Entry)> = replay(log).0.into_values().collect();
+    open.sort_by_key(|(line, _)| *line);
+    open.into_iter().map(|(_, e)| e).collect()
+}
+
+/// What a log says: the open problems, each with its line's place, and when each problem that
+/// was ever resolved was last resolved.
+fn replay(log: &str) -> (BTreeMap<Key, (usize, Entry)>, BTreeMap<Key, i64>) {
+    let (mut open, mut resolved) = (BTreeMap::new(), BTreeMap::new());
+    for (n, e) in log.lines().filter_map(Entry::from_line).enumerate() {
         match e.event {
             Event::Appeared => {
-                open.insert(e.key(), e);
+                open.insert(e.key(), (n, e));
             }
             Event::Resolved => {
                 open.remove(&e.key());
+                resolved.insert(e.key(), e.at.at);
             }
         }
     }
-    open
+    (open, resolved)
 }
 
 /// The problems the log says are open, in the order they appeared: the list
@@ -117,18 +136,8 @@ pub fn open_problems(log: &str) -> BTreeMap<Key, Entry> {
 /// # Errors
 /// The log can't be read, or isn't a stix log.
 pub fn last_shown(path: &Path) -> Result<Vec<Problem>> {
-    let log = read_log(path)?;
-    let open = open_problems(&log);
-    let mut seen = std::collections::BTreeSet::new();
-    let mut out = Vec::new();
-    for e in log.lines().filter_map(Entry::from_line) {
-        if let Some(o) = open.get(&e.key()).filter(|o| **o == e) {
-            if seen.insert(e.key()) {
-                out.push(Problem::new(o.kind, &o.server, o.subject.clone(), o.detail.clone()));
-            }
-        }
-    }
-    Ok(out)
+    let open = open_in_order(&read_log(path)?);
+    Ok(open.into_iter().map(|e| Problem::new(e.kind, &e.server, e.subject, e.detail)).collect())
 }
 
 /// Every entry in the log at `path`, oldest first (none if it can't be read).
@@ -145,10 +154,7 @@ pub fn entries(path: &Path) -> Result<Vec<Entry>> {
 /// # Errors
 /// File-system failures.
 pub fn clear_keep_open(path: &Path) -> Result<usize> {
-    let log = read_log(path)?;
-    let open = open_problems(&log);
-    let mut keep: Vec<&Entry> = open.values().collect();
-    keep.sort_by(|a, b| a.at.cmp(&b.at));
+    let keep = open_in_order(&read_log(path)?);
     let mut text = format!("{HEADER}\n");
     for e in &keep {
         text.push_str(&e.to_line());
@@ -161,15 +167,19 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
 /// Replaces the log through a temp file and a rename.
 fn replace(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("log.stix-tmp");
-    fs::write(&tmp, text).ctx(|| format!("writing {}", tmp.display()))?;
+    // A leftover, or a link: what that leads to is someone's file, and must not be emptied.
+    crate::fetch::remove_if_there(&tmp)?;
+    let mut f = private::open(&tmp, OpenOptions::new().write(true).create_new(true))?;
+    f.write_all(text.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
+    drop(f);
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
 }
 
-/// When each open problem appeared (UTC ISO), by identity; for the dashboard's "since".
+/// When each open problem appeared, by identity; for the dashboard's "since".
 ///
 /// # Errors
 /// The log can't be read, or isn't a stix log.
-pub fn open_since(path: &Path) -> Result<BTreeMap<Key, String>> {
+pub fn open_since(path: &Path) -> Result<Starts> {
     Ok(open_problems(&read_log(path)?).into_iter().map(|(k, e)| (k, e.at)).collect())
 }
 
@@ -177,6 +187,9 @@ pub fn open_since(path: &Path) -> Result<BTreeMap<Key, String>> {
 /// file that is not a `stix-problems/1` log, so a damaged log is never mistaken for an
 /// empty one and everything logged again on every check (audit A-M5).
 fn read_log(path: &Path) -> Result<String> {
+    if private::not_a_file(path) {
+        return Err(not_a_log(path));
+    }
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
@@ -190,17 +203,18 @@ fn read_log(path: &Path) -> Result<String> {
             ErrorKind::BadInput,
             format!("{} was written by a newer stix ({other}); upgrade stix", path.display()),
         )),
-        Some(_) => Err(Error::new(
-            ErrorKind::BadInput,
-            format!("{} is not a stix problem log; move it away and stix starts a new one", path.display()),
-        )),
+        Some(_) => Err(not_a_log(path)),
     }
+}
+
+fn not_a_log(path: &Path) -> Error {
+    let what = "is not a stix problem log; move it away and stix starts a new one";
+    Error::new(ErrorKind::BadInput, format!("{} {what}", path.display()))
 }
 
 /// The log, shortened when it has grown past [`MAX_LOG`]: the header, the `appeared`
 /// line of every problem still open, then the newest lines (about half of the limit).
 fn compact(log: &str) -> String {
-    let open = open_problems(log);
     let mut tail: Vec<&str> = Vec::new();
     let mut size = 0;
     for line in log.lines().rev() {
@@ -215,10 +229,8 @@ fn compact(log: &str) -> String {
     }
     tail.reverse();
     let kept: std::collections::BTreeSet<&str> = tail.iter().copied().collect();
-    let mut opened: Vec<&Entry> = open.values().collect();
-    opened.sort_by(|a, b| a.at.cmp(&b.at));
     let mut out = format!("{HEADER}\n");
-    for e in opened {
+    for e in open_in_order(log) {
         let line = e.to_line();
         if !kept.contains(line.as_str()) {
             out.push_str(&line);
@@ -232,8 +244,10 @@ fn compact(log: &str) -> String {
     out
 }
 
-/// The entries that bring a log with `open` problems up to `current`.
-pub fn changes(open: &BTreeMap<Key, Entry>, current: &[Problem], at: &str) -> Vec<Entry> {
+/// The entries that bring `log` up to the problems a check found at `at`. One that is new began
+/// when `starts` says; without a start, at the check.
+fn changes(log: &str, current: &[Problem], starts: &Starts, at: i64) -> Vec<Entry> {
+    let (open, resolved) = replay(log);
     let now: BTreeMap<Key, &Problem> = current
         .iter()
         .map(|p| {
@@ -247,49 +261,44 @@ pub fn changes(open: &BTreeMap<Key, Entry>, current: &[Problem], at: &str) -> Ve
     for p in current {
         let (kind, server, subject) = p.identity();
         let k = (kind, server.to_string(), subject.to_string());
-        if !open.contains_key(&k) && written.insert(k) {
-            out.push(entry(at, Event::Appeared, p.kind, &p.server, &p.subject, &p.detail));
+        if !open.contains_key(&k) && written.insert(k.clone()) {
+            let from = starts.get(&k).copied().unwrap_or(Since::exactly(at));
+            let from = from.between(resolved.get(&k).copied(), at);
+            out.push(entry(from, Event::Appeared, p.kind, &p.server, &p.subject, &p.detail));
         }
     }
-    for (k, e) in open {
+    for (k, (_, e)) in &open {
         if !now.contains_key(k) {
-            out.push(entry(at, Event::Resolved, e.kind, &e.server, &e.subject, &e.detail));
+            out.push(entry(Since::exactly(at), Event::Resolved, e.kind, &e.server, &e.subject, &e.detail));
         }
     }
     out
 }
 
-fn entry(at: &str, event: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
-    Entry {
-        at: at.to_string(),
-        event,
-        kind,
-        server: server.to_string(),
-        subject: subject.to_string(),
-        detail: detail.to_string(),
-    }
+fn entry(at: Since, event: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
+    Entry { at, event, kind, server: server.to_string(), subject: subject.to_string(), detail: detail.to_string() }
 }
 
-/// Appends the changes from the log at `path` to `current`, creating the log
-/// with its header if needed. Returns what was appended.
+/// Appends the changes from the log at `path` to `current`, whose problems began at `starts`,
+/// creating the log with its header if needed. Returns what was appended.
 ///
 /// # Errors
 /// File-system failures.
-pub fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
+pub fn record(path: &Path, current: &[Problem], starts: &Starts, now: SystemTime) -> Result<Vec<Entry>> {
+    if let Some(dir) = path.parent() {
+        private::dir(dir)?;
+    }
+    private::tighten(path);
     let mut existing = read_log(path)?;
-    let new = changes(&open_problems(&existing), current, &utc_iso(now));
+    let new = changes(&existing, current, starts, clock::epoch(now));
     if new.is_empty() && !existing.is_empty() {
         return Ok(new);
-    }
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).ctx(|| format!("creating {}", dir.display()))?;
     }
     if existing.len() > MAX_LOG {
         existing = compact(&existing);
         replace(path, &existing)?;
     }
-    let mut f =
-        OpenOptions::new().create(true).append(true).open(path).ctx(|| format!("opening {}", path.display()))?;
+    let mut f = private::open(path, OpenOptions::new().append(true))?;
     let mut text = String::new();
     if existing.is_empty() {
         text.push_str(HEADER);
@@ -316,17 +325,75 @@ mod tests {
         Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into() }
     }
 
+    /// A link in the place of the temp file: what it leads to is someone's, and stays.
+    #[test]
+    fn a_link_in_the_temp_files_place_costs_no_file() {
+        let path = temp_log("link");
+        let mine = path.with_file_name("mine");
+        fs::write(&mine, "precious").unwrap();
+        std::os::unix::fs::symlink(&mine, path.with_extension("log.stix-tmp")).unwrap();
+        record(&path, &[p(ProblemKind::Zfs, "a", "", "x")], UNIX_EPOCH).unwrap();
+        assert_eq!(clear_keep_open(&path).unwrap(), 1);
+        assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
+        assert!(!path.is_symlink());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Records without knowing when anything began.
+    fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
+        super::record(path, current, &Starts::new(), now)
+    }
+
     #[test]
     fn utc_iso_known_dates() {
-        assert_eq!(utc_iso(UNIX_EPOCH), "1970-01-01T00:00:00Z");
-        assert_eq!(utc_iso(UNIX_EPOCH + Duration::from_secs(951_782_400)), "2000-02-29T00:00:00Z");
-        assert_eq!(utc_iso(UNIX_EPOCH + Duration::from_secs(1_797_594_000)), "2026-12-18T11:40:00Z");
+        assert_eq!(clock::utc_iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(clock::utc_iso(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(clock::utc_iso(1_797_594_000), "2026-12-18T11:40:00Z");
+    }
+
+    /// A new problem is logged from its start; one that is open stays as it was first written,
+    /// and the lines keep the order in which things were noticed.
+    #[test]
+    fn a_new_problem_is_logged_from_its_start() {
+        let path = temp_log("start");
+        let t = |minute: u64| UNIX_EPOCH + Duration::from_secs(1_797_594_000 + minute * 60);
+        let ago = |minute: i64, or_earlier| Since { at: 1_797_594_000 + minute * 60, or_earlier };
+        let zfs = p(ProblemKind::Zfs, "a", "", "a ZFS pool is not healthy");
+        let disk = p(ProblemKind::Disk, "b", "", "root disk 95% full");
+        let smart = p(ProblemKind::Smart, "b", "", "a drive reports a SMART failure");
+        let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
+        let mut starts = Starts::from([(key(&zfs), ago(-120, true))]);
+        super::record(&path, std::slice::from_ref(&disk), &starts, t(0)).unwrap();
+        super::record(&path, &[disk.clone(), zfs.clone()], &starts, t(10)).unwrap();
+        starts = Starts::from([(key(&zfs), ago(-30, false)), (key(&smart), ago(-60, false))]);
+        let all = [disk.clone(), zfs.clone(), smart.clone()];
+        super::record(&path, &all, &starts, t(20)).unwrap();
+        let times = |text: &str| -> Vec<String> {
+            text.lines().skip(1).map(|l| l.split('\t').take(3).collect::<Vec<_>>().join(" ")).collect()
+        };
+        let want = [
+            "2026-12-18T11:40:00Z appeared DISK",
+            "<=2026-12-18T09:40:00Z appeared ZFS",
+            "2026-12-18T10:40:00Z appeared SMART",
+        ];
+        assert_eq!(times(&fs::read_to_string(&path).unwrap()), want);
+        assert_eq!(last_shown(&path).unwrap(), all, "read back as open, in that order");
+        assert_eq!(open_since(&path).unwrap()[&key(&zfs)], ago(-120, true));
+        // Shortened and cleared, it keeps the lines and their order.
+        assert_eq!(times(&compact(&fs::read_to_string(&path).unwrap())), want);
+        clear_keep_open(&path).unwrap();
+        assert_eq!(times(&fs::read_to_string(&path).unwrap()), want);
+        // Resolved at the check's time; back again, it began no earlier than that.
+        super::record(&path, std::slice::from_ref(&disk), &starts, t(30)).unwrap();
+        let again = super::record(&path, &all, &Starts::from([(key(&zfs), ago(-200, true))]), t(40)).unwrap();
+        assert_eq!(again.iter().map(|e| e.at).collect::<Vec<_>>(), [ago(30, false), ago(40, false)]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn line_round_trip() {
         let e = entry(
-            "2026-12-18T11:40:00Z",
+            Since::exactly(0),
             Event::Appeared,
             ProblemKind::App,
             "serval",
@@ -336,11 +403,30 @@ mod tests {
         let back = Entry::from_line(&e.to_line()).unwrap();
         assert_eq!(back.subject, "magvault|drive x failing");
         assert_eq!(Entry::from_line(&back.to_line()).unwrap(), back);
-        let empty = entry("t", Event::Resolved, ProblemKind::Hub, "10.77.0.1", "", "unreachable");
-        assert_eq!(empty.to_line(), "t\tresolved\tHUB\t10.77.0.1\t-\tunreachable");
+        let empty = entry(Since::exactly(60), Event::Resolved, ProblemKind::Hub, "10.77.0.1", "", "unreachable");
+        assert_eq!(empty.to_line(), "1970-01-01T00:01:00Z\tresolved\tHUB\t10.77.0.1\t-\tunreachable");
         assert_eq!(Entry::from_line(&empty.to_line()).unwrap(), empty);
         assert_eq!(Entry::from_line(HEADER), None);
-        assert_eq!(Entry::from_line("t\tappeared\tNOPE\ts\t-\td"), None);
+        for bad in ["1970-01-01T00:01:00Z\tappeared\tNOPE\ts\t-\td", "t\tappeared\tHUB\ts\t-\td"] {
+            assert_eq!(Entry::from_line(bad), None);
+        }
+    }
+
+    /// `failed_units=-` or `probes_hung=-` in a report: the name is what the log writes for
+    /// "no subject".
+    #[test]
+    fn a_problem_named_dash_is_logged_once() {
+        for kind in [ProblemKind::Unit, ProblemKind::Check] {
+            let path = temp_log(&format!("dash-{kind:?}"));
+            let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
+            let dash = p(kind, "a", "-", "- failed");
+            assert_eq!(record(&path, std::slice::from_ref(&dash), t).unwrap().len(), 1);
+            assert!(record(&path, std::slice::from_ref(&dash), t).unwrap().is_empty(), "{kind:?}: still open, not new");
+            assert_eq!(last_shown(&path).unwrap(), [dash]);
+            assert_eq!(record(&path, &[], t).unwrap().len(), 1, "resolved once");
+            assert!(record(&path, &[], t).unwrap().is_empty());
+            fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        }
     }
 
     #[test]
@@ -453,6 +539,12 @@ mod tests {
         fs::write(&path, "hello\n").unwrap();
         let e = record(&path, &[], t).unwrap_err().to_string();
         assert!(e.contains("is not a stix problem log"), "{e}");
+        // A pipe or a folder: said the same way, and not opened, which could wait for ever.
+        fs::remove_file(&path).unwrap();
+        assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
+        let e = record(&path, &[], t).unwrap_err().to_string();
+        assert!(e.contains("is not a stix problem log"), "{e}");
+        fs::remove_file(&path).unwrap();
         fs::write(&path, "# stix-problems/2\n").unwrap();
         let e = entries(&path).unwrap_err().to_string();
         assert!(e.contains("newer stix"), "{e}");
@@ -478,7 +570,10 @@ mod tests {
         }
         OpenOptions::new().append(true).open(&path).unwrap().write_all(text.as_bytes()).unwrap();
         let last = p(ProblemKind::Disk, "c", "", "root disk 95% full");
-        record(&path, &[keep.clone(), last.clone()], t).unwrap();
+        // The root disk's line has no subject, so /home's is another problem.
+        let home = p(ProblemKind::Disk, "c", "home", "home disk 95% full");
+        assert_eq!(record(&path, &[keep.clone(), last.clone(), home], t).unwrap().len(), 2);
+        assert_eq!(record(&path, &[keep.clone(), last.clone()], t).unwrap().len(), 1, "only /home is resolved");
         let size = fs::metadata(&path).unwrap().len();
         assert!(size < MAX_LOG as u64, "shortened to {size}");
         let open: Vec<Problem> = last_shown(&path).unwrap();
