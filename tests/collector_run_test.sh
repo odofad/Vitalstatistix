@@ -15,7 +15,8 @@ if [ -n "$(trap -p INT)" ]; then
 fi
 
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
+# What a failed test left running goes too: it has this folder in its command line.
+trap 'pkill -KILL -f "$T/"; rm -rf "$T"' EXIT
 mkdir "$T/out"
 printf 'STIX_ROLE=hub\n' > "$T/stix"
 # One registered app, owned by this user (accepted because the run is not root).
@@ -46,11 +47,20 @@ stand_in systemd-cat "printf '%s\n' \"\$*\" >> '$T/journal'"
 export PATH="$T/web:$PATH" STIX_WEB_ROOT="$T/root" STIX_WEB_LIST="$T/root/etc/stix/web_addresses"
 export STIX_CONFIG="$T/stix" STIX_STATE_DIR="$T/state" STIX_HUB_DIR="$T/out" STIX_LOCK="$T/lock" STIX_APPS_DIR="$T/apps.d"
 
+# said COMMAND...: runs it for two minutes at most, then gives what it said. Through a file: a process that
+# is left behind and holds a pipe would keep this test waiting.
+said() {
+  local rc=0
+  timeout -k 5 120 "$@" > "$T/said" 2>&1 || rc=$?
+  cat "$T/said"
+  return "$rc"
+}
+
 fail=0
 check() { if [ "$2" = "$3" ]; then :; else fail=1; printf 'FAIL %s\n  want: %q\n  got:  %q\n' "$1" "$2" "$3"; fi; }
 
 for i in 1 2; do
-  output=$(bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+  output=$(said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
   check "run $i exit code" 0 "$rc"
   check "run $i prints nothing" "" "$output"
   [ "$i" -eq 1 ] && sleep 1.1
@@ -81,7 +91,7 @@ check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$h
 
 # Things in the state folder that no run made, with names it clears: never a reason to stop.
 mkdir "$T/state/out.abcdef"; : > "$T/state/out.ghijkl"
-output=$(bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+output=$(said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
 check "a folder named like a temp file" "0, " "$rc, $output"
 check "a temp file beside it is still cleared" no "$([ -e "$T/state/out.ghijkl" ] && echo yes || echo no)"
 rmdir "$T/state/out.abcdef"
@@ -90,7 +100,7 @@ rmdir "$T/state/out.abcdef"
 check "no probes_hung key when all answered" "" "$(grep '^probes_hung=' "$file")"
 mkdir "$T/bin"; printf '#!/bin/sh\nsleep 30\n' > "$T/bin/zpool"; chmod +x "$T/bin/zpool"
 # shellcheck disable=SC2016  # expanded by the inner shell
-PATH="$T/bin:$PATH" bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
+PATH="$T/bin:$PATH" said bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
 check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 check "hung tool: the value" "zfs=unknown" "$(grep '^zfs=' "$file")"
 check "hung tool: named" yes "$(grep -qE '^probes_hung=([a-z0-9-]+ )*zpool( |$)' "$file" && echo yes || echo no)"
@@ -98,17 +108,30 @@ check "no list left behind" "" "$(find "$T/state" -name 'out.*' -o -name 'hung*'
 # A search for web pages that hangs: no CHECK, the run ends well and prints nothing.
 stand_in getent 'sleep 30'
 # shellcheck disable=SC2016  # expanded by the inner shell
-output=$(bash -c '. "$1"; PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh" 2>&1)
+output=$(said bash -c '. "$1"; PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh" 2>&1)
 check "hung web search: prints nothing" "" "$output"
 check "hung web search: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 check "hung web search: what hung is unknown, the rest stays" "Forgejo Syncthing (ann) unknown Photo box" \
   "$(sed -n 's/^web_[0-9]*_name=//p; s/^web_2_note=//p' "$file" | paste -sd ' ')"
 check "hung web search: not named" "" "$(grep '^probes_hung=' "$file")"
+# A helper in that search that gets no turn: the report goes out all the same, without what it was for.
+stand_in tr "case \"\$*\" in *000) kill -STOP \$\$ ;; esac; exec $(type -P tr) \"\$@\""
+# shellcheck disable=SC2016  # expanded by the inner shell
+output=$(said bash -c '. "$1"; WEB_SECONDS=4 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=1; main' _ "$here/../scripts/collect_vitals.sh" 2>&1)
+check "stalled web search: prints nothing" "" "$output"
+check "stalled web search: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
+check "stalled web search: what wasn't reached is unknown" "Syncthing unknown" "$(sed -n 's/^web_[0-9]*_name=//p; s/^web_1_note=//p' "$file" | paste -sd ' ')"
+check "stalled web search: nothing is left" "" "$(find "$T/state" -name 'out.*'; pgrep -f "$T/web/tr")"
+rm "$T/web/tr"
 stand_in getent 'exit 0'
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
+# there PID: that process or one in its group. What the search for web pages starts beside its tools
+# has no group of its own.
+there() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
+# hung_in SIGNAL TOOL [ARGUMENTS]: INT goes to the whole group, as from a terminal, TERM to the run alone.
 hung_in() {
-  local tool="$1" when="${2:-*}" pid run
+  local signal="$1" tool="$2" when="${3:-*}" pid run to
   rm -f "$T/bin"/* "$T/pid"
   printf '#!/bin/bash\ncase "$*" in %s) echo $$ > "%s"; trap "" TERM; sleep 60 & wait; sleep 60 ;; esac\n' "$when" "$T/pid" > "$T/bin/$tool"
   chmod +x "$T/bin/$tool"
@@ -119,18 +142,27 @@ hung_in() {
   for _ in $(seq 100); do [ -s "$T/pid" ] && break; sleep 0.1; done
   pid=$(cat "$T/pid") || { echo "never ran"; kill -KILL -- "-$run"; return; }
   sleep 0.3
-  kill -INT -- "-$run"
-  for _ in $(seq 50); do pgrep -g "$pid" >/dev/null || break; sleep 0.1; done
-  if pgrep -g "$pid" >/dev/null; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
+  to="$run"; [ "$signal" != INT ] || to="-$run"
+  kill -s "$signal" -- "$to"
+  for _ in $(seq 50); do there "$pid" || break; sleep 0.1; done
+  if there "$pid"; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
   for _ in $(seq 50); do flock -n "$T/lock" true && break; sleep 0.1; done
   flock -n "$T/lock" true && echo "lock free" || echo "lock held"
   for _ in $(seq 50); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { echo "run goes on"; kill -KILL -- "-$run"; }
   wait "$run" 2>/dev/null
 }
-for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last"; do
+for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last" "tr *000"; do
   read -r tool when <<<"$place"
-  check "Ctrl-C in $place" $'tool gone\nlock free' "$(hung_in "$tool" "$when" 2>/dev/null)"
+  check "Ctrl-C in $place" $'tool gone\nlock free' "$(hung_in INT "$tool" "$when" 2>/dev/null)"
+done
+# Tools and helpers of the search for web pages, which has a process group of its own.
+# shellcheck disable=SC1003  # a pattern with a space
+for place in 'dd' 'ip -o\ addr' 'tr *000'; do
+  read -r tool when <<<"$place"
+  for signal in INT TERM; do
+    check "$signal in the web search, in $place" $'tool gone\nlock free' "$(hung_in "$signal" "$tool" "$when" 2>/dev/null)"
+  done
 done
 # A run killed while it writes leaves its file; the next one clears it.
 touch "$T/state/out.abc123"
@@ -140,10 +172,10 @@ check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.
 printf '' > "$T/stix"
-output=$(STIX_NODE_KEY="$T/nokey" bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+output=$(STIX_NODE_KEY="$T/nokey" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
 check "no role, no key: quiet" "0 " "$rc $output"
 touch "$T/node_key"
-output=$(STIX_NODE_KEY="$T/node_key" bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+output=$(STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
 check "no role but a node key: exit 1" 1 "$rc"
 check "no role but a node key: says to run setup" yes "$(grep -q "run 'sudo stix setup node --hub ADDR' again" <<<"$output" && echo yes || echo no)"
 

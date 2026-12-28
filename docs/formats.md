@@ -51,7 +51,7 @@ version line can only change by changing that line, together with its readers an
 
 - **Writer:** an admin, by hand; stix never makes it. **Reader:** the collector.
 - Optional. Root's, a regular file, not writable by group or others, in folders of which the same is
-  true, and at most 64 KB; otherwise all of it is ignored.
+  true, and at most 64 KB; otherwise all of it is ignored, and what it hides shows. The journal says so.
 - **Everyone who can read the reports on the hub sees the names and the addresses in it.** Nothing
   secret belongs on either side of the `=`.
 - One entry per line; blank lines, and `#` comments on a line of their own or after a space:

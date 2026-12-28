@@ -397,7 +397,7 @@ probe() (
 )
 # Stubs that hang do so for a minute, so that a busy machine can be slow without looking hung.
 # quick COMMAND...: its output, and whether it took under 30 s.
-quick() { local t=$SECONDS out; out=$("$@"); [ $((SECONDS - t)) -lt 30 ] || out="$out, slow"; echo "$out"; }
+quick() { local t out; uptime_now; t=$NOW; out=$("$@"); uptime_now; [ $((NOW - t)) -lt 30 ] || out="$out, slow"; echo "$out"; }
 calls() { cat "$hang/calls" 2>/dev/null | wc -l; }
 stuck_files() { (cd "$hang" && ls -d stuck.* 2>/dev/null) | paste -sd' '; }
 started() { read_process "$1"; echo "$PROC_START"; }
@@ -425,11 +425,11 @@ stub apt-check 'echo "0;0" >&2; sleep 60'
 stub zcat 'echo "Start-Date: 2026-12-01  08:00:00"; echo "Upgrade: a"; sleep 60'
 touch "$hang/history.log.1.gz"
 stub smartctl 'sleep 60'
-began=$SECONDS
+uptime_now; began=$NOW
 for name in failed_units failed_logins sudo last_login zfs gpu ips fail2ban updates last_upgrade smart; do
   check "hung tool: $name" unknown "$(LIMIT=1 probe "$name")"
 done
-check "hung tools are stopped at the limit" yes "$([ $((SECONDS - began)) -lt 55 ] && echo yes || echo no)"
+uptime_now; check "hung tools are stopped at the limit" yes "$([ $((NOW - began)) -lt 55 ] && echo yes || echo no)"
 rm "$hang/apt-check"
 stub apt-get 'sleep 60'
 check "hung tool: updates from apt-get" unknown "$(LIMIT=1 probe updates)"
@@ -508,6 +508,11 @@ check "children that ignore TERM" "unknown, lock free, child gone" \
 stub zpool "echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'"
 check "a child left behind" "healthy, lock free, child gone" \
   "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"
+# Stopped before it has a process group of its own.
+stub setsid "echo \$\$ > '$hang/early.pid'; trap '' TERM; while :; do sleep 0.2; done"
+check "a tool that never came to start" "unknown, lock free, early gone" \
+  "$(LIMIT=1 quick probe zfs), lock $(lock_free), early $(running early)"
+rm "$hang/setsid"
 # A tool stuck in the kernel can't be killed at all: here, kill does nothing to it.
 stub zpool "echo 'all pools are healthy'; echo \$\$ > '$hang/tool.pid'; exec sleep 60"
 check "a tool that can't be killed" "unknown, lock free, tool running" \
@@ -530,7 +535,7 @@ done
 # Never more than a little is read, and never through a link: what is no plain file is replaced.
 line="$boot $$ $start "
 check "stuck: a huge file is read in part" "healthy, calls 1, files , quick" "$(
-  t=$SECONDS; stuck_zpool "$(yes "$boot $$ 1 " | head -c 5000000)" | tr -d '\n'; [ $((SECONDS - t)) -lt 15 ] && echo ', quick')"
+  uptime_now; t=$NOW; stuck_zpool "$(yes "$boot $$ 1 " | head -c 5000000)" | tr -d '\n'; uptime_now; [ $((NOW - t)) -lt 15 ] && echo ', quick')"
 check "stuck: a line cut by the limit is dropped" "healthy, calls 1, files " \
   "$(stuck_zpool "$(printf 'x%.0s' $(seq $((4097 - ${#line}))))"$'\n'"${line}b")"
 stuck_link() { echo "$line" > "$hang/target"; rm -f "$hang/calls"; ln -sf "$hang/target" "$hang/$1"; }
