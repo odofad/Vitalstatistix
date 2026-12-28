@@ -88,7 +88,9 @@ first file, and a retired one is removed with one command on the hub.
    without a report delivered its journal has a line, once a day: `journalctl -t stix`.
    Its last login is the last person at the login screen, whoever came over SSH since. Only when
    there is no record of one is it the last login of any kind.
-   `stix status --desktops` prints the desktops' problems. The dashboard doesn't show them yet.
+   The dashboard has a page for the desktops (press 2), and `stix status --desktops` prints their
+   problems. A machine that you watch from sees them once `stix setup client` ran on it after the hub
+   had its place for desktops.
 
 4. Set up each machine you watch from, as your normal user (not root):
      stix setup client --hub 10.77.0.1
@@ -148,6 +150,22 @@ Below it are three panes.
              the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
 
+The desktops have a page of their own: press 2, and 1 for the servers again. The top line then has
+both pages with their problems, and each keeps its place. A client that reads no desktops has no
+such page.
+
+  Problems   as for the servers, but only of desktops that are reporting. A line at the bottom names
+             the others that had a problem when they were last seen.
+
+  Desktops   every desktop, the most recently heard from first. A desktop that is switched off or
+             away is no problem, so line 1 says "reporting" (heard from in the last 15 minutes) or
+             when it was last seen. At the end of that line:
+               ! 1 problem      it had one when it was last seen; Enter shows it
+               ! 36 days        nobody has seen it for 30 days or more. If it is gone for good,
+                                see "Retire a server or a desktop" below
+             "never reported" is a desktop that you expect (`expect_desktop=NAME` in
+             ~/.config/stix/config) and that has no file on the hub.
+
 Enter opens the page of a server with everything it reported. A reading that is a problem has the
 mark of that problem there, and its problems are listed with all their text. When the server is
 offline or its newest report can't be read, all its readings are grey, under a line that says when
@@ -172,7 +190,7 @@ all. A message takes its place until you press a key.
 Marks, each in front of the word it belongs to:
   ✓  green    fine, or done
   ●  blue     happening now (green in "hub reachable")
-  ○  grey     not yet
+  ○  grey     not yet, or not now: a desktop that isn't reporting
   !  yellow   needs a look: stale, a failed service, high load
   ✖  red      failed or refused: offline, hardware, hub unreachable
   ▶           the selected row
@@ -191,10 +209,12 @@ instead, and there only `q` and Ctrl-C do anything; make the window bigger.
 ## Keys
 
   On the dashboard
-    Tab, Left, Right     switch between the Problems and the Servers pane
+    Tab, Left, Right     switch between the two lists
     Up, Down, Home       move in the pane
-    Enter or d           details of the selected server (from either pane)
-    p                    ping the selected server (Servers pane)
+    Enter or d           details of the selected server or desktop (from either pane)
+    p                    ping the selected server or desktop (in their list)
+    1, 2                 the servers, the desktops (also on the log page; only for a client that
+                         reads desktops)
     l or L               the problem log
     r                    check the hub now
     F1 or ?              this help
@@ -204,7 +224,7 @@ instead, and there only `q` and Ctrl-C do anything; make the window bigger.
   On the details, log, help and About pages
     Up, Down, PgUp, PgDn, Home, End   scroll
     Esc                  go back
-    p                    ping this server (details page)
+    p                    ping this server or desktop (details page)
     r                    check the hub now
     c                    clear the log (log page; asks first)
     e                    export the log to a file (log page)
@@ -274,6 +294,11 @@ HUB - the hub can't be reached
                                              share the name. Everything else is checked as usual.
                                              Its file: its problems stay as shown last for half
                                              an hour, and then it is UNREADABLE
+  One is only in the desktops' list, and says nothing about the servers:
+    desktops could not be read: ...          "Permission denied (publickey)": this machine's key
+                                             is not in the hub's list for desktops. Run
+                                             `stix setup client` again. "the servers took all the
+                                             time of this check": the next one tries again
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:

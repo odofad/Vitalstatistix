@@ -1,5 +1,5 @@
-//! The Servers pane of the dashboard: four lines for each server, in columns that line up in
-//! every block. Pure, like `view`.
+//! The Servers pane of the dashboard, and the Desktops pane of the desktops' page: four lines for each
+//! machine, in columns that line up in every block. Pure, like `view`.
 
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -7,20 +7,23 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::app::{App, Login, Pane, ServerRow};
+use super::desktops::{DesktopRow, DesktopsPage};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::view::{no_answer_yet, plain, quiet};
-use super::widgets::{as_many_as_fit, cut, cut_lines, fit, hidden, pane, right, top_for, width, InUse};
+use super::view::{failure, no_answer_yet, plain, quiet, NO_DESKTOP_YET};
+use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, InUse};
 use super::words;
 use crate::clock;
-use crate::status::{ProblemKind, State};
+use crate::fetch::HubError;
+use crate::status::{self, ProblemKind, State};
 use crate::vitals::key;
 
-/// Rows one server takes: four lines, and an empty one between two.
+/// Rows one machine takes: four lines, and an empty one between two.
 const ROWS: usize = 5;
 /// The columns of a block. The names' column has the labels' width unless a name needs more.
 const LABEL_W: usize = 13;
 const STATE_W: usize = 11;
+const DESKTOP_STATE_W: usize = 13;
 const TIME_W: usize = 8;
 const UP_W: usize = 10;
 const DATE_W: usize = 14;
@@ -30,39 +33,108 @@ const LOGIN_TIME_W: usize = 12;
 /// Room for the longest usual age, `59 min ago`.
 const AGE_W: usize = 10;
 
+/// How wide the columns are that depend on what is in the list, and the pane.
+struct Widths {
+    pane: usize,
+    name: usize,
+    user: usize,
+}
+
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
-    let focused = app.focus == Pane::Servers;
-    let block = pane(&format!("Servers {}", app.servers.len()), InUse::when(focused && !app.window_open()), app.depth);
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-    let (w, h) = (usize::from(inner.width), usize::from(inner.height));
-    let mut lines = Vec::new();
+    match app.desktops_open() {
+        Some(d) => draw_desktops(f, app, d, area),
+        None => draw_servers(f, app, area),
+    }
+}
+
+fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
+    let mut above = Vec::new();
     if app.row_count() == 0 {
         // Without the hub's answer nobody knows what is on it.
         let known = app.hub_error.is_none();
         let says = if known { " No server has a file on the hub yet." } else { " No server's report has arrived yet." };
         let empty = || Line::from(quiet(says));
-        lines.push(app.waiting().map_or_else(empty, no_answer_yet));
+        above.push(app.waiting().map_or_else(empty, no_answer_yet));
     }
+    let inner = inner(app, area);
+    let widths = widths(app, app.servers.iter(), STATE_W, inner);
+    let block = |i: usize, name: Vec<Span<'static>>| match app.servers.get(i) {
+        Some(s) => server_lines(app, s, name, &widths),
+        None => no_file_lines(name, words::kind(ProblemKind::Missing).with("no file on the hub")),
+    };
+    draw_list(f, app, area, &format!("Servers {}", app.servers.len()), above, widths.name, &block);
+}
+
+fn draw_desktops(f: &mut Frame, app: &App, d: &DesktopsPage, area: Rect) {
+    let inner = inner(app, area);
+    let mut above = not_read(app, d, inner);
+    if !above.is_empty() {
+        above.push(Line::raw(""));
+    } else if let Some(first) = app.waiting_for_desktops() {
+        above.push(no_answer_yet(first));
+    } else if d.row_count() == 0 {
+        let lines = [NO_DESKTOP_YET, "On a desktop: sudo stix setup desktop --hub ADDR"];
+        above.extend(lines.map(|text| Line::from(quiet(&format!(" {text}")))));
+    }
+    let widths = widths(app, d.rows.iter().map(|r| &r.report), DESKTOP_STATE_W, inner);
+    let block = |i: usize, name: Vec<Span<'static>>| match d.rows.get(i) {
+        Some(row) => desktop_lines(app, d, row, name, &widths),
+        None => no_file_lines(name, Mark::NotYet.with("never reported")),
+    };
+    draw_list(f, app, area, &format!("Desktops {}", d.row_count()), above, widths.name, &block);
+}
+
+/// Why the list is not of now, when the last check could not read the desktops.
+fn not_read(app: &App, d: &DesktopsPage, w: usize) -> Vec<Line<'static>> {
+    const HELP: &str = "F1 says under HUB what to do. r checks again.";
+    let hub_away = matches!(app.hub_error, Some(HubError::Unreachable(_)));
+    match (app.error.as_ref().or(d.error.as_ref()), &d.hub_error) {
+        (Some(e), _) => failure(app, w, &capital(e), None, "F1 says under Troubleshooting what to do. r checks again."),
+        (None, Some(e)) if hub_away => {
+            failure(app, w, &format!("The hub {} can't be reached.", app.hub), Some(e.reason()), HELP)
+        }
+        (None, Some(e)) => failure(app, w, "The desktops' folder on the hub can't be read.", Some(e.reason()), HELP),
+        (None, None) => Vec::new(),
+    }
+}
+
+/// The columns inside the pane in `area`.
+fn inner(app: &App, area: Rect) -> usize {
+    usize::from(pane("", InUse::No, app.depth).inner(area).width)
+}
+
+/// `above`, and then as many blocks as there is room for. `block` has the lines of row `i`, of which the
+/// first starts with these spans.
+fn draw_list(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    title: &str,
+    above: Vec<Line<'static>>,
+    name_w: usize,
+    block: &dyn Fn(usize, Vec<Span<'static>>) -> Vec<Line<'static>>,
+) {
+    let focused = app.pane() == Pane::Servers;
+    let border = pane(title, InUse::when(focused && !app.window_open()), app.depth);
+    let inner = border.inner(area);
+    f.render_widget(border, area);
+    let (w, h) = (usize::from(inner.width), usize::from(inner.height));
     // The empty line after the last one is where the line about the others stands.
-    let fits = h / ROWS;
-    let top = top_for(app.srv_sel, fits);
-    let name_w = name_column(app, w);
-    let user_w = user_column(app, w);
-    for i in (top..app.row_count()).take(fits) {
-        let on = i == app.srv_sel;
-        let name = |name: &str| vec![Span::raw(" "), selected(on), plain(&fit(name, name_w - 1)), Span::raw(" ")];
-        let mut block = match app.servers.get(i) {
-            Some(s) => server_lines(app, s, name(&s.name), w, user_w),
-            None => no_file_lines(name(app.row_name(i).unwrap_or_default())),
-        };
+    let fits = h.saturating_sub(above.len()) / ROWS;
+    let mut lines = above;
+    let (rows, sel) = (app.row_count(), app.selection(Pane::Servers));
+    let top = top_for(sel, fits);
+    for i in (top..rows).take(fits) {
+        let on = i == sel;
+        let name = fit(app.row_name(i).unwrap_or_default(), name_w - 1);
+        let mut block = block(i, vec![Span::raw(" "), selected(on), plain(&name), Span::raw(" ")]);
         if on && focused {
             block[0] = look::bar(std::mem::take(&mut block[0]), w);
         }
         lines.extend(block);
         lines.push(Line::raw(""));
     }
-    if let Some(foot) = hidden(top, app.row_count().saturating_sub(top + fits), "") {
+    if let Some(foot) = hidden(top, rows.saturating_sub(top + fits), "") {
         lines.pop();
         lines.push(Line::from(quiet(&format!(" {}{foot}", " ".repeat(marks::WIDTH)))));
     }
@@ -70,22 +142,22 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
 }
 
-/// As wide as the longest name needs and a space after it, as long as the rest of the line has
-/// its room.
-fn name_column(app: &App, w: usize) -> usize {
+/// The names' column is as wide as the longest name needs and a space after it, as long as the rest of
+/// the line has its room. The users' is as wide as the longest user name in the last logins needs, as
+/// long as the time after it fits.
+fn widths<'a>(app: &App, rows: impl Iterator<Item = &'a ServerRow>, state_w: usize, w: usize) -> Widths {
     let longest = (0..app.row_count()).filter_map(|i| app.row_name(i)).map(width).max().unwrap_or(0);
-    let most = w.saturating_sub(1 + marks::WIDTH + STATE_W + TIME_W + AGE_W + 1);
-    (longest + 1).clamp(LABEL_W, most.max(LABEL_W))
-}
-
-/// As wide as the longest user name in the last logins needs, as long as the time after it fits.
-fn user_column(app: &App, w: usize) -> usize {
+    let most = w.saturating_sub(1 + marks::WIDTH + state_w + TIME_W + AGE_W + 1);
     let user = |s: &ServerRow| match &s.last_login {
         Login::At(user, _) => width(user),
         Login::None | Login::Unknown => 0,
     };
-    let longest = app.servers.iter().map(user).max().unwrap_or(0);
-    longest.min(w.saturating_sub(1 + marks::WIDTH + LABEL_W + UP_W + LOGIN.len() + 2 + LOGIN_TIME_W + 1))
+    let most_user = w.saturating_sub(1 + marks::WIDTH + LABEL_W + UP_W + LOGIN.len() + 2 + LOGIN_TIME_W + 1);
+    Widths {
+        pane: w,
+        name: (longest + 1).clamp(LABEL_W, most.max(LABEL_W)),
+        user: rows.map(user).max().unwrap_or(0).min(most_user),
+    }
 }
 
 /// The start of a line under the name.
@@ -99,14 +171,7 @@ fn filled(span: Span<'static>, w: usize) -> [Span<'static>; 2] {
     [span, Span::raw(pad)]
 }
 
-fn server_lines(
-    app: &App,
-    s: &ServerRow,
-    mut first: Vec<Span<'static>>,
-    w: usize,
-    user_w: usize,
-) -> Vec<Line<'static>> {
-    let state = app.state(s);
+fn server_lines(app: &App, s: &ServerRow, mut first: Vec<Span<'static>>, widths: &Widths) -> Vec<Line<'static>> {
     let (mark, word) = app.condition(s);
     if app.is_unreadable(s) {
         // It needs the room of the clock time, which the age repeats.
@@ -116,21 +181,69 @@ fn server_lines(
         first.extend(filled(quiet(&app.local.time(s.seen)), TIME_W));
     }
     first.push(quiet(&clock::ago(app.now - s.seen)));
+    // Nobody knows whether a server that is silent is still up.
+    with_report(app, s, first, app.state(s) != State::Offline, widths)
+}
+
+fn desktop_lines(
+    app: &App,
+    page: &DesktopsPage,
+    d: &DesktopRow,
+    mut first: Vec<Span<'static>>,
+    widths: &Widths,
+) -> Vec<Line<'static>> {
+    let reporting = d.is_reporting(app.now);
+    if reporting {
+        let (mark, word) = app.desktop_condition(d);
+        first.extend(filled(mark.with(word), DESKTOP_STATE_W));
+        first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        first.push(quiet(&clock::ago(app.now - d.heard)));
+    } else {
+        let open = page.open_of(&d.report.name);
+        let room = widths.pane.saturating_sub(1 + marks::WIDTH + widths.name + 1);
+        first.extend(last_seen(app, d, open, room));
+    }
+    with_report(app, &d.report, first, reporting, widths)
+}
+
+/// When a silent desktop was last seen, and at the right end of `w` columns what to look at: that it had
+/// problems then, and how long it is gone. The second goes first when both don't fit. Before the mark
+/// goes, the time gets shorter.
+fn last_seen(app: &App, d: &DesktopRow, open: usize, w: usize) -> Vec<Span<'static>> {
+    let problems = (open > 0).then(|| Mark::Look.with(&status::count(open, "problem")));
+    let days = d.days_away(app.now).map(|n| Mark::Look.with(&status::count(usize::try_from(n).unwrap_or(0), "day")));
+    let marks: Vec<Span> = problems.into_iter().chain(days).collect();
+    let when = app.local.day_time_near(d.heard, app.now);
+    let day = when.split_once(':').and_then(|(day, _)| day.rsplit_once(' ')).map_or("", |(day, _)| day);
+    let one = marks.first().map_or(0, |m| 2 + m.width());
+    let texts = [format!("last seen {when}"), format!("last seen {day}"), "last seen".to_string()];
+    let fits = |text: &&String| marks::WIDTH + width(text.trim_end()) + one <= w;
+    let text = texts.iter().find(fits).unwrap_or(&texts[2]);
+    let text = Mark::NotYet.with(text.trim_end());
+    let mut room = w.saturating_sub(text.width());
+    let mut shown = Vec::new();
+    for mark in marks {
+        if shown.is_empty() || 2 + mark.width() <= room {
+            room = room.saturating_sub(2 + mark.width());
+            shown.extend([Span::raw("  "), mark]);
+        }
+    }
+    [vec![text, Span::raw(" ".repeat(room))], shown].concat()
+}
+
+/// `first`, and three lines of what the last good report says. `up` is whether it is known to be on.
+fn with_report(app: &App, s: &ServerRow, first: Vec<Span<'static>>, up: bool, widths: &Widths) -> Vec<Line<'static>> {
     if s.no_vitals {
         let indent = Span::raw(" ".repeat(1 + marks::WIDTH));
         let nothing = Line::from(vec![indent, Mark::NotYet.with("no readable file yet")]);
         return vec![Line::from(first), nothing, Line::raw(""), Line::raw("")];
     }
-    let room = w.saturating_sub(1 + marks::WIDTH + LABEL_W + 1);
+    let room = widths.pane.saturating_sub(1 + marks::WIDTH + LABEL_W + 1);
     let address = match s.ips.is_empty() {
         true => Mark::NoValue.with("none reported"),
         false => plain(&as_many_as_fit(&s.ips, "  ", room)),
     };
-    // Nobody knows whether a server that is silent is still up.
-    let up = match state {
-        State::Offline => Mark::NoValue.alone(),
-        _ => words::says(key::UPTIME, Some(&s.uptime)),
-    };
+    let up = if up { words::says(key::UPTIME, Some(&s.uptime)) } else { Mark::NoValue.alone() };
     let up = Span::styled(cut(&up.content, UP_W - 1), up.style);
     let mut upgraded = vec![label("Upgraded")];
     let date = s.last_upgrade.map_or_else(|| Mark::NoValue.with("unknown"), |t| plain(&app.local.day(t)));
@@ -138,7 +251,7 @@ fn server_lines(
     if s.updates_available {
         upgraded.push(Mark::Look.with(words::UPDATES_WAITING));
     }
-    let login = login(app, &s.last_login, user_w);
+    let login = login(app, &s.last_login, widths.user);
     vec![Line::from(first), Line::from(vec![label("Address"), address]), up_line(up, login), Line::from(upgraded)]
 }
 
@@ -164,8 +277,8 @@ fn login(app: &App, login: &Login, w: usize) -> Vec<Span<'static>> {
 }
 
 /// The block of a name without a file: as high as the others, with a dash for what isn't known.
-fn no_file_lines(mut first: Vec<Span<'static>>) -> Vec<Line<'static>> {
-    first.push(words::kind(ProblemKind::Missing).with("no file on the hub"));
+fn no_file_lines(mut first: Vec<Span<'static>>, says: Span<'static>) -> Vec<Line<'static>> {
+    first.push(says);
     let dash = || Mark::NoValue.alone();
     vec![
         Line::from(first),

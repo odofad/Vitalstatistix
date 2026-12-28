@@ -1,4 +1,4 @@
-//! The page of one server: its readings on the left, who was there and its problems on the
+//! The page of one server or desktop: its readings on the left, who was there and its problems on the
 //! right, each in a pane of its own. Pure, like `view`.
 //!
 //! The panes are placed on a sheet as high as they need. What the screen can't hold of it is
@@ -11,13 +11,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 use ratatui::Frame;
 
-use super::app::{App, ServerRow};
+use super::app::{App, ProblemRow, ServerRow};
+use super::desktops::DesktopRow;
 use super::look;
 use super::marks::{self, Mark};
 use super::view::{plain, quiet};
 use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
 use super::words;
 use crate::clock;
+use crate::desktops;
+use crate::side::Side;
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
 use crate::web::{self, WebPage};
@@ -89,29 +92,40 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let half = w / 2;
     let room = |w: u16| usize::from(w.saturating_sub(2));
     let name = app.detail.as_deref().unwrap_or_default();
-    let vitals = app.vitals.get(name);
-    let server = app.servers.iter().find(|s| s.name == name);
-    let old = server.and_then(|s| old(app, s));
+    let vitals = app.vitals_of(name);
+    let server = app.row(name);
+    let desktop = app.desktops_open().and_then(|d| d.row(name));
+    let silent = desktop.filter(|d| !d.is_reporting(app.now));
+    let old = server.and_then(|s| old(app, s, desktop));
     // Old readings are quiet, marks and all, so that none looks as if it were so now.
     let shown = |lines: Vec<Line<'static>>| if old.is_some() { quieted(lines) } else { lines };
-    let mut left = vec![("State".to_string(), state(app, server, room(half)))];
+    let mut left = vec![("State".to_string(), state(app, server, desktop, room(half)))];
     let mut right = Vec::new();
     if let Some(v) = vitals {
         let as_of = old.as_ref().map(|what| Line::from(quiet(&format!(" {what}"))));
         left[0].1.extend(as_of.into_iter().chain(shown(machine(v, room(half)))));
         // The rule that lists a problem also marks the reading that it is about.
-        let raised = status::content_problems(name, v);
+        let mut raised = status::content_problems(name, v);
+        raised.retain(|p| desktop.is_none() || desktops::counts(p.kind));
         left.push(("Resources".into(), shown(resources(v, &raised, room(half)))));
         left.push(("Health".into(), shown(health(app, v, &raised, room(half)))));
         let apps = v.apps().len();
         if apps > 0 {
             left.push((format!("Apps {apps}"), shown(apps_lines(v, room(half)))));
         }
-        right.push(("Logins".into(), shown(logins(app, v, &raised, room(w - half)))));
+        right.push(("Logins".into(), shown(logins(app, v, &raised, desktop.is_some(), room(w - half)))));
         right.push(("Recent sudo".into(), shown(sudo(app, v, room(w - half)))));
     }
-    let count = app.problems.iter().filter(|p| p.problem.server == name).count();
-    right.push((format!("Problems {count}"), problems(app, name, room(w - half))));
+    let listed = match app.desktops_open().filter(|_| silent.is_some()) {
+        Some(page) => &page.silent,
+        None => app.listed(),
+    };
+    let mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
+    let (title, lines) = (format!("Problems {}", mine.len()), problems(app, &mine, room(w - half)));
+    right.push(match silent {
+        Some(d) => (format!("Problems when last seen {}", app.local.day_time(d.heard)), quieted(lines)),
+        None => (title, lines),
+    });
     let height = |panes: &[(String, Vec<Line>)]| panes.iter().map(|(_, l)| l.len() + 2).sum::<usize>();
     let all = height(&left).max(height(&right));
     let mut placed = Vec::new();
@@ -169,10 +183,11 @@ fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
 
 /// What to say over the readings of a server when they are from before: it is silent, its newest
 /// files can't be read, or the last check left it out.
-fn old(app: &App, s: &ServerRow) -> Option<String> {
+fn old(app: &App, s: &ServerRow, desktop: Option<&DesktopRow>) -> Option<String> {
+    let silent = desktop.map_or_else(|| app.state(s) == State::Offline, |d| !d.is_reporting(app.now));
     let last = match &s.unreadable {
         Some(_) => "last readable report",
-        None if s.left_out || app.state(s) == State::Offline => "last report",
+        None if s.left_out || silent => "last report",
         None => return None,
     };
     Some(format!("as of its {last}, {}", app.local.day_time(s.seen)))
@@ -200,19 +215,33 @@ fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
     [word].into_iter().chain(arrived).collect()
 }
 
-/// How the server is, and since when; its readings come after this.
-fn state(app: &App, row_of: Option<&ServerRow>, w: usize) -> Vec<Line<'static>> {
+/// Whether the desktop reports, or when it was last seen; with a mark when that is long ago.
+fn desktop_condition(app: &App, d: &DesktopRow) -> Vec<Part> {
+    let (mark, word) = app.desktop_condition(d);
+    if d.is_reporting(app.now) {
+        return vec![vec![mark.with(word)]];
+    }
+    let seen = mark.with(&format!("{word} {}", app.local.day_time_near(d.heard, app.now)));
+    let days = d.days_away(app.now).map(|n| vec![Mark::Look.with(&format!("{n} days"))]);
+    [vec![seen]].into_iter().chain(days).collect()
+}
+
+/// How the machine is, and since when; its readings come after this.
+fn state(app: &App, row_of: Option<&ServerRow>, desktop: Option<&DesktopRow>, w: usize) -> Vec<Line<'static>> {
     let Some(s) = row_of else {
         return vec![Line::from(vec![Span::raw(" "), Mark::Look.with("no file on the hub")])];
     };
     let age = clock::ago(app.now - s.seen);
-    let mut l = row("State", condition(app, s), w);
+    let condition = desktop.map_or_else(|| condition(app, s), |d| desktop_condition(app, d));
+    let mut l = row("State", condition, w);
     l.extend(row("Last report", vec![vec![plain(&app.local.day_time(s.seen))], vec![quiet(&age)]], w));
     if let Some(why) = &s.unreadable {
         l.extend(row("Unreadable", vec![vec![words::kind(ProblemKind::Unreadable).with(why)]], w));
     }
     if s.no_vitals {
-        l.extend(row("Readings", vec![vec![Mark::NotYet.with("no readable file from this server yet")]], w));
+        let machine = desktop.map_or(Side::Servers, |_| Side::Desktops).machine();
+        let nothing = format!("no readable file from this {machine} yet");
+        l.extend(row("Readings", vec![vec![Mark::NotYet.with(&nothing)]], w));
     }
     l
 }
@@ -261,13 +290,16 @@ fn resources(v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
 
 fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
     let says = |key: &str| vec![words::says(key, v.get(key))];
-    let units = match v.get(key::FAILED_UNITS) {
+    let mut units = match v.get(key::FAILED_UNITS) {
         // Past a limit the units share one problem, so the first of them stands for all.
         Some(list) if raised.iter().any(|p| p.kind == ProblemKind::Unit) => {
             list.split_whitespace().map(|unit| vec![words::kind(ProblemKind::Unit).with(unit)]).collect()
         }
         _ => vec![says(key::FAILED_UNITS)],
     };
+    // Only a desktop has such a list; these have failed too, and nobody needs to look.
+    let ignored = v.get(key::FAILED_UNITS_IGNORED).unwrap_or_default().split_whitespace();
+    units.extend(ignored.map(|unit| vec![plain(unit), quiet(" ignored")]));
     let mut smart = vec![says(key::SMART)];
     if matches!(v.get(key::SMART), Some(s) if s != value::NOT_PRESENT && s != value::UNKNOWN) {
         smart.push(vec![quiet("checked daily")]);
@@ -298,7 +330,8 @@ fn apps_lines(v: &Vitals, w: usize) -> Vec<Line<'static>> {
     apps.into_iter().flat_map(app).collect()
 }
 
-fn logins(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
+/// `on_desktop`: who gets in there is its user's own affair, so nothing of it has a mark.
+fn logins(app: &App, v: &Vitals, raised: &[Problem], on_desktop: bool, w: usize) -> Vec<Line<'static>> {
     let mut last = match v.get(key::LAST_LOGIN).map(|s| (s, s.split_once(' '))) {
         Some((s, Some((user, t)))) => match clock::parse_utc_iso(t) {
             Some(t) => vec![vec![plain(user)], vec![quiet(&app.local.day_time(t))]],
@@ -317,7 +350,12 @@ fn logins(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
     };
     let mut l = row("Last login", last, w);
     l.extend(row("Failed logins", vec![failed], w));
-    l.extend(row("fail2ban", vec![vec![words::says(key::FAIL2BAN, v.get(key::FAIL2BAN))]], w));
+    let banned = words::says(key::FAIL2BAN, v.get(key::FAIL2BAN));
+    let banned = match banned.content.strip_prefix(&format!("{} ", Mark::Look.symbol())) {
+        Some(text) if on_desktop => plain(text),
+        _ => banned,
+    };
+    l.extend(row("fail2ban", vec![vec![banned]], w));
     l
 }
 
@@ -380,13 +418,12 @@ fn web_pages(pages: &[WebPage], w: usize) -> Vec<Line<'static>> {
     pages.iter().map(line).collect()
 }
 
-/// This server's problems, each with all of its text.
-fn problems(app: &App, name: &str, w: usize) -> Vec<Line<'static>> {
-    let mine: Vec<_> = app.problems.iter().filter(|p| p.problem.server == name).collect();
+/// This machine's problems, each with all of its text.
+fn problems(app: &App, mine: &[&ProblemRow], w: usize) -> Vec<Line<'static>> {
     if mine.is_empty() {
         return vec![Line::from(vec![Span::raw(" "), Mark::Good.with("none")])];
     }
-    let since = |p: &super::app::ProblemRow| p.since.map(|s| s.full(app.local, app.now)).unwrap_or_default();
+    let since = |p: &ProblemRow| p.since.map(|s| s.full(app.local, app.now)).unwrap_or_default();
     let kind_w = mine.iter().map(|p| width(&p.problem.label())).max().unwrap_or(0).clamp("KIND".len(), KIND_MAX);
     let since_w = mine.iter().map(|p| width(&since(p))).max().unwrap_or(0).max("SINCE".len());
     let kind_col = marks::WIDTH + kind_w;

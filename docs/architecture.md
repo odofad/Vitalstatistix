@@ -52,7 +52,7 @@ last line end=1              vitals                                       dashbo
 | `signals.rs` | TERM, HUP, INT and QUIT end the dashboard, `stix status`, `stix web` and setup’s test fetch properly: their tools are stopped, the terminal is as before |
 | `error.rs` | error kinds and context |
 | `about.rs` | the About page and `stix about` |
-| `tui/` | the dashboard: `app` (state), `splash` (the first screen) and `pulse` (its drawing), `keys`, `frame` (header and foot line), `view` (dashboard) and `servers` (its Servers pane), `server_page` (one server), `pages` (log, help, About, overlays), `run` (terminal loop, background check and ping), `look` (colours), `marks`, `words` (what screens say for stored values), `widgets`, `mockups` and the tests |
+| `tui/` | the dashboard: `app` (state) with `desktops` (that of the desktops' page), `splash` (the first screen) and `pulse` (its drawing), `keys`, `frame` (header and foot line), `view` (dashboard) and `servers` (its list of servers or desktops), `server_page` (one of them), `pages` (log, help, About, overlays), `run` (terminal loop, background check and ping), `look` (colours), `marks`, `words` (what screens say for stored values), `widgets`, `mockups` and the tests |
 
 The help text is `share/help.txt` and the crate list `share/third-party.txt`; both are compiled
 into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`).
@@ -94,7 +94,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 6. `stix status` prints the list; the dashboard draws it.
    Then, with a `desktop_user=` line in the config, steps 1 to 5 once more for the desktops, in
    `~/.cache/stix/desktops/`, with the time that is left and the desktops' rules (docs/PLAN.md,
-   "Desktops"). `stix status --desktops` prints after that. In the dashboard the check runs in a
+   "Desktops"). `stix status --desktops` prints after that; the dashboard shows the
+   servers as soon as they are known, and the desktops when they are. In the dashboard the check runs in a
    background thread, and another one reads the keys, so the screen keeps working whatever
    either of them waits for.
 

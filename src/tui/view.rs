@@ -1,5 +1,5 @@
-//! Drawing the dashboard (docs/mockups/stix.md): the Hub box and the Problems table; `servers`
-//! has the third pane. Pure: it reads the [`App`] only.
+//! Drawing the dashboard (docs/mockups/stix.md): the Hub box and the Problems table, of the servers
+//! or on the desktops' page of those; `servers` has the third pane. Pure: it reads the [`App`] only.
 
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
@@ -7,6 +7,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
 use super::app::{App, FirstCheck, Pane, ProblemRow, Screen, ServerRow};
+use super::desktops::DesktopsPage;
 use super::look;
 use super::marks::{self, selected, Mark};
 use super::widgets::{
@@ -16,6 +17,7 @@ use super::{frame, pages, servers, words};
 use super::{MIN_H, MIN_W};
 use crate::clock;
 use crate::fetch::HubError;
+use crate::side::Side;
 use crate::status::{Problem, ProblemKind, State, FRESH_UNDER};
 
 /// The labels in the Hub box; a long name of the hub gets more, up to the second.
@@ -23,9 +25,8 @@ const LABEL_W: usize = 15;
 const LABEL_MAX: usize = 26;
 /// The most lines that a reason gets in the Hub box.
 const REASON_ROWS: usize = 3;
-/// The narrowest and widest KIND, and the narrowest SERVER. The widest is a quarter of the pane.
+/// The narrowest and widest KIND. The widest SERVER or DESKTOP is a quarter of the pane.
 const KIND_W: (usize, usize) = (4, 12);
-const NAME_MIN: usize = 6;
 
 pub fn draw(f: &mut Frame, app: &App) {
     draw_screen(f, app);
@@ -62,20 +63,23 @@ fn columns(area: Rect) -> [Rect; 2] {
     Layout::horizontal([Constraint::Ratio(8, 15), Constraint::Ratio(7, 15)]).areas(page)
 }
 
-/// Where the Servers pane is: the ping window covers exactly it.
+/// Where the list of servers or desktops is: the ping window covers exactly it.
 pub fn servers_area(area: Rect) -> Rect {
     columns(area)[1]
 }
 
 fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] = columns(area);
+    servers::draw(f, app, right);
+    if app.desktops_open().is_some() {
+        return draw_problems(f, app, left);
+    }
     let inner = usize::from(left.width.saturating_sub(2));
     let hub = hub_lines(app, inner);
     let height = u16::try_from(hub.len() + 2).unwrap_or(u16::MAX);
     let [top, below] = Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(left);
     f.render_widget(Paragraph::new(cut_lines(hub, inner)).block(pane("Hub", InUse::No, app.depth)), top);
     draw_problems(f, app, below);
-    servers::draw(f, app, right);
 }
 
 /// A pane's text before the first answer.
@@ -150,7 +154,7 @@ fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
 
 /// Why there is no new answer, in whole sentences: what is so, what the tool said, what the
 /// screen still shows, and what to do.
-fn failure(app: &App, w: usize, what: &str, reason: Option<&str>, to_do: &str) -> Vec<Line<'static>> {
+pub fn failure(app: &App, w: usize, what: &str, reason: Option<&str>, to_do: &str) -> Vec<Line<'static>> {
     let room = w.saturating_sub(2 + marks::WIDTH);
     let below = |text: String| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
     let mut lines = Vec::new();
@@ -168,32 +172,67 @@ fn failure(app: &App, w: usize, what: &str, reason: Option<&str>, to_do: &str) -
     lines
 }
 
-/// The widths of KIND and SERVER, from all the rows, so that they don't change while scrolling.
-fn problem_columns(problems: &[ProblemRow], w: usize) -> (usize, usize) {
+/// The widths of KIND and of the machine's name under its head, from all the rows, so that they don't
+/// change while scrolling.
+fn problem_columns(problems: &[ProblemRow], machine: &str, w: usize) -> (usize, usize) {
     let widest = |text: fn(&Problem) -> String| problems.iter().map(|r| width(&text(&r.problem))).max().unwrap_or(0);
     let kind = widest(Problem::label).clamp(KIND_W.0, KIND_W.1);
-    (kind, widest(|p| p.server.clone()).clamp(NAME_MIN, (w / 4).max(NAME_MIN)))
+    (kind, widest(|p| p.server.clone()).clamp(width(machine), (w / 4).max(width(machine))))
 }
 
 fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
-    let focused = app.focus == Pane::Problems;
-    let block =
-        pane(&format!("Problems {}", app.problems.len()), InUse::when(focused && !app.window_open()), app.depth);
+    let focused = app.pane() == Pane::Problems;
+    let problems = app.listed();
+    let block = pane(&format!("Problems {}", problems.len()), InUse::when(focused && !app.window_open()), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let (w, h) = (usize::from(inner.width), usize::from(inner.height));
-    let mut lines = match app.waiting() {
+    let desktops = app.desktops_open();
+    let waiting = if desktops.is_some() { app.waiting_for_desktops() } else { app.waiting() };
+    let foot = desktops.map_or_else(|| vec![CURRENT_ONLY.to_string()], |d| who_is_listed(d, w));
+    let mut lines = match waiting {
         Some(first) => vec![no_answer_yet(first)],
-        None if app.problems.is_empty() => nothing_wrong(app),
-        None => problem_table(app, focused, w, h),
+        None if problems.is_empty() => {
+            let mut lines = nothing_wrong(app);
+            if desktops.is_some() {
+                lines.resize(h.saturating_sub(foot.len()).max(lines.len()), Line::raw(""));
+                lines.extend(foot.iter().map(|text| foot_line(text)));
+            }
+            lines
+        }
+        None => problem_table(app, focused, w, h, &foot),
     };
     lines.truncate(h);
     f.render_widget(Paragraph::new(cut_lines(lines, w)), inner);
 }
 
-/// The heads, as many rows as there is room for, and a line under them at the bottom.
-fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'static>> {
-    let (kind_w, name_w) = problem_columns(&app.problems, w);
+const CURRENT_ONLY: &str = "Current problems only. Resolved ones are in the log.";
+
+fn foot_line(text: &str) -> Line<'static> {
+    Line::from(quiet(&format!(" {text}")))
+}
+
+/// What a list of the desktops' problems leaves out: a desktop that is off or away is not in it.
+fn who_is_listed(d: &DesktopsPage, w: usize) -> Vec<String> {
+    let mut lines = vec!["Only desktops that are reporting are listed here.".to_string()];
+    let others: Vec<String> = d.silent_with_problems().into_iter().map(str::to_string).collect();
+    if !others.is_empty() {
+        let says = if others.len() == 1 { "other" } else { "others" };
+        let start = format!("{} {says} had a problem when last seen: ", others.len());
+        let names = as_many_as_fit(&others, ", ", w.saturating_sub(width(&start) + 2));
+        lines.push(start + &names);
+    }
+    lines
+}
+
+/// The heads, as many rows as there is room for, and `below` at the bottom. When not all rows show, how
+/// many don't stands there too: before what the desktops' page always says, or in place of the servers'
+/// one line.
+fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String]) -> Vec<Line<'static>> {
+    let (problems, sel) = (app.listed(), app.selection(Pane::Problems));
+    let machine = app.desktops_open().map_or(Side::Servers, |_| Side::Desktops).machine().to_uppercase();
+    let (kind_w, name_w) = problem_columns(problems, &machine, w);
+    let always = if app.desktops_open().is_some() { below } else { &[] };
     // Up to PROBLEM: a space, the selection, the mark, and two columns.
     let before = 1 + 2 * marks::WIDTH + kind_w + name_w + 2 * GAP.len();
     let room = w.saturating_sub(before + 1);
@@ -211,12 +250,15 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'stat
         Line::from(spans)
     };
     let heads =
-        format!("{}{}{GAP}{}{GAP}", " ".repeat(1 + 2 * marks::WIDTH), fit("KIND", kind_w), fit("SERVER", name_w));
+        format!("{}{}{GAP}{}{GAP}", " ".repeat(1 + 2 * marks::WIDTH), fit("KIND", kind_w), fit(&machine, name_w));
     let mut lines = vec![line(vec![quiet(&heads)], "PROBLEM", "", "SINCE", quiet)];
-    let rows = h.saturating_sub(2);
-    let top = top_for(app.prob_sel, rows);
-    for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
-        let on = i == app.prob_sel;
+    let mut rows = h.saturating_sub(1 + below.len());
+    if problems.len() > rows {
+        rows = h.saturating_sub(2 + always.len());
+    }
+    let top = top_for(sel, rows);
+    for (i, r) in problems.iter().enumerate().skip(top).take(rows) {
+        let on = i == sel;
         let left = vec![
             Span::raw(" "),
             selected(on),
@@ -229,25 +271,33 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'stat
         // The other pane keeps its place too; the bar is where the keys go.
         lines.push(if on && focused { look::bar(row, w) } else { row });
     }
-    lines.resize(h.saturating_sub(1), Line::raw(""));
-    let foot = hidden(top, app.problems.len().saturating_sub(top + rows), "");
-    let foot = foot.unwrap_or_else(|| "Current problems only. Resolved ones are in the log.".into());
-    lines.push(Line::from(quiet(&format!(" {foot}"))));
+    let foot = match hidden(top, problems.len().saturating_sub(top + rows), "") {
+        Some(rest) => [&[rest], always].concat(),
+        None => below.to_vec(),
+    };
+    lines.resize(h.saturating_sub(foot.len()), Line::raw(""));
+    lines.extend(foot.iter().map(|text| foot_line(text)));
     lines
 }
 
+pub const NO_DESKTOP_YET: &str = "No desktop has reported yet.";
+
 /// What the Problems pane says without a problem, and nothing that isn't so.
 fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
-    let all = app.servers.len();
     let minutes = FRESH_UNDER.as_secs() / 60;
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
-    let reported = app.servers.iter().filter(fresh).count();
-    let servers = match (reported, all) {
+    let (reported, all, side) = match app.desktops_open() {
+        Some(d) => (d.rows.iter().filter(|r| r.is_reporting(app.now)).count(), d.row_count(), Side::Desktops),
+        None => (app.servers.iter().filter(fresh).count(), app.servers.len(), Side::Servers),
+    };
+    let machine = side.machine();
+    let machines = match (reported, all) {
+        (_, 0) if side == Side::Desktops => NO_DESKTOP_YET.to_string(),
         (_, 0) => "No server has a file on the hub yet.".to_string(),
-        (1, 1) => format!("The one server reported in the last {minutes} minutes."),
-        (n, _) if n == all => format!("All {all} servers reported in the last {minutes} minutes."),
-        (n, _) => format!("{n} of {all} servers reported in the last {minutes} minutes."),
+        (1, 1) => format!("The one {machine} reported in the last {minutes} minutes."),
+        (n, _) if n == all => format!("All {all} {machine}s reported in the last {minutes} minutes."),
+        (n, _) => format!("{n} of {all} {machine}s reported in the last {minutes} minutes."),
     };
     let first = match app.error {
         None => Mark::Good.with("Nothing needs attention"),
@@ -255,7 +305,7 @@ fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     };
     let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
     let first = Line::from(vec![Span::raw(" "), first]);
-    vec![first, Line::raw(""), below(&servers), below("Resolved problems are in the log.")]
+    vec![first, Line::raw(""), below(&machines), below("Resolved problems are in the log.")]
 }
 
 pub fn quiet(s: &str) -> Span<'static> {

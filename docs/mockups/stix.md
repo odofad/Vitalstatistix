@@ -35,6 +35,12 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
   text. The programs on it with a web
   page have a pane below that, when there are any. When the page is higher than the screen, the last row counts the lines that don't show.
+- **Desktops** (2; 1 is the servers), only on a client that reads them: Problems of the desktops that
+  are reporting, with two lines at the bottom about the others, and every desktop with a file, the last
+  heard from first, then the expected ones that never reported. Silence is no problem: "reporting" is
+  blue and "last seen" grey. In yellow at the end of that line: how many problems it had then, and the
+  days once they are 30. The header has both pages with their counts, the open one bold; each keeps its
+  selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or "before" one. c clears but keeps open
@@ -58,6 +64,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Enter / d | Detail |
 | p | Ping |
 | r | Check the hub now (also every 10 minutes) |
+| 1 / 2 | Servers / Desktops, from the lists and the log; only with desktops |
 | l / L | Log; there c clear, e export |
 | F1 / ? | Help; there a About |
 
@@ -663,6 +670,299 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ Current problems only. Resolved ones are in the log.         ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Tab servers   l log   r check now   F1 all keys   q quit
+```
+
+## Desktops page (2), 150x42
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✖ 2 ! 2                                                 laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 4 ─────────────────────────────────────────────────────────────────╮╭─ Desktops 6 ───────────────────────────────────────────────────────╮
+│     KIND   DESKTOP  PROBLEM                                            SINCE ││ ▶ edit01       ● reporting  17:31   1 min ago                      │
+│ ▶ ✖ SMART  edit02   a drive reports a SMART failure                    09:10 ││   Address      10.8.0.101                                          │
+│   ✖ DISK   edit01   home disk 93% full                                16 Dec ││   Up           0d 8h     Login  user1  17 Dec 09:02                │
+│   ! UNIT   sound01  jackd.service failed                               16:40 ││   Upgraded     14 Dec 2026                                         │
+│   ! CLOCK  edit02   clock 9 min behind the hub's                       17:20 ││                                                                    │
+│                                                                              ││   edit02       ● reporting  17:30   2 min ago                      │
+│                                                                              ││   Address      10.8.0.102                                          │
+│                                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44                │
+│                                                                              ││   Upgraded     14 Dec 2026   ! updates waiting                     │
+│                                                                              ││                                                                    │
+│                                                                              ││   sound01      ● reporting  17:26   6 min ago                      │
+│                                                                              ││   Address      10.8.0.105  192.168.1.71                            │
+│                                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20                │
+│                                                                              ││   Upgraded     14 Dec 2026                                         │
+│                                                                              ││                                                                    │
+│                                                                              ││   grade01      ○ last seen 14 Dec 18:05                ! 1 problem │
+│                                                                              ││   Address      10.8.0.110                                          │
+│                                                                              ││   Up           —         Login  user2  14 Dec 08:15                │
+│                                                                              ││   Upgraded     2 Dec 2026                                          │
+│                                                                              ││                                                                    │
+│                                                                              ││   render03     ○ last seen 11 Nov 09:12                  ! 36 days │
+│                                                                              ││   Address      10.8.0.113                                          │
+│                                                                              ││   Up           —         Login  user3  10 Nov 09:30                │
+│                                                                              ││   Upgraded     8 Nov 2026                                          │
+│                                                                              ││                                                                    │
+│                                                                              ││   cut04        ○ never reported                                    │
+│                                                                              ││   Address      —                                                   │
+│                                                                              ││   Up           —         Login  —                                  │
+│                                                                              ││   Upgraded     —                                                   │
+│                                                                              ││                                                                    │
+│                                                                              ││                                                                    │
+│                                                                              ││                                                                    │
+│                                                                              ││                                                                    │
+│                                                                              ││                                                                    │
+│                                                                              ││                                                                    │
+│ Only desktops that are reporting are listed here.                            ││                                                                    │
+│ 1 other had a problem when last seen: grade01                                ││                                                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────╯
+ Enter details   Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
+## Desktops page (2), 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✖ 2 ! 2                   laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 4 ─────────────────────────────────────────────────╮╭─ Desktops 6 ─────────────────────────────────────────╮
+│     KIND   DESKTOP  PROBLEM                            SINCE ││ ▶ edit01       ● reporting  17:31   1 min ago        │
+│ ▶ ✖ SMART  edit02   a drive reports a SMART failure    09:10 ││   Address      10.8.0.101                            │
+│   ✖ DISK   edit01   home disk 93% full                16 Dec ││   Up           0d 8h     Login  user1  17 Dec 09:02  │
+│   ! UNIT   sound01  jackd.service failed               16:40 ││   Upgraded     14 Dec 2026                           │
+│   ! CLOCK  edit02   clock 9 min behind the hub's       17:20 ││                                                      │
+│                                                              ││   edit02       ● reporting  17:30   2 min ago        │
+│                                                              ││   Address      10.8.0.102                            │
+│                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   sound01      ● reporting  17:26   6 min ago        │
+│                                                              ││   Address      10.8.0.105  192.168.1.71              │
+│                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   grade01      ○ last seen 14 Dec 18:05  ! 1 problem │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+│ 1 other had a problem when last seen: grade01                ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Enter details   Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
+## Desktops page, further down, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✖ 2 ! 2                   laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 4 ─────────────────────────────────────────────────╮╭─ Desktops 6 ─────────────────────────────────────────╮
+│     KIND   DESKTOP  PROBLEM                            SINCE ││   edit01       ● reporting  17:31   1 min ago        │
+│ ▶ ✖ SMART  edit02   a drive reports a SMART failure    09:10 ││   Address      10.8.0.101                            │
+│   ✖ DISK   edit01   home disk 93% full                16 Dec ││   Up           0d 8h     Login  user1  17 Dec 09:02  │
+│   ! UNIT   sound01  jackd.service failed               16:40 ││   Upgraded     14 Dec 2026                           │
+│   ! CLOCK  edit02   clock 9 min behind the hub's       17:20 ││                                                      │
+│                                                              ││   edit02       ● reporting  17:30   2 min ago        │
+│                                                              ││   Address      10.8.0.102                            │
+│                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   sound01      ● reporting  17:26   6 min ago        │
+│                                                              ││   Address      10.8.0.105  192.168.1.71              │
+│                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││ ▶ grade01      ○ last seen 14 Dec 18:05  ! 1 problem │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+│ 1 other had a problem when last seen: grade01                ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Enter details   p ping   Tab problems   1 servers   l log   F1 all keys
+```
+
+## Detail of a desktop that doesn't report, 120x36
+
+```text
+ stix   Desktops > grade01                                    laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ○ last seen 14 Dec 18:05                 ││ Last login      user2   14 Dec 2026 08:15                │
+│ Last report     14 Dec 2026 18:05   2 days ago           ││ Failed logins   0 in the last hour                       │
+│ as of its last report, 14 Dec 2026 18:05                 ││ fail2ban        — not installed                          │
+│ Hostname        grade01                                  │╰──────────────────────────────────────────────────────────╯
+│ Uptime          0d 8h                                    │╭─ Recent sudo ────────────────────────────────────────────╮
+│ Addresses       10.8.0.110                               ││ none                                                     │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+╭─ Resources ──────────────────────────────────────────────╮╭─ Problems when last seen 14 Dec 2026 18:05 ──────────────╮
+│ Load            0.76   1 core                            ││   KIND  PROBLEM                                    SINCE │
+│ Load %          76 %                                     ││ ✖ ZFS   a ZFS pool is not healthy      14 Dec 2026 11:30 │
+│ Memory used     22 %                                     ││                                                          │
+│ Root disk       26 %                                     ││                                                          │
+│ GPU             — none fitted                            ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             ✖ not healthy                            ││                                                          │
+│ Failed units    none                                     ││                                                          │
+│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ Updates         last 2 Dec 2026   none waiting           ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
+```
+
+## Detail of a desktop that reports, 120x36
+
+```text
+ stix   Desktops > sound01                                    laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ● reporting                              ││ Last login      admin   17 Dec 2026 14:20   over ssh     │
+│ Last report     17 Dec 2026 17:26   6 min ago            ││ Failed logins   0 in the last hour                       │
+│ Hostname        sound01                                  ││ fail2ban        2 addresses banned                       │
+│ Uptime          0d 8h                                    │╰──────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.105   192.168.1.71                │╭─ Recent sudo ────────────────────────────────────────────╮
+╰──────────────────────────────────────────────────────────╯│ none                                                     │
+╭─ Resources ──────────────────────────────────────────────╮╰──────────────────────────────────────────────────────────╯
+│ Load            0.76   1 core                            │╭─ Problems 1 ─────────────────────────────────────────────╮
+│ Load %          76 %                                     ││   KIND  PROBLEM                                    SINCE │
+│ Memory used     22 %                                     ││ ! UNIT  jackd.service failed           17 Dec 2026 16:40 │
+│ Root disk       26 %                                     ││                                                          │
+│ GPU             — none fitted                            ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             — not used                               ││                                                          │
+│ Failed units    ! jackd.service   cups.service ignored   ││                                                          │
+│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ Updates         last 14 Dec 2026   none waiting          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+╭─ Web pages ───────────────────────────────────────────────────────────────────────────── reported 17 Dec 2026 17:26 ─╮
+│ CUPS  http://localhost:631  this machine only                                                                        │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
+```
+
+## Dashboard of a client that reads desktops too, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✖ 2 ! 2                   laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.1                              │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05  │
+╭─ Problems 15 ────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
+│ ▶ ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   dl385        ✓ fresh    17:30   2 min ago          │
+│   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.12  192.168.1.50               │
+│   ✖ ZFS       dl385     a ZFS pool is not healthy      16:50 ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│   ✖ SMART     dl385     a drive reports a SMART failu… 16:50 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││                                                      │
+│   ! MISSING   web03     no file on the hub             17:00 ││   gw02         ✓ fresh    17:30   2 min ago          │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Address      10.8.0.20  203.0.113.7                │
+│   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│   ! MAGVAULT  dl385     zmag-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026                           │
+│   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
+│   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   build01      ✓ fresh    17:29   3 min ago          │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.31                             │
+│   ! CPU       build01   load 19.5 on 8 cores           17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
+│   ! MEM       build01   memory 93% used                17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy                   17:00 ││                                                      │
+│                                                              ││   media01      ✓ fresh    17:29   3 min ago          │
+│                                                              ││   Address      10.8.0.40  192.168.1.60               │
+│                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
+│                                                              ││   Address      10.8.0.55                             │
+│                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││   4 more below                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Enter details   Tab servers   2 desktops   l log   r check now   F1 all keys
+```
+
+## Desktops page before any desktop has reported, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✓ no problems             laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 0 ─────────────────────────────────────────────────╮╭─ Desktops 0 ─────────────────────────────────────────╮
+│ ✓ Nothing needs attention                                    ││ No desktop has reported yet.                         │
+│                                                              ││ On a desktop: sudo stix setup desktop --hub ADDR     │
+│   No desktop has reported yet.                               ││                                                      │
+│   Resolved problems are in the log.                          ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab desktops   1 servers   l log   r check now   F1 all keys
 ```
 
 ## Dashboard in a terminal without colours, 120x36

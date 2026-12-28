@@ -15,11 +15,12 @@ use crate::error::Result;
 use crate::fetch::{self, Cached, Config, Fetched, HubError, Limits, Paths, Warning};
 use crate::problemlog;
 use crate::side::Side;
+use crate::since::Starts;
 use crate::status::{self, HubView, Problem, ProblemKind, ServerView};
 use crate::vitals::{key, Vitals};
 
 /// Not heard from for this long, a desktop gets a mark: perhaps it is gone for good.
-const LONG_AGO: Duration = Duration::from_secs(30 * 24 * 3600);
+pub const LONG_AGO: Duration = Duration::from_secs(30 * 24 * 3600);
 
 /// The part of a check that is still to come once the servers are known. It has the check's lock until
 /// it is dropped.
@@ -40,8 +41,13 @@ pub struct Desktops {
     pub rows: Vec<Desktop>,
     /// Those of the desktops that report, and why the desktops could not be read, if so.
     pub problems: Vec<Problem>,
-    /// How many have a file on the hub; `None` when its folder could not be read.
-    files: Option<usize>,
+    /// Those that are open but not listed, because their desktop doesn't report.
+    pub silent: Vec<Problem>,
+    /// When each open problem appeared, from the problem log.
+    pub since: Starts,
+    pub fetched: Fetched,
+    /// When the check ran.
+    pub at: SystemTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,9 +63,9 @@ pub struct Desktop {
 /// When a desktop was heard from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seen {
-    /// Within the last 15 minutes.
-    Reporting,
-    /// Then, by this client's clock, in epoch seconds.
+    /// Within the last 15 minutes: then, by this client's clock, in epoch seconds.
+    Reporting(i64),
+    /// Longer ago: then.
     Last(i64),
     /// It is expected, and has no file on the hub.
     Never,
@@ -92,29 +98,31 @@ impl<'a> Rest<'a> {
         let fetched = fetch::refresh(cfg, &paths, now, time, &|| ())?;
         // The servers' part has that in the log already.
         let hub_away = matches!(self.hub_error, Some(HubError::Unreachable(_)));
-        judged(cfg, &paths.log, &fetched, now, !hub_away)
+        judged(cfg, &paths.log, fetched, now, !hub_away)
     }
 }
 
 /// Judges what a fetch gave, and records it unless there is nothing new to know.
-fn judged(cfg: &Config, log: &Path, fetched: &Fetched, now: SystemTime, record: bool) -> Result<Desktops> {
+fn judged(cfg: &Config, log: &Path, fetched: Fetched, now: SystemTime, record: bool) -> Result<Desktops> {
     let last = problemlog::last_open(log, Side::Desktops)?;
-    let Judged { rows, mut listed, silent } = judge(cfg, fetched, &last, now);
-    listed.extend(folder(cfg, fetched));
+    let Judged { rows, mut listed, silent } = judge(cfg, &fetched, &last, now);
+    listed.extend(folder(cfg, &fetched));
     status::sort_stable(&mut listed);
     if record {
         let open: Vec<Problem> = listed.iter().chain(&silent).cloned().collect();
-        problemlog::record(log, Side::Desktops, &open, &check::starts(fetched, &listed), now)?;
+        problemlog::record(log, Side::Desktops, &open, &check::starts(&fetched, &listed), now)?;
     }
     status::serious_first(&mut listed);
-    Ok(Desktops { rows, problems: listed, files: fetched.listed.as_ref().map(std::collections::BTreeSet::len) })
+    let since = problemlog::open_since(log, Side::Desktops)?;
+    Ok(Desktops { rows, problems: listed, silent, since, fetched, at: now })
 }
 
 impl Desktops {
     /// "3 desktops, 1 reporting"; `None` when the hub's folder could not be read.
     pub fn counted(&self) -> Option<String> {
-        let reporting = self.rows.iter().filter(|d| d.seen == Seen::Reporting).count();
-        self.files.map(|n| format!("{}, {reporting} reporting", status::count(n, Side::Desktops.machine())))
+        let reporting = self.rows.iter().filter(|d| matches!(d.seen, Seen::Reporting(_))).count();
+        let files = self.fetched.listed.as_ref()?.len();
+        Some(format!("{}, {reporting} reporting", status::count(files, Side::Desktops.machine())))
     }
 }
 
@@ -144,9 +152,10 @@ fn judge(cfg: &Config, fetched: &Fetched, all: &[Problem], now: SystemTime) -> J
     };
     for c in &fetched.servers {
         let ago = heard(c);
-        let (mut seen, mut open) = (Seen::Reporting, 0);
+        let then = clock::epoch(now) - i64::try_from(ago.as_secs()).unwrap_or(i64::MAX);
+        let (mut seen, mut open) = (Seen::Reporting(then), 0);
         if ago >= status::FRESH_UNDER {
-            seen = Seen::Last(clock::epoch(now) - i64::try_from(ago.as_secs()).unwrap_or(i64::MAX));
+            seen = Seen::Last(then);
             let still = last(&c.name);
             open = still.len();
             silent.extend(still);
@@ -186,15 +195,20 @@ fn heard(c: &Cached) -> Duration {
 /// reading without an answer keeps. How busy it is and who gets in is its user's own affair, and it is
 /// never late.
 fn problems(c: &Cached, fetched: &Fetched, open: &[Problem]) -> Vec<Problem> {
-    use ProblemKind::{Cpu, Fail2ban, Gpu, Logins, Mem};
     let view = check::view(c, fetched.hub_now);
     let future = view.future.map(|f| status::Future { seen_for: Duration::ZERO, ..f });
     let view = [ServerView { age: Duration::ZERO, future, ..view }];
     let mut found = status::judge(HubView { address: "", error: None }, &view);
     let still = status::still_open(&view, &found, open);
     found.extend(still.listed);
-    found.retain(|p| !matches!(p.kind, Cpu | Mem | Gpu | Logins | Fail2ban) && !idle_check(p, view[0].vitals));
+    found.retain(|p| counts(p.kind) && !idle_check(p, view[0].vitals));
     found
+}
+
+/// Whether this kind is a problem on a desktop.
+pub fn counts(kind: ProblemKind) -> bool {
+    use ProblemKind::{Cpu, Fail2ban, Gpu, Logins, Mem};
+    !matches!(kind, Cpu | Mem | Gpu | Logins | Fail2ban)
 }
 
 /// Whether this is a CHECK only about readings that are no problem on a desktop. A tool that hung is told
@@ -216,7 +230,6 @@ mod tests {
     use crate::listing::{Known, Plan};
     use crate::problemlog::{entries, Event};
     use crate::pull::Pulled;
-    use crate::since::Starts;
     use std::fs;
     use std::path::PathBuf;
 
@@ -267,7 +280,7 @@ mod tests {
 
         fn judge(&self, minute: i64, pulled: Pulled, record: bool) -> Desktops {
             let fetched = fetch::take_in(pulled, &self.paths, &self.dir.join("in"), at(minute)).unwrap();
-            judged(&self.cfg, &self.paths.log, &fetched, at(minute), record).unwrap()
+            judged(&self.cfg, &self.paths.log, fetched, at(minute), record).unwrap()
         }
 
         fn check(&self, minute: i64) -> Desktops {
@@ -308,6 +321,10 @@ mod tests {
         Desktop { name: name.into(), seen, open, long_ago }
     }
 
+    fn reporting(minute: i64) -> Seen {
+        Seen::Reporting(clock::epoch(at(minute)))
+    }
+
     fn last(minute: i64) -> Seen {
         Seen::Last(clock::epoch(at(minute)))
     }
@@ -320,7 +337,7 @@ mod tests {
         hub.put("pc1", report(0, &[("failed_units", "a.service"), ("root_pct", "95")]), 0);
         let found = hub.check(14);
         assert_eq!(lines(&found), ["DISK  pc1  root disk 95% full", "UNIT  pc1  a.service failed"]);
-        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false)]);
+        assert_eq!(found.rows, [row("pc1", reporting(0), 0, false)]);
         assert_eq!(found.counted().unwrap(), "1 desktop, 1 reporting");
         for (minute, long_ago) in [(15, false), (36, false), (30 * DAY - 1, false), (30 * DAY, true)] {
             let found = hub.check(minute);
@@ -410,7 +427,7 @@ mod tests {
             hub.check(minute + 1);
         }
         let found = hub.check(62);
-        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false)]);
+        assert_eq!(found.rows, [row("pc1", reporting(60), 0, false)]);
         assert!(lines(&found).len() == 1 && lines(&found)[0].starts_with("UNREADABLE  pc1  "), "{found:?}");
         let found = hub.check(80);
         assert_eq!((lines(&found).len(), &found.rows), (0, &vec![row("pc1", last(60), 1, false)]));
@@ -423,7 +440,7 @@ mod tests {
         assert_eq!(lines(&hub.check(1)), ["CLOCK  pc1  clock 20 min behind the hub's"]);
         hub.put("pc1", report(10, &[]), 1000);
         assert_eq!(lines(&hub.check(10)), ["CLOCK  pc1  file dated 16 h in the future"]);
-        assert_eq!(hub.check(24).rows[0].seen, Seen::Reporting);
+        assert_eq!(hub.check(24).rows[0].seen, reporting(10));
         let found = hub.check(26);
         assert_eq!((lines(&found).len(), found.rows[0].seen), (0, last(10)), "the same date for 15 minutes");
     }
@@ -434,7 +451,7 @@ mod tests {
         hub.put("pc1", report(0, &[]), 0);
         let found = hub.check(1);
         assert_eq!(lines(&found), [""; 0]);
-        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false), row("pc2", Seen::Never, 0, false)]);
+        assert_eq!(found.rows, [row("pc1", reporting(0), 0, false), row("pc2", Seen::Never, 0, false)]);
         assert_eq!(found.counted().unwrap(), "1 desktop, 1 reporting");
     }
 

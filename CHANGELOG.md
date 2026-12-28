@@ -13,7 +13,12 @@ Updating
   adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
   them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
 
-Desktops (the dashboard doesn't show them yet)
+Desktops
+- The dashboard has a page for them: `2` opens it and `1` the servers again, also from the log. It
+  lists the problems of the desktops that are reporting, and every desktop with when it was last seen.
+  "! 1 problem" marks one that had a problem then, "! 36 days" one that nobody has seen for 30 days
+  or more, and "never reported" one that you expect (`expect_desktop=NAME`). A client that reads no
+  desktops looks as before.
 - `stix status --desktops` prints the desktops' problems, with exit codes like those of `stix status`,
   which stays about the servers. A desktop that is off or away is no problem. What was wrong with it
   stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't
