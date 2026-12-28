@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{home, say, temp_beside, HOST_MAX, VITALS_USER};
+use super::account::SERVERS;
+use super::{home, say, temp_beside, HOST_MAX};
 use crate::config::{self, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, ConfigLine};
@@ -40,7 +41,7 @@ pub(super) fn test_pull() -> Result<()> {
 /// isn't there yet goes to the end. Of two `hub=` lines the checks go by the last, so both get the
 /// address: neither may say something that isn't so.
 pub(super) fn render_client_config(old: &str, hub: &str) -> String {
-    let own = [("hub=", hub), ("user=", VITALS_USER)];
+    let own = [("hub=", hub), ("user=", SERVERS.user)];
     let mut new = String::new();
     for line in old.split_inclusive('\n') {
         let said = line.trim();
@@ -137,7 +138,7 @@ mod tests {
             assert_eq!(render_client_config(old, "10.77.0.1"), new);
             assert_eq!(render_client_config(new, "10.77.0.1"), new, "again changes nothing");
             let read = fetch::parse_config(new).unwrap();
-            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.77.0.1", VITALS_USER));
+            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.77.0.1", SERVERS.user));
             assert_eq!(read.expect, fetch::parse_config(&(old.to_string() + "\nhub=a")).unwrap().expect);
         }
     }

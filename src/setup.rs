@@ -15,6 +15,7 @@ use crate::config::{self, quoted};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::private::{self, shown};
 
+mod account;
 mod client;
 mod hub;
 mod join;
@@ -24,7 +25,6 @@ pub use hub::{hub_add_key, hub_forget, setup_hub};
 pub use join::{join, parse_join_opts, Role};
 
 const DEFAULT_FILE: &str = "/etc/default/stix";
-const VITALS_USER: &str = "vitals";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
 const NODE_DIR: &str = "/etc/stix";
 

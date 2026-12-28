@@ -4,46 +4,25 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use super::account::{Account, DESKTOPS, SERVERS};
 use super::node::{node_of, run_collector_once, say_web_list_faults};
 use super::{
-    fingerprint_of, hostname_of, read_if_there, require, run_ok, say, short_hostname, usage, write_atomic, Machine,
-    RunBy, DEFAULT_FILE, NODE_DIR, SSHD_CONF, VITALS_USER,
+    fingerprint_of, hostname_of, read_if_there, require, run_ok, say, usage, write_atomic, Machine, RunBy,
+    DEFAULT_FILE, NODE_DIR, SSHD_CONF,
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch;
 use crate::sshkey::{self, Label, PublicKey};
 
-/// The `vitals` account's chroot: root-owned, so the account sees nothing else.
-const CHROOT: &str = "/var/server-status";
-/// The vitals files on the hub's own disk, and as the `vitals` account sees them.
-const HUB_DIR: &str = "/var/server-status/files";
-#[cfg(test)]
-const REMOTE_DIR: &str = fetch::REMOTE_DIR;
-const VITALS_HOME: &str = "/var/lib/vitals";
-/// Root-owned key list for `vitals` (the account must not own it).
-const KEYS_DIR: &str = "/etc/stix/authorized_keys";
 const SSHD: &str = "/usr/sbin/sshd";
 const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 
-/// The sshd block that limits `vitals` to SFTP (docs/PLAN.md, "Hub").
-pub const SSHD_CONF_TEXT: &str = "\
-# Written by `stix setup hub`. The vitals account may only move files over SFTP,
-# inside /var/server-status, with a key list it cannot change. It can't make folders
-# or links, rename, delete, or change permissions or times by name either (-P).
-# fsetstat stays allowed: scp uses it to cut a file to its new length.
-Match User vitals
-    AuthorizedKeysFile /etc/stix/authorized_keys/%u
-    ChrootDirectory /var/server-status
-    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
-    PasswordAuthentication no
-    PermitTTY no
-    DisableForwarding yes
-    AllowTcpForwarding no
-    X11Forwarding no
-";
+/// The sshd blocks that limit both accounts to SFTP (docs/PLAN.md, "Hub").
+const SSHD_CONF_TEXT: &str = include_str!("stix.conf");
 
-/// `sudo stix setup hub`: the vitals account, its folder, the sshd block, the role.
+/// `sudo stix setup hub`: the two accounts with their folders and key lists, the sshd blocks, the
+/// role. On a hub that is set up already it adds what is missing.
 ///
 /// # Errors
 /// Any failed step, with the tool's own message.
@@ -65,71 +44,94 @@ fn make_hub(on: &Machine) -> Result<()> {
             ),
         ));
     }
-    // Set up before? Then a missing key list is a lost one, not a first run.
-    let was_hub = on.at(SSHD_CONF).exists();
-    ensure_vitals_user(on)?;
-    prepare_chroot(on)?;
-    let (node_dir, keys_dir) = (on.at(NODE_DIR), on.at(KEYS_DIR));
-    make_folder(on, "root", "root", "755", &[&node_dir, &keys_dir])?;
-    let keys = keys_dir.join(VITALS_USER);
-    let lost_keys = !keys.exists() && was_hub;
-    if !keys.exists() {
-        write_atomic(&keys, "", 0o644)?;
+    // Whom it was set up for before: their key list, when missing, is a lost one.
+    let had = read_if_there(&on.at(SSHD_CONF))?.unwrap_or_default();
+    let mut lost = Vec::new();
+    for account in [&SERVERS, &DESKTOPS] {
+        ensure_user(on, account)?;
+        prepare_chroot(on, account)?;
+        let set_up = had.lines().any(|l| l.trim() == format!("Match User {}", account.user));
+        if !ensure_key_list(on, account)? && set_up {
+            lost.push(account);
+        }
+        say(&format!("{} account and {} ready", account.user, account.files));
     }
-    if on.at(VITALS_HOME).join(".ssh/authorized_keys").exists() {
-        say(&format!(
-            "note: keys in {VITALS_HOME}/.ssh are no longer used; register each machine again \
-             (sudo stix hub add-key) so its key is in {}",
-            keys.display()
-        ));
-    }
-    say(&format!("vitals account and {HUB_DIR} ready"));
     install_sshd_conf(on)?;
     write_atomic(&default_file, "STIX_ROLE=hub\n", 0o644)?;
     say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
     run_collector_once(on)?;
     say_web_list_faults(on);
     let host = hostname_of(on)?;
-    if on.at(HUB_DIR).join(format!("{host}.vitals")).exists() {
-        say(&format!("the hub's own file {HUB_DIR}/{host}.vitals is written"));
+    let own = format!("{}/{host}.vitals", SERVERS.files);
+    if on.at(&own).exists() {
+        say(&format!("the hub's own file {own} is written"));
     }
     let fp = local_fingerprint(on)?;
     say("");
     say(&format!("Hub ready. Host key fingerprint: {fp}"));
     say("Nodes and clients will show this fingerprint and ask you to confirm it.");
-    if lost_keys {
-        say(&format!("The key list {} was missing, so a new, empty one was made.", keys.display()));
-        say("No machine can reach the hub until it registers again. Run on EVERY server and client:");
-    } else {
-        say("Next:");
+    for account in &lost {
+        say(&format!("The key list {} was missing, so a new, empty one was made.", account.keys()));
+        say(&format!("No {} can report until it registers again, and no client can read them.", account.machine));
     }
-    say("on each server:  sudo stix setup node --hub <this hub's address>");
-    say("on each client:  stix setup client --hub <this hub's address>");
+    say(if lost.is_empty() { "Next:" } else { "Run again on EVERY machine that did so before:" });
+    say("on each server:   sudo stix setup node --hub <this hub's address>");
+    say("on each desktop:  sudo stix setup desktop --hub <this hub's address>");
+    say("on each client:   stix setup client --hub <this hub's address>");
     Ok(())
 }
 
-/// `CHROOT` root-owned (sshd requires it), the data in `HUB_DIR` owned by `vitals`.
-/// An older layout kept the files in `CHROOT` itself, owned by `vitals`; once
-/// `CHROOT` is root's, nothing the account planted there can be swapped any
-/// more, so its old entries are unlinked (never followed).
-fn prepare_chroot(on: &Machine) -> Result<()> {
-    let (chroot, files) = (on.at(CHROOT), on.at(HUB_DIR));
-    make_folder(on, "root", VITALS_USER, "750", &[&chroot])?;
-    for entry in fs::read_dir(&chroot).ctx(|| format!("reading {CHROOT}"))? {
-        let path = entry.ctx(|| format!("reading {CHROOT}"))?.path();
-        let meta = fs::symlink_metadata(&path).ctx(|| format!("checking {}", path.display()))?;
-        if path == files && meta.is_dir() {
-            continue;
-        }
-        if meta.is_dir() {
-            return Err(Error::new(
-                ErrorKind::Command,
-                format!("unexpected folder {}; remove it first", path.display()),
-            ));
-        }
-        fs::remove_file(&path).ctx(|| format!("removing {}", path.display()))?;
+/// Makes the account's key list when there is none; returns whether there was one.
+fn ensure_key_list(on: &Machine, account: &Account) -> Result<bool> {
+    let keys = on.at(&account.keys());
+    make_folder(on, "root", "root", "755", &[&on.at(NODE_DIR), keys.parent().unwrap_or(&keys)])?;
+    let there = keys.exists();
+    if !there {
+        write_atomic(&keys, "", 0o644)?;
     }
-    make_folder(on, VITALS_USER, VITALS_USER, "750", &[&files])
+    if on.at(account.home).join(".ssh/authorized_keys").exists() {
+        say(&format!(
+            "note: keys in {}/.ssh are not used; register each machine again \
+             (sudo stix hub add-key) so its key is in {}",
+            account.home,
+            account.keys()
+        ));
+    }
+    Ok(there)
+}
+
+/// The account's folder, root's own (sshd requires it), and in it the one for the files, which is the
+/// account's.
+///
+/// An older layout kept the servers' files beside the present folder, in one that was the account's.
+/// Once that is root's, nothing the account planted there can be swapped any more, so its old
+/// entries are unlinked (never followed). The desktops' folder never had another layout: what is
+/// in there is somebody's, and is left as it is.
+fn prepare_chroot(on: &Machine, account: &Account) -> Result<()> {
+    let (chroot, files) = (on.at(account.chroot), on.at(account.files));
+    let old_layout = *account == SERVERS;
+    if old_layout {
+        make_folder(on, "root", account.user, "750", &[&chroot])?;
+    }
+    if old_layout || chroot.exists() {
+        for entry in fs::read_dir(&chroot).ctx(|| format!("reading {}", account.chroot))? {
+            let path = entry.ctx(|| format!("reading {}", account.chroot))?.path();
+            let meta = fs::symlink_metadata(&path).ctx(|| format!("checking {}", path.display()))?;
+            if path == files && meta.is_dir() {
+                continue;
+            }
+            if meta.is_dir() || !old_layout {
+                let what = if meta.is_dir() { "folder" } else { "file" };
+                let msg = format!("unexpected {what} {}; remove it first", path.display());
+                return Err(Error::new(ErrorKind::Command, msg));
+            }
+            fs::remove_file(&path).ctx(|| format!("removing {}", path.display()))?;
+        }
+    }
+    if !old_layout {
+        make_folder(on, "root", account.user, "750", &[&chroot])?;
+    }
+    make_folder(on, account.user, account.user, "750", &[&files])
 }
 
 /// Makes these folders, or gives those that are there this owner, group and mode.
@@ -140,12 +142,13 @@ fn make_folder(on: &Machine, owner: &str, group: &str, mode: &str, folders: &[&P
     run_ok(&on.tool("install"), &args)
 }
 
-fn ensure_vitals_user(on: &Machine) -> Result<()> {
-    if cmd::capture(&on.tool("id"), &["-u", VITALS_USER], None, cmd::SHORT)?.ok() {
+fn ensure_user(on: &Machine, account: &Account) -> Result<()> {
+    if cmd::capture(&on.tool("id"), &["-u", account.user], None, cmd::SHORT)?.ok() {
         return Ok(());
     }
-    run_ok(&on.tool("useradd"), &["-r", "-m", "-d", VITALS_HOME, "-s", "/usr/sbin/nologin", VITALS_USER])?;
-    say("created the vitals user");
+    let args = ["-r", "-m", "-d", account.home, "-s", "/usr/sbin/nologin", account.user];
+    run_ok(&on.tool("useradd"), &args)?;
+    say(&format!("created the {} user", account.user));
     Ok(())
 }
 
@@ -153,12 +156,21 @@ fn ensure_vitals_user(on: &Machine) -> Result<()> {
 fn install_sshd_conf(on: &Machine) -> Result<()> {
     let conf = &on.at(SSHD_CONF);
     let old = read_if_there(conf)?;
+    let check = || cmd::capture(&on.tool(SSHD), &["-t"], None, cmd::SHORT);
+    let reload = || run_ok(&on.tool("systemctl"), &["try-reload-or-restart", "ssh"]);
     if old.as_deref() == Some(SSHD_CONF_TEXT) {
+        // A setup that was stopped may have written it without the reload, which ends no connection.
+        let test = check()?;
+        if !test.ok() {
+            say(&format!("note: sshd was not reloaded, its settings have an error: {}", test.stderr_line()));
+            return Ok(());
+        }
+        reload()?;
         say(&format!("{SSHD_CONF} already in place"));
         return Ok(());
     }
     write_atomic(conf, SSHD_CONF_TEXT, 0o644)?;
-    let test = cmd::capture(&on.tool(SSHD), &["-t"], None, cmd::SHORT)?;
+    let test = check()?;
     if !test.ok() {
         match &old {
             Some(text) => write_atomic(conf, text, 0o644)?,
@@ -169,7 +181,7 @@ fn install_sshd_conf(on: &Machine) -> Result<()> {
             format!("sshd -t rejected {SSHD_CONF}; the previous state is restored: {}", test.stderr_line()),
         ));
     }
-    run_ok(&on.tool("systemctl"), &["try-reload-or-restart", "ssh"])?;
+    reload()?;
     say(&format!("{SSHD_CONF} written, checked with sshd -t, sshd reloaded"));
     Ok(())
 }
@@ -192,111 +204,214 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     require(RunBy::Root, "hub add-key")?;
     let key = PublicKey::parse(key)?;
     let label = registration_label(label)?;
-    let auth = Path::new(KEYS_DIR).join(VITALS_USER);
-    if !auth.is_file() {
-        return Err(Error::new(ErrorKind::Command, "no vitals key list here; run `sudo stix setup hub` first"));
+    add_key(&Machine::this(), &key, &label)
+}
+
+/// The work of [`hub_add_key`]. A server's key goes only in the servers' list and a desktop's only
+/// in the desktops'; a client reads both, so its key goes in both.
+fn add_key(on: &Machine, key: &PublicKey, label: &Label) -> Result<()> {
+    let accounts: &[&Account] = match of_label(label) {
+        Some(DESKTOPS) => &[&DESKTOPS],
+        Some(_) => &[&SERVERS],
+        None => &[&SERVERS, &DESKTOPS],
+    };
+    let lacks = |a: &&&Account| !on.at(&a.keys()).is_file();
+    // A hub from before there were desktops: its clients go on as they did.
+    let no_desktops_yet = accounts.len() > 1 && lacks(&&&DESKTOPS);
+    let accounts = if no_desktops_yet { &accounts[..1] } else { accounts };
+    if let Some(account) = accounts.iter().find(lacks) {
+        let msg = format!("no key list for {}s here; run `sudo stix setup hub` first", account.machine);
+        return Err(Error::new(ErrorKind::Command, msg));
     }
-    let replaced = add_key_to(&auth, &key, &label)?;
+    if let [account] = accounts {
+        not_on_the_other_side(on, account, key)?;
+    }
+    let mut replaced = false;
+    for account in accounts {
+        replaced |= add_key_to(&on.at(&account.keys()), key, label)?;
+    }
     say(&format!("{} the key for {label}", if replaced { "Replaced" } else { "Added" }));
+    if no_desktops_yet {
+        say("This hub takes no desktops yet. When it is to: `sudo stix setup hub` here, then setup client again.");
+    }
     Ok(())
 }
 
-/// A label `hub add-key` accepts: `node-<host>` or `client-<host>-<user>`, as setup
-/// prints them. `hub forget NAME` finds a server's key by `node-NAME`, so a bare label
-/// would hide a key from it.
+/// Whose key a label is for; `None` for a client's, which reads both.
+fn of_label(label: &Label) -> Option<Account> {
+    [SERVERS, DESKTOPS].into_iter().find(|a| label.as_str().starts_with(a.label))
+}
+
+/// A machine that was set up as the other kind keeps its key. It must not be able to write on both
+/// sides.
+fn not_on_the_other_side(on: &Machine, account: &Account, key: &PublicKey) -> Result<()> {
+    let other = account.other();
+    let text = read_if_there(&on.at(&other.keys()))?.unwrap_or_default();
+    let name = match sshkey::label_for(&text, key) {
+        None => return Ok(()),
+        Some(client) if client.starts_with("client-") => return Ok(()),
+        // A bare label is from before they were checked.
+        Some(there) => there.strip_prefix(other.label).unwrap_or(there),
+    };
+    let first = if name.is_empty() {
+        format!("take its line out of {}", other.keys())
+    } else {
+        format!("run `sudo stix hub forget {name} --{}`", other.machine)
+    };
+    let msg = format!("this key is in the list of the {}s already; {first} first, then add it again", other.machine);
+    Err(Error::new(ErrorKind::BadInput, msg))
+}
+
+/// A label `hub add-key` accepts: `node-<host>`, `desktop-<host>` or `client-<host>-<user>`, as
+/// setup prints them. `hub forget NAME` finds a machine's key by that, so a bare label would hide a
+/// key from it.
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] for any other label.
 fn registration_label(s: &str) -> Result<Label> {
     let label = Label::parse(s)?;
-    let rest = label.as_str().strip_prefix("node-").or_else(|| label.as_str().strip_prefix("client-"));
-    if rest.is_none_or(str::is_empty) {
+    let known = ["node-", "desktop-", "client-"].iter().find_map(|kind| label.as_str().strip_prefix(kind));
+    if known.is_none_or(str::is_empty) {
         return Err(Error::new(
             ErrorKind::BadInput,
-            format!("the label must be node-<hostname> or client-<hostname>-<user>, as setup prints it, not {label}"),
+            format!(
+                "the label must be node-<hostname>, desktop-<hostname> or client-<hostname>-<user>, \
+                 as setup prints it, not {label}"
+            ),
         ));
     }
     Ok(label)
 }
 
-/// `sudo stix hub forget <name>`: a retired server's file and its node key go, so
+/// `sudo stix hub forget <name> [--server|--desktop]`: a retired machine's file and its key go, so
 /// it drops off every client at their next check and can't report again.
 ///
 /// # Errors
-/// [`ErrorKind::Usage`] or [`ErrorKind::BadInput`] for the argument, or a failing file step.
+/// [`ErrorKind::Usage`] or [`ErrorKind::BadInput`] for the arguments, or a failing file step.
 pub fn hub_forget(args: &[String]) -> Result<()> {
-    let [name] = args else {
-        return Err(usage("hub forget needs exactly one argument: the server's name as the Servers pane shows it"));
-    };
+    let (name, account) = forget_args(args)?;
     require(RunBy::Root, "hub forget")?;
-    if !fetch::safe_name(name) {
-        return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
-    }
-    if name.starts_with("node-") || name.starts_with("client-") {
-        // A label, not a server name: `forget client-x` would revoke a client.
-        return Err(Error::new(
-            ErrorKind::BadInput,
-            format!("give the server's name as the Servers pane shows it, not a key label ({name})"),
-        ));
-    }
-    let auth = Path::new(KEYS_DIR).join(VITALS_USER);
-    if !auth.is_file() {
-        return Err(Error::new(ErrorKind::Command, "no vitals key list here; run this on the hub"));
-    }
-    if short_hostname()? == *name {
-        return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
-    }
-    let (file_gone, removed) = forget_in(Path::new(HUB_DIR), &auth, name)?;
-    match (file_gone, removed) {
-        (false, None) => Err(Error::new(
-            ErrorKind::BadInput,
-            format!("no file and no key node-{name} on this hub; check the name as the Servers pane shows it"),
-        )),
-        (true, None) => {
-            // After a rename, setup already moved the key to the new name.
-            say(&format!("removed {HUB_DIR}/{name}.vitals"));
-            say(&format!(
-                "no key node-{name} is left: if {name} was renamed, its key moved with it and nothing more \
-                 is needed; if it still runs as {name}, it reports again (find its key in {})",
-                auth.display()
-            ));
-            say("Clients drop it at their next check.");
-            Ok(())
-        }
-        (_, Some(label)) => {
-            if file_gone {
-                say(&format!("removed {HUB_DIR}/{name}.vitals"));
-            }
-            say(&format!("removed the key {label}: {name} can't report again"));
-            say("Clients drop it at their next check.");
-            Ok(())
-        }
-    }
+    forget(&Machine::this(), name, account)
 }
 
-/// The work of [`hub_forget`] in `dir` and the key list `auth`: returns whether the
-/// file and the key were there. The file is unlinked, never followed.
-fn forget_in(dir: &Path, auth: &Path, name: &str) -> Result<(bool, Option<String>)> {
-    let file = dir.join(format!("{name}.vitals"));
+/// The name, and the account when it is said.
+fn forget_args(args: &[String]) -> Result<(&str, Option<&'static Account>)> {
+    let mut account = None;
+    let mut names = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--server" if account.is_none() => account = Some(&SERVERS),
+            "--desktop" if account.is_none() => account = Some(&DESKTOPS),
+            name if !name.starts_with("--") => names.push(name),
+            _ => return Err(usage("hub forget takes a name, and --server or --desktop when both have it")),
+        }
+    }
+    let [name] = names[..] else {
+        return Err(usage("hub forget needs exactly one name: the server's or the desktop's, as stix shows it"));
+    };
+    if !fetch::safe_name(name) {
+        return Err(Error::new(ErrorKind::BadInput, format!("bad name {name:?}")));
+    }
+    if name.starts_with("node-") || name.starts_with("client-") {
+        // A label, not a server name: `forget client-x` would revoke a client. A machine's own name
+        // can well start with "desktop-".
+        return Err(Error::new(
+            ErrorKind::BadInput,
+            format!("give the machine's name as stix shows it, not a key label ({name})"),
+        ));
+    }
+    Ok((name, account))
+}
+
+/// The work of [`hub_forget`].
+fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
+    if !on.at(&SERVERS.keys()).is_file() {
+        return Err(Error::new(ErrorKind::Command, "no vitals key list here; run this on the hub"));
+    }
+    let mut has = Vec::new();
+    for one in [&SERVERS, &DESKTOPS].into_iter().filter(|one| account.is_none_or(|a| a == *one)) {
+        if is_known(on, one, name)? {
+            has.push(one);
+        }
+    }
+    let account = match has[..] {
+        [account] => account,
+        [] => return Err(nobody_of(name, account)),
+        _ => {
+            let msg = format!(
+                "a server and a desktop are called {name}; nothing was changed. \
+                 Say which: `sudo stix hub forget {name} --server` or `--desktop`"
+            );
+            return Err(Error::new(ErrorKind::BadInput, msg));
+        }
+    };
+    if *account == SERVERS && hostname_of(on)? == name {
+        return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
+    }
+    let (file_gone, removed) = forget_in(on, account, name)?;
+    if file_gone {
+        say(&format!("removed {}/{name}.vitals", account.files));
+    }
+    match removed {
+        Some(label) => say(&format!("removed the key {label}: {name} can't report again")),
+        // After a rename, setup already moved the key to the new name.
+        None => say(&format!(
+            "no key {}{name} is left: if {name} was renamed, its key moved with it and nothing more \
+             is needed; if it still runs as {name}, it reports again (find its key in {})",
+            account.label,
+            account.keys()
+        )),
+    }
+    say("Clients drop it at their next check.");
+    Ok(())
+}
+
+fn nobody_of(name: &str, account: Option<&Account>) -> Error {
+    let machine = account.map_or("server or desktop", |a| a.machine);
+    let label = name.strip_prefix(DESKTOPS.label).filter(|rest| !rest.is_empty());
+    let hint = label.map_or(String::new(), |rest| format!(" ({name} is the label of the key of {rest})"));
+    let msg = format!("no {machine} {name} on this hub, no file and no key; check the name as stix shows it{hint}");
+    Error::new(ErrorKind::BadInput, msg)
+}
+
+/// The labels that a machine's key can have: as setup writes it, and for a server the bare name from
+/// before `add-key` checked labels.
+fn labels_of(account: &Account, name: &str) -> Vec<String> {
+    let mut labels = vec![format!("{}{name}", account.label)];
+    if *account == SERVERS {
+        labels.push(name.to_string());
+    }
+    labels
+}
+
+/// Whether the account has a file or a key of the machine `name`.
+fn is_known(on: &Machine, account: &Account, name: &str) -> Result<bool> {
+    let keys = read_if_there(&on.at(&account.keys()))?.unwrap_or_default();
+    let file = on.at(account.files).join(format!("{name}.vitals"));
+    Ok(file.symlink_metadata().is_ok() || labels_of(account, name).iter().any(|l| sshkey::has_label(&keys, l)))
+}
+
+/// Removes the file and the key of the machine `name`: returns whether the file was there, and the
+/// label of the key. The file is unlinked, never followed.
+fn forget_in(on: &Machine, account: &Account, name: &str) -> Result<(bool, Option<String>)> {
+    let file = on.at(account.files).join(format!("{name}.vitals"));
     let file_gone = match fs::remove_file(&file) {
         Ok(()) => true,
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", file.display())),
     };
-    let existing = fs::read_to_string(auth).ctx(|| format!("reading {}", auth.display()))?;
-    // `node-NAME` as setup writes it; a bare `NAME` from before add-key checked labels.
-    let node = format!("node-{name}");
-    let (content, by_node) = sshkey::remove_label(&existing, &node);
-    let (content, by_bare) = sshkey::remove_label(&content, name);
-    let removed = if by_node {
-        Some(node)
-    } else if by_bare {
-        Some(name.to_string())
-    } else {
-        None
-    };
+    let auth = on.at(&account.keys());
+    let mut keys = read_if_there(&auth)?.unwrap_or_default();
+    let mut removed = None;
+    for label in labels_of(account, name) {
+        let (without, gone) = sshkey::remove_label(&keys, &label);
+        keys = without;
+        if gone {
+            removed = removed.or(Some(label));
+        }
+    }
     if removed.is_some() {
-        write_atomic(auth, &content, 0o644)?;
+        write_atomic(&auth, &keys, 0o644)?;
     }
     Ok((file_gone, removed))
 }
@@ -345,7 +460,11 @@ mod tests {
             ("ssh-keygen", "echo '256 SHA256:abc root@thishub (ED25519)'"),
             ("collect_vitals.sh", r#"[ $# -gt 0 ] || echo end=1 > "$R/var/server-status/files/thishub.vitals""#),
         ] {
-            let note = format!(r#"echo "{tool} $*" | sed "s|$R||g" >> "$R/calls""#);
+            // `stop_at` holds the number of the call that fails.
+            let note = format!(
+                r#"echo "{tool} $*" >> "$R/calls"
+[ ! -e "$R/stop_at" ] || [ "$(wc -l < "$R/calls")" -lt "$(cat "$R/stop_at")" ] || exit 1"#
+            );
             let path = root.join("bin").join(tool);
             // Written by another process: while this one has it open, a tool that another test starts
             // could inherit that, and then it can't be run ("Text file busy").
@@ -360,7 +479,7 @@ mod tests {
     fn calls(on: &Machine) -> String {
         let calls = fs::read_to_string(on.at("/calls")).unwrap_or_default();
         let _ = fs::remove_file(on.at("/calls"));
-        calls
+        calls.replace(&on.root, "")
     }
 
     fn text(on: &Machine, path: &str) -> String {
@@ -376,6 +495,11 @@ id -u vitals
 useradd -r -m -d /var/lib/vitals -s /usr/sbin/nologin vitals
 install -d -o root -g vitals -m 750 /var/server-status
 install -d -o vitals -g vitals -m 750 /var/server-status/files
+install -d -o root -g root -m 755 /etc/stix /etc/stix/authorized_keys
+id -u vitals-desktops
+useradd -r -m -d /var/lib/vitals-desktops -s /usr/sbin/nologin vitals-desktops
+install -d -o root -g vitals-desktops -m 750 /var/desktop-status
+install -d -o vitals-desktops -g vitals-desktops -m 750 /var/desktop-status/files
 install -d -o root -g root -m 755 /etc/stix /etc/stix/authorized_keys
 sshd -t
 systemctl try-reload-or-restart ssh
@@ -394,9 +518,12 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         for (path, want) in [
             ("/var/server-status", 0o750),
             ("/var/server-status/files", 0o750),
+            ("/var/desktop-status", 0o750),
+            ("/var/desktop-status/files", 0o750),
             ("/etc/stix", 0o755),
             ("/etc/stix/authorized_keys", 0o755),
             ("/etc/stix/authorized_keys/vitals", 0o644),
+            ("/etc/stix/authorized_keys/vitals-desktops", 0o644),
             ("/etc/ssh/sshd_config.d/stix.conf", 0o644),
             ("/etc/default/stix", 0o644),
         ] {
@@ -406,17 +533,76 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         assert_eq!(text(&on, "/etc/default/stix"), "STIX_ROLE=hub\n");
         assert_eq!(text(&on, "/etc/stix/authorized_keys/vitals"), "");
 
-        // Once more: no account is made, sshd is left alone, and the keys and files stay.
-        fs::write(on.at("/etc/stix/authorized_keys/vitals"), "a key\n").unwrap();
-        fs::write(on.at("/var/server-status/files/web01.vitals"), "a report\n").unwrap();
+        // Once more: no account is made, and the keys and files stay. sshd is reloaded all the same,
+        // in case the setup before was stopped just before it.
+        let kept = [
+            ("/etc/stix/authorized_keys/vitals", "a key\n"),
+            ("/etc/stix/authorized_keys/vitals-desktops", "another key\n"),
+            ("/var/server-status/files/web01.vitals", "a report\n"),
+            ("/var/desktop-status/files/web01.vitals", "another report\n"),
+        ];
+        kept.iter().for_each(|(path, text)| fs::write(on.at(path), text).unwrap());
         make_hub(&on).unwrap();
-        let again: String = MADE
-            .split_inclusive('\n')
-            .filter(|l| !["useradd", "sshd", "systemctl"].iter().any(|t| l.starts_with(t)))
-            .collect();
+        let again: String = MADE.split_inclusive('\n').filter(|l| !l.starts_with("useradd")).collect();
         assert_eq!(calls(&on), again);
-        assert_eq!(text(&on, "/etc/stix/authorized_keys/vitals"), "a key\n");
+        kept.iter().for_each(|(path, want)| assert_eq!(text(&on, path), *want));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// A hub from before there were desktops gets what is missing, and keeps the rest.
+    #[test]
+    fn an_older_hub_gets_the_desktops_side() {
+        let on = scratch("older");
+        make_hub(&on).unwrap();
+        fs::remove_dir_all(on.at(DESKTOPS.chroot)).unwrap();
+        fs::remove_file(on.at(&DESKTOPS.keys())).unwrap();
+        fs::remove_file(on.at("/var/users/vitals-desktops")).unwrap();
+        let (servers, _) = SSHD_CONF_TEXT.split_once("Match User vitals-desktops").unwrap();
+        fs::write(on.at(SSHD_CONF), servers).unwrap();
+        fs::write(on.at(&SERVERS.keys()), "a key\n").unwrap();
+        fs::write(on.at("/var/server-status/files/web01.vitals"), "a report\n").unwrap();
+        calls(&on);
+
+        make_hub(&on).unwrap();
+        let without = "useradd -r -m -d /var/lib/vitals -s /usr/sbin/nologin vitals\n";
+        assert_eq!(calls(&on), MADE.replace(without, ""));
+        assert_eq!(text(&on, SSHD_CONF), SSHD_CONF_TEXT);
+        assert_eq!(text(&on, &SERVERS.keys()), "a key\n");
+        assert_eq!(text(&on, &DESKTOPS.keys()), "");
         assert_eq!(text(&on, "/var/server-status/files/web01.vitals"), "a report\n");
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// Stopped at any step, the next setup ends where one that was never stopped does.
+    #[test]
+    fn a_setup_that_was_stopped_is_finished_by_the_next() {
+        let on = scratch("stopped");
+        // The lines of MADE that make something: each first of its kind, and all that sshd is about.
+        for step in [2, 4, 7, 9, 11, 12, 13] {
+            for old in ["etc/stix", "var/server-status", "var/desktop-status", "var/users", "etc/default"] {
+                let _ = fs::remove_dir_all(on.at("/").join(old));
+            }
+            let _ = fs::remove_file(on.at(SSHD_CONF));
+            for dir in ["/var/users", "/etc/default"] {
+                fs::create_dir_all(on.at(dir)).unwrap();
+            }
+            // The tool of that step fails, and setup with it.
+            fs::write(on.at("/stop_at"), step.to_string()).unwrap();
+            let _ = make_hub(&on);
+            fs::remove_file(on.at("/stop_at")).unwrap();
+            let there = fs::read_to_string(on.at(SSHD_CONF)).ok();
+            assert!(there.is_none_or(|t| t == SSHD_CONF_TEXT), "step {step}: never half of it");
+            calls(&on);
+            make_hub(&on).unwrap();
+            let calls = calls(&on);
+            let (check, load) = (calls.find("sshd -t"), calls.find("systemctl"));
+            assert!(check.is_some() && check < load, "step {step}: {calls}");
+            assert_eq!(text(&on, SSHD_CONF), SSHD_CONF_TEXT, "step {step}");
+            assert_eq!(text(&on, DEFAULT_FILE), "STIX_ROLE=hub\n", "step {step}");
+            for account in [&SERVERS, &DESKTOPS] {
+                assert!(on.at(account.files).is_dir() && on.at(&account.keys()).is_file(), "step {step}");
+            }
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 
@@ -450,12 +636,17 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::write(on.at("/kept"), "x").unwrap();
         std::os::unix::fs::symlink(on.at("/kept"), on.at("/var/server-status/link")).unwrap();
         make_hub(&on).unwrap();
-        let left: Vec<_> = fs::read_dir(on.at(CHROOT)).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let left: Vec<_> = fs::read_dir(on.at(SERVERS.chroot)).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["files"]);
         assert!(on.at("/kept").exists());
         fs::create_dir(on.at("/var/server-status/mine")).unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
         assert!(why.contains("unexpected folder") && on.at("/var/server-status/mine").exists(), "{why}");
+        fs::remove_dir(on.at("/var/server-status/mine")).unwrap();
+        // The desktops' folder had no older layout: nothing in it is removed.
+        fs::write(on.at("/var/desktop-status/mine"), "x").unwrap();
+        let why = make_hub(&on).unwrap_err().to_string();
+        assert!(why.contains("unexpected file") && on.at("/var/desktop-status/mine").exists(), "{why}");
 
         calls(&on);
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
@@ -465,19 +656,34 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::remove_dir_all(&on.root).unwrap();
     }
 
+    /// Both accounts have the lock-down that was tested against a real sshd, plus -P, and each is
+    /// locked into a folder of its own.
     #[test]
-    fn sshd_block_matches_the_tested_one() {
-        // The lock-down that was tested against a real sshd, plus -P.
-        for line in [
-            "Match User vitals",
-            "    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
-            "    PasswordAuthentication no",
-            "    PermitTTY no",
-            "    AllowTcpForwarding no",
-            "    X11Forwarding no",
-        ] {
-            assert!(SSHD_CONF_TEXT.lines().any(|l| l == line), "missing {line:?}");
+    fn both_accounts_are_locked_down_alike() {
+        let blocks: Vec<&str> = SSHD_CONF_TEXT.split("Match User ").skip(1).collect();
+        assert_eq!(blocks.len(), 2);
+        for (block, account) in blocks.iter().zip([&SERVERS, &DESKTOPS]) {
+            let mut lines: Vec<&str> = block.lines().map(str::trim).collect();
+            assert_eq!(lines.remove(0), account.user);
+            assert_eq!(lines.remove(1), format!("ChrootDirectory {}", account.chroot));
+            assert_eq!(
+                lines,
+                [
+                    "AuthorizedKeysFile /etc/stix/authorized_keys/%u",
+                    "ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
+                    "PasswordAuthentication no",
+                    "PermitTTY no",
+                    "DisableForwarding yes",
+                    "AllowTcpForwarding no",
+                    "X11Forwarding no",
+                ],
+            );
+            assert_eq!(account.keys(), format!("/etc/stix/authorized_keys/{}", account.user));
+            assert_eq!(format!("{}{}", account.chroot, fetch::REMOTE_DIR), account.files);
         }
+        // scp overwrites the old file, then cuts it to length with fsetstat. Blocking that
+        // leaves the end of a longer old report behind.
+        assert!(!SSHD_CONF_TEXT.contains(",fsetstat"), "fsetstat must stay allowed");
     }
 
     /// A symlink planted at the temp name must not be
@@ -503,57 +709,150 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn sshd_block_confines_vitals() {
-        for line in [
-            "AuthorizedKeysFile /etc/stix/authorized_keys/%u",
-            "ChrootDirectory /var/server-status",
-            "ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
-            "DisableForwarding yes",
-        ] {
-            assert!(SSHD_CONF_TEXT.contains(line), "{line}");
-        }
-        assert_eq!(format!("{KEYS_DIR}/{VITALS_USER}"), "/etc/stix/authorized_keys/vitals");
-        // scp overwrites the old file, then cuts it to length with fsetstat. Blocking that
-        // leaves the end of a longer old report behind.
-        let force = SSHD_CONF_TEXT.lines().find(|l| l.contains("ForceCommand")).unwrap();
-        let denied = force.split("-P ").nth(1).unwrap();
-        assert!(!denied.split(',').any(|op| op == "fsetstat"), "fsetstat must stay allowed");
-        assert_eq!(format!("{CHROOT}{REMOTE_DIR}"), HUB_DIR);
+    /// A second key, not the first with another comment.
+    const KEY2: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";
+
+    /// Adds `key` as `hub add-key` does.
+    fn add(on: &Machine, key: &str, label: &str) -> std::result::Result<(), String> {
+        let label = registration_label(label).map_err(|e| e.to_string())?;
+        add_key(on, &PublicKey::parse(key).unwrap(), &label).map_err(|e| e.to_string())
+    }
+
+    /// The labels in the servers' list and in the desktops'.
+    fn labels(on: &Machine) -> [Vec<String>; 2] {
+        [&SERVERS, &DESKTOPS].map(|a| {
+            let list = fs::read_to_string(on.at(&a.keys())).unwrap_or_default();
+            list.lines().map(|l| l.rsplit("stix:").next().unwrap().to_string()).collect()
+        })
     }
 
     #[test]
-    fn forget_removes_the_file_and_the_node_key() {
-        let dir = env::temp_dir().join(format!("stix-forget-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let auth = dir.join("vitals");
-        let key = PublicKey::parse(KEY).unwrap();
-        add_key_to(&auth, &key, &Label::parse("node-old1").unwrap()).unwrap();
-        fs::write(dir.join("old1.vitals"), "x").unwrap();
+    fn a_key_goes_only_where_it_belongs() {
+        let on = scratch("keys");
+        assert!(add(&on, KEY, "node-web01").unwrap_err().contains("setup hub"), "no hub yet");
+        make_hub(&on).unwrap();
+        add(&on, KEY, "node-web01").unwrap();
+        assert_eq!(labels(&on), [vec!["node-web01"], vec![]]);
+        // The same key on the other side: only once it is gone from the first.
+        let why = add(&on, KEY, "desktop-web01").unwrap_err();
+        assert!(why.contains("`sudo stix hub forget web01 --server`"), "{why}");
+        assert_eq!(labels(&on), [vec!["node-web01"], vec![]], "nothing was changed");
+        forget(&on, "web01", None).unwrap();
+        add(&on, KEY, "desktop-web01").unwrap();
+        assert_eq!(labels(&on), [vec![], vec!["desktop-web01"]]);
+        let why = add(&on, KEY, "node-web01").unwrap_err();
+        assert!(why.contains("`sudo stix hub forget web01 --desktop`"), "{why}");
+        // A client reads both, and again changes nothing.
+        for _ in 0..2 {
+            add(&on, KEY2, "client-laptop-ann").unwrap();
+            assert_eq!(labels(&on), [vec!["client-laptop-ann"], vec!["desktop-web01", "client-laptop-ann"]]);
+        }
+        // Keys from before labels were checked, and one without any.
+        fs::write(on.at(&DESKTOPS.keys()), "").unwrap();
+        for (line, says) in
+            [(format!("{KEY} stix:old1"), "hub forget old1 --server"), (KEY.to_string(), "take its line out")]
+        {
+            fs::write(on.at(&SERVERS.keys()), line + "\n").unwrap();
+            let why = add(&on, KEY, "desktop-web01").unwrap_err();
+            assert!(why.contains(says), "{why}");
+        }
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// After an upgrade of the package, before `setup hub` ran again.
+    #[test]
+    fn an_older_hub_goes_on_without_desktops() {
+        let on = scratch("without");
+        make_hub(&on).unwrap();
+        fs::remove_file(on.at(&DESKTOPS.keys())).unwrap();
+        add(&on, KEY, "node-web01").unwrap();
+        add(&on, KEY2, "client-laptop-ann").unwrap();
+        assert_eq!(labels(&on)[0], ["node-web01", "client-laptop-ann"]);
+        assert!(add(&on, KEY, "desktop-pc1").unwrap_err().contains("run `sudo stix setup hub` first"));
+        assert!(!on.at(&DESKTOPS.keys()).exists());
+        forget(&on, "web01", None).unwrap();
+        assert_eq!(labels(&on)[0], ["client-laptop-ann"]);
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn forget_removes_the_file_and_the_key() {
+        let on = scratch("forget");
+        make_hub(&on).unwrap();
+        let file = |a: &Account, name: &str| on.at(a.files).join(format!("{name}.vitals"));
+        let gone = |name: &str, account| forget(&on, name, account).map_err(|e| e.to_string());
+        add(&on, KEY, "node-old1").unwrap();
+        fs::write(file(&SERVERS, "old1"), "x").unwrap();
+        gone("old1", None).unwrap();
+        assert!(!file(&SERVERS, "old1").exists());
+        assert_eq!(labels(&on)[0], [""; 0]);
+        assert!(gone("old1", None).unwrap_err().contains("no server or desktop old1"), "safe to repeat");
         // A symlink in place of another server's file is unlinked, not followed.
-        let target = dir.join("target");
-        fs::write(&target, "KEEP").unwrap();
-        std::os::unix::fs::symlink(&target, dir.join("old2.vitals")).unwrap();
-        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (true, Some("node-old1".to_string())));
-        assert!(!dir.join("old1.vitals").exists());
-        assert!(!fs::read_to_string(&auth).unwrap().contains("node-old1"));
-        assert_eq!(forget_in(&dir, &auth, "old1").unwrap(), (false, None), "safe to repeat");
-        assert_eq!(forget_in(&dir, &auth, "old2").unwrap(), (true, None));
+        fs::write(on.at("/target"), "KEEP").unwrap();
+        std::os::unix::fs::symlink(on.at("/target"), file(&SERVERS, "old2")).unwrap();
+        gone("old2", None).unwrap();
+        assert!(file(&SERVERS, "old2").symlink_metadata().is_err());
+        assert_eq!(text(&on, "/target"), "KEEP");
         // A key added before labels were checked, without `node-`, is found too.
-        add_key_to(&auth, &key, &Label::parse("old3").unwrap()).unwrap();
-        assert_eq!(forget_in(&dir, &auth, "old3").unwrap(), (false, Some("old3".to_string())), "says which label went");
-        assert_eq!(fs::read_to_string(&target).unwrap(), "KEEP");
-        assert_eq!(fs::metadata(&auth).unwrap().permissions().mode() & 0o777, 0o644);
-        fs::remove_dir_all(&dir).unwrap();
+        fs::write(on.at(&SERVERS.keys()), format!("restrict {KEY} stix:old3\n")).unwrap();
+        gone("old3", None).unwrap();
+        assert_eq!(text(&on, &SERVERS.keys()), "");
+        assert_eq!(mode(&on, &SERVERS.keys()), 0o644);
+        assert!(gone("thishub", None).unwrap_err().contains("is this hub"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// A server and a desktop with one name: stix asks, and takes only the one that is meant.
+    #[test]
+    fn forget_asks_which_of_two() {
+        let on = scratch("two");
+        make_hub(&on).unwrap();
+        let gone = |name: &str, account| forget(&on, name, account).map_err(|e| e.to_string());
+        let both = [vec!["node-pc1".to_string()], vec!["desktop-pc1".to_string()]];
+        add(&on, KEY, "node-pc1").unwrap();
+        add(&on, KEY2, "desktop-pc1").unwrap();
+        let why = gone("pc1", None).unwrap_err();
+        assert!(why.contains("--server` or `--desktop`") && labels(&on) == both, "{why}");
+        gone("pc1", Some(&DESKTOPS)).unwrap();
+        assert_eq!(labels(&on), [both[0].clone(), vec![]]);
+        let why = gone("pc1", Some(&DESKTOPS)).unwrap_err();
+        assert!(why.contains("no desktop pc1"), "{why}");
+        gone("pc1", None).unwrap();
+        assert_eq!(labels(&on), [vec![], Vec::<String>::new()]);
+        // Its name may be this hub's, and may start like a label.
+        add(&on, KEY, "desktop-thishub").unwrap();
+        assert!(gone("thishub", Some(&SERVERS)).unwrap_err().contains("is this hub"));
+        gone("thishub", Some(&DESKTOPS)).unwrap();
+        add(&on, KEY, "desktop-desktop-7").unwrap();
+        gone("desktop-7", None).unwrap();
+        add(&on, KEY, "desktop-pc2").unwrap();
+        assert!(gone("desktop-pc2", None).unwrap_err().contains("the label of the key of pc2"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn forget_arguments() {
+        let parse = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(ToString::to_string).collect();
+            forget_args(&args).map(|(name, a)| (name.to_string(), a.map(|a| a.machine))).map_err(|e| e.kind())
+        };
+        assert_eq!(parse(&["web01"]), Ok(("web01".into(), None)));
+        assert_eq!(parse(&["web01", "--server"]), Ok(("web01".into(), Some("server"))));
+        assert_eq!(parse(&["--desktop", "pc1"]), Ok(("pc1".into(), Some("desktop"))));
+        for bad in [&[][..], &["a", "b"], &["--desktop"], &["a", "--desktop", "--server"], &["a", "--force"]] {
+            assert_eq!(parse(bad), Err(ErrorKind::Usage), "{bad:?}");
+        }
+        for bad in ["../x", "node-web01", "client-laptop-ann"] {
+            assert_eq!(parse(&[bad]), Err(ErrorKind::BadInput), "{bad}");
+        }
     }
 
     #[test]
     fn add_key_takes_only_setup_labels() {
-        for ok in ["node-sillyserver1", "client-sillyclient-ubuntu", "client-old"] {
+        for ok in ["node-sillyserver1", "desktop-pc1", "client-sillyclient-ubuntu", "client-old"] {
             assert!(registration_label(ok).is_ok(), "{ok}");
         }
-        for bad in ["sillyserver2", "node-", "client-", "nodes-x", "-node-x", "node x"] {
+        for bad in ["sillyserver2", "node-", "desktop-", "client-", "nodes-x", "-node-x", "node x"] {
             assert!(registration_label(bad).is_err(), "{bad}");
         }
     }
