@@ -283,7 +283,7 @@ The web pages that a server reports, `stix web`, the pane on a server's page, an
 | WP-17 | Real settings of CUPS and Syncthing (`silly_server1`, `silly_2610`) | with Ubuntu's packages as installed: `CUPS` with `http://localhost:631` and `Syncthing (ubuntu)` with its loopback address, both `this machine only`; once Syncthing listens on all addresses, the server's own address; `CUPS = hide` hides CUPS |
 | WP-18 | A home on real NFS (`silly_server2`, `silly_server1`) | the Syncthing of an account whose home is on NFS is not listed, whether the NFS server answers or not; the run takes no longer with a dead one, and there is no CHECK; added by hand it is listed |
 
-Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them.
+Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them. They were checked once by hand on real installs on 27 December 2026, read-only.
 
 **Gate:** WP-01 to WP-14 pass. WP-15 to WP-18 belong to the full round.
 

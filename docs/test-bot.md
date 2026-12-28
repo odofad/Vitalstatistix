@@ -1531,7 +1531,9 @@ The run as root on the test hub (W.1 to W.10) did not cover these. Nor has anybo
 | Real settings of Forgejo, Jellyfin and Open WebUI | none yet, see below |
 | A real network file system (NFS) | W.18 |
 
-**Forgejo, Jellyfin and Open WebUI:** stix looks for the services `forgejo.service` and `jellyfin.service` and for the snap `open-webui`. Ubuntu's apt has none of the three, and the snap is too much for these small VMs. Don't install them from elsewhere. Report the three as SKIP.
+**Forgejo, Jellyfin and Open WebUI:** stix looks for the services `forgejo.service` and `jellyfin.service` and for the snap `open-webui`. Ubuntu's apt has none of the three, and the snap is too much for these small VMs. Don't install them from elsewhere. Report the three as SKIP. They were checked once by hand on real installs on 27 December 2026, read-only.
+
+**Other install forms:** stix recognises Forgejo, Jellyfin, Syncthing and CUPS as Ubuntu (`.deb`) packages, and Open WebUI as a snap. Any other form (a Forgejo snap, a container, a manual install) that is not listed, or shows `port unknown`, is not a failure: the admin adds it to the server's own list, as in W.11.
 
 #### W.15 · WP-15 · As root on a server that isn't the hub (`silly_server1`)
 
