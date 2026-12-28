@@ -42,8 +42,8 @@ version line can only change by changing that line, together with its readers an
   `none` where there is no file. Gone with the next good run.
 - `delivered`: on a desktop, `<since> <from> <boot id> <uptime>`: when a report was last delivered (before
   the first one: when the collector first ran), and the moment from which the day counts after which the
-  journal is told that none was. Times in epoch seconds, the uptime in seconds. A line that is none of
-  these begins anew. `delivered.tmp` is the same while it is written.
+  journal is told that none was. Times in epoch seconds, the uptime in seconds; it is below zero when
+  the day began before this boot. A line that is none of these begins anew.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`

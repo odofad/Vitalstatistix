@@ -183,6 +183,8 @@ done <<'EOF'
 pts/0 10.0.0.1| ssh
 pts/0 laptop.lan| ssh
 pts/0 fe80::1%eth0| ssh
+pts/0 ::1| ssh
+pts/0 ::ffff:10.0.0.1| ssh
 pts/0|
 pts/1 :0|
 tty2 tty2|

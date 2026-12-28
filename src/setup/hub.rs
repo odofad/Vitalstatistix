@@ -246,7 +246,8 @@ esac"#,
   who="${3#user=}"; who="${who%%,*}"
   awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = tolower($1); print }' "$R/etc/ssh/sshd_config.d/stix.conf"
   echo 'subsystem sftp /usr/lib/openssh/sftp-server'
-  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; [ ! -e "$R/sshd_hangs" ] || sleep 60; exit
+  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; [ ! -e "$R/sshd_hangs" ] || sleep 60
+  [ ! -e "$R/sshd_fails" ] || . "$R/sshd_fails"; exit
 fi
 cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#;
         for (tool, does) in [
@@ -460,6 +461,21 @@ id -Gn vitals-desktops
         fs::write(on.at("/sshd_hangs"), "").unwrap();
         make_hub(&on).unwrap();
         assert!(matches!(login_of(&on, &SERVERS, "thishub"), Login::Unknown(w) if w.contains("did not say whether")));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// One that ends with an error on the settings does so for each connection too, so the hub isn't ready.
+    #[test]
+    fn a_hub_whose_sshd_fails_on_the_settings() {
+        let on = scratch("fails");
+        for (does, says) in [("kill -SEGV $$", "signal: 11"), ("echo 'no such thing' >&2; exit 255", "no such thing")] {
+            fs::write(on.at("/sshd_fails"), does).unwrap();
+            let why = make_hub(&on).unwrap_err().to_string();
+            for user in ["vitals", "vitals-desktops"] {
+                assert!(why.contains(&format!("ssh settings for {user}, so it can't log in (")), "{why}");
+            }
+            assert!(why.contains(says) && why.contains("`Subsystem` line under a Match line"), "{why}");
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 
