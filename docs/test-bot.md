@@ -510,7 +510,7 @@ plog() { cat ~/.local/state/stix/problems.log; }
 
 On `silly_server1` and `silly_server2`: `cd ~/vitalstatistix && git pull -q --ff-only && bash scripts/install-from-git.sh`, and define `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`.
 
-`stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing. After the problems comes one line with the counts, such as `2 problems (3 servers)`; with the hub unreachable there is none.
+`stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing. The serious kinds (HUB, OFFLINE, UNREADABLE, DUPLICATE, ZFS, SMART, DISK) come before all others. After the problems comes one line with the counts, such as `2 problems (3 servers)`; with the hub unreachable there is none.
 
 #### 4.1 · P4-01 · Rust checks (`silly_client`)
 
@@ -644,21 +644,25 @@ k() { tmux send-keys -t stix "$@"; sleep 1; }        # press keys, let it redraw
 start() { tmux kill-session -t stix 2>/dev/null; tmux new-session -d -s stix -x "$1" -y "$2" stix; sleep "${3:-5}"; }
 ```
 
-Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, and plain letters (`k l`, `k q`). Quote every `show` you rely on in the report.
+Key names for `k`: `Enter`, `Escape`, `Tab`, `Up`, `Down`, `PageDown`, `F1`, `C-c`, and plain letters (`k l`, `k q`). Quote every `show` you rely on in the report.
+
+The first start after a login shows a splash for about 3 seconds, and the first key in that time only skips it. `start` waits 5 seconds, so the dashboard is there after it. Where a step gives `start` a shorter time, its first key is `x`, which skips the splash and does nothing on the dashboard.
+
+What to find on every screen: the top line says where you are, and on the right this computer's name, the hub's state and the check times; the bottom line has only keys, or for a moment a message. A state has its mark in front of its word (`✓` fine, `!` needs a look, `✖` failed, `●` now, `○` not yet, `—` no value), so no colours are needed to read it. A count stands after a title without brackets, `Servers 3`. Dates are written `27 Dec 2026`.
 
 | Step | Test ID | Goal |
 |---|---|---|
 | 5.1 | P5-01 | on `silly_client`: fmt, clippy, `cargo test` (77 tests or more, `mockups` among them) and `bash tests/third-party.sh` |
 | 5.2 | P5-02 | `stix --version` matches `git rev-parse --short HEAD`; `stix about` head and crate count |
 | 5.3 | P5-03 | `start 150 42`; `show` |
-| 5.4 | P5-04 | `start 120 36` then `start 119 36` |
+| 5.4 | P5-04 | `start 120 36`, `show`; `start 119 36`, `show`; `k l`, `show`; `k q`; `tmux has-session -t stix` should fail |
 | 5.5 | P5-05 | on `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; sudo /usr/lib/stix/collect_vitals.sh`; then `start 150 42`, `k r`, wait 5 s, `show`; select the UNIT line (`k Down` as needed) and `k Enter`; `show`; `k Escape` |
-| 5.6 | P5-06 | `k l`, `show`; `k e`, then `ls ~/stix-log-*.txt` and `cat` it; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
+| 5.6 | P5-06 | `k l`, `show`; `k e`, `show`, `k e`, then `ls ~/stix-log-*.txt` (two files, the second with `-2` if both were in one minute) and `cat` the first; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
 | 5.7 | P5-07 | `k Escape`; `k Tab`, move to `sillyserver1`, `k p`, wait 10 s, `show`; `k x` |
 | 5.8 | P5-08 | `k F1`, `show`; `k PageDown`, `show`; `k a`, `show`; `k Escape`, `k Escape`, `show`; `k q`; `tmux has-session -t stix` should fail (the program ended) |
-| 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub=10.77.0.250`; `start 150 42 1`; at once `k F1` and `show` (help opens while checking); `k Escape`, wait 15 s, `show`; `k q`; restore the config |
-| 5.10 | P5-10 | `start 150 42`; `show` (note `checked`); wait 11 minutes with no keys; `show`; `k q` |
-| 5.11 | P5-11 | after 5.5 (before the reset in 5.6): `stix status` lists the same problems as the Problems pane |
+| 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub=10.77.0.250`; `start 150 42 1`; at once `k x F1` and `show` (help opens; the top line says `● checking` if the check still runs); `k Escape`, wait 15 s, `show`; `k q`; restore the config |
+| 5.10 | P5-10 | `start 150 42`; `show` (note the time after `checked` in the top line); wait 11 minutes with no keys; `show`; `k q` |
+| 5.11 | P5-11 | after 5.5 (before the reset in 5.6): `stix status` lists the same problems as the Problems pane, in the same order |
 
 Write `<YYYY-MM-DD>_phase5_<commit>/REPORT.md`. Remove `~/stix-log-*.txt` afterwards and list anything else left on the machines.
 
@@ -716,7 +720,7 @@ Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly
 
 Use `st` and `plog` from phase 4 on `silly_client`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
 
-For a colour, run the dashboard in tmux as in phase 5 and read it with `tmux capture-pane -e -p -t stix`.
+For the dashboard, use `start`, `k` and `show` from phase 5. The mark in front of a kind says how bad it is, `✖` serious (red) or `!` a warning (yellow), so the screen as text is enough.
 
 #### D.1 · AD-01 · An expected server without a file (`silly_client`)
 
@@ -726,9 +730,9 @@ printf '# stixtest\nexpect=ghost1\nexpect=sillyserver1\n' >> ~/.config/stix/conf
 st
 ```
 
-Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) MISSING is yellow, and the count in the title of the Servers pane is the same as before.
+Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) the line is `! MISSING`, and the count in the title of the Servers pane is the same as before.
 
-After the last server with a file, the Servers pane has a row for `ghost1`: the name and `no file on the hub` in the same yellow as MISSING, then `–`, `up –   last login: –` and `last upgrade: –`. Select it with `k Tab` and `k Down` until the `▶` stays on it, then try `k Enter`, `k d` and `k p`, with `show` after each: the dashboard stays, nothing opens, no ping starts, and the bottom line says `ghost1 has no file on the hub`. `k q` before going on.
+After the last server with a file, the Servers pane has a row for `ghost1`: the name and `! no file on the hub`, then `Address      —`, `Up           —         Login  —` and `Upgraded     —`. Select it with `k Tab` and `k Down` until the `▶` stays on it, then try `k Enter`, `k d` and `k p`, with `show` after each: the dashboard stays, nothing opens, no ping starts, and the bottom line says `! ghost1 has no file on the hub`. `k q` before going on.
 
 #### D.2 · AD-02 · MISSING resolves and comes back
 
@@ -768,9 +772,9 @@ with() { sudo rm -f "$T/calls"; sudo env PATH="$T:$PATH" /usr/lib/stix/collect_v
 deliver
 ```
 
-On `silly_hub`, `sudo cat /var/server-status/files/sillyserver1.vitals` (before). On `silly_server1`: `time with`. On `silly_hub`, print the file again and run `sudo bash tests/check_vitals.sh` on it. On `silly_client`: `st`, and the dashboard for the colour. Then on `silly_server1`: `deliver`, and on `silly_client`: `st`.
+On `silly_hub`, `sudo cat /var/server-status/files/sillyserver1.vitals` (before). On `silly_server1`: `time with`. On `silly_hub`, print the file again and run `sudo bash tests/check_vitals.sh` on it. On `silly_client`: `st`, and the dashboard. Then on `silly_server1`: `deliver`, and on `silly_client`: `st`.
 
-Pass when `with` gives `rc=0`, `calls: 1` and `real` under 60 s; the file has `probes_hung=zpool` and `zfs=unknown`, `OK`, and its other readings are as before (times, load, memory and history move on); `st` shows `CHECK  sillyserver1  zpool did not answer in 20 s`, no ZFS line, `rc=1`, and CHECK is yellow. After the plain `deliver`, `zfs=not_present`, no `probes_hung`, and `st` is `rc=0`.
+Pass when `with` gives `rc=0`, `calls: 1` and `real` under 60 s; the file has `probes_hung=zpool` and `zfs=unknown`, `OK`, and its other readings are as before (times, load, memory and history move on); `st` shows `CHECK  sillyserver1  zpool did not answer in 20 s`, no ZFS line, `rc=1`, and the dashboard has `! CHECK`. After the plain `deliver`, `zfs=not_present`, no `probes_hung`, and `st` is `rc=0`.
 
 #### D.5 · AD-05 · A tool still stuck from an earlier run (`silly_server1`)
 
@@ -818,7 +822,7 @@ deliver; df -P /home
 
 On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/sillyserver2.vitals`. On `silly_client`: `st`. Then on `silly_server2`: `sudo fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `sudo rm /home/stixtest-fill; deliver`, and `st; plog`.
 
-Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  sillyserver2  home disk N% full` with that figure (90 or more), `rc=1`, DISK in red, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
+Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  sillyserver2  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
 
 **Put back:** `cd /; sudo umount /home && rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. The old contents are there again and the file has no `home_pct` line.
 
@@ -904,7 +908,74 @@ Pass when setup asks nothing and prints only `stix: nothing was changed: /home/u
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm /tmp/stixtest-before; st` (`rc=0`, or `rc=1` with only the LOGINS line of D.9 and D.10).
 
-Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
+#### D.13 · AD-13 · The splash (`silly_client`)
+
+The dashboard notes that you have seen the splash in a file that goes when you log out. Removing it stands for a new login. Run each block in one session.
+
+```bash
+M=$XDG_RUNTIME_DIR/stix-splash-shown; echo "$M"
+rm -f "$M"; start 150 42 1; show; ls -l "$M"
+sleep 4; show; k q
+start 150 42 1; show; k q
+```
+
+Pass when the first `show` has `V I T A L S T A T I S T I X`, `Exception-only server monitor`, a line with `settings`, `saved copies` and `asking the hub`, each with `✓` or `●`, and the version; the second is the dashboard; and the third is the dashboard too, without a splash (`Hub`, `Problems` and `Servers` panes, perhaps still `● checking`).
+
+Then a key that would do something on the dashboard:
+
+```bash
+rm -f "$M"; start 150 42 1; k l; show; k l; show; k Escape; k q
+```
+
+Pass when the first `show` is the dashboard, not the log: `l` only skipped the splash. The second is the log.
+
+#### D.14 · AD-14 · Ctrl-C (`silly_client`)
+
+Here stix runs under a shell, so that its exit status shows:
+
+```bash
+sh_start() { tmux kill-session -t stix 2>/dev/null; tmux new-session -d -s stix -x "$1" -y "$2"; sleep 1; tmux send-keys -t stix 'clear; stix; echo "rc=$?"' Enter; sleep "${3:-5}"; }
+bye() { k C-c; tmux send-keys -t stix 'echo shell-works' Enter; sleep 1; show; }
+L=~/.local/state/stix/problems.log; md5sum "$L"
+sh_start 150 42; bye                                      # dashboard
+sh_start 150 42; k Tab; k Enter; show; bye                # a server's page
+sh_start 150 42; k l; show; bye                           # the log
+sh_start 150 42; k l; k c; show; bye                      # the question
+sh_start 150 42; k F1; show; bye                          # help
+sh_start 150 42; k F1; k a; show; bye                     # About
+sh_start 150 42; k Tab; k p; show; bye                    # ping
+rm -f "$XDG_RUNTIME_DIR/stix-splash-shown"; sh_start 150 42 1; show; bye   # the splash
+sh_start 119 36; show; bye                                # too small
+md5sum "$L"; tmux kill-session -t stix
+```
+
+Pass when each `show` before a `bye` has the page named beside it, and each `bye` shows `rc=0`, then the command and `shell-works` on the plain shell screen, with nothing of the dashboard left. Both checksums match, unless a check found or resolved a problem in between; then compare the lines.
+
+#### D.15 · AD-15 · Serious problems first
+
+MISSING comes before DISK by kind, so this shows that ✖ goes before `!`. Both must be new to the same check. On `silly_hub`, after a fresh `deliver` on `silly_server2`:
+
+```bash
+D=/var/server-status/files
+sudo cp -p $D/sillyserver2.vitals $D/fake-disk.vitals
+sudo sed -i 's/^root_pct=.*/root_pct=93/' $D/fake-disk.vitals
+sudo touch -r $D/sillyserver2.vitals $D/fake-disk.vitals
+```
+
+On `silly_client`:
+
+```bash
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
+echo 'expect=ghost1' >> ~/.config/stix/config
+st; tail -n 2 ~/.local/state/stix/problems.log
+start 150 42; show; k q
+```
+
+Pass when `st` has `DISK  fake-disk  root disk 93% full` above `MISSING  ghost1  no file on the hub`, `rc=1`; the two new log lines are MISSING, then DISK; and the dashboard has `✖ DISK` above `! MISSING`, with `✖ 1 ! 1` after `Servers` in the top line. A LOGINS line left by D.9 and D.10 comes after both and adds one to the `!`. A mail from cron is the output of `stix status`, so it has the same order.
+
+**Put back:** on `silly_hub`, `sudo rm /var/server-status/files/fake-disk.vitals`; on `silly_client`, `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`: neither problem is left.
+
+Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
 
 ## Report
 
