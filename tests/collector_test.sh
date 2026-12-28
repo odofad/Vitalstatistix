@@ -863,7 +863,15 @@ one can't be opened, the other has none|lost|lacks|unknown, kept no
 one has none|good|lacks|healthy, kept healthy
 none has any|lacks|lacks|not_present, kept not_present
 END
-odd_drives "$lost" "SMART overall-health self-assessment test result: FAILED!; exit 8"
+fails="SMART overall-health self-assessment test result: FAILED!; exit 8"
+odd_drives "$good" "$fails"
+check "smart: a drive fails" "warning, kept warning" "$(probe smart), kept $(kept)"
+for now in "$lost" "$broken"; do
+  odd_drives "$good" "$now"
+  echo warning > "$hang/smart"; touch -d '2 days ago' "$hang/smart"
+  check "smart: a day later it only gives errors" "unknown" "$(probe smart)"
+done
+odd_drives "$lost" "$fails"
 check "smart: a failing one beside a lost one" "warning, kept no" "$(probe smart), kept $(kept)"
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
