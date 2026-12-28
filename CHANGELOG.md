@@ -139,7 +139,7 @@ Using it
   seconds. The first check runs meanwhile. Any key skips it and does nothing else.
 - Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on
   the log page it asked whether to clear the log. In a window that is too small `q` now quits
-  whatever is open, as the message there says.
+  whatever is open, as the message there says, and every other key but Ctrl-C is ignored.
 - The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
   Family line.
 

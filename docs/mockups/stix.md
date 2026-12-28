@@ -42,7 +42,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Help** (F1 or ?) and **About** (a in help).
 - **Splash:** the first screen, for about 3 seconds or until any key, which does nothing else. The
   first check runs behind it. It shows once per login of the user, and never tells of a failure.
-- Below 120x36 the screen says so instead of drawing.
+- Below 120x36 the screen says so instead of drawing, and only q and Ctrl-C do anything.
 
 ## Keys
 

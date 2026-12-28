@@ -17,7 +17,7 @@ use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
 use super::pulse::Art;
-use super::splash::{self, Splash};
+use super::splash::{self, Marker, Splash};
 use super::view::{draw, fits};
 use super::REFRESH;
 use crate::check::{self, Check};
@@ -45,7 +45,8 @@ pub fn run() -> Result<()> {
         ));
     }
     in_terminal(|terminal| {
-        let splash = splash::first_in_this_sitting().then(|| (Art::from_env(), splash::LASTS));
+        let marker = Marker::of_this_sitting();
+        let splash = (!marker.is_there()).then(|| (Art::from_env(), splash::LASTS, marker));
         event_loop(terminal, &mut app, &cfg, &paths, REFRESH, splash)
     })
 }
@@ -294,20 +295,22 @@ fn quits(k: KeyEvent, area: Rect) -> bool {
 }
 
 /// Draws, takes keys and starts a check `every` so often, until `q` or Ctrl-C. Before the
-/// dashboard comes the splash, if there is one: which drawing, and for how long.
+/// dashboard comes the splash, if there is one: which drawing, for how long, and where to note that
+/// it was seen.
 pub(super) fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     cfg: &Config,
     paths: &Paths,
     every: Duration,
-    splash: Option<(Art, Duration)>,
+    splash: Option<(Art, Duration, Marker)>,
 ) -> Result<()> {
     let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
     let mut pending = Some(start(app, cfg, paths));
     let mut last_start = Instant::now();
-    let mut splash = splash.map(|(art, lasts)| Splash::new(art, Instant::now(), lasts));
+    let (mut splash, mut unseen) =
+        splash.map(|(art, lasts, marker)| (Splash::new(art, Instant::now(), lasts), marker)).unzip();
     loop {
         take_check(app, paths, &mut pending);
         take_ping(app, &mut ping);
@@ -321,7 +324,10 @@ pub(super) fn event_loop(
             Some(s) => splash::draw(f, app, s),
             None => draw(f, app),
         });
-        drawn.map_err(|e| term_err(&e))?;
+        let drawn = drawn.map_err(|e| term_err(&e))?.area;
+        if splash.is_some() && fits(drawn) {
+            unseen.take().iter().for_each(Marker::leave);
+        }
         let input = next_event(&keys, left.map_or(TICK, |left| left.min(TICK)))?;
         // Here, so that it can't take away a message that a key set and nobody saw yet.
         if pending.is_none() && last_start.elapsed() >= every {
@@ -335,9 +341,12 @@ pub(super) fn event_loop(
         if quits(k, area) {
             return Ok(());
         }
-        // The key that skips the splash does nothing else. In a window too small for it, the
-        // message about that shows instead.
-        if splash.take().is_some() && fits(area) {
+        // The keys act on what shows, and there that is only the message about the window's size.
+        if !fits(area) {
+            continue;
+        }
+        // The key that skips the splash does nothing else.
+        if splash.take().is_some() {
             continue;
         }
         match app.on_key(k) {

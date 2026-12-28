@@ -3,7 +3,7 @@
 
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use super::app::App;
 use super::look::tests::{allowed, DEPTHS};
 use super::look::Depth;
 use super::pulse::Art;
-use super::splash::{draw, first_in, Splash, LASTS};
+use super::splash::{draw, Marker, Splash, LASTS};
 use crate::clock::Local;
 use crate::fetch::HubError;
 
@@ -149,6 +149,14 @@ fn sitting(tag: &str, mode: u32) -> (PathBuf, Option<u32>) {
     (d, Some(me))
 }
 
+/// Whether a start with this folder shows the splash; it leaves its marker, as after the drawing.
+fn first_in(folder: &Path, me: Option<u32>) -> bool {
+    let marker = Marker::in_folder(folder, me);
+    let first = !marker.is_there();
+    marker.leave();
+    first
+}
+
 fn names(d: &PathBuf) -> Vec<String> {
     fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
 }
@@ -156,6 +164,7 @@ fn names(d: &PathBuf) -> Vec<String> {
 #[test]
 fn a_second_start_shows_none() {
     let (d, me) = sitting("second", 0o700);
+    assert!(!Marker::in_folder(&d, me).is_there() && names(&d).is_empty(), "looking leaves none");
     assert!(first_in(&d, me));
     assert!(!first_in(&d, me) && !first_in(&d, me));
     assert_eq!(names(&d), ["stix-splash-shown"]);

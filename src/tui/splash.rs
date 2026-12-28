@@ -96,22 +96,32 @@ fn steps(app: &App) -> [(&'static str, bool); 3] {
     ]
 }
 
-/// Whether this is the first start since the user logged in; notes that it was. Where that can't
-/// be noted, every start is the first.
-pub fn first_in_this_sitting() -> bool {
-    let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    folder.is_none_or(|f| first_in(&f, setup::euid().ok()))
-}
+/// The note that this user has seen the splash since logging in. Without a place for it, every
+/// start shows the splash.
+pub struct Marker(Option<PathBuf>);
 
-/// The same for the folder `folder` of the user `me`.
-pub(super) fn first_in(folder: &Path, me: Option<u32>) -> bool {
-    let private =
-        fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && Some(m.uid()) == me && m.mode() & 0o077 == 0);
-    if !folder.is_absolute() || !private {
-        return true;
+impl Marker {
+    pub fn of_this_sitting() -> Self {
+        let folder = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+        folder.map_or(Self(None), |f| Self::in_folder(&f, setup::euid().ok()))
     }
-    let marker = folder.join(MARKER);
-    // `create_new` follows no link and opens nothing that is there.
-    let made = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&marker);
-    made.is_ok() || !fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file())
+
+    /// The same for the folder `folder` of the user `me`.
+    pub(super) fn in_folder(folder: &Path, me: Option<u32>) -> Self {
+        let private =
+            fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && Some(m.uid()) == me && m.mode() & 0o077 == 0);
+        Self((folder.is_absolute() && private).then(|| folder.join(MARKER)))
+    }
+
+    pub fn is_there(&self) -> bool {
+        self.0.as_ref().is_some_and(|m| fs::symlink_metadata(m).is_ok_and(|m| m.is_file()))
+    }
+
+    /// Makes it. Where that fails, the next start shows the splash again, and that is all.
+    pub fn leave(&self) {
+        if let Some(marker) = &self.0 {
+            // `create_new` follows no link and opens nothing that is there.
+            let _ = OpenOptions::new().write(true).create_new(true).mode(0o600).open(marker);
+        }
+    }
 }

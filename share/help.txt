@@ -135,7 +135,7 @@ The first time you start stix after logging in, it shows its name for about 3 se
 reads its settings and saved copies and asks the hub. Any key skips that and does nothing else (Ctrl-C quits).
 
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
-instead; make the window bigger.
+instead, and there only `q` and Ctrl-C do anything; make the window bigger.
 
 ## Keys
 

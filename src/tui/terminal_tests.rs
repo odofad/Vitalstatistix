@@ -12,10 +12,12 @@ use std::{fs, thread};
 use super::app::{App, Screen};
 use super::pulse::Art;
 use super::run;
+use super::splash::Marker;
 use super::tests::screen;
 use crate::clock::Local;
 use crate::cmd;
 use crate::fetch::{self, Config, Paths};
+use crate::setup;
 
 const ROLE: &str = "STIX_TERMINAL_TEST";
 /// In place of the 10 minutes between two checks.
@@ -92,12 +94,13 @@ impl Sitting {
         let dir = std::env::temp_dir().join(format!("stix-terminal-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         let sftp = dir.join("sftp");
         fs::write(&sftp, "#!/bin/sh\necho $$ >> \"$STIX_TEST_DIR/checks\"; sleep 2; exit 255\n").unwrap();
         fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
         let exe = std::env::current_exe().unwrap();
         let line = format!(
-            "stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
+            "tty > tty; stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
              echo $? > code; stty -g > after",
             exe.display(),
             "tui::terminal_tests::the_dashboard_itself",
@@ -128,6 +131,18 @@ impl Sitting {
     fn press(&mut self, keys: &[u8]) {
         self.keys.write_all(keys).unwrap();
         self.keys.flush().unwrap();
+    }
+
+    /// Makes the window whole again, after a `before` that made it small.
+    fn enlarge(&self) {
+        let tty = fs::read_to_string(self.dir.join("tty")).unwrap();
+        let rows = ROWS.to_string();
+        assert!(Command::new("stty").args(["-F", tty.trim(), "rows", &rows]).status().unwrap().success());
+    }
+
+    /// Whether stix noted that the splash was seen.
+    fn marked(&self) -> bool {
+        self.dir.join("stix-splash-shown").exists()
     }
 
     fn screen(&self) -> String {
@@ -201,10 +216,11 @@ fn the_dashboard_itself() {
             thread::sleep(Duration::from_millis(300));
             panic!("on purpose");
         }
+        let marker = Marker::in_folder(&dir, setup::euid().ok());
         // Only the tests of the splash have one: longer than any of them waits, or gone soon.
         let splash = match role.as_str() {
-            "splash" => Some((Art::Braille, 5 * WAIT)),
-            "brief" => Some((Art::Braille, Duration::from_millis(500))),
+            "splash" => Some((Art::Braille, 5 * WAIT, marker)),
+            "brief" => Some((Art::Braille, Duration::from_millis(500), marker)),
             _ => None,
         };
         run::event_loop(terminal, &mut app, &cfg, &paths, EVERY, splash)
@@ -354,18 +370,43 @@ fn ctrl_c_quits_from_everywhere() {
     }
 }
 
-/// In a window that is too small only the message about it shows, and `q` does what it says, also
-/// with a page or a window of stix open behind it.
+/// In a window that is too small only the message about it shows, and `q` does what it says.
 #[test]
 fn q_quits_where_the_window_is_too_small() {
     let mut s = Sitting::down("small", "dashboard", "stty rows 10;");
     let says = |s: &Sitting| s.screen().contains("press q to quit");
     s.until("the message", says);
-    s.press(b"lc");
-    thread::sleep(Duration::from_millis(300));
-    assert!(says(&s), "{}", s.screen());
     s.press(b"q");
     assert_eq!(s.end(), "0");
+}
+
+/// Every other key is ignored there: once the window is large enough, the dashboard is as it was,
+/// and a splash that nobody could see is still to come.
+#[test]
+fn the_keys_do_nothing_where_the_window_is_too_small() {
+    let sit = |(tag, role, shows): (&str, &str, &str)| {
+        let mut s = Sitting::down(tag, role, "stty rows 10;");
+        s.until("the message", |s| s.screen().contains("press q to quit"));
+        s.press(b"lc");
+        thread::sleep(Duration::from_millis(600));
+        assert!(!s.marked(), "{tag}: nobody saw it");
+        s.enlarge();
+        s.until(shows, |s| s.screen().contains(shows));
+        assert!(!s.screen().contains("Problem log"), "{tag}\n{}", s.screen());
+        if role == "splash" {
+            s.until("the note that it was seen", Sitting::marked);
+            s.press(b"l");
+            s.until("the dashboard", |s| s.screen().contains("╭─ Servers "));
+        }
+        assert_eq!(s.marked(), role == "splash", "{tag}");
+        s.press(b"q");
+        assert_eq!(s.end(), "0", "{tag}");
+    };
+    let all = [("small-keys", "dashboard", "╭─ Servers "), ("small-splash", "splash", "asking the hub")];
+    let all: Vec<_> = all.into_iter().map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
 }
 
 /// Another stix is checking, and this one waits for it: the keys work, and `q` ends it at once.
