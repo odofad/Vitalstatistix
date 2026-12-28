@@ -265,7 +265,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 - `debian/changelog` is committed before every package build, so git always matches the published package.
 - Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. The package server vendors them (`cargo vendor --locked`) when it makes the orig tarball; nobody does it by hand for a release.
-- Every release follows "Each release" in `docs/PLAN.md`: the testbed passes its checks on the nightly's build of `dev`, installed from the archive's experimental component; only then does the maintainer start the stable build, by hand, on the owner's package server. It builds the `main` branch for 26.04 and 26.10 and publishes to the archive's stable component only if both succeed. Real machines upgrade after that.
+- Every release follows "Each release" in `docs/PLAN.md`: the testbed passes its checks on the nightly's build of `dev`, installed from the archive's experimental component; only then does the maintainer start the stable build, by hand, on the owner's package server. It builds the `main` branch for 26.04 and 26.10 and publishes to the archive's stable component only if both succeed. Real machines upgrade after the short check of that exact package.
 - Each release is tagged (`debian/<version>`).
 
 ---

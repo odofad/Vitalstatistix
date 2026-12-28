@@ -296,8 +296,9 @@ Nothing goes into the archive's stable component before the testbed has passed t
 2. The testbed installs that build from the experimental component and runs its checks (`docs/packaging.md`), an upgrade from the version before among them. If something fails: fix it on `dev2` and go back to step 1 with the next candidate.
 3. When they pass, set the release version (`0.1.6`, `0.1.6-1~resolute1`) in the same places on `dev2`, with no other change but the changelogs. Merge `dev2` into `dev` and publish the `main` branch from it (`DEVELOPMENT.md`).
 4. The maintainer starts the stable build on the package server, by hand; nothing else starts it. It builds this repository's `main` branch for 26.04 (resolute) and 26.10 (stonking), and publishes to the archive's stable component only if both builds succeed.
-5. Real machines upgrade.
-6. Tag the commit, e.g. `debian/0.1.2-1`.
+5. A short check of that exact package, about ten minutes and not a test round, on one test VM of each release (26.04 and 26.10): install it from the stable component, see that the version in `stix about` is the release's, run the collector once and `stix status` once, and see that the upgrade from the previous stable version works (P6-01 in `docs/test-plan.md`). If any of it fails, tell the owner at once: real machines can already see the package.
+6. Real machines upgrade.
+7. Tag the commit, e.g. `debian/0.1.2-1`.
 
 **Vendoring** is part of the package server's build: it runs `cargo vendor --locked` when it makes the orig tarball, for the nightly and for a release. Nobody vendors by hand, except for a build by hand (`docs/packaging.md`).
 
