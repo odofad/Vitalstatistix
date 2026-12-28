@@ -39,11 +39,14 @@ Desktops (the hub's part; the dashboard doesn't show them yet)
   asks for `--server` or `--desktop`.
 - A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
   another kind, and gives the command that takes it out there.
-- `sudo stix setup hub` says so when the hub's own ssh settings, such as `AllowUsers`, keep one of the
-  two accounts out. For the servers' account it then ends with an error.
+- `sudo stix setup hub` ends with an error, with everything in place, when the hub's own ssh settings
+  keep one of the two accounts out, such as `AllowUsers`, or let it do more than copy files into its
+  folder. It names the setting. Other settings that differ from stix's own are a warning.
 - `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
-- When the role in `/etc/default/stix` can't be read in one way, such as with `export` in front or two
-  different ones, setup refuses and the collector says so in one line. What stix wrote is fine.
+- If a machine stops reporting after the upgrade, check `/etc/default/stix` on it. A file that 0.1.5
+  reported with still works. One whose role can't be read, such as with `export` in front, is no longer
+  passed over in silence: the collector says what is wrong, also in the journal, and setup changes
+  nothing.
 - `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
   the steps to change over.
 

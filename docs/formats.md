@@ -36,6 +36,8 @@ version line can only change by changing that line, together with its readers an
   before a reboot or damaged are dropped, and the file with the last one.
 - `web_list`: one line of `stat` (device, inode, owner, mode, size, times): the state of
   `/etc/stix/web_addresses` whose faults the journal was told. Gone when that file is.
+- `settings`: one such line for `/etc/default/stix`, while that is refused and the journal was told, or
+  `none` where there is no file. Gone with the next good run.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
@@ -45,15 +47,19 @@ version line can only change by changing that line, together with its readers an
 - `STIX_ROLE=hub`, `STIX_ROLE=node` or `STIX_ROLE=desktop`; the last two also have
   `STIX_HUB_HOST=<address>` and may have `STIX_HUB_USER=<user>` (default `vitals` for a node,
   `vitals-desktops` for a desktop). A stix from before the role `desktop` says so and stops.
-  Missing file, or one with only blank lines and `#` comments: the collector does nothing, unless
+  Missing file, or one that gives no role: the collector does nothing, unless
   `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node`
   again, exit 1.
-- The role stands on a line of its own, exactly like that or in double quotes (`STIX_ROLE="node"`);
-  twice only when both say the same. Anything else that names `STIX_ROLE` (`export`, blanks, capitals,
-  another word), settings without a role, or something that is no file is refused: the collector
-  prints one line and sends nothing, and `stix setup` changes nothing. Every form that stix wrote,
-  from 0.1.1 on, is good. Other lines are passed over.
-- `collect_vitals.sh --settings` prints what it read, `role=` and `hub=`; that is how setup reads it.
+- A line counts when it starts with `NAME=`, a value in double quotes or without. Of two lines with one
+  name the last counts, as in 0.1.5 and before; `stix setup` says so for the role. Every other line is
+  passed over: comments, `export NAME`, other names.
+- Refused are a role that is none of the three, such as with a blank after it or in capitals; Windows
+  line ends; a file without a role that has a line which was meant to give one, such as
+  `export STIX_ROLE=node` or one with a blank in front; and something that is no file. The
+  collector then prints one line and sends nothing, `stix setup` changes nothing, and the journal
+  gets that line once per change of the file. A link to `/dev/null` is a file without a role.
+- `collect_vitals.sh --settings` prints what it read, `role=` and `hub=`, and `roles=<number>` when more than
+  one line gives a role; that is how setup reads it.
 
 ## A server's own list of web pages — `/etc/stix/web_addresses`
 

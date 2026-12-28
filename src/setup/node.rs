@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
-use super::{say, Machine};
+use super::{say, Machine, DEFAULT_FILE};
 use crate::cmd;
 use crate::error::{Error, ErrorKind, Result};
 
@@ -37,6 +37,10 @@ pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
         let why = r.stderr_line();
         let why = why.strip_prefix("collect_vitals: ").unwrap_or(&why);
         return Err(Error::new(ErrorKind::BadInput, format!("{why}; nothing was changed")));
+    }
+    if let Some(roles) = r.stdout.lines().find_map(|l| l.strip_prefix("roles=")) {
+        let roles = if roles == "2" { "two" } else { roles };
+        say(&format!("Warning: {roles} STIX_ROLE lines in {DEFAULT_FILE}; the last is used"));
     }
     let of = |key: &str| r.stdout.lines().find_map(|l| l.strip_prefix(key));
     let hub = of("hub=").filter(|h| !h.is_empty()).unwrap_or("its hub").to_string();

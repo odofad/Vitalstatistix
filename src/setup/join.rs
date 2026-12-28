@@ -487,8 +487,10 @@ mod tests {
         }
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=hub\n").unwrap();
         assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"));
-        // What can't be read in one way is refused, with its line, and stays as it is.
-        for text in ["STIX_ROLE=Desktop\n", "export STIX_ROLE=node\n", "STIX_ROLE=node\nSTIX_ROLE=desktop\n"] {
+        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_ROLE=desktop\n").unwrap();
+        assert!(may(&DESKTOPS).is_ok() && may(&SERVERS).is_err(), "the last role counts");
+        // A role that can't be read is refused, with its line, and stays as it is.
+        for text in ["STIX_ROLE=Desktop\n", "export STIX_ROLE=node\n", "STIX_ROLE=node\r\n"] {
             fs::write(on.at(DEFAULT_FILE), text).unwrap();
             for account in [&SERVERS, &DESKTOPS] {
                 let why = may(account).unwrap_err();

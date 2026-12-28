@@ -65,8 +65,9 @@ pub(super) fn make_hub(on: &Machine) -> Result<()> {
         say(&format!("the hub's own file {own} is written"));
     }
     let fp = local_fingerprint(on)?;
-    let logins = [login_of(on, &SERVERS, &host)?, login_of(on, &DESKTOPS, &host)?];
-    let ready = if logins == [Login::Works, Login::Works] { "Hub ready. " } else { "" };
+    let logins = [login_of(on, &SERVERS, &host), login_of(on, &DESKTOPS, &host)];
+    let ready = logins.iter().all(|l| matches!(l, Login::Works | Login::Differs(_)));
+    let ready = if ready { "Hub ready. " } else { "" };
     say("");
     say(&format!("{ready}Host key fingerprint: {fp}"));
     say("Nodes and clients will show this fingerprint and ask you to confirm it.");
@@ -78,18 +79,19 @@ pub(super) fn make_hub(on: &Machine) -> Result<()> {
     say("on each server:   sudo stix setup node --hub <this hub's address>");
     say("on each desktop:  sudo stix setup desktop --hub <this hub's address>");
     say("on each client:   stix setup client --hub <this hub's address>");
-    let [servers, desktops] = logins;
-    if let Login::ShutOut(why) | Login::Unknown(why) = desktops {
-        say(&format!("\nWarning: {why}"));
-    }
-    match servers {
-        Login::Works => Ok(()),
-        Login::Unknown(why) => {
-            say(&format!("\nWarning: {why}"));
-            Ok(())
+    let mut wrong = Vec::new();
+    for login in logins {
+        match login {
+            Login::Works => {}
+            Login::Differs(why) | Login::Unknown(why) => say(&format!("\nWarning: {why}")),
+            Login::Wrong(why) => wrong.push(why),
         }
-        // Without the servers' account there is no hub.
-        Login::ShutOut(why) => Err(Error::new(ErrorKind::Command, why)),
+    }
+    // Everything is in place, but one side of the hub can't be used, or isn't safe to.
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(ErrorKind::Command, wrong.join("\n")))
     }
 }
 
@@ -230,9 +232,11 @@ esac"#,
         );
         // What the real one answers with the lock-down; `sshd_adds` holds the admin's lines.
         let sshd = r#"if [ "$1" = -T ]; then
+  # The real one, with these settings.
+  [ ! -e "$R/real" ] || exec /usr/sbin/sshd -T -f "$R/real" -C "$3"
   who="${3#user=}"; who="${who%%,*}"
   awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = tolower($1); print }' "$R/etc/ssh/sshd_config.d/stix.conf"
-  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; exit
+  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; [ ! -e "$R/sshd_hangs" ] || sleep 60; exit
 fi
 cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#;
         for (tool, does) in [
@@ -411,21 +415,85 @@ id -Gn vitals-desktops
         fs::remove_dir_all(&on.root).unwrap();
     }
 
-    /// The admin's own lines can keep an account out, and stay as they are. Only without the servers'
-    /// account does setup fail.
+    /// The admin's own lines can keep an account out, and stay as they are. Without either of the two
+    /// setup fails, with all in place.
     #[test]
     fn a_hub_whose_ssh_settings_keep_an_account_out() {
         let on = scratch("shut");
-        fs::write(on.at("/sshd_adds"), "allowusers admin\nallowusers vitals\n").unwrap();
-        make_hub(&on).unwrap();
-        assert_eq!(login_of(&on, &SERVERS, "thishub").unwrap(), Login::Works);
-        let desktops = login_of(&on, &DESKTOPS, "thishub").unwrap();
-        assert!(matches!(&desktops, Login::ShutOut(why) if why.contains("let vitals-desktops log in")), "{desktops:?}");
+        for (allowed, out, fine) in [("vitals", &DESKTOPS, &SERVERS), ("vitals-desktops", &SERVERS, &DESKTOPS)] {
+            fs::write(on.at("/sshd_adds"), format!("allowusers admin\nallowusers {allowed}\n")).unwrap();
+            let why = make_hub(&on).unwrap_err().to_string();
+            let want = format!("the hub's ssh settings do not let {} log in (AllowUsers or a similar line)", out.user);
+            assert!(why.starts_with(&want) && !why.contains('\n'), "{why}");
+            assert_eq!(login_of(&on, fine, "thishub"), Login::Works);
+            assert_eq!(text(&on, DEFAULT_FILE), "STIX_ROLE=hub\n");
+        }
         fs::write(on.at("/sshd_adds"), "allowusers admin\n").unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
-        assert!(why.contains("do not let vitals log in (AllowUsers or a similar line)"), "{why}");
-        // Everything is in place all the same, so the next setup finds only that line to ask about.
-        assert_eq!(text(&on, DEFAULT_FILE), "STIX_ROLE=hub\n");
+        assert!(
+            why.contains("let vitals log in") && why.contains("\nthe hub's ssh settings do not let vitals-desktops")
+        );
+        // sshd listens on two ports: asked for each, and on one of them all is well.
+        fs::write(on.at("/sshd_adds"), "listenaddress 0.0.0.0:22\nlistenaddress 0.0.0.0:2222\n").unwrap();
+        calls(&on);
+        make_hub(&on).unwrap();
+        let asked: Vec<String> = calls(&on).lines().filter(|l| l.contains("sshd -T")).map(str::to_string).collect();
+        assert_eq!(asked.len(), 4, "{asked:?}");
+        assert!(asked[1].ends_with("user=vitals,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=2222"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// An sshd that gives no answer in time is no reason to fail: the rest is set up and said.
+    #[test]
+    fn a_hub_whose_sshd_does_not_answer() {
+        let on = scratch("hangs");
+        fs::write(on.at("/sshd_hangs"), "").unwrap();
+        make_hub(&on).unwrap();
+        assert!(matches!(login_of(&on, &SERVERS, "thishub"), Login::Unknown(w) if w.contains("did not say whether")));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// What the real sshd makes of a line that comes before stix's own. `tests/sshd_test.sh` shows, with
+    /// the same lines, what a key can do then.
+    #[test]
+    fn a_hub_that_another_ssh_setting_opens() {
+        let on = scratch("open");
+        let key = on.at("/host_key").display().to_string();
+        assert!(cmd::capture("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &key], None, cmd::SHORT)
+            .unwrap()
+            .ok());
+        fs::write(on.at("/real"), format!("HostKey {key}\n")).unwrap();
+        // None is here, or it refuses to work in a sandbox that calls itself root (a package build).
+        if !cmd::capture(SSHD, &["-t", "-f", on.at("/real").to_str().unwrap()], None, cmd::SHORT).is_ok_and(|r| r.ok())
+        {
+            eprintln!("skipped: no {SSHD} that works here");
+            return;
+        }
+        let with = |before: &str| {
+            fs::write(on.at("/real"), format!("HostKey {key}\n{before}{SSHD_CONF_TEXT}")).unwrap();
+            make_hub(&on).map_err(|e| e.to_string())
+        };
+        assert_eq!(with(""), Ok(()));
+        let tcp = "    DisableForwarding no\n    AllowTcpForwarding yes\n";
+        for account in [&SERVERS, &DESKTOPS] {
+            let why = with(&format!("Match User {}\n{tcp}", account.user)).unwrap_err();
+            let want =
+                format!("let {} forward connections (DisableForwarding is no, AllowTcpForwarding is yes", account.user);
+            assert!(why.contains(&want) && !why.contains('\n'), "{why}");
+        }
+        // Forwarding stays off, and a terminal is of no use to them.
+        assert_eq!(with("Match User vitals\n    AllowTcpForwarding yes\n    PermitTTY yes\n"), Ok(()));
+        assert!(matches!(login_of(&on, &SERVERS, "thishub"), Login::Differs(_)));
+        for (line, want) in [
+            ("ForceCommand none", "ForceCommand is none"),
+            ("PermitTunnel yes", "PermitTunnel is yes"),
+            ("MaxSessions 0", "MaxSessions is 0"),
+            ("RefuseConnection yes", "RefuseConnection is yes"),
+            ("PubkeyAcceptedAlgorithms ecdsa-sha2-nistp256", "without ssh-ed25519"),
+        ] {
+            let why = with(&format!("Match User vitals\n    {line}\n")).unwrap_err();
+            assert!(why.contains(want), "{why}");
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 
@@ -456,12 +524,18 @@ id -Gn vitals-desktops
         let why = make_hub(&on).unwrap_err().to_string();
         assert!(why.contains("a server reporting to 10.77.0.1"), "{why}");
         assert_eq!(calls(&on), "collect_vitals.sh --settings\n", "nothing was done");
-        // Nor is a file that can't be read in one way written over.
-        fs::write(on.at(DEFAULT_FILE), "export STIX_ROLE=node\n").unwrap();
-        let why = make_hub(&on).unwrap_err().to_string();
-        assert!(why.contains("'export STIX_ROLE=node'") && why.contains("nothing was changed"), "{why}");
-        assert_eq!(calls(&on), "collect_vitals.sh --settings\n");
-        assert_eq!(text(&on, DEFAULT_FILE), "export STIX_ROLE=node\n");
+        // Nor is a file written over that was meant to give a role. Of two roles the last one counts.
+        for (text_there, says) in [
+            ("export STIX_ROLE=node\n", "'export STIX_ROLE=node' gives no role"),
+            ("STIX_ROLE=node\r\n", "Windows line ends"),
+            ("STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n", "a server reporting to 10.77.0.1"),
+        ] {
+            fs::write(on.at(DEFAULT_FILE), text_there).unwrap();
+            let why = make_hub(&on).unwrap_err().to_string();
+            assert!(why.contains(says), "{why}");
+            assert_eq!(calls(&on), "collect_vitals.sh --settings\n");
+            assert_eq!(text(&on, DEFAULT_FILE), text_there);
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 

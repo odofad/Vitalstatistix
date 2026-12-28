@@ -180,50 +180,113 @@ host=$(hostname -s)
 check "where a server and a desktop report" "vitals@10.0.0.1:/files/$host.vitals vitals-desktops@10.0.0.1:/files/$host.vitals other@10.0.0.1:/files/$host.vitals" \
   "$(paste -sd ' ' "$T/sent")"
 check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER in $T/stix" "$(cat "$T/refused")"
-rm "$T/node_key"
 
-# What the machine is, by its settings file. Every form that `stix setup` ever wrote, from 0.1.1 on, reads
-# as before; one that can be read in two ways is refused, in one line, and nothing is sent.
-settings() { printf '%b' "$1" > "$T/stix"; timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1; }
-for role in node hub desktop; do
-  hub=10.77.0.1; [ "$role" != hub ] || hub=""
-  text="STIX_ROLE=$role\n${hub:+STIX_HUB_HOST=$hub\n}"
-  check "settings: $role" "role=$role"$'\n'"hub=$hub" "$(settings "$text")"
-  check "settings: $role, with more by hand" "role=$role"$'\n'"hub=$hub" "$(settings "# mine\n\n  # STIX_ROLE=other\nSTIX_HUB_USER=vitals\nLANG=C\n$text")"
-  check "settings: $role, in quotes and twice the same" "role=$role"$'\n'"hub=" "$(settings "STIX_ROLE=\"$role\"\nSTIX_ROLE=$role")"
-done
-check "settings: nothing in the file" $'role=\nhub=' "$(settings '\n# STIX_ROLE=node\n')"
-rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1)"
-check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1)"
-rm -f "$T/sent"
-# refused WHAT: a run and `--settings` say one and the same line, and nothing goes out.
+# What the machine is, by its settings file: a file that 0.1.5 reported with goes on reporting, to the
+# same place. This is how 0.1.5 read it.
+read_by_015() (
+  STIX_ROLE="" STIX_HUB_HOST="" STIX_HUB_USER=vitals
+  while IFS='=' read -r k v; do
+    v="${v%\"}"; v="${v#\"}"
+    case "$k" in
+      STIX_ROLE) STIX_ROLE="$v" ;;
+      STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
+      STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+    esac
+  done < <(grep -E '^STIX_[A-Z_]+=' "$1")
+  printf '%s %s@%s\n' "$STIX_ROLE" "$STIX_HUB_USER" "$STIX_HUB_HOST"
+)
+asked() { timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1; }
+settings() { printf '%b' "$1" > "$T/stix"; asked; }
+# A run with the settings as they are: what it says, then where the report went.
+deliver() {
+  rm -f "$T/sent"
+  STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh"
+  [ ! -e "$T/sent" ] || cat "$T/sent"
+}
+rm -f "$T/journal"
+hub='STIX_HUB_HOST=10.0.0.1\n'
+while IFS='|' read -r what text role; do
+  printf '%b' "$text" > "$T/stix"
+  check "0.1.5 reports with $what" "$role vitals@10.0.0.1" "$(read_by_015 "$T/stix")"
+  check "so does this version: $what" "vitals@10.0.0.1:/files/$host.vitals" "$(deliver)"
+  check "setup sees the same: $what" "role=$role"$'\n'"hub=10.0.0.1" "$(asked | grep -v '^roles=')"
+done <<EOF
+what setup writes|STIX_ROLE=node\n$hub|node
+lines of its own|# mine\n\n  # STIX_ROLE=other\nLANG=C\nSTIX_ROLE=node\n$hub|node
+an export of the names|STIX_ROLE=node\n${hub}export STIX_ROLE STIX_HUB_HOST\n|node
+the old role above the new|STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+other names with it in them|OLD_STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_ROLE_NOTE=a server\n$hub|node
+a note without #|STIX_ROLE is node here, was STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+an empty role above|STIX_ROLE=\nSTIX_ROLE=node\n$hub|node
+no quote at the end|STIX_ROLE="node\nSTIX_HUB_HOST="10.0.0.1\n|node
+no quote at the start|STIX_ROLE=node"\nSTIX_HUB_HOST=10.0.0.1"\n|node
+quotes|STIX_ROLE="node"\nSTIX_HUB_HOST="10.0.0.1"\n|node
+a role that isn't read beside it|export STIX_ROLE=hub\n STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+no line end at the end|${hub}STIX_ROLE=node|node
+EOF
+check "nothing of it in the journal" "" "$(grep -s "$T/stix" "$T/journal")"
+# 0.1.5 had no desktops; the hub's own file goes nowhere.
+check "settings: desktop" $'role=desktop\nhub=10.0.0.1' "$(settings "STIX_ROLE=desktop\n$hub")"
+check "settings: hub, as Windows ends the lines that it doesn't use" $'role=hub\nhub=x\r' "$(settings 'STIX_ROLE=hub\nSTIX_HUB_HOST=x\r\n')"
+check "settings: how many roles, for setup" $'role=node\nhub=10.0.0.1\nroles=2' "$(settings "STIX_ROLE=node\nSTIX_ROLE=node\n$hub")"
+# No role: as if it wasn't set up.
+while IFS='|' read -r what text; do
+  printf '%b' "$text" > "$T/stix"
+  check "settings: no role: $what" "role=" "$(asked | grep -v '^hub=\|^roles=')"
+  check "no role, no key: quiet: $what" "" "$(STIX_NODE_KEY="$T/nokey" said bash "$here/../scripts/collect_vitals.sh")"
+done <<EOF
+nothing|
+only notes|\n# STIX_ROLE=node\n
+other settings|$hub
+an empty one|STIX_ROLE=\n$hub
+an empty one below|STIX_ROLE=node\nSTIX_ROLE=""\n$hub
+only its name|export STIX_ROLE\nSTIX_ROLE_NOTE=node\nOLD_STIX_ROLE=node\n
+Windows line ends elsewhere|STIX_HUB_HOST=10.0.0.1\r\n
+EOF
+rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(asked)"
+ln -s /dev/null "$T/stix"; check "settings: a link to /dev/null" $'role=\nhub=' "$(asked)"; rm "$T/stix"
+check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a asked)"
+
+# refused WHAT: a run and `--settings` say one and the same line, and nothing goes out. The journal has it
+# from the first of two runs.
 refused() {
   local run asked
-  asked=$(timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1) && echo "settings took it"
-  run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"
+  rm -f "$T/journal" "$T/sent" "$T/state/settings"
+  asked=$(asked) && echo "settings took it"
+  [ ! -e "$T/journal" ] || echo "a question is in the journal"
+  for _ in 1 2; do run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"; done
   [ "$run" = "$asked" ] || echo "differ: $run / $asked"
   [ "$(wc -l <<<"$run")" -eq 1 ] || echo "more than a line"
   [ ! -e "$T/sent" ] || echo sent
+  [ "collect_vitals: $(sed 's/^-t stix -p warning printf %s.n //' "$T/journal")" = "$run" ] || echo "journal: $(cat "$T/journal")"
   case "$run" in *"$1"*) ;; *) echo "said: $run" ;; esac
 }
 while IFS='|' read -r text says; do
   printf '%b' "$text" > "$T/stix"
   check "settings: refused: $text" "" "$(refused "$says")"
 done <<'EOF'
-STIX_ROLE=node\nSTIX_ROLE=hub\n|two roles, node and hub
-STIX_ROLE=Desktop\nSTIX_HUB_HOST=10.0.0.1\n|no role in the line 'STIX_ROLE=Desktop'
-export STIX_ROLE=node\n|no role in the line 'export STIX_ROLE=node'
- STIX_ROLE=node\n|no role in the line
-STIX_ROLE = node\n|no role in the line
-STIX_ROLE=node \n|no role in the line
-STIX_ROLE=node\r\n|no role in the line 'STIX_ROLE=node'
-STIX_ROLE='node'\n|no role in the line
-STIX_ROLE="node\n|no role in the line
-STIX_ROLE=\n|no role in the line
-stix_role=node\n|no role in the line
-STIX_ROLE=node\nexport STIX_ROLE=node\n|no role in the line 'export
-STIX_HUB_HOST=10.0.0.1\n|settings but no STIX_ROLE
+STIX_ROLE=Desktop\nSTIX_HUB_HOST=10.0.0.1\n|unknown STIX_ROLE 'Desktop'
+STIX_ROLE=node \n|unknown STIX_ROLE 'node '
+STIX_ROLE='node'\n|unknown STIX_ROLE ''node''
+STIX_ROLE=node\nSTIX_ROLE=nod\n|unknown STIX_ROLE 'nod'
+STIX_ROLE=node\r\nSTIX_HUB_HOST=10.0.0.1\r\n|has Windows line ends
+STIX_ROLE="node"\r\n|has Windows line ends
+STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\r\n|has Windows line ends
+export STIX_ROLE=node\n|the line 'export STIX_ROLE=node' gives no role
+export STIX_HUB_HOST=10.0.0.1 STIX_ROLE="node"\n|gives no role
+ STIX_ROLE=node\n|the line ' STIX_ROLE=node' gives no role
+STIX_ROLE = node\n|gives no role
+stix_role=node\n|gives no role
+\xEF\xBB\xBFSTIX_ROLE=node\n|gives no role
+STIX_ROLE=\nexport STIX_ROLE=node\n|the line 'export
 EOF
+# Changed, and refused once more: told again. Put right: a report goes out.
+echo 'STIX_ROLE=nod' > "$T/stix"; deliver > /dev/null
+check "a changed file is told again" 2 "$(wc -l < "$T/journal")"
+printf 'STIX_ROLE=node\r\nSTIX_HUB_HOST=10.0.0.1\r\n' > "$T/stix"
+# shellcheck disable=SC2016  # its backticks
+fix=$(asked | sed 's/.*`sudo //; s/`.*//'); bash -c "$fix"
+check "what it says to run puts it right" "vitals@10.0.0.1:/files/$host.vitals" "$(deliver)"
 rm "$T/stix"; mkfifo "$T/stix"; check "settings: a pipe is refused, not waited for" "" "$(refused "no file that can be read")"
 rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" "" "$(refused "no file that can be read")"
 rm "$T/stix"; mkdir "$T/stix"; check "settings: a folder" "" "$(refused "no file that can be read")"

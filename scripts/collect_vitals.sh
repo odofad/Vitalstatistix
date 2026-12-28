@@ -35,6 +35,10 @@ readonly SCHEMA=1
 readonly HISTORY_MAX=12
 
 CONFIG_FILE="${STIX_CONFIG:-/etc/default/stix}"
+# Set when `stix setup` asks about that file.
+ASKED=""
+# What some editors put at the start of a file.
+readonly BOM=$'\xEF\xBB\xBF'
 STATE_DIR="${STIX_STATE_DIR:-/var/lib/stix}"
 # The hub's own disk path, and the same folder as the chrooted vitals account sees it.
 HUB_DIR="${STIX_HUB_DIR:-/var/server-status/files}"
@@ -1662,31 +1666,55 @@ list_faults() { web_list | web_list_faults; }
 
 # --- config and delivery -------------------------------------------------------
 
-# Read STIX_* settings without executing the file. This is the one rule for what a machine is:
-# `stix setup` asks for it here (`--settings`). The role can be read in one way only, or the file is
-# refused with one line: a file that says something else must never pass for one that isn't there.
-load_config() {
-  local line v role="" says=""
-  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
-  if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
-    if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then die "$CONFIG_FILE is no file that can be read"; fi
-    while IFS= read -r line || [ -n "$line" ]; do
-      [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
-      says=yes
-      v="${line#*=}"; v="${v%\"}"; v="${v#\"}"
-      case "$line" in
-        STIX_HUB_HOST=*) STIX_HUB_HOST="$v" ;;
-        STIX_HUB_USER=*) STIX_HUB_USER="$v" ;;
-        STIX_ROLE=hub|STIX_ROLE=node|STIX_ROLE=desktop|'STIX_ROLE="hub"'|'STIX_ROLE="node"'|'STIX_ROLE="desktop"')
-          case "$role" in ''|"$v") ;; *) die "$CONFIG_FILE has two roles, $role and $v; leave one" ;; esac
-          role="$v" ;;
-        *[Ss][Tt][Ii][Xx]_[Rr][Oo][Ll][Ee]*)
-          die "$CONFIG_FILE: no role in the line '$(one_line "${line:0:80}")'; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, and nothing else" ;;
-      esac
-    done < "$CONFIG_FILE"
-    [ -z "$role" ] || STIX_ROLE="$role"
-    if [ -n "$says" ] && [ -z "$STIX_ROLE" ]; then die "$CONFIG_FILE has settings but no STIX_ROLE; run stix setup again without that file"; fi
+# refuse REASON: the settings can't be gone by. On stderr in every run, which cron mails, and once per
+# change of the file in the journal too. `stix setup`, which asks, shows it itself.
+refuse() {
+  local file="$STATE_DIR/settings" now last=""
+  if [ -z "$ASKED" ] && mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null; then
+    now=$(stat -L -c '%d %i %u %a %s %y %z' -- "$CONFIG_FILE" 2>/dev/null) || now=none
+    if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
+    # Where it can't be kept nothing is told, or it would be told again in every run.
+    if [ "$now" != "$last" ] && printf '%s\n' "$now" 2>/dev/null > "$file.tmp" && mv -fT "$file.tmp" "$file" 2>/dev/null; then
+      timeout -k 1 5 systemd-cat -t stix -p warning printf '%s\n' "$1" > /dev/null 2>&1 < /dev/null || true
+    fi
   fi
+  die "$1"
+}
+
+# Read STIX_* settings without executing the file. This is the one rule for what a machine is:
+# `stix setup` asks for it here (`--settings`). Lines are read as 0.1.5 did, so that a machine that
+# reported goes on reporting: NAME=VALUE from the start of the line, with or without double quotes, and
+# the last one counts. All else is passed over. Only where that gives no role is a line refused that
+# was meant to give one: such a file must not pass for one of a machine that isn't set up.
+load_config() {
+  local k v line
+  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
+  ROLES=0
+  # A link to /dev/null is a file with nothing in it.
+  if [ ! -c "$CONFIG_FILE" ] && { [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; }; then
+    if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then refuse "$CONFIG_FILE is no file that can be read"; fi
+    while IFS='=' read -r k v; do
+      v="${v%\"}"; v="${v#\"}"
+      case "$k" in
+        STIX_ROLE) STIX_ROLE="$v"; ROLES=$((ROLES + 1)) ;;
+        STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
+        STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+      esac
+    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+    if [ -z "$STIX_ROLE" ]; then
+      line=$(grep -aiE "^($BOM)?[[:space:]]*(export[[:space:]]+(.*[[:space:]])?)?STIX_ROLE[[:space:]]*=[[:space:]\"']*[a-z]" "$CONFIG_FILE" \
+        | grep -avE -m 1 '^STIX_ROLE=') || line=""
+      [ -z "$line" ] || refuse "$CONFIG_FILE: the line '$(one_line "${line:0:80}")' gives no role; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, from the start of the line"
+    fi
+  fi
+  case "$STIX_ROLE:$STIX_HUB_HOST$STIX_HUB_USER" in
+    :*|hub:*) ;;
+    *$'\r'*) refuse "$CONFIG_FILE has Windows line ends; save it with Unix ones (\`sudo sed -i 's/\\r\$//' $CONFIG_FILE\` does that)" ;;
+  esac
+  case "$STIX_ROLE" in
+    ''|hub|node|desktop) ;;
+    *) refuse "unknown STIX_ROLE '$(one_line "${STIX_ROLE:0:80}")' in $CONFIG_FILE; it must be hub, node or desktop, with nothing before or after it" ;;
+  esac
   # Not said. An empty one is a mistake, which deliver_node tells.
   case "$STIX_HUB_USER $STIX_ROLE" in
     '- desktop') STIX_HUB_USER=vitals-desktops ;;
@@ -1694,11 +1722,13 @@ load_config() {
   esac
 }
 
-# For `stix setup`: what this machine is and reports to, by its file alone.
+# For `stix setup`: what this machine is and reports to, by its file alone, and how many lines give a
+# role when that is more than one.
 say_settings() {
-  STIX_ROLE="" STIX_HUB_HOST=""
+  STIX_ROLE="" STIX_HUB_HOST="" STIX_HUB_USER="" ASKED=yes
   load_config
   printf 'role=%s\nhub=%s\n' "$STIX_ROLE" "$STIX_HUB_HOST"
+  [ "$ROLES" -lt 2 ] || printf 'roles=%s\n' "$ROLES"
 }
 
 deliver_node() {
@@ -1748,10 +1778,8 @@ main() {
     '')
       # Not set up: nothing to do. But a node key without a role means the settings were
       # removed (apt purge, then install again): say so instead of stopping quietly.
-      [ -e "$NODE_KEY" ] && die "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
+      [ -e "$NODE_KEY" ] && refuse "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
       exit 0 ;;
-    hub|node|desktop) ;;
-    *) die "unknown STIX_ROLE '$STIX_ROLE' in $CONFIG_FILE" ;;
   esac
 
   exec 9>"$LOCK_FILE"
@@ -1760,7 +1788,8 @@ main() {
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
   # Left by a run that was killed; the lock says that none is busy now.
   # A folder with such a name is no reason to stop.
-  rm -f "$STATE_DIR"/out.?????? 2>/dev/null || true
+  # The settings are good, so what `refuse` told of them is over.
+  rm -f "$STATE_DIR"/out.?????? "$STATE_DIR/settings" 2>/dev/null || true
   HUNG_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || HUNG_FILE=""
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"

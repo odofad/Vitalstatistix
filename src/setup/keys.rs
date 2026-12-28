@@ -80,17 +80,24 @@ fn not_anothers(on: &Machine, key: &PublicKey, account: Option<&Account>) -> Res
     }
     let Some((list, kind, label)) = there.first() else { return Ok(()) };
     let lists = there.iter().map(|(list, ..)| list.keys()).collect::<Vec<_>>().join(" ");
-    let first = match kind {
-        _ if label.is_empty() => format!("take its line out of {lists}"),
+    // Somebody can have written that list by hand. Only a label that setup could have made is shown, or
+    // put in a command.
+    let label = Label::parse(label).ok();
+    let first = label.as_ref().and_then(|label| match kind {
         // `hub forget` is for machines.
-        None => format!("run `sudo sed -i '/ stix:{}$/d' {lists}`", label.replace('.', "\\.")),
+        None => Some(format!(
+            "run `sudo sed -i '/[[:space:]]stix:{}[[:space:]]*$/d' {lists}`",
+            label.as_str().replace('.', "\\.")
+        )),
         Some(_) => {
-            let name = label.strip_prefix(list.label).unwrap_or(label);
-            format!("run `sudo stix hub forget {name} --{}`", list.machine)
+            let name = label.as_str().strip_prefix(list.label).unwrap_or(label.as_str());
+            let finds = fetch::safe_name(name) && labels_of(list, name).iter().any(|l| l == label.as_str());
+            finds.then(|| format!("run `sudo stix hub forget {name} --{}`", list.machine))
         }
-    };
+    });
+    let first = first.unwrap_or_else(|| format!("take its line out of {lists} by hand"));
     let whose = kind.map_or("client", |a| a.machine);
-    let named = if label.is_empty() { String::new() } else { format!(", as {label}") };
+    let named = label.map_or(String::new(), |label| format!(", as {label}"));
     let msg = format!(
         "this key is a {whose}'s already{named} (in {lists}); nothing was changed. \
          To use it here, {first} first, then add it again"
@@ -344,7 +351,7 @@ mod tests {
         for label in ["node-pc9", "desktop-pc9"] {
             let why = add(&on, KEY2, label).unwrap_err();
             assert!(why.contains("a client's already, as client-laptop-ann"), "{why}");
-            let remove = "`sudo sed -i '/ stix:client-laptop-ann$/d' \
+            let remove = "`sudo sed -i '/[[:space:]]stix:client-laptop-ann[[:space:]]*$/d' \
                           /etc/stix/authorized_keys/vitals /etc/stix/authorized_keys/vitals-desktops`";
             assert!(why.contains(remove), "{why}");
         }
@@ -356,22 +363,35 @@ mod tests {
         let why = add(&on, KEY, "client-pc1-ann").unwrap_err();
         assert!(why.contains("as node-web01") && why.contains("`sudo stix hub forget web01 --server`"), "{why}");
         assert_eq!(labels(&on), [vec!["client-laptop-ann", "node-web01"], vec!["client-laptop-ann"]]);
-        // That command does what it says.
+        // That command does what it says, also with what an editor left there.
+        fs::write(on.at(&DESKTOPS.keys()), format!("{KEY2}\tstix:client-laptop-ann \t\n")).unwrap();
         for list in [&SERVERS, &DESKTOPS] {
             let file = on.at(&list.keys()).display().to_string();
-            let sed = ["-i", "/ stix:client-laptop-ann$/d", &file];
+            let sed = ["-i", "/[[:space:]]stix:client-laptop-ann[[:space:]]*$/d", &file];
             assert!(cmd::capture("sed", &sed, None, cmd::SHORT).unwrap().ok());
         }
         assert_eq!(labels(&on), [vec!["node-web01"], vec![]]);
         add(&on, KEY2, "desktop-pc9").unwrap();
         // Keys from before labels were checked, and one without any.
         fs::write(on.at(&DESKTOPS.keys()), "").unwrap();
-        for (line, says) in
-            [(format!("{KEY} stix:old1"), "hub forget old1 --server"), (KEY.to_string(), "take its line out")]
-        {
-            fs::write(on.at(&SERVERS.keys()), line + "\n").unwrap();
+        let by_hand = "take its line out of /etc/stix/authorized_keys/vitals by hand";
+        for (label, says) in [
+            (" stix:old1", "as old1 (in /etc/stix/authorized_keys/vitals)"),
+            (" stix:old1", "`sudo stix hub forget old1 --server`"),
+            ("", by_hand),
+            // Written by hand: no part of these goes into a command, or on the screen.
+            (" stix:client-a'b", by_hand),
+            (" stix:client-\u{1b}[31mred", by_hand),
+            (" stix:$(id)", by_hand),
+            (" stix:-x", by_hand),
+            // `hub forget` wouldn't find these.
+            (" stix:node-", by_hand),
+            (" stix:node-.x", by_hand),
+            (" stix:desktop-web01", by_hand),
+        ] {
+            fs::write(on.at(&SERVERS.keys()), format!("{KEY}{label}\n")).unwrap();
             let why = add(&on, KEY, "desktop-web01").unwrap_err();
-            assert!(why.contains(says), "{why}");
+            assert!(why.contains(says) && !why.contains("a'b") && !why.contains(['$', '\u{1b}']), "{why}");
         }
         fs::remove_dir_all(&on.root).unwrap();
     }
