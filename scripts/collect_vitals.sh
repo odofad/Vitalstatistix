@@ -971,7 +971,7 @@ web_addresses() {
   WEB_OWN=""
   case "$to" in
     *:*) ;;
-    *[!0-9.]*) to=$(web_run hub 2 getent ahosts "$to" | awk 'NR == 1 { print $1 }') || return 0 ;;
+    *[!0-9.]*) to=$(web_run hub 2 getent ahosts "$to" | awk '!/^fe[89ab]/ && !n++ { print $1 }') || return 0 ;;
   esac
   [ -n "$to" ] || return 0
   WEB_OWN=$(web_run route 1 ip -o route get "$to" \
@@ -997,6 +997,8 @@ web_address() {
     esac
     case "$ADDRESS" in
       127.*|0:0:0:0:0:0:0:1) note=local ;;
+      # A link-local one can't be opened without the name of the reader's own interface.
+      fe[89ab]?:*) echo "|unknown"; return ;;
       *) [ -n "${WEB_MINE[$ADDRESS]:-}" ] || { echo "|unknown"; return; } ;;
     esac
     case "$ADDRESS" in *:*) host="[$host]" ;; *) host="$ADDRESS" ;; esac
@@ -1046,6 +1048,8 @@ parse_jellyfin() {
       j = index(substr(xml, i), "</" name ">")
       return j ? substr(xml, i, j - 1) : ""
     }
+    # Whether others can reach it (3), maybe (2), or only this machine (1).
+    function rank(a) { return a ~ /^(127\.|::1$)/ ? 1 : a ~ /^[Ff][Ee][89ABab][0-9A-Fa-f]:/ ? 2 : 3 }
     function yes(name, other,    v) { v = text(name, other); return v == "true" || v == "1" }
     { size += length($0) + 1; if (size <= most) xml = xml $0 " " }
     END {
@@ -1054,15 +1058,13 @@ parse_jellyfin() {
       if (http == https) { http = 8096; https = 8920 }
       # Without a certificate it serves no https, whatever else is set.
       tls = yes("EnableHttps", "false") && yes("RequireHttps", "false") && text("CertificatePath", "") ~ /[^ \t]/
-      host = "*"
+      host = "*"; best = 0
       n = split(text("LocalNetworkAddresses", ""), part, /<string>/)
       for (i = 2; i <= n; i++) {
         sub(/<\/string>.*/, "", part[i]); gsub(/^[ \t]+|[ \t]+$/, "", part[i])
         # An empty first one means all addresses.
         if (part[i] == "") { if (i == 2) break; continue }
-        near = part[i] ~ /^(127\.|::1$)/
-        if (host == "*" || !near) host = part[i]
-        if (!near) break
+        if (rank(part[i]) > best) { host = part[i]; best = rank(host) }
       }
       path = text("BaseUrl", ""); gsub(/^[ \t]+|[ \t]+$/, "", path)
       if (path != "" && path !~ /^\//) path = "/" path
@@ -1124,8 +1126,11 @@ parse_cups() {
       if (host == "") host = "*"
       gsub(/[|]/, "?", host); gsub(/[|]/, "?", port)
       if (tolower(host) == "localhost") host = "localhost"
-      # A name that is no address hides whether others can reach it, so it comes before "local".
-      rank = (host == "localhost" || host ~ /^(127\.|\[?::1\]?$)/) ? 1 : (host ~ /^[0-9.]+$|^\[?[0-9A-Fa-f:]*:|^\*$/) ? 3 : 2
+      # A name that is no address hides whether others can reach it, and a link-local address has
+      # no form that opens everywhere, so these come before "local" and after the others.
+      if (host == "localhost" || host ~ /^(127\.|\[?::1\]?$)/) rank = 1
+      else if (host ~ /^\[?[Ff][Ee][89ABab][0-9A-Fa-f]:/) rank = 2
+      else rank = (host ~ /^[0-9.]+$|^\[?[0-9A-Fa-f:]*:|^\*$/) ? 3 : 2
       if (rank > best) { best = rank; found = (k ~ /^ssl/ ? "https" : "http") "|" host "|" port "|" }
     }
     END {
@@ -1301,9 +1306,9 @@ far_away() {
 # entries at most. Syncthing takes ~/.config first, and ~/.local/state only when no settings are
 # there. An account's name is always shown: it is that account's word where its page is.
 web_homes() {
-  local account uid gid home found rc all=yes known text i
+  local account uid gid home found rc all=yes known=yes text i entries=0
   local -A had=() shown=() number=()
-  local accounts=() results=()
+  local accounts=() uids=() gids=() homes=()
   # shellcheck disable=SC2016  # expanded by the inner sh
   local script='cd -- "$1" || exit 3
     for d in .config .local/state; do
@@ -1321,8 +1326,22 @@ web_homes() {
     [ -n "$account" ] && [ -z "${had[$account]:-}" ] || continue
     had[$account]=yes
     [[ "$uid" =~ ^[1-9][0-9]{3,4}$ ]] && [ "$uid" -lt 60000 ] || continue
+    # Not one whose main group is root's: there are no rights to read it with.
+    [[ "$gid" =~ ^[1-9][0-9]*$ ]] || continue
     case "$home" in /?*) ;; *) continue ;; esac
-    [ "${#accounts[@]}" -lt "$WEB_MAX" ] || break
+    accounts+=("$account"); uids+=("$uid"); gids+=("$gid"); homes+=("$home")
+  done < "$WEB_ROOT/etc/passwd"
+  [ "${#accounts[@]}" -gt 0 ] || return 0
+
+  # The system must know the name by the same number. Asked before the homes are read, which may
+  # take all the time there is.
+  text=$(web_run accounts 1 getent passwd -- "${accounts[@]}") || [ "$?" -eq 2 ] || known=""
+  while IFS=: read -r account _ uid _; do [ -z "$account" ] || number[$account]="$uid"; done <<<"$text"
+
+  for i in "${!accounts[@]}"; do
+    account="${accounts[$i]}"; uid="${uids[$i]}"; gid="${gids[$i]}"; home="${homes[$i]}"
+    [ -z "$known" ] || [ "${number[$account]:-}" = "$uid" ] || continue
+    [ "$entries" -lt "$WEB_MAX" ] || break
     [ "$SECONDS" -lt "$WEB_END" ] || { all=""; break; }
     if far_away "$home"; then continue; fi
     rc=0
@@ -1330,19 +1349,8 @@ web_homes() {
     found=$(web_read_as "$uid" "$gid" "home $uid" sh -c "$script" sh "$WEB_ROOT$home" $WEB_DD | parse_syncthing) || rc=$?
     # 3: this account has none.
     case "$rc" in 0) ;; 3) continue ;; *) found=unknown ;; esac
-    accounts+=("$account:$uid"); results+=("$found")
-  done < "$WEB_ROOT/etc/passwd"
-
-  # The system must know the name by the same number.
-  if [ "${#accounts[@]}" -gt 0 ]; then
-    known=yes; text=$(web_run accounts 1 getent passwd -- "${accounts[@]%:*}") || [ "$?" -eq 2 ] || known=""
-    while IFS=: read -r account _ uid _; do [ -z "$account" ] || number[$account]="$uid"; done <<<"$text"
-  fi
-  for i in "${!accounts[@]}"; do
-    account="${accounts[$i]%:*}"; uid="${accounts[$i]##*:}"; found="${results[$i]}"
-    if [ -z "$known" ]; then [ "$found" = none ] || found=unknown
-    elif [ "${number[$account]:-}" != "$uid" ]; then continue
-    fi
+    [ -n "$known" ] || [ "$found" = none ] || found=unknown
+    entries=$((entries + 1))
     # A name that is long or has other characters is cut and gets its number, so that two never
     # look the same.
     if ! [[ "$account" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || [ -n "${shown[${account,,}]:-}" ]; then
@@ -1412,7 +1420,7 @@ web_list() {
     facts=$(untrusted_reason "$facts"); echo "bad|0|${facts#registration }"
   elif ! root_only "$WEB_LIST"; then echo "bad|0|in a folder that others than root can change"
   elif [ "$(stat -c %s -- "$WEB_LIST")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
-  elif text=$(web_run list 1 "${read[@]}" | tr -d '\000'); then parse_web_list <<<"$text"
+  elif text=$(web_run list 1 "${read[@]}" | tr -d '\000' | parse_web_list); then [ -z "$text" ] || printf '%s\n' "$text"
   else echo "bad|0|could not be read"
   fi
 }
@@ -1432,7 +1440,7 @@ note_web_list() {
   [ "$now" != "$last" ] || return 0
   tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
   if ! printf '%s\n' "$now" > "$tmp" || ! mv -fT "$tmp" "$file"; then rm -f "$tmp"; return 0; fi
-  faults=$(web_list_faults <<<"$1" | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
+  faults=$(printf '%s\n' "$1" | web_list_faults | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
   [ -z "$faults" ] || web_run journal 2 systemd-cat -t stix -p warning printf '%s\n' "$WEB_LIST: $faults" > /dev/null || true
 }
 
