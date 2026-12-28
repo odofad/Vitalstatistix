@@ -132,7 +132,8 @@ many colours as the terminal has. With NO_COLOR set, or in a terminal without co
 none, and the pane you are in has a double border.
 
 The first time you start stix after logging in, it shows its name for about 3 seconds while it
-reads its settings and saved copies and asks the hub. Any key skips that and does nothing else (Ctrl-C quits).
+reads its settings and saved copies and asks the hub. Any key skips that and does nothing else
+(Ctrl-C quits).
 
 The dashboard needs a window of at least 120 x 36 characters. A smaller one shows a message
 instead, and there only `q` and Ctrl-C do anything; make the window bigger.
@@ -429,7 +430,8 @@ Only you can read it, and an exported log too.
 
   c  clear    empties the log, but keeps the problems that are still open (otherwise they
               would be logged again as new). Asks first.
-  e  export   saves the log as shown to ~/stix-log-DATE-TIME.txt. Never overwrites a file.
+  e  export   saves the log as shown to ~/stix-log-DATE-TIME.txt, or with -2, -3 and so on at the
+              end of the name when that file is there. Never overwrites a file.
 
 ## App health (for program authors)
 

@@ -315,7 +315,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
-  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`.
+  problems (asks first), e exports to `~/stix-log-<date>-<time>.txt`, with -2, -3 …
+  after the time when that is there.
 - **Ping** (p, Servers pane or Detail): 4 packets to the server's first address, WireGuard first.
 - **Help** (F1 or ?) and **About** (a in help).
 - **Splash:** the first screen, for about 3 seconds or until any key, which does nothing else. The

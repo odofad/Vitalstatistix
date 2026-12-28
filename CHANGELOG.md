@@ -93,7 +93,8 @@ Using it
   under a line such as "as of its last report, 27 Dec 2026 16:45". The state of one that can't be
   read is "unreadable", with the time its newest file arrived, and no longer "fresh".
 - The problem log is a table with heads that stay when it scrolls, and long lines are no longer
-  cut. An exported log is unchanged.
+  cut. An exported log is unchanged. A second export within the same minute no longer fails: its
+  file has `-2` after the time.
 - In the help every key stands out. Lines of ping are whole in a narrow window.
 - "updates waiting" is yellow, not red, because it is no problem.
 - The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`

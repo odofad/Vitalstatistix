@@ -3,6 +3,7 @@
 //! fetch's timeout) freezes the screen.
 
 use std::cell::Cell;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::thread;
@@ -151,25 +152,37 @@ fn start_ping(ip: std::net::IpAddr) -> Receiver<Answer<Vec<String>>> {
 }
 
 /// Export: the log as shown, to `~/stix-log-<date>-<time>.txt` (local time), never
-/// over an existing file.
+/// over an existing file: the second one of a minute has `-2` after the time, and so on.
+/// Gives the name it got.
 fn export_log(app: &App) -> Result<String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let home = std::env::var_os("HOME")
         .filter(|h| !h.is_empty())
         .ok_or_else(|| Error::new(ErrorKind::Io, "HOME is not set"))?;
     let stamp: String = app.local.date_time(app.now).chars().filter(char::is_ascii_digit).collect();
-    let name = format!("stix-log-{}-{}.txt", &stamp[..8.min(stamp.len())], &stamp[8.min(stamp.len())..]);
-    let path = std::path::Path::new(&home).join(&name);
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
-    f.write_all(pages::log_text(app).as_bytes())
-        .map_err(|e| Error::new(ErrorKind::Io, format!("{}: {e}", path.display())))?;
-    Ok(format!("~/{name}"))
+    let name = format!("stix-log-{}-{}", &stamp[..8.min(stamp.len())], &stamp[8.min(stamp.len())..]);
+    write_new(Path::new(&home), &name, &pages::log_text(app)).map(|name| format!("~/{name}"))
+}
+
+/// How many exports of one minute there can be.
+const EXPORTS: u32 = 99;
+
+/// Writes `text` to a new file `<name>.txt` in `folder`, or `<name>-2.txt` and so on when that is
+/// there. Gives the name it got.
+fn write_new(folder: &Path, name: &str, text: &str) -> Result<String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut nth = 1;
+    loop {
+        let file = if nth == 1 { format!("{name}.txt") } else { format!("{name}-{nth}.txt") };
+        let path = folder.join(&file);
+        let failed = |e: io::Error| Error::new(ErrorKind::Io, format!("{}: {e}", path.display()));
+        // `create_new` follows no link and opens nothing that is there.
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(mut f) => return f.write_all(text.as_bytes()).map(|()| file).map_err(failed),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && nth < EXPORTS => nth += 1,
+            Err(e) => return Err(failed(e)),
+        }
+    }
 }
 
 /// Reads the log for the log page; a log that can't be read says why instead of
@@ -378,6 +391,33 @@ mod tests {
             assert!([ctrl('d'), key(KeyCode::Char('c')), key(KeyCode::Esc)].into_iter().all(|k| !quits(k, area)));
         }
         assert!(quits(key(KeyCode::Char('q')), small) && !quits(key(KeyCode::Char('q')), whole));
+    }
+
+    /// A second export within a minute gets a name of its own, and nothing that is there changes.
+    #[test]
+    fn exports_never_overwrite() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let d = std::env::temp_dir().join(format!("stix-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(write_new(&d, "log", "one").unwrap(), "log.txt");
+        assert_eq!(write_new(&d, "log", "two").unwrap(), "log-2.txt");
+        symlink(d.join("elsewhere"), d.join("log-3.txt")).unwrap();
+        assert_eq!(write_new(&d, "log", "three").unwrap(), "log-4.txt");
+        for (file, text) in [("log.txt", "one"), ("log-2.txt", "two"), ("log-4.txt", "three")] {
+            assert_eq!(std::fs::read_to_string(d.join(file)).unwrap(), text);
+            assert_eq!(std::fs::metadata(d.join(file)).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert!(!d.join("elsewhere").exists(), "nothing is written through a link");
+        for n in 5..=EXPORTS {
+            std::fs::write(d.join(format!("log-{n}.txt")), "").unwrap();
+        }
+        std::fs::remove_file(d.join("log-3.txt")).unwrap();
+        assert_eq!(write_new(&d, "log", "last").unwrap(), "log-3.txt");
+        let full = write_new(&d, "log", "none").unwrap_err().to_string();
+        assert!(full.contains("log-99.txt") && full.contains("exists"), "{full}");
+        assert!(write_new(&d.join("none"), "log", "").is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     fn dashboard() -> (App, Paths) {

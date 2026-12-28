@@ -445,19 +445,21 @@ fn the_windows_hold_their_text() {
     assert_eq!(bold(&a, 120, 36), ["Clear the problem log?", "y|any other key"]);
 }
 
-/// A character of two columns that a window covers half of is gone: the other half would be drawn
-/// over the window's border.
+/// A character of two or more columns that a window covers a part of is gone: that part would be
+/// drawn over the window's border.
 #[test]
 fn a_window_cuts_no_character_in_two() {
     let ping = || Some(Ping { target: "web01 10.8.0.1".into(), lines: vec!["x".into(); 30], done: true });
-    // The text starts in an even or an odd column.
-    for before in ["", "x"] {
-        let units = format!("{before}{}", "日本語".repeat(150));
+    // Of two, three and four columns.
+    for (text, shows) in [("日本語", "日 本 語 "), ("\u{17d8}", "\u{17d8}  \u{17d8}  "), ("क्ष्म्य", "क्ष्म्य   क्ष्म्य   ")]
+    {
+        let units = text.repeat(150);
         let page = page(&[("failed_units", &units)]);
-        for w in 140..=160 {
-            // The window is 90 wide, and starts within the values of the panes on the left.
+        // The window is 90 wide, and starts within the values of the panes on the left, each time
+        // a column further.
+        for w in (140..=150).step_by(2) {
             let under = screen(&page, w, 42);
-            assert!(under.contains("日 本 語 "), "{under}");
+            assert!(under.contains(shows), "{under}");
             let x = (w - 90) / 2;
             for (a, rows) in
                 [(App { ping: ping(), ..page.clone() }, 35), (App { confirm_clear: true, ..page.clone() }, 7)]

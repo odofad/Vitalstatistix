@@ -124,14 +124,17 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// Empties `r` for a window. A character of two columns that `r` starts in the middle of goes too:
-/// the terminal would draw it over the window's border.
+/// Empties `r` for a window. A character of several columns that `r` starts in the middle of goes
+/// too: the terminal would draw it over the window's border. Most take two, but letters that are
+/// written as one, as in Hindi, take any number.
 fn make_room(f: &mut Frame, r: Rect) {
     f.render_widget(Clear, r);
-    let Some(before) = r.x.checked_sub(1) else { return };
-    for y in r.top()..r.bottom() {
-        if let Some(cell) = f.buffer_mut().cell_mut((before, y)).filter(|c| width(c.symbol()) > 1) {
-            cell.set_symbol(" ");
+    for x in 0..r.x {
+        let reaches = usize::from(r.x - x);
+        for y in r.top()..r.bottom() {
+            if let Some(cell) = f.buffer_mut().cell_mut((x, y)).filter(|c| width(c.symbol()) > reaches) {
+                cell.set_symbol(" ");
+            }
         }
     }
 }
