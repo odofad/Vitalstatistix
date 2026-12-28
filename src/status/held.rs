@@ -56,7 +56,7 @@ fn of_reading(
     if !unknown && !over {
         return Vec::new();
     }
-    let mut found: Vec<Problem> = match newest(v, kind, subject) {
+    let mut found: Vec<Problem> = match newest(v, kind, subject, reading) {
         Newest::Sample(n) => rules::of_sample(server, v, n).into_iter().filter(about).collect(),
         Newest::Good => Vec::new(),
         Newest::Untold => open.iter().copied().filter(|p| about(p)).take(MAX_UNITS + 1).cloned().collect(),
@@ -74,17 +74,18 @@ fn of_reading(
 enum Newest {
     /// The one that has the newest word on it.
     Sample(u32),
-    /// It was solved.
+    /// It was solved, or there was nothing to check any more.
     Good,
     /// Nothing: that is left to the log.
     Untold,
 }
 
-fn newest(v: &Vitals, kind: ProblemKind, subject: &str) -> Newest {
+fn newest(v: &Vitals, kind: ProblemKind, subject: &str, reading: &str) -> Newest {
     let last = v.history_count().min(SAMPLES);
     let mut n = 0;
     while n <= last {
         match rules::shows(v, n, kind, subject) {
+            None if n > 0 && not_there(v, n, reading) => return Newest::Good,
             None => n += 1,
             Some(_) if !rules::has_to_last(kind) => return Newest::Sample(n),
             Some(false) => return Newest::Good,
@@ -101,6 +102,15 @@ fn newest(v: &Vitals, kind: ProblemKind, subject: &str) -> Newest {
 fn unanswered(v: &Vitals, reading: &str) -> bool {
     matches!(v.get(reading), Some("" | value::UNKNOWN))
         && (v.get(key::PROBES_FAILED).is_none() || v.no_answers(0).any(|a| a.reading == reading))
+}
+
+/// Whether sample `n` tells that there was nothing to ask for this reading. Only of those that a tool gives:
+/// the others are always there.
+fn not_there(v: &Vitals, n: u32, reading: &str) -> bool {
+    TOOLS.iter().any(|(_, readings)| readings.contains(&reading))
+        && matches!(v.sample(n, reading), None | Some("" | value::UNKNOWN))
+        && v.sample(n, key::PROBES_FAILED).is_some()
+        && !v.no_answers(n).any(|a| a.reading == reading)
 }
 
 /// Whether the tool, or the app, of a CHECK still gives no answer: none of its readings is known.
@@ -131,8 +141,8 @@ fn of_apps(v: &Vitals, open: &[&Problem]) -> Vec<Problem> {
         };
         let unknown = |n: u32| match v.no_answers(n).any(|a| a.reading == reading) {
             true => Some(true),
-            // A sample has this one only from a collector that tells.
-            false => v.sample(n, key::FAIL2BAN).map(|_| false),
+            // Only a collector that tells has the key.
+            false => v.sample(n, key::PROBES_FAILED).map(|_| false),
         };
         out.push(Problem { unknown: since(v, unknown), ..(*p).clone() });
     }
@@ -212,6 +222,41 @@ mod tests {
         assert_eq!(says(&file(key::HOME_PCT, &[(0, "unknown"), (10, "95")], &[]), &home).len(), 1);
     }
 
+    /// It ended when there was nothing to check, and a failure after that doesn't bring it back.
+    #[test]
+    fn what_was_not_there_ends_the_search() {
+        let zfs = |then: &[(&str, &str)]| {
+            let more = [&[(key::PROBES_FAILED, "zfs:zpool")], then].concat();
+            says(&file(key::ZFS, &[(0, "unknown"), (10, "unknown"), (20, "not_healthy")], &more), &[])
+        };
+        let bad = "a ZFS pool is not healthy";
+        assert_eq!(zfs(&[("history_1_probes_failed", "none")]), []);
+        assert_eq!(zfs(&[("history_1_probes_failed", "smart:smartctl")]), []);
+        assert_eq!(zfs(&[("history_1_probes_failed", "zfs:zpool")]), one(bad, 10, false));
+        assert_eq!(zfs(&[]), one(bad, 10, false), "a sample of an older collector can't tell");
+        // `/home` was no disk of its own then, and a card had no driver.
+        let told = [(key::PROBES_FAILED, "home_pct:df gpu_util:nvidia-smi"), ("history_1_probes_failed", "none")];
+        let more = [&told[..], &[(key::HOME_PCT, "unknown"), ("history_2_home_pct", "95")]].concat();
+        let home = file(key::ROOT_PCT, &[(0, "5"), (10, "5"), (20, "5")], &more);
+        assert_eq!(says(&home, &[]), []);
+        let gpu = |last: &str| {
+            let samples = [(0, "95"), (10, "unknown"), (20, "91"), (30, "92"), (40, "93")];
+            says(
+                &file(key::GPU_UTIL, &samples, &[(key::PROBES_FAILED, "none"), ("history_1_probes_failed", last)]),
+                &[],
+            )
+        };
+        assert_eq!(gpu("none"), []);
+        assert_eq!(gpu("gpu_util:nvidia-smi").len(), 1);
+        // Memory is always there: a gap in it is no end.
+        let mem = file(
+            key::MEM_USED_PCT,
+            &[(0, "95"), (10, "unknown"), (20, "95"), (30, "96"), (40, "97")],
+            &[(key::PROBES_FAILED, "none"), ("history_1_probes_failed", "none")],
+        );
+        assert_eq!(says(&mem, &[]).len(), 1);
+    }
+
     #[test]
     fn each_disk_and_every_unit() {
         let v = file(key::ROOT_PCT, &[(0, "unknown"), (10, "96")], &[(key::HOME_PCT, "12")]);
@@ -273,14 +318,10 @@ mod tests {
         };
         let failing = "a drive is failing";
         assert_eq!(app("unknown", &[]), one(failing, 0, true), "other isn't registered any more");
-        let told = [
-            (key::PROBES_FAILED, "app_my_demo"),
-            ("history_1_probes_failed", "app_my_demo"),
-            ("history_1_fail2ban", "banned 0"),
-        ];
+        let told = [(key::PROBES_FAILED, "app_my_demo"), ("history_1_probes_failed", "app_my_demo")];
         assert_eq!(app("unknown", &told), one(failing, 10, true), "a sample of an older collector");
         assert_eq!(
-            app("unknown", &[&told[..], &[("history_2_fail2ban", "banned 0")]].concat()),
+            app("unknown", &[&told[..], &[("history_2_probes_failed", "none")]].concat()),
             one(failing, 10, false)
         );
         assert_eq!(app("ok", &[]), []);

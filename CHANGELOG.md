@@ -79,6 +79,8 @@ Watching
   check any more, such as after a tool was removed.
 - A tool that fails for about 20 minutes is a CHECK now, "zpool gave no answer", like one that hangs. So
   is a fail2ban that isn't running, unless it is switched off, and an app whose health can't be read.
+  A tool that has nothing to check is none, such as the ZFS tools in a container, or a graphics tool
+  whose driver isn't loaded or whose card doesn't tell its use.
   This needs the new version on the server.
 - The log no longer says that the problems of a server are resolved when it goes offline. They aren't
   listed while it is, and show again when it reports, unless they are solved.

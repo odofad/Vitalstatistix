@@ -75,10 +75,9 @@ check_file() {
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
       # probes_hung: optional; tool names.
       if ("probes_hung" in val && val["probes_hung"] !~ /^[a-z0-9-]+( [a-z0-9-]+)*$/) bad("probes_hung: " val["probes_hung"])
-      # probes_failed: optional; READING:TOOL, READING:TOOL:stopped, or the key of an app. In a sample only
-      # when there is one.
+      # probes_failed: optional; READING:TOOL, READING:TOOL:stopped, or the key of an app. The same in a sample.
       for (k in val) if (k ~ /^(history_[0-9]+_)?probes_failed$/) {
-        if (val[k] == "none" && k == "probes_failed") continue
+        if (val[k] == "none") continue
         ne = split(val[k], en, " ")
         if (ne == 0) bad(k " is empty")
         for (i = 1; i <= ne; i++) {

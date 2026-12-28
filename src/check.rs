@@ -155,9 +155,13 @@ fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
     let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
     let last = problemlog::last_open(&paths.log, Side::Servers)?;
+    let server = |name: &str| fetched.servers.iter().find(|c| c.name == name);
+    let ahead = |name: &str| server(name).is_some_and(|c| c.future.is_some());
+    let file = |name: &str| server(name).and_then(|c| c.vitals.as_ref());
     let silent;
     if fetched.hub_error.is_some() {
-        let last = status::as_last_listed(last);
+        let mut last = status::as_last_listed(last, ahead);
+        status::mark_unknown(&mut last.listed, file);
         silent = last.silent;
         problems = status::with_last_shown(problems, last.listed);
     } else {
@@ -165,19 +169,30 @@ fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
         problems.extend(still.listed);
         problems.extend(client_problems(cfg, fetched));
         // Not copied this time, so nothing new is known about them. This client's own CLOCK
-        // line can carry the name of one of them, but this check's probe settled it.
+        // line can carry the name of one of them, but this check's probe settled it. So did the
+        // listing for MISSING.
+        let settled = |p: &Problem| {
+            matches!(p.kind, ProblemKind::Hub | ProblemKind::Missing)
+                || p.kind == ProblemKind::Clock && p.subject == CLIENT
+        };
         let keep = |p: &Problem| {
-            p.kind != ProblemKind::Hub
-                && !(p.kind == ProblemKind::Clock && p.subject == CLIENT)
-                && fetched.servers.iter().any(|c| c.left_out && c.name == p.server)
+            !settled(p) && server(&p.server).map_or_else(|| no_copy_yet(fetched, &p.server), |c| c.left_out)
         };
         problems.extend(missing(cfg, fetched, &last));
-        let left_out = status::as_last_listed(last.into_iter().filter(keep).collect());
+        let mut left_out = status::as_last_listed(last.into_iter().filter(keep).collect(), ahead);
+        status::mark_unknown(&mut left_out.listed, file);
         problems.extend(left_out.listed);
         silent = [still.silent, left_out.silent].concat();
         status::sort_stable(&mut problems);
     }
     Ok(Found { listed: problems, silent })
+}
+
+/// Whether the hub has, or can have, a file of `name` though this client knows nothing of it: there is no copy
+/// that can be read, and the newest hasn't failed often enough to say so.
+fn no_copy_yet(fetched: &Fetched, name: &str) -> bool {
+    fetched.listed.as_ref().is_some_and(|names| names.contains(name))
+        || fetched.warnings.contains(&fetch::Warning::ListingCut)
 }
 
 /// The expected servers without a file on the hub. A listing that was cut off can't tell that a
@@ -322,7 +337,7 @@ mod tests {
             hub_error: None,
             clock_offset: Some(0),
             hub_now: HubTime(now),
-            listed: Some(["a".to_string()].into()),
+            listed: Some([].into()),
             warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
         let found = problems(&cfg, &paths, &fetched).unwrap();
@@ -436,7 +451,7 @@ mod tests {
             (of_a, logged.iter().filter(|e| e.kind == ProblemKind::Unit).count(), fetched.servers.len())
         };
         let failed = include_str!("../tests/fixtures/failed-unit.vitals");
-        let (unit, unreadable) = (vec![ProblemKind::Unit], vec![ProblemKind::Unreadable]);
+        let (unit, unreadable) = (vec![ProblemKind::Unit], vec![ProblemKind::Unreadable, ProblemKind::Unit]);
         assert_eq!(check(0, failed), (unit.clone(), 1, 1));
         let copy = paths.cache.join("a.vitals");
         std::fs::remove_file(&copy).unwrap();
@@ -452,6 +467,109 @@ mod tests {
         std::fs::create_dir_all(copy.join("mine")).unwrap();
         assert_eq!(check(60, "junk").0, unit, "one bad fetch says nothing");
         assert_eq!(check(70, "junk").0, unreadable);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One check of the server `a` at this minute, in this folder: its file, and how old that is; no file, or
+    /// with `None` a hub that is away. What is listed, and the lines that the log got.
+    fn check_a(dir: &std::path::Path, minute: i64, hub: Option<Option<(&str, i64)>>) -> (Vec<Problem>, Vec<String>) {
+        let paths = Paths::under(dir, None, None);
+        let now = at(minute);
+        let inc = dir.join("in");
+        std::fs::create_dir_all(&inc).unwrap();
+        std::fs::create_dir_all(&paths.cache).unwrap();
+        let pulled = match hub {
+            None => crate::pull::Pulled::Failed(fetch::HubError::Unreachable("away".into())),
+            Some(sent) => {
+                if let Some((text, ago)) = sent {
+                    let file = inc.join("a.vitals");
+                    std::fs::write(&file, text).unwrap();
+                    std::fs::File::options().write(true).open(&file).unwrap().set_modified(at(minute - ago)).unwrap();
+                }
+                let line = sent.map_or("", |_| "-rw-r----- 1 999 988 900 Dec 27 10:00 /files/a.vitals\n");
+                let plan = crate::listing::Plan::new(line, "/files", false, &crate::listing::Known::new());
+                crate::pull::Pulled::Listed { plan, hub_now: Some(HubTime(now)), unfinished: false }
+            }
+        };
+        let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
+        let before = problemlog::entries(&paths.log).unwrap().len();
+        let found = judged(&config(""), &paths, fetched, now).unwrap().problems;
+        let log = problemlog::entries(&paths.log).unwrap();
+        // The file's own time is not this test's.
+        let skew = |detail: &str| detail.contains("the hub's");
+        let logged = log[before..].iter().filter(|e| !skew(&e.detail)).map(|e| format!("{:?} {:?}", e.event, e.kind));
+        (found.into_iter().filter(|p| p.server == "a" && !skew(&p.detail)).collect(), logged.collect())
+    }
+
+    fn kinds(problems: &[Problem]) -> Vec<ProblemKind> {
+        problems.iter().map(|p| p.kind).collect()
+    }
+
+    /// The cache was lost, and what the server sends since can't be read.
+    #[test]
+    fn a_file_that_can_not_be_read_ends_nothing() {
+        use ProblemKind::{Unit, Unreadable};
+        let dir = std::env::temp_dir().join(format!("stix-check-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let failed = include_str!("../tests/fixtures/failed-unit.vitals");
+        let healthy = include_str!("../tests/fixtures/healthy-resolute.vitals");
+        assert_eq!(check_a(&dir, 0, Some(Some((failed, 0)))).1, ["Appeared Unit"]);
+        std::fs::remove_dir_all(Paths::under(&dir, None, None).cache).unwrap();
+        let mut last = Vec::new();
+        for minute in [10, 20, 30, 40] {
+            let (now, logged) = check_a(&dir, minute, Some(Some(("junk", 0))));
+            assert!(now.iter().any(|p| p.kind == Unit), "minute {minute}: still open");
+            assert!(logged.iter().all(|l| l == "Appeared Unreadable"), "minute {minute}: {logged:?}");
+            last = kinds(&now);
+        }
+        assert_eq!(last, [Unreadable, Unit]);
+        assert_eq!(
+            check_a(&dir, 50, Some(Some((healthy, 0)))),
+            (vec![], vec!["Resolved Unreadable".into(), "Resolved Unit".into()])
+        );
+        assert_eq!(check_a(&dir, 60, Some(Some((failed, 0)))).1, ["Appeared Unit"]);
+        std::fs::remove_dir_all(Paths::under(&dir, None, None).cache).unwrap();
+        assert_eq!(check_a(&dir, 70, Some(None)), (vec![], vec!["Resolved Unit".into()]), "no file at all is an end");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// With the hub away a problem still says since when its reading is unknown.
+    #[test]
+    fn the_hub_is_away_and_a_reading_is_unknown() {
+        let dir = std::env::temp_dir().join(format!("stix-check-away-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut text = include_str!("../tests/fixtures/failed-unit.vitals").to_string();
+        assert_eq!(check_a(&dir, 0, Some(Some((&text, 0)))).1, ["Appeared Unit"]);
+        let units = text.lines().find(|l| l.starts_with("failed_units=")).unwrap().to_string();
+        text = text.replacen(&format!("\n{units}\n"), "\nfailed_units=unknown\n", 1);
+        text = text.replacen("history_1_failed_units=none", &format!("history_1_{units}"), 1);
+        text = text.replacen("history_count=", "probes_failed=failed_units:systemctl\nhistory_count=", 1);
+        let (held, _) = check_a(&dir, 10, Some(Some((&text, 0))));
+        assert!(held[0].unknown.is_some(), "{held:?}");
+        assert_eq!(check_a(&dir, 20, None), (held, vec!["Appeared Hub".to_string()]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// OFFLINE stands for a CLOCK line of before, also with the hub away. One that is so now stays beside it.
+    #[test]
+    fn an_offline_servers_old_clock_line_is_not_listed() {
+        use ProblemKind::{Clock, Offline};
+        let healthy = include_str!("../tests/fixtures/healthy-resolute.vitals");
+        let dir = std::env::temp_dir().join(format!("stix-check-ahead-{}", std::process::id()));
+        for (then, listed) in [(100, vec![Offline]), (-12, vec![Clock, Offline])] {
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(kinds(&check_a(&dir, 0, Some(Some((healthy, -12)))).0), [Clock]);
+            // Another file, long ago; or the same one, of the future, for 50 minutes.
+            let sent = if then > 0 { then } else { -12 + 50 };
+            let mut now = kinds(&check_a(&dir, 50, Some(Some((healthy, sent)))).0);
+            now.sort();
+            let mut want = listed;
+            want.sort();
+            assert_eq!(now, want);
+            let (mut away, logged) = check_a(&dir, 60, None);
+            away.sort_by_key(|p| p.kind);
+            assert_eq!((kinds(&away), logged), (want, vec!["Appeared Hub".to_string()]));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
