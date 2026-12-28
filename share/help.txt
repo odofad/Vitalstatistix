@@ -123,8 +123,8 @@ by hand" comes from the server's own list (see Files and places). It is only a l
 opens an address, and nothing there is ever a problem. `stix web` prints the same, and always the
 whole address; the page leaves out the end of one that is too long.
 
-The list is what each server's own file says. Whoever holds that server's hub key can list any
-address under any name, so look at the host before you log in.
+The list is what each server's file on the hub says. Whoever holds the hub key of any server or
+client can list any address under any name, so look at the host before you log in.
 
 The bottom line lists the keys that do something right now, the likeliest first; F1 shows them
 all. A message takes its place until you press a key.
