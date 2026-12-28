@@ -19,11 +19,13 @@ mod account;
 mod client;
 mod hub;
 mod join;
+mod keys;
 mod login;
 mod node;
 
-pub use hub::{hub_add_key, hub_forget, setup_hub};
+pub use hub::setup_hub;
 pub use join::{join, parse_join_opts, Role};
+pub use keys::{hub_add_key, hub_forget};
 
 const DEFAULT_FILE: &str = "/etc/default/stix";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
