@@ -1789,8 +1789,10 @@ split_failed() {
 # --- config and delivery -------------------------------------------------------
 
 # refuse REASON: the settings can't be gone by. On stderr in every run, which cron mails, and once per
-# change of the file in the journal too. `stix setup`, which asks, shows it itself.
+# change of the file in the journal too. `stix setup`, which asks, shows it itself, and says that it
+# changed nothing.
 refuse() {
+  [ -n "$ASKED" ] || set -- "$1; nothing was sent"
   local file="$STATE_DIR/settings" now last=""
   if [ -z "$ASKED" ] && mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null; then
     now=$(stat -L -c '%d %i %u %a %s %y %z' -- "$CONFIG_FILE" 2>/dev/null) || now=none
@@ -1813,8 +1815,14 @@ load_config() {
   STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
   ROLES=0
   # A link to /dev/null is a file with nothing in it.
-  if [ ! -c "$CONFIG_FILE" ] && { [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; }; then
-    if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then refuse "$CONFIG_FILE is no file that can be read"; fi
+  if [ ! "$CONFIG_FILE" -ef /dev/null ] && { [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; }; then
+    if [ -d "$CONFIG_FILE" ]; then
+      refuse "$CONFIG_FILE is a folder, not a file; move it away (for example to $CONFIG_FILE.old) and run setup again"
+    elif [ ! -f "$CONFIG_FILE" ]; then
+      refuse "$CONFIG_FILE is not a regular file; move it away and run setup again"
+    elif [ ! -r "$CONFIG_FILE" ]; then
+      refuse "$CONFIG_FILE can't be read (owner and rights: $(stat -L -c '%U:%G %a' -- "$CONFIG_FILE" 2>/dev/null || echo unknown))"
+    fi
     while IFS='=' read -r k v; do
       v="${v%\"}"; v="${v#\"}"
       case "$k" in
@@ -1906,6 +1914,7 @@ deliver_hub() {
   # between install's chown and chmod, and root would chmod the link's target.
   # The rename into $HUB_DIR replaces a link, never follows one.
   tmp="${HUB_DIR%/*}/.${host}.tmp"
+  [ ! -d "$HUB_DIR/$host.vitals" ] || [ -L "$HUB_DIR/$host.vitals" ] || die "$HUB_DIR/$host.vitals is a folder, not a file; remove it"
   if is_root; then
     install -o vitals -g vitals -m 640 "$file" "$tmp" 2>/dev/null \
       || die "can't write $tmp: $(write_reason "${tmp%/*}")"
@@ -1913,7 +1922,8 @@ deliver_hub() {
     # Test runs as a normal user (see docs/test-bot.md): no owner change.
     install -m 640 "$file" "$tmp" 2>/dev/null || die "can't write $tmp: $(write_reason "${tmp%/*}")"
   fi
-  mv -f "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
+  # -T: never into a folder of that name, where the report would be lost.
+  mv -fT "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
 }
 
 # --- main ----------------------------------------------------------------------

@@ -31,12 +31,17 @@ Desktops (the dashboard doesn't show them yet)
   another kind, and gives the command that takes it out there.
 - `sudo stix setup hub` ends with an error, with everything in place, when the hub's own ssh settings
   keep one of the two accounts out, such as `AllowUsers`, or let it do more than copy files into its
-  folder. It names the setting. Other settings that differ from stix's own are a warning.
+  folder. It names the setting. Other settings that differ from stix's own are a warning. Where sshd
+  listens on several ports, port 22 has to let them in, because stix uses that one.
 - `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
 - If a machine stops reporting after the upgrade, check `/etc/default/stix` on it. A file that 0.1.5
   reported with still works. One whose role can't be read, such as with `export` in front, is no longer
   passed over in silence: the collector says what is wrong, also in the journal, and setup changes
-  nothing.
+  nothing. Nor does it when the file names no role at all on a machine that has the key of a server
+  or a desktop: it shows the file. A folder or something else in the place of that file, and one that
+  can't be read, each have a message of their own.
+- A folder with the name of the hub's own report is an error on the hub. The report went into it, and
+  nothing said so.
 - `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
   the steps to change over.
 
