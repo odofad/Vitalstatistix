@@ -26,7 +26,7 @@ pub enum ErrorKind {
 }
 
 /// An error with its kind and a human-readable message.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Error {
     kind: ErrorKind,
     msg: String,

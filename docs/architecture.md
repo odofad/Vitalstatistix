@@ -93,7 +93,7 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 5. Changes against the log's open problems are appended to the log, under the log's own lock.
 6. `stix status` prints the list; the dashboard draws it.
    Then, with a `desktop_user=` line in the config, steps 1 to 5 once more for the desktops, in
-   `~/.cache/stix/desktops/`, under a lock there, with a shorter time and the desktops' rules
+   `~/.cache/stix/desktops/`, under a lock there, with a shorter time for the listing and the desktops' rules
    (docs/PLAN.md, "Desktops"). The check lock is let go of before that. `stix status --desktops` prints after that; the dashboard shows the
    servers as soon as they are known, and the desktops when they are. In the dashboard the check runs in a
    background thread, and another one reads the keys, so the screen keeps working whatever

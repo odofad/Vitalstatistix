@@ -596,11 +596,11 @@ impl Limits {
         self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
     }
 
-    /// Those of the desktops' part, which nobody is to wait for as long as for the servers: it ends
-    /// after 25 seconds, and after 17 when the hub hangs. ssh gives a connection 10 of them.
+    /// Those of the desktops' part. It gives up at the first sign that the hub hangs: no listing after 15
+    /// seconds, of which ssh gives a connection 10. The copying has as long as that of the servers, because
+    /// a slow link is no fault of the desktops.
     pub fn of_desktops(&self) -> Self {
-        let (listing, copying) = (Duration::from_secs(15), Duration::from_secs(21));
-        Self { listing: self.listing.min(listing), copying: self.copying.min(copying), margin: self.margin }
+        Self { listing: self.listing.min(Duration::from_secs(15)), ..*self }
     }
 
     /// These, for the desktops' part after a servers' part that ended so.
@@ -738,8 +738,8 @@ fn try_lock_file(path: &Path) -> Result<Option<fs::File>> {
     Err(Error::new(ErrorKind::Io, format!("locking {}: {why}", path.display())))
 }
 
-/// The check lock's file in the cache, and the problem log's in its folder.
-pub const LOCK: &str = ".lock";
+/// The check lock's file in the cache.
+const LOCK: &str = ".lock";
 
 /// What one look at the lock file gives.
 enum Look {
@@ -1475,9 +1475,8 @@ pub mod tests {
         // The servers may list for as long as they copy; the desktops' part gives up on a hub that hangs.
         assert_eq!(LIMITS.listing, LIMITS.copying);
         let desktops = LIMITS.of_desktops();
-        assert_eq!(desktops.longest_hold(), Duration::from_secs(25));
-        assert_eq!(desktops.listing, Duration::from_secs(15));
-        assert_eq!(SHORT.of_desktops().copying, SHORT.copying, "never longer than the servers' part");
+        assert_eq!((desktops.listing, desktops.copying), (Duration::from_secs(15), LIMITS.copying));
+        assert_eq!(SHORT.of_desktops().listing, SHORT.listing, "never longer than the servers' part");
     }
 
     fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {

@@ -182,8 +182,10 @@ pub fn entries(path: &Path) -> Result<Vec<Entry>> {
 /// one check and the desktops' part of another can end at the same moment, and share the log. Who only
 /// reads needs no lock: the log is replaced in one step, and [`whole_lines`] leaves out a line that is
 /// being written. What it says about one side changes only under that side's check lock.
+///
+/// Its name is not that of a check lock: the log and the cache can be in one folder.
 fn lock(log: &Path) -> Result<File> {
-    fetch::lock_file(&log.with_file_name(fetch::LOCK), BUSY, &|_| ())
+    fetch::lock_file(&log.with_extension("log.lock"), BUSY, &|_| ())
 }
 
 /// The log without a last line that isn't whole: another stix is writing it, or it was cut off.
@@ -344,12 +346,18 @@ pub fn record(path: &Path, side: Side, current: &[Problem], starts: &Starts, now
         private::dir(dir)?;
     }
     private::tighten(path);
+    let changes = |log: &str| changes(whole_lines(log), side, current, starts, clock::epoch(now));
+    // Mostly there is nothing to write, and that needs no lock: nobody else writes about this side now.
+    let nothing_new = |log: &str| !log.is_empty() && changes(log).is_empty();
+    if nothing_new(&read_log(path)?) {
+        return Ok(Vec::new());
+    }
     let _lock = lock(path)?;
     let mut existing = read_log(path)?;
-    let new = changes(whole_lines(&existing), side, current, starts, clock::epoch(now));
-    if new.is_empty() && !existing.is_empty() {
-        return Ok(new);
+    if nothing_new(&existing) {
+        return Ok(Vec::new());
     }
+    let new = changes(&existing);
     if existing.len() > MAX_LOG {
         existing = compact(whole_lines(&existing));
         replace(path, &existing)?;
@@ -707,6 +715,23 @@ mod tests {
             clear.join().unwrap();
             ended.into_iter().for_each(|e| e.unwrap());
         });
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Only who has something to write needs the lock, and it is said when that can't be had.
+    #[test]
+    fn a_log_that_cant_be_locked() {
+        let path = temp_log("no-lock");
+        let unit = [p(ProblemKind::Unit, "a", "x.service", "x.service failed")];
+        record(&path, Side::Servers, &unit, UNIX_EPOCH).unwrap();
+        let place = path.with_file_name("problems.log.lock");
+        fs::remove_file(&place).unwrap();
+        fs::create_dir(&place).unwrap();
+        assert_eq!(record(&path, Side::Servers, &unit, UNIX_EPOCH).unwrap(), [], "nothing new");
+        for e in [record(&path, Side::Servers, &[], UNIX_EPOCH).unwrap_err(), clear_keep_open(&path).unwrap_err()] {
+            assert!(e.to_string().contains("problems.log.lock: it is a folder"), "{e}");
+        }
+        assert_eq!(last_open(&path, Side::Servers).unwrap(), unit);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

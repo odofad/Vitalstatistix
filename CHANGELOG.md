@@ -18,8 +18,9 @@ Desktops
   lists the problems of the desktops that are reporting, and every desktop with when it was last seen.
   "! 1 problem" marks one that had a problem then, "! 36 days" one that nobody has seen for 30 days
   or more, and "never reported" one that you expect (`expect_desktop=NAME`). While none
-  is reporting it says so, and not that there are no problems. A client that reads no desktops looks
-  as before.
+  is reporting it says so, and not that there are no problems. Nor is there a green tick while a desktop
+  that is off had a problem when it was last seen: "○ 1 silent with a problem". A client that reads no
+  desktops looks as before.
 - `stix status --desktops` prints the desktops' problems, with exit codes like those of `stix status`,
   which stays about the servers. A desktop that is off or away is no problem. What was wrong with it
   stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't

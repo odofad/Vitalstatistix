@@ -178,8 +178,9 @@ version line can only change by changing that line, together with its readers an
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
   then the newest lines, about 512 KB, of which at most half are the desktops'.
 - A last line without its newline is being written, or was cut off, and doesn't count.
-- Written under a lock of its own, `.lock` in the same folder (see "Check lock"), held only while the
-  file is read and written. After 10 seconds stix says that the one that has it hangs.
+- Written under a lock of its own, `problems.log.lock` beside it (see "Check lock"), held only while the
+  file is read and written. After 10 seconds stix says that the one that has it hangs. Its name differs
+  from the check lock's, because XDG_STATE_HOME and XDG_CACHE_HOME can be the same folder.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`; `<=2026-12-19T13:46:00Z`
   means then or earlier, on `appeared` lines only), `appeared` or `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
   APP always has one, so there `-` is its name), detail. A line about a desktop, or about the desktops'

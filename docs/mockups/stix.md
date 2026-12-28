@@ -40,7 +40,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   heard from first, then the expected ones that never reported. Silence is no problem: "reporting" is
   blue and "last seen" grey. In yellow at the end of that line: how many problems it had then, and the
   days once they are 30. A green tick only while one is
-  reporting; else "— none yet" or "— none reporting" in the header and a grey line in Problems. The
+  reporting and no silent one had a problem ("○ 1 silent with a problem"); else "— none yet" or "— none reporting" in the header and a grey line in Problems. The
   readings of a silent one are grey, without that line. The header has both pages with their counts, the open one bold; each keeps its
   selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
@@ -922,6 +922,47 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                              ││   Upgraded     —                                     │
 │                                                              ││                                                      │
 │ Only desktops that are reporting are listed here.            ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
+## Desktops page while only a silent one had a problem, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ○ 1 silent with a problem   lapto…   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 0 ─────────────────────────────────────────────────╮╭─ Desktops 6 ─────────────────────────────────────────╮
+│ No problems on desktops that are reporting.                  ││ ▶ edit01       ● reporting  17:31   1 min ago        │
+│                                                              ││   Address      10.8.0.101                            │
+│ 3 of 6 desktops reported in the last 15 minutes.             ││   Up           0d 8h     Login  user1  17 Dec 09:02  │
+│ Resolved problems are in the log.                            ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   edit02       ● reporting  17:30   2 min ago        │
+│                                                              ││   Address      10.8.0.102                            │
+│                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   sound01      ● reporting  17:26   6 min ago        │
+│                                                              ││   Address      10.8.0.105  192.168.1.71              │
+│                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   grade01      ○ last seen 14 Dec 18:05  ! 1 problem │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+│ 1 other had a problem when last seen: grade01                ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Tab desktops   1 servers   l log   r check now   F1 all keys
 ```

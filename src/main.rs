@@ -146,11 +146,14 @@ fn status(side: Side) -> Result<ExitCode> {
         if side == Side::Servers {
             let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
             cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
+            // What was found is said all the same. The desktops' part couldn't write to the log either.
+            check.log_error.map_or(Ok(()), Err)?;
             let _ = rest.desktops();
             return Ok(check.problems.is_empty());
         }
         let Some(found) = rest.desktops().transpose()? else { return Ok(true) };
         cmd::out(&found.report(local))?;
+        found.log_error.map_or(Ok(()), Err)?;
         Ok(found.problems.is_empty())
     })?;
     Ok(if clean { ExitCode::SUCCESS } else { ExitCode::from(1) })

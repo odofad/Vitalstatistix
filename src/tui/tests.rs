@@ -103,7 +103,13 @@ fn testbed(hub_error: Option<&str>) -> Check {
         listed: None,
         warnings: Vec::new(),
     };
-    Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()) }
+    Check {
+        fetched,
+        problems,
+        since,
+        at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        log_error: None,
+    }
 }
 
 fn app(c: &Check) -> App {

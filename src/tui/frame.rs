@@ -115,9 +115,12 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
             counts.push(mark.with(&n.to_string()));
         }
     }
-    let quiet = app.desktops.as_ref().filter(|_| side == Side::Desktops).and_then(|d| d.quiet(app.now));
+    let page = app.desktops.as_ref().filter(|_| side == Side::Desktops);
+    let silent = page.map_or(0, |d| d.silent_with_problems().len());
     if counts.is_empty() {
-        counts.push(match quiet {
+        counts.push(match page.and_then(|d| d.quiet(app.now)) {
+            // Nobody knows that their problems are solved.
+            None if silent > 0 => Mark::NotYet.with(&format!("{silent} silent with a problem")),
             None => Mark::Good.with("no problems"),
             Some(Quiet::NoneYet) => Mark::NoValue.with("none yet"),
             Some(Quiet::NoneNow) => Mark::NoValue.with("none reporting"),

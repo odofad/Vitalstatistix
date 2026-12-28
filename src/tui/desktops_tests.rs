@@ -244,6 +244,36 @@ fn nothing_wrong_on_any_desktop() {
     assert!(!s.contains("when last seen") && s.contains("Desktops ✓ no problems"), "{s}");
 }
 
+/// What a silent one had may not be solved: no tick, neither on the page nor over the servers'.
+#[test]
+fn nothing_wrong_but_for_silent_ones() {
+    let mut found = sample_desktops();
+    found.problems.clear();
+    let mut a = sample_with_desktops();
+    a.set_desktops(&found);
+    for (w, h) in SIZES {
+        let s = screen(&a, w, h);
+        for want in [
+            "Desktops ○ 1 silent with a problem ",
+            "│ No problems on desktops that are reporting. ",
+            "│ 1 other had a problem when last seen: grade01 ",
+        ] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
+        assert!(!s.contains("Nothing needs") && !s.contains("✓ no problems"), "{s}");
+    }
+    for text in ["○ 1 silent with a problem", "No problems on desktops that are"] {
+        assert_eq!(style(&a, text).fg, look::quiet().fg, "{text}");
+    }
+    found.silent.push(Problem::new(ProblemKind::Zfs, "render03", "", "x"));
+    a.set_desktops(&found);
+    press(&mut a, &[KeyCode::Char('1')]);
+    assert!(screen(&a, 120, 36).contains("Desktops ○ 2 silent with a problem "));
+    // A problem of one that reports counts as ever.
+    a.set_desktops(&sample_desktops());
+    assert!(screen(&a, 120, 36).contains("Desktops ✖ 2 ! 2 "));
+}
+
 /// Nobody has said that all is well: no tick, and no "nothing needs attention".
 #[test]
 fn before_any_desktop_has_reported() {
