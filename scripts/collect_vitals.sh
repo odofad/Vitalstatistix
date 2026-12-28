@@ -1389,6 +1389,7 @@ parse_web_list() {
       if (name == "") { bad("no name"); next }
       if (name ~ /:\/\/|@/) { bad("name that looks like an address"); next }
       if (length(name) > 32) { bad("name longer than 32 characters"); next }
+      if (name ~ /  /) { bad("name with more than one space in a row"); next }
       if (name ~ /[^ -~]|[|]/) { bad("name with a character other than plain letters, digits and signs"); next }
       if (tolower(name) in had) { bad("name is there already"); next }
       if (a == "hide") { had[tolower(name)] = 1; print "hide|" name; next }
@@ -1449,7 +1450,7 @@ note_web_list() {
 web_table() {
   awk -F'|' -v max="$WEB_MAX" '
     function set(name, address, note,    k) {
-      if (length(address) > 200 || (address != "" && address !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/) \
+      if (length(address) > 200 || (address != "" && address !~ /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(\/[A-Za-z0-9\/._~-]*)?$/) \
         || note !~ /^(local|hand)?$/) { address = ""; note = "unknown" }
       k = tolower(name)
       if (!(k in at)) { at[k] = ++n; names[n] = name }
