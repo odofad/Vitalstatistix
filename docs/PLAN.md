@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.6-rc.1, the next candidate, in work on `dev2`; 0.1.5 is the release before it). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5 is the latest release; what is new on `dev2` is for 0.1.6, now 0.1.6-rc.1). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -209,7 +209,7 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 - **The address** is where the program listens, by its own settings; never a public name from them, and never found by looking for open ports. It is shown only when this server has that address itself (`ip addr`), or when it is a loopback address; any other is `unknown`, a link-local one (`fe80::…`, `169.254.…`) too, since it can be opened on that link only, and so is every address but loopback when the server's own can’t be read. One that listens on all addresses gets the address with which this server reaches the hub, the hub its own. A program behind a proxy shows its listening address until the server's own list says better.
 - **The settings** are read with the rights of the account that runs the program (`setpriv`; `runuser` would write into the journal each time), Syncthing's with those of the account whose home they are in. So no account can lead root to a file that it can’t read itself. The account and its group are looked up and checked first, and `setpriv` gets their numbers, never a name, and no other groups. When the account isn’t known or can’t read them, or when a unit names an account that is root, the answer is `unknown`; root never reads them in its place. Only the settings of a service whose unit names no account are read as root, and only where nobody else can write, in every folder above them too. Never through a link, never a fifo, at most 64 KB. These files hold keys and password hashes: only the address leaves the reading, not even into a variable or a command line.
 - **Accounts with Syncthing:** only when Syncthing is installed, and only the ordinary accounts (1000 to 59999) in the server's own `/etc/passwd`, whose number the system confirms before the homes are read; the first 20 with settings. An account whose main group is root's is passed over. A home on a network, FUSE or automount file system is passed over, going by the kernel's list of mounts, so that it isn't touched: such a Syncthing is added by hand. The name of the account always stands with it, as `Syncthing (ann)`: the address is what that account's settings say. A long or unusual account name is cut and gets the account's number, `Syncthing (a.very.long.ac~1011)`.
-- **Time:** all of it together has 10 seconds, and each step has one or two of its own: a step that hangs is stopped, what it was for is `unknown`, and the others go on. The last three seconds are kept for Syncthing. Each ordinary account takes about 25 ms, with Syncthing settings or without, so 300 take 7 to 8 seconds; when the time runs out, those that were read stay and one line `Syncthing` is `unknown`.
+- **Time:** all of it together has 10 seconds, and each step has one or two of its own: a step that hangs is stopped, what it was for is `unknown`, and the others go on. The last three seconds are kept for Syncthing. Each ordinary account takes about 25 ms, with Syncthing settings or without, so 300 take 7 to 8 seconds; when the time runs out, those that were read stay and one line `Syncthing` is `unknown`. Around all of it is one more limit, 3 seconds after those 10: whatever still runs then is ended with all that it started, what was found stays, and the report goes on without waiting any longer than the second or two that this takes. So nothing in the search can hold up the report, a tool or not. The seconds are counted from the time since boot, so setting the clock changes nothing; where that can't be read or stands still, bash's own count takes its place. The check that `stix setup node` makes of the server's own list has the same limit.
 - **The server's own list**, `/etc/stix/web_addresses`, corrects, adds and hides (`docs/formats.md`). It may name any address.
 - **Tools:** `systemctl show` (which services, their account and command line), `getent` (accounts, the hub's name), `ip addr` and `ip route get`, `snap get`, `setpriv`, `dd`, and `systemd-cat` for the journal line about that list.
 
@@ -274,7 +274,7 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's package server. Its archive has two parts: an experimental component, for the nightly builds, and a stable component, for releases. Neither is a branch of this repository. The released 0.1.4 is on Launchpad, `ppa:odofad/stable`, for Ubuntu 26.04 (resolute); stix is not in the archive's stable component yet. The nightly and the stable build are both for 26.04 and 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's package server. Its archive has two parts: an experimental component, for the nightly builds, and a stable component, for releases. Neither is a branch of this repository. 0.1.5, released on 28 December 2026, is the first version in the archive's stable component, for Ubuntu 26.04 (resolute) and 26.10 (stonking). It also goes to Launchpad, `ppa:odofad/stable`, which has 0.1.4 and stays a valid way to install. The nightly and the stable build are both for 26.04 and 26.10, so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
@@ -302,7 +302,7 @@ Nothing goes into the archive's stable component before the testbed has passed t
 
 **Vendoring** is part of the package server's build: it runs `cargo vendor --locked` when it makes the orig tarball, for the nightly and for a release. Nobody vendors by hand, except for a build by hand (`docs/packaging.md`).
 
-**Launchpad.** 0.1.5 also goes to `ppa:odofad/stable`. That upload is made for the maintainer and isn't one of the steps here. A machine that has 0.1.4 from Launchpad can stay on Launchpad for 0.1.5. Or it moves to the owner's archive, once stix is in its stable component: install the archive's keyring package and remove the Launchpad source. The settings and the history stay, as with any upgrade.
+**Launchpad.** 0.1.5 also goes to `ppa:odofad/stable`. That upload is made for the maintainer and isn't one of the steps here. A machine that has stix from Launchpad can stay there. Or it moves to the owner's archive: remove the Launchpad source (`sudo add-apt-repository --remove ppa:odofad/stable`), add the archive with its key as in the README, then `sudo apt update` and `sudo apt install stix`. The settings and the history stay, as with any upgrade.
 
 **The nightly** (since 27 Dec 2026)
 
@@ -312,11 +312,11 @@ moved since the last nightly that worked.
 
 - What goes into `dev` must build as a package, with every test.
 - A package whose version is there already is not replaced: the build isn't published, and is
-  tried again the next night. A merge into `dev` that should reach the experimental component needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
-  `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
-  of them are lower than `0.1.5-1~resolute1`.
+  tried again the next night. A merge into `dev` that should reach the experimental component needs a higher version in the places of step 1: `0.1.6-rc.1` in `Cargo.toml` and
+  `Cargo.lock`, `0.1.6~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
+  of them are higher than `0.1.5-1~resolute1` and lower than `0.1.6-1~resolute1`.
 
-To install the released 0.1.4 on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. The README and the help keep naming the Launchpad PPA until stix is in the archive's stable component. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
+To install the released version on a new machine: the owner's archive (https://ppa.painteddog.tv, component `main`, which is the stable one and not this repository's `main` branch) or Launchpad, both as in the README, then the matching `stix setup` command. The help still names only Launchpad. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
 ## Build phases
 
@@ -408,7 +408,10 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
 - [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
 - [x] 0.1.5~rc1: the nightly of 28 December 2026 built it from `dev` (`7a336a1`) for 26.04 and 26.10 and published both to the experimental component; both installed cleanly
-- [ ] 0.1.5: the testbed's checks of the build from the experimental component, then the first stable build on the package server ("Each release" above); also on Launchpad
+- [x] 0.1.5: released on 28 December 2026. `dev` at `2ba104e`, the `main` branch at `824e4ae`; `0.1.5-1~resolute1` and `0.1.5-1~stonking1` are in the archive's stable component, the first stable build there
+- [ ] 0.1.5 on Launchpad: uploaded to `ppa:odofad/stable`; the builds have to finish
+- [ ] 0.1.5: the short check of the stable package (P6-01)
+- [ ] 0.1.5: the tag `debian/0.1.5-1`
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 

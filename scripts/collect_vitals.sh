@@ -47,10 +47,12 @@ APPS_MAX=16
 WEB_LIST="${STIX_WEB_LIST:-/etc/stix/web_addresses}"
 # In front of every path of the programs whose web pages are looked for; for the tests.
 WEB_ROOT="${STIX_WEB_ROOT:-}"
-# For all of that search together, and what is kept of it for the accounts' own programs; the most
-# entries; and the most bytes of one settings file.
+# For all of that search together, what is kept of it for the accounts' own programs, and how much
+# later whatever still runs is ended: enough to stop a tool that hangs in the last step, and to note
+# one that can't be killed. The most entries; and the most bytes of one settings file.
 WEB_SECONDS=10
 WEB_HOMES_SECONDS=3
+WEB_ENDING_SECONDS=3
 WEB_MAX=20
 WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
@@ -67,6 +69,7 @@ readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smart
 # The tools that ran out of time in this run, one name per line. A file, because the probes
 # run in subshells.
 HUNG_FILE=""
+UPTIME=/proc/uptime
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
@@ -96,7 +99,7 @@ write_reason() { TOOL_SUBJECT="$1" run df --output=avail,itotal,iavail "$1" | di
 # there, and on_exit turns that into the single error line.
 WRITING=""
 on_exit() {
-  local rc=$?
+  local rc=$? IFS=$' \t\n'  # not that of a `read` that a signal ended
   rm -f "${OUT_FILE:-}" "$STATE_DIR/history.tmp" "$HUNG_FILE"
   if [ "$rc" -ne 0 ] && [ -n "$WRITING" ]; then
     # fd 3 is the real stderr: the exit can come from inside a block whose own stderr
@@ -105,17 +108,36 @@ on_exit() {
   fi
 }
 
-# Sets PROC_GROUP and PROC_START, the process group and the start time in ticks since boot, for
-# process $1: fields 5 and 22 of its stat file. Both are empty when it is gone, a zombie
-# included. The command's name, in brackets before them, can hold anything, so they are
-# counted from its last bracket. No subshell: survivor reads every process.
+# Sets NOW, the seconds since boot, for a time limit. Bash's SECONDS goes by the wall clock and jumps
+# when that is set, so it only helps out when UPTIME can't be read, isn't a number or stands still:
+# then the seconds since the last good reading are its, so that every limit still comes.
+NOW=0
+UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0
+uptime_now() {
+  local text="" up passed
+  { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
+  up="${text%%[. ]*}"
+  # It has hundredths, so it reads differently each time. Never taken as octal.
+  if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+    UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS NOW=$((10#$up))
+    return 0
+  fi
+  passed=$((SECONDS - UPTIME_SECONDS))
+  # The clock was set back: from here on, then.
+  if [ "$passed" -lt 0 ]; then UPTIME_NOW=$NOW UPTIME_SECONDS=$SECONDS passed=0; fi
+  NOW=$((UPTIME_NOW + passed))
+}
+
+# Sets PROC_GROUP, PROC_PARENT and PROC_START (in ticks since boot) for process $1: fields 5, 4 and 22
+# of its stat file, counted from the last bracket, because the command's name can hold anything. All
+# empty when it is gone, a zombie included. No subshell: survivor reads every process.
 read_process() {
   local stat="" f
-  PROC_GROUP="" PROC_START=""
+  PROC_GROUP="" PROC_PARENT="" PROC_START=""
   { IFS= read -r -d '' stat < "/proc/$1/stat" || true; } 2>/dev/null
   read -ra f <<<"${stat##*) }"
   case "${f[0]:-Z}" in Z|X) return 0 ;; esac
-  PROC_GROUP="${f[2]:-}" PROC_START="${f[19]:-}"
+  PROC_GROUP="${f[2]:-}" PROC_PARENT="${f[1]:-}" PROC_START="${f[19]:-}"
 }
 
 # "PID START" of a process that is left in process group $1, or nothing.
@@ -201,6 +223,18 @@ relay() {
   done
 }
 
+# let_go [KEEP]: closes the files that bash keeps open for itself. Inside a `{ ...; } 2>file` that is the
+# outer one, cron's pipe for one, under a number from 10 up. For a process that can outlive the run.
+# 255 is the script; KEEP is one that is still needed.
+let_go() {
+  local fd
+  for fd in "/proc/$BASHPID/fd"/[0-9][0-9]*; do
+    fd="${fd##*/}"
+    # The pattern itself when there is none.
+    case "$fd" in *[!0-9]*|255|"${1:-none}") ;; *) exec {fd}>&- ;; esac
+  done
+}
+
 # supervise FD TOOL...: runs the tool, its output through `relay` to FD, and writes what
 # happens to stdout, a line each: "COPIER PID" (relay's process and the tool's), the tool's
 # exit status, relay's. It has no time limit of its own: `limited` watches the clock.
@@ -208,18 +242,13 @@ relay() {
 # bash (seen in 5.3) doesn't notice a child that ends just before it goes to sleep, and sleeps
 # on till the timer ends. That took 20 seconds, or called a quick tool hung.
 supervise() {
-  local to="$1" out copier pid rc=0 fd
+  local to="$1" out copier pid rc=0
   shift
   # A HUP or TERM can reach this process too. INT can't: bash ignores it in the background.
   # shellcheck disable=SC2064  # $! as it is then
   trap 'kill -KILL -- "-$!" "$!"; exit' HUP TERM
   exec 3>&- 9>&-
-  # Inside a `{ ...; } 2>file` bash keeps the outer file open under a number from 10 up, cron's
-  # pipe for one. This process can outlive the run, so it lets go of them. 255 is the script.
-  for fd in "/proc/$BASHPID/fd"/[0-9][0-9]*; do
-    fd="${fd##*/}"
-    if [ "$fd" != "$to" ] && [ "$fd" != 255 ]; then exec {fd}>&-; fi
-  done
+  let_go "$to"
   exec {out}> >(exec >&"$to" {to}>&-; relay); copier=$!
   setsid "$@" >&"$out" {out}>&- {to}>&- & pid=$!
   exec {out}>&- {to}>&-
@@ -288,6 +317,8 @@ limited() {
       kill -TERM -- "-$pid" || true
       told "$PROBE_GRACE" "$pid" "$start" || true
       kill -KILL -- "-$pid" || true
+      # By itself when it has no group of its own yet.
+      if still_runs "${pid:-0}" "$start" && [ "$PROC_GROUP" != "$pid" ]; then kill -KILL "$pid" || true; fi
       # The supervisor ends when the tool and its output have.
       while read -r -t 1 -u "$note" TOLD; do :; done
       SURVIVOR=$(survivor "$pid")
@@ -310,6 +341,7 @@ limited() {
 # A signal while a tool runs: stop the tool too, then go the way the signal wants. The names
 # are `limited`'s own.
 interrupted() {
+  local IFS=$' \t\n'  # not that of the `read` it came in
   # So early that the ids aren't known yet.
   if [ -z "$pid" ] && [ -n "$note" ]; then read -r -t 2 -u "$note" copier pid || true; fi
   # The tool itself too, in case it has no group yet.
@@ -908,15 +940,16 @@ probe_apps() {
 
 # --- web pages (a directory: never a problem, a CHECK, or a line on stderr) ------
 
-# The search is over when SECONDS reaches this.
+# The search starts nothing more when NOW reaches this.
 WEB_END=0
 
 # web_run SUBJECT SECONDS TOOL...: `guarded` for this search: for that long at most, and never past
 # WEB_END. Not `run`: a tool that hangs here is no CHECK. One that has to be stopped takes half
 # a second more. The tool gets nothing to read.
 web_run() {
-  local subject="$1" most="$2" left=$((WEB_END - SECONDS)) PROBE_GRACE=0.5
+  local subject="$1" most="$2" left PROBE_GRACE=0.5
   shift 2
+  uptime_now; left=$((WEB_END - NOW))
   [ "$left" -ge 1 ] || return 124
   [ "$most" -le "$left" ] || most="$left"
   guarded web "$subject" "$most" "$@" < /dev/null
@@ -1192,12 +1225,12 @@ read_settings() {
   web_read_as "$uid" "$gid" "$file" dd if="$file" $WEB_DD
 }
 
-# web_found NAME RESULT: the line for what a parser found, "is|NAME|ADDRESS|NOTE"; none for a page
-# that is switched off.
+# web_found NAME RESULT: the line for what a parser found, "is|NAME|ADDRESS|NOTE", or "none|NAME" for
+# a program that isn't there or a page that is switched off.
 web_found() {
   local scheme host port path
   case "$2" in
-    none) ;;
+    none) echo "none|$1" ;;
     *'|'*) IFS='|' read -r scheme host port path <<<"$2"; echo "is|$1|$(web_address "$scheme" "$host" "$port" "$path")" ;;
     *) echo "is|$1||unknown" ;;
   esac
@@ -1208,16 +1241,19 @@ unit_file() {
   local dir
   for dir in /etc/systemd/system /usr/lib/systemd/system; do
     dir="$WEB_ROOT$dir/$1"
-    if [ -L "$dir" ] && [ "$(readlink -- "$dir")" = /dev/null ]; then return 1; fi
+    if [ -L "$dir" ] && [ "$dir" -ef /dev/null ]; then return 1; fi
     [ ! -e "$dir" ] || return 0
   done
   return 1
 }
 
+# For Open WebUI only its snap is read; any other kind has an unknown address.
+open_webui_file() { [ -d "$WEB_ROOT/snap/open-webui" ] || unit_file open-webui.service; }
+
 # The lines of the services that are installed. One that is masked can't run and has no page.
 # What hangs is unknown, and the others go on.
 web_services() {
-  local text k v id="" state="" as="" in="" run="" name file found
+  local text k v id="" state="" as="" in="" run="" file found
   local -A account=() group=() exec=()
   if text=$(web_run services 2 systemctl show -p Id,LoadState,User,Group,ExecStart -- \
     forgejo.service jellyfin.service cups.service open-webui.service); then
@@ -1234,10 +1270,8 @@ web_services() {
       esac
     done <<<"$text"$'\n'
   else
-    for name in Forgejo Jellyfin CUPS; do
-      if unit_file "${name,,}.service"; then web_found "$name" unknown; fi
-    done
-    if [ ! -d "$WEB_ROOT/snap/open-webui" ] && unit_file open-webui.service; then web_found "Open WebUI" unknown; fi
+    web_unread ""
+    [ -d "$WEB_ROOT/snap/open-webui" ] || return 0
   fi
 
   id=forgejo.service
@@ -1246,16 +1280,19 @@ web_services() {
     if [[ "${exec[$id]}" =~ argv\[\]=[^\;]*[[:space:]](--config|-c)[=[:space:]]([^[:space:]]+) ]]; then file="${BASH_REMATCH[2]}"; fi
     found=$(read_settings "${account[$id]}" "${group[$id]}" "$file" | parse_forgejo) || found=unknown
     web_found Forgejo "$found"
+  else web_found Forgejo none
   fi
   id=jellyfin.service
   if [ -n "${account[$id]+is}" ]; then
     found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/jellyfin/network.xml | parse_jellyfin) || found=unknown
     web_found Jellyfin "$found"
+  else web_found Jellyfin none
   fi
   id=cups.service
   if [ -n "${account[$id]+is}" ]; then
     found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/cups/cupsd.conf | parse_cups) || found=unknown
     web_found CUPS "$found"
+  else web_found CUPS none
   fi
   if [ -d "$WEB_ROOT/snap/open-webui" ]; then
     # With an unset name `snap get` gives nothing at all.
@@ -1264,7 +1301,21 @@ web_services() {
     web_found "Open WebUI" "$found"
   elif [ -n "${account[open-webui.service]+is}" ]; then
     web_found "Open WebUI" unknown
+  else web_found "Open WebUI" none
   fi
+}
+
+# web_unread LINES: the lines for the services that LINES say nothing about: unknown when their files
+# say that they are installed. With nothing but what bash does itself, so that it can't hang.
+web_unread() {
+  local name
+  for name in Forgejo Jellyfin CUPS "Open WebUI"; do
+    case $'\n'"$1" in *$'\n'"is|$name|"*|*$'\n'"none|$name"$'\n'*) continue ;; esac
+    if [ "$name" = "Open WebUI" ]; then open_webui_file || continue
+    else unit_file "${name,,}.service" || continue
+    fi
+    web_found "$name" unknown
+  done
 }
 
 # The kernel's list of what is mounted, and from it the type for each place; the last line for a
@@ -1342,7 +1393,7 @@ web_homes() {
     account="${accounts[$i]}"; uid="${uids[$i]}"; gid="${gids[$i]}"; home="${homes[$i]}"
     [ -z "$known" ] || [ "${number[$account]:-}" = "$uid" ] || continue
     [ "$entries" -lt "$WEB_MAX" ] || break
-    [ "$SECONDS" -lt "$WEB_END" ] || { all=""; break; }
+    uptime_now; [ "$NOW" -lt "$WEB_END" ] || { all=""; break; }
     if far_away "$home"; then continue; fi
     rc=0
     # shellcheck disable=SC2086  # words of our own
@@ -1428,7 +1479,7 @@ web_list() {
 
 # The "bad" lines of web_list on stdin, as people read them.
 web_list_faults() {
-  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3; next } { print "line " $2 ": " $3 }'
+  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3 "; entries that it hides may show"; next } { print "line " $2 ": " $3 }'
 }
 
 # note_web_list PARSED: tells the journal once per change of the machine's own list what is wrong
@@ -1446,51 +1497,167 @@ note_web_list() {
 }
 
 # web_table: the search's lines and those of the machine's own list on stdin -> the web_N_* keys.
-# Whatever stands in an address or a note that doesn't belong there makes it unknown.
+# Whatever stands in an address or a note that doesn't belong there makes it unknown. No awk: it
+# comes after the time is up, and bash alone can't hang here.
 web_table() {
-  awk -F'|' -v max="$WEB_MAX" '
-    function set(name, address, note,    k) {
-      if (length(address) > 200 || (address != "" && address !~ /^https?:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(\/[A-Za-z0-9\/._~-]*)?$/) \
-        || note !~ /^(local|hand)?$/) { address = ""; note = "unknown" }
-      k = tolower(name)
-      if (!(k in at)) { at[k] = ++n; names[n] = name }
-      addresses[at[k]] = address; notes[at[k]] = note
-    }
-    $1 == "is" { set($2, $3, $4) }
-    $1 == "add" { add[++adds] = $2; aa[adds] = $3 }
-    $1 == "hide" { gone[tolower($2)] = 1 }
-    END {
-      for (i = 1; i <= adds; i++) { by_hand[tolower(add[i])] = 1; set(add[i], aa[i], "hand") }
-      for (i = 1; i <= n; i++) {
-        k = tolower(names[i])
-        if ((k in gone) && !(k in by_hand)) continue
-        # The own list has room first.
-        if (!(k in by_hand) && ++shown > max - adds) continue
-        out++
-        printf "web_%d_name=%s\nweb_%d_addr=%s\n", out, names[i], out, addresses[i]
-        if (notes[i] != "") printf "web_%d_note=%s\n", out, notes[i]
-      }
-    }'
+  local kind name address note k i adds=0 listed=0 out=0
+  local good='^https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(/[A-Za-z0-9/._~-]*)?$'
+  local names=() keys=() late=() early=()
+  local -A addresses=() notes=() gone=() by_hand=()
+  while IFS='|' read -r kind name address note _; do
+    case "$kind" in
+      is) early+=("$name|$address|$note") ;;
+      add) adds=$((adds + 1)); by_hand[${name,,}]=1; late+=("$name|$address|hand") ;;
+      hide) gone[${name,,}]=1 ;;
+    esac
+  done
+  # Those by hand last: they take the place of what was found.
+  for i in "${early[@]}" "${late[@]}"; do
+    IFS='|' read -r name address note <<<"$i"
+    if [ "${#address}" -gt 200 ] || { [ -n "$address" ] && ! [[ "$address" =~ $good ]]; } || ! [[ "$note" =~ ^(local|hand)?$ ]]; then
+      address="" note=unknown
+    fi
+    k="${name,,}"
+    if [ -z "${notes[$k]+is}" ]; then names+=("$name"); keys+=("$k"); fi
+    addresses[$k]="$address" notes[$k]="$note"
+  done
+  for i in "${!names[@]}"; do
+    k="${keys[$i]}"
+    if [ -z "${by_hand[$k]:-}" ]; then
+      [ -z "${gone[$k]:-}" ] || continue
+      # The own list has room first.
+      listed=$((listed + 1)); [ "$listed" -le $((WEB_MAX - adds)) ] || continue
+    fi
+    out=$((out + 1))
+    printf 'web_%d_name=%s\nweb_%d_addr=%s\n' "$out" "${names[$i]}" "$out" "${addresses[$k]}"
+    [ -z "${notes[$k]}" ] || printf 'web_%d_note=%s\n' "$out" "${notes[$k]}"
+  done
 }
 
-# probe_web HUB IPS: the web_N_* lines, after WEB_SECONDS or little more at most: a tool that can't
-# even be killed takes two seconds longer. Each step has its own limit, so that one that hangs
-# doesn't cost the others their turn, and the last three seconds are kept for the homes.
+# web_search HUB ADDRESS END: the search itself. Each line goes out as soon as it is known, and stays
+# when the search is ended after it. "end|homes" and "end|search" say how far it came.
+web_search() {
+  local list
+  WEB_END="$3"
+  list=$(web_list) || list=""
+  [ -z "$list" ] || printf '%s\n' "$list"
+  note_web_list "$list"
+  WEB_END=$(($3 - WEB_HOMES_SECONDS))
+  web_addresses "$1" "$2"
+  web_services || true
+  WEB_END="$3"
+  web_homes || true
+  echo "end|homes"
+}
+
+# end_search GROUP: ends the search with all that it started. The tools have a process group of their
+# own each. Everything is stopped first, so that nothing new is started meanwhile.
+end_search() {
+  local leader="$1" dir
+  local -A inside=() tools=()
+  kill -STOP -- "-$leader" 2>/dev/null || return 0
+  for dir in /proc/[0-9]*; do
+    read_process "${dir#/proc/}"
+    if [ "$PROC_GROUP" = "$leader" ]; then inside[${dir#/proc/}]=yes
+    elif [ -n "$PROC_GROUP" ]; then tools[$PROC_GROUP]+=" $PROC_PARENT"
+    fi
+  done
+  for dir in "${!tools[@]}"; do
+    # Each word is the parent of one process of that group.
+    for PROC_PARENT in ${tools[$dir]}; do
+      [ -z "${inside[$PROC_PARENT]:-}" ] || kill -KILL -- "-$dir" 2>/dev/null || true
+    done
+  done
+  kill -KILL -- "-$leader" 2>/dev/null || true
+}
+
+# A signal during the search: it isn't in our process group, so it has to be ended too. The names are
+# `in_time`'s own.
+search_interrupted() {
+  local IFS=$' \t\n'  # not that of the `read` it came in
+  # So early that its group isn't known yet.
+  if [ -z "$leader" ] && [ -n "$from" ]; then IFS='|' read -r -t 2 -u "$from" _ leader || true; fi
+  [ -z "$leader" ] || end_search "$leader"
+  trap - "$1"
+  kill -s "$1" "$BASHPID"
+}
+
+# heard: waits for the next line of the search, a second at most, and puts it where it belongs. Fails
+# when there are no more. `read` goes by the wall clock: when that is set it can give up in the middle of
+# a line, so the part that came is kept for the next time.
+heard() {
+  local text="" rc=0
+  IFS= read -r -t 1 -u "$from" text || rc=$?
+  part+="$text"
+  [ "$rc" -le 128 ] || return 0
+  [ "$rc" -eq 0 ] || return 1
+  case "$part" in
+    'end|homes') done_homes=yes ;;
+    'end|search') over=yes ;;
+    *) found+="$part"$'\n' ;;
+  esac
+  part=""
+}
+
+# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS, and ends it with all that it
+# started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
+# `over` is empty when it was ended, and `done_homes` when it hadn't come so far.
+in_time() {
+  local from="" leader="" part="" end sig
+  # shellcheck disable=SC2064  # this signal, now
+  for sig in INT TERM HUP; do trap "search_interrupted $sig" "$sig"; done
+  uptime_now; end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
+  # With job control the search gets a process group of its own, whose number it tells first. Inside it
+  # that is off again, see `limited`. Where nobody listens any more it doesn't begin. It holds neither
+  # the lock nor cron's mail.
+  exec {from}< <(exec 3>&- 9>&-; let_go; set -m
+    { set +em; echo "group|$BASHPID" || exit; "$@"; echo "end|search"; } < /dev/null &)
+  # No time limit: only bash itself has a hand in this line.
+  IFS='|' read -r -u "$from" _ leader || true
+  while uptime_now; [ -z "$over" ] && [ "$NOW" -lt "$end" ] && heard; do :; done
+  if [ -z "$over" ]; then
+    [ -z "$leader" ] || end_search "$leader"
+    # What was on its way.
+    uptime_now; end=$((NOW + 2))
+    while uptime_now; [ "$NOW" -lt "$end" ] && heard; do :; done
+  fi
+  exec {from}<&-
+  trap - INT TERM HUP
+}
+
+# probe_web HUB IPS: the web_N_* lines. The search takes WEB_SECONDS, and each step has its own limit,
+# so that one that hangs doesn't cost the others their turn; the last three seconds are kept for the
+# homes. Those limits hold for the tools. All the rest, such as an awk that gets no turn, is held by
+# the one around it, `in_time`. What was found by then stays, and the rest is unknown.
 probe_web() {
-  local hub="$1" first="" ip end=$((SECONDS + WEB_SECONDS)) found homes list
+  local first="" ip found="" over="" done_homes="" files=() file
   for ip in $2; do
     case "$ip" in unknown|169.254.*) ;; *) first="$ip"; break ;; esac
   done
-  WEB_END="$end"
-  list=$(web_list) || list=""
-  note_web_list "$list"
-  WEB_END=$((end - WEB_HOMES_SECONDS))
-  web_addresses "$hub" "$first"
-  found=$(web_services) || true
-  WEB_END="$end"
-  homes=$(web_homes) || true
-  printf '%s\n' "$found" "$homes" "$list" | web_table
+  uptime_now
+  in_time web_search "$1" "$first" "$((NOW + WEB_SECONDS))"
+  if [ -z "$over" ]; then
+    found+=$(web_unread "$found")$'\n'
+    if [ -z "$done_homes" ] && type -P syncthing > /dev/null; then found+="is|Syncthing||unknown"$'\n'; fi
+    # Its files that weren't put in their place.
+    for file in "$STATE_DIR"/out.??????; do
+      if [ -f "$file" ] && [ "$file" != "$HUNG_FILE" ] && [ "$file" != "$OUT_FILE" ]; then files+=("$file"); fi
+    done
+    [ "${#files[@]}" -eq 0 ] || PROBE_GRACE=0.5 limited 1 rm -f -- "${files[@]}" || true
+  fi
+  # Not `<<<`: that puts more than a pipe holds into a file.
+  printf '%s' "$found" | web_table
 }
+
+# For `stix setup node`: what is wrong in the machine's own list, if anything. Under the same limit.
+check_web_list() {
+  # shellcheck disable=SC2034  # `heard` sets them
+  local found="" over="" done_homes=""
+  uptime_now; WEB_END=$((NOW + WEB_SECONDS))
+  in_time list_faults
+  printf '%s' "$found"
+}
+list_faults() { web_list | web_list_faults; }
 
 # --- config and delivery -------------------------------------------------------
 
@@ -1649,8 +1816,7 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    # For `stix setup node`: what is wrong in the machine's own list of web pages, if anything.
-    --check-web-list) WEB_END=$((SECONDS + WEB_SECONDS)); web_list | web_list_faults ;;
+    --check-web-list) check_web_list ;;
     *) main "$@" ;;
   esac
 fi
