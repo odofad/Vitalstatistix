@@ -467,10 +467,10 @@ check "a list that others can write is ignored" "" "$(web | grep Good)"
 check "and that is told" "$STIX_WEB_LIST: $(faults)" "$(tail -n 1 "$T/journal" | sed 's/.*%s\\n //')"
 check "with the reason" yes "$(case "$(faults)" in "ignored: "*writ*) echo yes ;; *) faults ;; esac)"
 chmod g-w "$STIX_WEB_LIST"; check "a change of the rights counts" "http://10.0.0.7 hand" "$(entry Good)"
-chmod g+w "$R/etc/stix"; check "a folder that others can write" ", ignored: in a folder that others than root can change" "$(web | grep Good), $(faults)"; chmod g-w "$R/etc/stix"
+chmod g+w "$R/etc/stix"; check "a folder that others can write" ", ignored: in a folder that others than root can change; entries that it hides may show" "$(web | grep Good), $(faults)"; chmod g-w "$R/etc/stix"
 cp "$STIX_WEB_LIST" "$T/list"; away "$STIX_WEB_LIST"; ln -s "$T/list" "$STIX_WEB_LIST"; check "a link is ignored" "" "$(web | grep Good)"
 away "$STIX_WEB_LIST"; mkfifo "$STIX_WEB_LIST"; check "a fifo is ignored" "" "$(web | grep Good)"
-away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; big; } > "$STIX_WEB_LIST"; check "one that is too large" "ignored: larger than 65536 bytes" "$(faults)"
+away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; big; } > "$STIX_WEB_LIST"; check "one that is too large" "ignored: larger than 65536 bytes; entries that it hides may show" "$(faults)"
 # 64 KB of names and addresses go through pipes, not through a file in the temp folder.
 away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; yes 'Bad' | head -c 65000; echo; } > "$STIX_WEB_LIST"
 from() { readlink /proc/self/fd/0 | sed 's/:.*//'; cat > /dev/null; }
@@ -590,13 +590,17 @@ cp "$T/passwd.slow" "$passwd"
 stopped '*/etc/*'
 # shellcheck disable=SC2030  # only here
 ( WEB_SECONDS=5; web ) > "$T/out"; check "slow services: Syncthing has its turn" "http://127.0.0.1:1111 local" "$(sed -n '/=Syncthing (ann)/,+2p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
-stopped '*web_addresses*'; check "the own list can't be read: the rest goes on" "ignored: could not be read, , http://127.0.0.1:1111 local" "$(faults), $(web | grep Good), $(entry 'Syncthing (ann)')"
+stopped '*web_addresses*'; check "the own list can't be read: the rest goes on" "ignored: could not be read; entries that it hides may show, , http://127.0.0.1:1111 local" "$(faults), $(web | grep Good), $(entry 'Syncthing (ann)')"
 
 # What a reader gets from the run: nothing to read, one pipe to write to.
 stub dd 'ls -l "/proc/$$/fd" > "'"$T/fds"'"; exec /usr/bin/dd "$@"'
 { web > /dev/null; } 3> "$T/three" 9> "$T/nine" 12> "$T/twelve"
 check "a reader's open files" "0 /dev/null 1 pipe 2 /dev/null" "$(awk '$(NF - 1) == "->" && $(NF - 2) != 255 { sub(/:.*/, "", $NF); print $(NF - 2), $NF }' "$T/fds" | paste -sd ' ')"
 away "$B/dd"; hash -r
+# And the search itself, which can outlive a run that is killed: what bash keeps open for the run too.
+# shellcheck disable=SC2329  # called by the collector's functions
+( web_search() { ls -l "/proc/$BASHPID/fd" > "$T/fds"; }; { web > /dev/null; } 2> "$T/two" 3> "$T/three" 9> "$T/nine" 12> "$T/twelve" )
+check "the search's open files" "0 1 2" "$(awk '$(NF - 1) == "->" && $(NF - 2) != 255 && $NF !~ /\/fd$/ { print $(NF - 2) }' "$T/fds" | paste -sd ' ')"
 
 stub systemctl 'sleep 60'
 mkdir -p "$R/etc/systemd/system" "$R/usr/lib/systemd/system"
@@ -649,6 +653,43 @@ web > "$T/calm"; CLOCK=3600; timed 13
 check "the clock is set forward: the search isn't cut short" "yes $(cat "$T/calm")" "$TIMED $(cat "$T/out")"
 stopped '*'; CLOCK=-3600; timed 13; CLOCK=""
 check "the clock is set back: the search ends in time" yes "$TIMED"
+
+# A line that comes in two parts, with more than a second between them, as `read` sees it when the clock
+# is set forward in the middle of one. The first line of all comes late too.
+# shellcheck disable=SC2329  # called by the collector's functions
+( let_go() { sleep 1.5; }
+  web_search() { printf 'is|Forgejo|http://10.0.'; sleep 2.5; printf '0.5:3000|\nis|CU'; sleep 1.5; printf 'PS||unknown\nend|homes\n'; }
+  web ) > "$T/out"
+check "a line in two parts is one line" "Forgejo http://10.0.0.5:3000 CUPS  unknown" "$(sed 's/.*=//' "$T/out" | paste -sd ' ')"
+
+# The time since boot reads oddly, or stands still: a limit all the same, and nothing on stderr.
+uptime_reads() { ( UPTIME="$T/up"; printf '%s' "$1" > "$UPTIME"; uptime_now; [ "$NOW" -eq "$2" ] && echo yes || echo "$NOW" ) 2>&1; }
+check "an uptime with a leading zero" yes "$(uptime_reads '08.50 1.00' 8)"
+check "an uptime with a fraction or without" "yes yes" "$(uptime_reads '1234.56 1.00' 1234) $(uptime_reads '1234' 1234)"
+stopped '*'; cp "$passwd" "$T/passwd.few"
+for up in '' 'text' '-5.00 1' '08.50 1.00' '99999999999999999999.00' gone; do
+  # shellcheck disable=SC2030,SC2034  # used by the collector's functions
+  ( UPTIME="$T/up" WEB_SECONDS=2 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=1
+    if [ "$up" = gone ]; then UPTIME="$T/no_such_file"; else printf '%s' "$up" > "$UPTIME"; fi
+    now from; web > "$T/out"; now to; echo "$((to - from))" > "$T/took" ) 2>> "$T/stderr"
+  check "uptime '$up': the search ends" yes "$(awk '{ print $1 < 9000 ? "yes" : $1 }' "$T/took")"
+  check "uptime '$up': what was not reached is unknown" Syncthing "$(sed -n 's/^web_[0-9]*_name=\(Syncthing\).*/\1/p' "$T/out" | sort -u)"
+done
+away "$B/dd"; hash -r
+
+# A signal so early that the search hasn't told its process group yet.
+stub late 'trap "" HUP TERM; while :; do sleep 1; done'
+# shellcheck disable=SC2329  # called by the collector's functions
+early() { let_go() { sleep 1; }; web_search() { "$B/late"; }; web > /dev/null; }
+early & waiting=$!; ( trap '' PIPE; early ) & deaf=$!
+sleep 0.5; kill -TERM "$waiting" "$deaf"; wait "$waiting" 2> /dev/null; rc=$?; wait "$deaf" 2> /dev/null; sleep 1.5
+check "a signal before the search has begun: it doesn't begin" "143 0" "$rc $(left_over)"
+
+# What `stix setup` asks has the same limit, whatever stalls.
+stub awk 'trap "" HUP TERM; for _ in {1..30}; do sleep 1; done'
+now from; found=$(WEB_SECONDS=2 WEB_ENDING_SECONDS=1; check_web_list); now to
+away "$B/awk"; hash -r
+check "a stalled check of the own list: it ends, and nothing is left" " yes 0" "$found $([ $((to - from)) -lt 9000 ] && echo yes || echo $((to - from))) $(left_over)"
 
 # shellcheck disable=SC2034  # used by the collector's functions
 ( WEB_SECONDS=0; web ) > "$T/out"; check "no time at all: Syncthing is unknown" 1 "$(grep -c '^web_[0-9]*_name=Syncthing$' "$T/out")"

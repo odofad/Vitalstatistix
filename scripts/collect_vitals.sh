@@ -99,7 +99,7 @@ write_reason() { TOOL_SUBJECT="$1" run df --output=avail,itotal,iavail "$1" | di
 # there, and on_exit turns that into the single error line.
 WRITING=""
 on_exit() {
-  local rc=$?
+  local rc=$? IFS=$' \t\n'  # not that of a `read` that a signal ended
   rm -f "${OUT_FILE:-}" "$STATE_DIR/history.tmp" "$HUNG_FILE"
   if [ "$rc" -ne 0 ] && [ -n "$WRITING" ]; then
     # fd 3 is the real stderr: the exit can come from inside a block whose own stderr
@@ -108,15 +108,29 @@ on_exit() {
   fi
 }
 
-# Sets NOW, the seconds since boot. For a time limit: bash's SECONDS goes by the wall clock and
-# jumps when that is set.
+# Sets NOW, the seconds since boot, for a time limit. Bash's SECONDS goes by the wall clock and jumps
+# when that is set, so it only helps out when UPTIME can't be read, isn't a number or stands still:
+# then the seconds since the last good reading are its, so that every limit still comes.
 NOW=0
-uptime_now() { IFS=. read -r NOW _ < "$UPTIME"; }
+UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0
+uptime_now() {
+  local text="" up passed
+  { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
+  up="${text%%[. ]*}"
+  # It has hundredths, so it reads differently each time. Never taken as octal.
+  if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+    UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS NOW=$((10#$up))
+    return 0
+  fi
+  passed=$((SECONDS - UPTIME_SECONDS))
+  # The clock was set back: from here on, then.
+  if [ "$passed" -lt 0 ]; then UPTIME_NOW=$NOW UPTIME_SECONDS=$SECONDS passed=0; fi
+  NOW=$((UPTIME_NOW + passed))
+}
 
-# Sets PROC_GROUP, PROC_PARENT and PROC_START, the process group, the parent and the start time in ticks since boot, for
-# process $1: fields 5 and 22 of its stat file. Both are empty when it is gone, a zombie
-# included. The command's name, in brackets before them, can hold anything, so they are
-# counted from its last bracket. No subshell: survivor reads every process.
+# Sets PROC_GROUP, PROC_PARENT and PROC_START (in ticks since boot) for process $1: fields 5, 4 and 22
+# of its stat file, counted from the last bracket, because the command's name can hold anything. All
+# empty when it is gone, a zombie included. No subshell: survivor reads every process.
 read_process() {
   local stat="" f
   PROC_GROUP="" PROC_PARENT="" PROC_START=""
@@ -209,6 +223,18 @@ relay() {
   done
 }
 
+# let_go [KEEP]: closes the files that bash keeps open for itself. Inside a `{ ...; } 2>file` that is the
+# outer one, cron's pipe for one, under a number from 10 up. For a process that can outlive the run.
+# 255 is the script; KEEP is one that is still needed.
+let_go() {
+  local fd
+  for fd in "/proc/$BASHPID/fd"/[0-9][0-9]*; do
+    fd="${fd##*/}"
+    # The pattern itself when there is none.
+    case "$fd" in *[!0-9]*|255|"${1:-none}") ;; *) exec {fd}>&- ;; esac
+  done
+}
+
 # supervise FD TOOL...: runs the tool, its output through `relay` to FD, and writes what
 # happens to stdout, a line each: "COPIER PID" (relay's process and the tool's), the tool's
 # exit status, relay's. It has no time limit of its own: `limited` watches the clock.
@@ -216,18 +242,13 @@ relay() {
 # bash (seen in 5.3) doesn't notice a child that ends just before it goes to sleep, and sleeps
 # on till the timer ends. That took 20 seconds, or called a quick tool hung.
 supervise() {
-  local to="$1" out copier pid rc=0 fd
+  local to="$1" out copier pid rc=0
   shift
   # A HUP or TERM can reach this process too. INT can't: bash ignores it in the background.
   # shellcheck disable=SC2064  # $! as it is then
   trap 'kill -KILL -- "-$!" "$!"; exit' HUP TERM
   exec 3>&- 9>&-
-  # Inside a `{ ...; } 2>file` bash keeps the outer file open under a number from 10 up, cron's
-  # pipe for one. This process can outlive the run, so it lets go of them. 255 is the script.
-  for fd in "/proc/$BASHPID/fd"/[0-9][0-9]*; do
-    fd="${fd##*/}"
-    if [ "$fd" != "$to" ] && [ "$fd" != 255 ]; then exec {fd}>&-; fi
-  done
+  let_go "$to"
   exec {out}> >(exec >&"$to" {to}>&-; relay); copier=$!
   setsid "$@" >&"$out" {out}>&- {to}>&- & pid=$!
   exec {out}>&- {to}>&-
@@ -320,6 +341,7 @@ limited() {
 # A signal while a tool runs: stop the tool too, then go the way the signal wants. The names
 # are `limited`'s own.
 interrupted() {
+  local IFS=$' \t\n'  # not that of the `read` it came in
   # So early that the ids aren't known yet.
   if [ -z "$pid" ] && [ -n "$note" ]; then read -r -t 2 -u "$note" copier pid || true; fi
   # The tool itself too, in case it has no group yet.
@@ -1457,7 +1479,7 @@ web_list() {
 
 # The "bad" lines of web_list on stdin, as people read them.
 web_list_faults() {
-  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3; next } { print "line " $2 ": " $3 }'
+  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3 "; entries that it hides may show"; next } { print "line " $2 ": " $3 }'
 }
 
 # note_web_list PARSED: tells the journal once per change of the machine's own list what is wrong
@@ -1526,7 +1548,6 @@ web_search() {
   WEB_END="$3"
   web_homes || true
   echo "end|homes"
-  echo "end|search"
 }
 
 # end_search GROUP: ends the search with all that it started. The tools have a process group of their
@@ -1550,47 +1571,72 @@ end_search() {
   kill -KILL -- "-$leader" 2>/dev/null || true
 }
 
-# A signal during the search: it isn't in our process group, so it has to be ended too.
+# A signal during the search: it isn't in our process group, so it has to be ended too. The names are
+# `in_time`'s own.
 search_interrupted() {
+  local IFS=$' \t\n'  # not that of the `read` it came in
+  # So early that its group isn't known yet.
+  if [ -z "$leader" ] && [ -n "$from" ]; then IFS='|' read -r -t 2 -u "$from" _ leader || true; fi
   [ -z "$leader" ] || end_search "$leader"
   trap - "$1"
   kill -s "$1" "$BASHPID"
 }
 
+# heard: waits for the next line of the search, a second at most, and puts it where it belongs. Fails
+# when there are no more. `read` goes by the wall clock: when that is set it can give up in the middle of
+# a line, so the part that came is kept for the next time.
+heard() {
+  local text="" rc=0
+  IFS= read -r -t 1 -u "$from" text || rc=$?
+  part+="$text"
+  [ "$rc" -le 128 ] || return 0
+  [ "$rc" -eq 0 ] || return 1
+  case "$part" in
+    'end|homes') done_homes=yes ;;
+    'end|search') over=yes ;;
+    *) found+="$part"$'\n' ;;
+  esac
+  part=""
+}
+
+# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS, and ends it with all that it
+# started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
+# `over` is empty when it was ended, and `done_homes` when it hadn't come so far.
+in_time() {
+  local from="" leader="" part="" end sig
+  # shellcheck disable=SC2064  # this signal, now
+  for sig in INT TERM HUP; do trap "search_interrupted $sig" "$sig"; done
+  uptime_now; end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
+  # With job control the search gets a process group of its own, whose number it tells first. Inside it
+  # that is off again, see `limited`. Where nobody listens any more it doesn't begin. It holds neither
+  # the lock nor cron's mail.
+  exec {from}< <(exec 3>&- 9>&-; let_go; set -m
+    { set +em; echo "group|$BASHPID" || exit; "$@"; echo "end|search"; } < /dev/null &)
+  # No time limit: only bash itself has a hand in this line.
+  IFS='|' read -r -u "$from" _ leader || true
+  while uptime_now; [ -z "$over" ] && [ "$NOW" -lt "$end" ] && heard; do :; done
+  if [ -z "$over" ]; then
+    [ -z "$leader" ] || end_search "$leader"
+    # What was on its way.
+    uptime_now; end=$((NOW + 2))
+    while uptime_now; [ "$NOW" -lt "$end" ] && heard; do :; done
+  fi
+  exec {from}<&-
+  trap - INT TERM HUP
+}
+
 # probe_web HUB IPS: the web_N_* lines. The search takes WEB_SECONDS, and each step has its own limit,
 # so that one that hangs doesn't cost the others their turn; the last three seconds are kept for the
 # homes. Those limits hold for the tools. All the rest, such as an awk that gets no turn, is held by
-# the one around it: WEB_ENDING_SECONDS later the search is ended wherever it is. What it had found
-# stays, and the rest is unknown.
+# the one around it, `in_time`. What was found by then stays, and the rest is unknown.
 probe_web() {
-  local hub="$1" first="" ip found="" line leader="" from end over="" done_homes="" files=() file sig
+  local first="" ip found="" over="" done_homes="" files=() file
   for ip in $2; do
     case "$ip" in unknown|169.254.*) ;; *) first="$ip"; break ;; esac
   done
-  # shellcheck disable=SC2064  # this signal, now
-  for sig in INT TERM HUP; do trap "search_interrupted $sig" "$sig"; done
-  uptime_now; end=$((NOW + WEB_SECONDS))
-  # With job control the search gets a process group of its own. Inside it that is off again, see
-  # `limited`. It holds neither the lock nor cron's mail.
-  exec {from}< <(exec 3>&- 9>&-; set -m; { set +em; web_search "$hub" "$first" "$end"; } < /dev/null & echo "group|$!")
-  while uptime_now; [ "$NOW" -lt $((end + WEB_ENDING_SECONDS)) ]; do
-    # A second at a time, whatever happens to the clock that `read` goes by.
-    if IFS= read -r -t 1 -u "$from" line; then
-      case "$line" in
-        'group|'*) leader="${line#*|}" ;;
-        'end|homes') done_homes=yes ;;
-        'end|search') over=yes; break ;;
-        *) found+="$line"$'\n' ;;
-      esac
-    elif [ "$?" -le 128 ]; then break
-    fi
-  done
+  uptime_now
+  in_time web_search "$1" "$first" "$((NOW + WEB_SECONDS))"
   if [ -z "$over" ]; then
-    [ -z "$leader" ] || end_search "$leader"
-    # What was on its way, till the last of them is gone.
-    while IFS= read -r -t 1 -u "$from" line; do
-      case "$line" in 'end|homes') done_homes=yes ;; end*) ;; *) found+="$line"$'\n' ;; esac
-    done
     found+=$(web_unread "$found")$'\n'
     if [ -z "$done_homes" ] && type -P syncthing > /dev/null; then found+="is|Syncthing||unknown"$'\n'; fi
     # Its files that weren't put in their place.
@@ -1599,11 +1645,19 @@ probe_web() {
     done
     [ "${#files[@]}" -eq 0 ] || PROBE_GRACE=0.5 limited 1 rm -f -- "${files[@]}" || true
   fi
-  exec {from}<&-
-  trap - INT TERM HUP
   # Not `<<<`: that puts more than a pipe holds into a file.
   printf '%s' "$found" | web_table
 }
+
+# For `stix setup node`: what is wrong in the machine's own list, if anything. Under the same limit.
+check_web_list() {
+  # shellcheck disable=SC2034  # `heard` sets them
+  local found="" over="" done_homes=""
+  uptime_now; WEB_END=$((NOW + WEB_SECONDS))
+  in_time list_faults
+  printf '%s' "$found"
+}
+list_faults() { web_list | web_list_faults; }
 
 # --- config and delivery -------------------------------------------------------
 
@@ -1762,8 +1816,7 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    # For `stix setup node`: what is wrong in the machine's own list of web pages, if anything.
-    --check-web-list) uptime_now; WEB_END=$((NOW + WEB_SECONDS)); web_list | web_list_faults ;;
+    --check-web-list) check_web_list ;;
     *) main "$@" ;;
   esac
 fi
