@@ -104,6 +104,7 @@ pub(super) mod tests {
             (key::FAIL2BAN, Some("banned 1"), "! 1 address banned"),
             (key::UPDATES_AVAILABLE, Some("no"), "none waiting"),
             (key::FAILED_UNITS, Some("none"), "none"),
+            (key::FAILED_UNITS, Some("unknown"), "— unknown"),
             (key::HOSTNAME, Some("a"), "a"),
             (key::ZFS, Some("some_new_word"), "some new word"),
         ] {
