@@ -97,8 +97,8 @@ fn no_role(on: &Machine) -> Result<()> {
     Err(Error::new(
         ErrorKind::BadInput,
         format!(
-            "{DEFAULT_FILE} names no role, but this machine has {NODE_KEY}, the key of a server or a desktop; put its \
-             STIX_ROLE= line right, or remove the file and run setup again; nothing was changed"
+            "{DEFAULT_FILE} names no role, but this machine has {NODE_KEY}, the key of a server or a desktop; look at \
+             the file and put its STIX_ROLE= line right, or move the file away and run setup again; nothing was changed"
         ),
     ))
 }

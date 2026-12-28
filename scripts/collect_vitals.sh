@@ -1824,6 +1824,9 @@ load_config() {
       refuse "$CONFIG_FILE is not a regular file; move it away and run setup again"
     elif [ ! -r "$CONFIG_FILE" ]; then
       refuse "$CONFIG_FILE can't be read (owner and rights: $(stat -L -c '%U:%G %a' -- "$CONFIG_FILE" 2>/dev/null || echo unknown))"
+    # Setup shows such a file, or writes it anew.
+    elif [ -z "$ASKED" ] && [ "$(tr -dc '\0' 2>/dev/null < "$CONFIG_FILE" | head -c 1 | wc -c)" -gt 0 ]; then
+      refuse "$CONFIG_FILE is not a text file (it has a zero byte in it); move it away and run setup again"
     fi
     while IFS='=' read -r k v; do
       v="${v%\"}"; v="${v#\"}"
@@ -1832,10 +1835,10 @@ load_config() {
         STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
         STIX_HUB_USER) STIX_HUB_USER="$v" ;;
       esac
-    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE" 2>/dev/null)
     if [ -z "$STIX_ROLE" ]; then
       line=$(grep -aiE "^($BOM)?[[:space:]]*(export[[:space:]]+(.*[[:space:]])?)?STIX_ROLE[[:space:]]*=[[:space:]\"']*[a-z]" "$CONFIG_FILE" \
-        | grep -avE -m 1 '^STIX_ROLE=') || line=""
+        | tr -d '\0' | grep -avE -m 1 '^STIX_ROLE=') || line=""
       [ -z "$line" ] || refuse "$CONFIG_FILE: the line '$(one_line "${line:0:80}")' gives no role; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, from the start of the line"
     fi
   fi
@@ -1923,11 +1926,21 @@ note_undelivered() {
   fi
 }
 
+# Whether a server or a desktop knows where to report to. `--settings` leaves this out: setup writes the
+# hub's address anew.
+check_hub() {
+  case "$STIX_HUB_HOST" in
+    '') refuse "no STIX_HUB_HOST in $CONFIG_FILE; it must be the hub's address" ;;
+    -*|*[!A-Za-z0-9.:-]*) refuse "bad STIX_HUB_HOST '$(one_line "${STIX_HUB_HOST:0:80}")' in $CONFIG_FILE; it must be the hub's address" ;;
+  esac
+  case "$STIX_HUB_USER" in
+    ''|*[!a-z0-9_-]*) refuse "bad STIX_HUB_USER '$(one_line "${STIX_HUB_USER:0:80}")' in $CONFIG_FILE; it must be an account on the hub, or take the line out" ;;
+  esac
+}
+
 deliver_node() {
   local file="$1" host="$2" err rc target
-  case "$STIX_HUB_HOST" in ''|-*|*[!A-Za-z0-9.:-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
   case "$STIX_HUB_HOST" in *:*) target="[$STIX_HUB_HOST]" ;; *) target="$STIX_HUB_HOST" ;; esac
-  case "$STIX_HUB_USER" in ''|*[!a-z0-9_-]*) die "bad STIX_HUB_USER in $CONFIG_FILE" ;; esac
   [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup $STIX_ROLE)"
   chmod 640 "$file"
   # scp's and ssh's messages are folded into our single error line (one stderr line per failure);
@@ -1977,10 +1990,16 @@ main() {
   load_config
   case "$STIX_ROLE" in
     '')
-      # Not set up: nothing to do. But a node key without a role means the settings were
-      # removed (apt purge, then install again): say so instead of stopping quietly.
-      [ -e "$NODE_KEY" ] && refuse "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
-      exit 0 ;;
+      # Not set up: nothing to do. But with a node key there were settings. Without the file they were
+      # removed (apt purge, then install again) and setup makes them anew. With it setup refuses, and
+      # this says what setup says (src/setup/node.rs).
+      [ -e "$NODE_KEY" ] || exit 0
+      if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+        refuse "$CONFIG_FILE names no role, but this machine has $NODE_KEY, the key of a server or a desktop; look at the file and put its STIX_ROLE= line right, or move the file away and run setup again"
+      fi
+      refuse "no $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)" ;;
+    hub) ;;
+    *) check_hub ;;
   esac
 
   exec 9>"$LOCK_FILE"
