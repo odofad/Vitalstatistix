@@ -150,7 +150,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 - One of those is named in `Cargo.toml` only when stix needs it itself and the standard library can't do it: `signal-hook`, to give the terminal back when a signal ends the dashboard. Its version is the one ratatui brings, so `Cargo.lock` and the vendored crates gain no package.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
-- Crates are vendored for the package build (§23).
+- Crates are vendored for the package build, by the package server (§23).
 
 ## 12. Data Integrity
 
@@ -264,8 +264,8 @@ Keyboard first, the same keys as Magvault where they overlap:
 ## 23. Packaging & Releases (Stix-only)
 
 - `debian/changelog` is committed before every package build, so git always matches the published package.
-- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. Whether they are still vendored by hand is not settled yet.
-- Every release follows "Each release" in `docs/PLAN.md`: built from `main` on the owner's package server, started by hand by the maintainer. The testbed installs it and passes its checks before any real machine upgrades. Which repository the testbed installs from is not settled yet.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. The package server vendors them (`cargo vendor --locked`) when it makes the orig tarball; nobody does it by hand for a release.
+- Every release follows "Each release" in `docs/PLAN.md`: the testbed passes its checks on the nightly's build of `dev`, installed from the archive's experimental component; only then does the maintainer start the stable build, by hand, on the owner's package server. It builds the `main` branch for 26.04 and 26.10 and publishes to the archive's stable component only if both succeed. Real machines upgrade after that.
 - Each release is tagged (`debian/<version>`).
 
 ---

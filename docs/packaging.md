@@ -1,7 +1,8 @@
 # Packaging stix (for the maintainer)
 
 What the `stix` package must do, for whoever builds and publishes the `.deb`. Packages are
-built on the owner's package server; the released 0.1.4 is on Launchpad. The release steps
+built on the owner's package server; the released 0.1.4 is on Launchpad, and 0.1.5 goes there
+too. The release steps
 are in `docs/PLAN.md`, "Packaging and releasing"; this page is the detail.
 `scripts/install-from-git.sh` (development builds) is the reference: an installed package
 must leave a machine exactly as that script does.
@@ -9,7 +10,8 @@ must leave a machine exactly as that script does.
 ## The package
 
 - One binary package, `stix`, for every role (hub, node, client). 0.1.4 was released for
-  Ubuntu 26.04 (resolute); the nightly builds for 26.04 and 26.10 (stonking). Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
+  Ubuntu 26.04 (resolute). The nightly and the stable build are both for 26.04 and 26.10
+  (stonking); the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
   1.89).
 - The crates are those of ratatui 0.30, 81 in all (default features off, only `crossterm`);
@@ -17,7 +19,8 @@ must leave a machine exactly as that script does.
   (`share/third-party.txt`). The build is
   `cargo build --release --offline --locked`, so the source must have them vendored
   (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`). Neither is in git.
-  Whether that is still done by hand is not settled (`docs/PLAN.md`, "Each release").
+  The package server does it: its build runs `cargo vendor --locked` when it makes the orig
+  tarball. Do it yourself only for a build by hand.
 
 ## Installed files
 
@@ -47,8 +50,8 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 - **The clean step.** `dpkg-buildpackage` first runs `debian/rules clean`, and the `dh_clean`
   in it deletes every `*.orig` file. Each vendored crate has a `Cargo.toml.orig` that is listed
   in its `.cargo-checksum.json`, and cargo stops without it, so `debian/rules` tells `dh_clean`
-  to leave those (`override_dh_clean`). A source package and a package built from it need no
-  `-nc`.
+  to leave those (`override_dh_clean`). So no build has to skip the clean step (`-nc`), by hand
+  or on the package server.
 - **Tests during the build.** `cargo test --release --offline --locked` (every test) must
   pass. It reads `tests/fixtures/` and `docs/mockups/stix.md`, so the source package must
   keep them (they must be in the orig tarball). Honour `DEB_BUILD_OPTIONS=nocheck`. The shell tests
@@ -99,7 +102,9 @@ Some tools the collector uses are not in the list:
 
 ## Checks on a machine after `apt install stix`
 
-The testbed bot can run these against the package as it ran them against the git build:
+The testbed bot can run these against the package as it ran them against the git build. The
+testbed installs it from the archive's experimental component, before the stable build is
+started (`docs/PLAN.md`, "Each release"):
 
 1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
    lists 81 crates.

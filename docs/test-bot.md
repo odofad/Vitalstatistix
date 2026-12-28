@@ -36,6 +36,15 @@ ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
 
 It doesn't start by itself with its host. It has no clean backup and is not part of the reset below: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
 
+**Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources, with the archive's keyring package installed. The details are kept outside this public repo; ask if you don't have them. A reset takes it away again, so add it after the reset. Then:
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get update -qq; apt-cache policy stix      # which version, from which component
+sudo NEEDRESTART_MODE=l apt-get install -y stix; stix --version
+```
+
+Install only `stix` from there, no general upgrade. If `apt-cache policy` doesn't offer the version under test from the experimental component, stop and report.
+
 ## Before every run
 
 **1. Reset the VMs (on elever).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
