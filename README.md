@@ -28,7 +28,8 @@ servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
 - List the servers you expect in the client's config, if you like, and stix also tells you
   when one of them has no file on the hub (see the help, "Troubleshooting").
 - The hub's `vitals` account can only copy files in one folder: no shell, no forwarding, and
-  it can't change its own keys. stix never handles a password.
+  it can't change its own keys. Desktops report to an account of their own, `vitals-desktops`,
+  so a desktop's key opens nothing of the servers'. stix never handles a password.
 
 ## Install
 
@@ -41,10 +42,11 @@ One package for every role. Then set the machines up, hub first:
 
 | On | Run | Does |
 | --- | --- | --- |
-| the hub, once | `sudo stix setup hub` | creates the locked-down `vitals` account and prints the hub's fingerprint |
+| the hub, once | `sudo stix setup hub` | creates the locked-down accounts for servers and desktops, and prints the hub's fingerprint |
 | each server | `sudo stix setup node --hub ADDR` | confirms the hub's fingerprint, makes a key, registers it on the hub |
-| each machine you watch from | `stix setup client --hub ADDR` | the same, for your user, then a test fetch |
-| the hub, later | `sudo stix hub forget NAME` | retires a server: its file and key go |
+| each desktop to watch | `sudo stix setup desktop --hub ADDR` | the same, for the desktops' side of the hub |
+| each machine you watch from | `stix setup client --hub ADDR` | the same steps, for your user, then a test fetch |
+| the hub, later | `sudo stix hub forget NAME` | retires a server or a desktop: its file and key go |
 
 Then run `stix`. Press F1 for the full guide: every screen, every problem and what to do
 about it, everyday tasks, and troubleshooting.

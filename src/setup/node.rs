@@ -1,33 +1,32 @@
 //! A machine that reports, which the hub does too: its role, the collector, its list of web pages.
 
 use std::fs;
-use std::io;
 use std::path::Path;
 
-use super::{say, Machine};
+use super::account::{Account, DESKTOPS, SERVERS};
+use super::{read_if_there, say, Machine};
 use crate::cmd;
-use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
 /// A machine's own list of web pages (`WEB_LIST` in the collector).
 const WEB_LIST: &str = "/etc/stix/web_addresses";
 
-/// The hub a node reports to, when `default_file` says this machine is a node.
+/// The side of the hub that this machine reports to, and the hub, when `default_file` says that it
+/// is a server or a desktop.
 ///
 /// # Errors
 /// The file exists but can't be read.
-pub(super) fn node_of(default_file: &Path) -> Result<Option<String>> {
-    let text = match fs::read_to_string(default_file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", default_file.display())),
+pub(super) fn reports_to(default_file: &Path) -> Result<Option<(&'static Account, String)>> {
+    let text = read_if_there(default_file)?.unwrap_or_default();
+    let of = |key: &str| text.lines().find_map(|l| Some(l.trim().strip_prefix(key)?.trim_matches('"').to_string()));
+    let account = match of("STIX_ROLE=").as_deref() {
+        Some("node") => &SERVERS,
+        Some("desktop") => &DESKTOPS,
+        _ => return Ok(None),
     };
-    if !text.lines().any(|l| l.trim() == "STIX_ROLE=node") {
-        return Ok(None);
-    }
-    let hub = text.lines().find_map(|l| l.trim().strip_prefix("STIX_HUB_HOST=")).unwrap_or("its hub");
-    Ok(Some(hub.to_string()))
+    Ok(Some((account, of("STIX_HUB_HOST=").unwrap_or_else(|| "its hub".to_string()))))
 }
 
 /// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
@@ -60,9 +59,9 @@ pub(super) fn prove_delivery() -> Result<()> {
     Ok(())
 }
 
-/// `/etc/default/stix` for a node.
-pub(super) fn render_node_default(hub: &str) -> String {
-    format!("STIX_ROLE=node\nSTIX_HUB_HOST={hub}\n")
+/// `/etc/default/stix` for a machine that reports: the role `node` or `desktop`.
+pub(super) fn render_default(role: &str, hub: &str) -> String {
+    format!("STIX_ROLE={role}\nSTIX_HUB_HOST={hub}\n")
 }
 
 pub(super) fn run_collector_once(on: &Machine) -> Result<()> {
@@ -116,9 +115,11 @@ mod tests {
         fs::write(&def, "").unwrap();
         fs::write(&conf, "Match User vitals\n").unwrap();
         assert!(is_hub(&def, &conf), "the lock-down alone is enough");
-        assert_eq!(node_of(&def).unwrap(), None);
+        assert_eq!(reports_to(&def).unwrap(), None);
         fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert_eq!(node_of(&def).unwrap().as_deref(), Some("10.77.0.1"), "setup hub refuses on a node");
+        assert_eq!(reports_to(&def).unwrap(), Some((&SERVERS, "10.77.0.1".to_string())), "setup hub refuses there");
+        fs::write(&def, "STIX_ROLE=\"desktop\"\nSTIX_HUB_HOST=hub\n").unwrap();
+        assert_eq!(reports_to(&def).unwrap(), Some((&DESKTOPS, "hub".to_string())), "with quotes, as the collector");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

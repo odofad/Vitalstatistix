@@ -19,7 +19,8 @@
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
 #     failed_logins gpu_util smart, and home_pct when there was one
 #
-# Config: /etc/default/stix (STIX_ROLE=hub|node, STIX_HUB_HOST, STIX_HUB_USER).
+# Config: /etc/default/stix (STIX_ROLE=hub|node|desktop, STIX_HUB_HOST, STIX_HUB_USER). A desktop
+# reports like a node, but to an account of its own on the hub.
 # No role set means a client-only machine: exit quietly.
 #
 # The history keys are exactly the keys built into "current" in main.
@@ -72,7 +73,7 @@ APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
 FSTAB=/etc/fstab
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
-SERVICE_ACCOUNTS="vitals stix syncstix"
+SERVICE_ACCOUNTS="vitals vitals-desktops stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
 
@@ -1497,16 +1498,22 @@ probe_web() {
 # Read STIX_* settings without executing the file.
 load_config() {
   local k v
-  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:-vitals}"
-  [ -f "$CONFIG_FILE" ] || return 0
-  while IFS='=' read -r k v; do
-    v="${v%\"}"; v="${v#\"}"
-    case "$k" in
-      STIX_ROLE) STIX_ROLE="$v" ;;
-      STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
-      STIX_HUB_USER) STIX_HUB_USER="$v" ;;
-    esac
-  done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
+  if [ -f "$CONFIG_FILE" ]; then
+    while IFS='=' read -r k v; do
+      v="${v%\"}"; v="${v#\"}"
+      case "$k" in
+        STIX_ROLE) STIX_ROLE="$v" ;;
+        STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
+        STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+      esac
+    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+  fi
+  # Not said. An empty one is a mistake, which deliver_node tells.
+  case "$STIX_HUB_USER $STIX_ROLE" in
+    '- desktop') STIX_HUB_USER=vitals-desktops ;;
+    '- '*) STIX_HUB_USER=vitals ;;
+  esac
 }
 
 deliver_node() {
@@ -1556,9 +1563,9 @@ main() {
     '')
       # Not set up: nothing to do. But a node key without a role means the settings were
       # removed (apt purge, then install again): say so instead of stopping quietly.
-      [ -e "$NODE_KEY" ] && die "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again"
+      [ -e "$NODE_KEY" ] && die "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
       exit 0 ;;
-    hub|node) ;;
+    hub|node|desktop) ;;
     *) die "unknown STIX_ROLE '$STIX_ROLE' in $CONFIG_FILE" ;;
   esac
 

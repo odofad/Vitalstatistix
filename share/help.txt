@@ -39,7 +39,8 @@ first file, and a retired one is removed with one command on the hub.
      sudo stix setup hub
 
    This creates the locked-down `vitals` account that servers copy their files to, with
-   its folder and its key list. It also makes the hub report on itself.
+   its folder and its key list, and the same for desktops (`vitals-desktops`). It also makes
+   the hub report on itself.
 
    At the end it prints the hub's host key fingerprint, for example
      SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM
@@ -55,6 +56,11 @@ first file, and a retired one is removed with one command on the hub.
        password for ssh and sudo; stix never sees or keeps it.
    From then on, the server reports every 10 minutes by itself.
 
+   A desktop (a computer that people work at) is set up the same way, with another word:
+     sudo stix setup desktop --hub 10.77.0.1
+   It reports to a place of its own on the hub: its key can't read or write a server's file.
+   The dashboard doesn't show desktops yet.
+
 4. Set up each machine you watch from, as your normal user (not root):
      stix setup client --hub 10.77.0.1
 
@@ -63,7 +69,7 @@ first file, and a retired one is removed with one command on the hub.
 
 5. Run `stix` to open the dashboard.
 
-Options for `setup node` and `setup client`:
+Options for `setup node`, `setup desktop` and `setup client`:
 
   --hub ADDR                 the hub's address. Asked for if you leave it out.
   --admin USER               an account on the hub that can use sudo. Asked for if left out.
@@ -71,14 +77,16 @@ Options for `setup node` and `setup client`:
   --no-ssh                   don't log in to the hub. Setup prints one line instead, for you
                              to run on the hub yourself:
                                sudo stix hub add-key 'ssh-ed25519 AAAA...' node-NAME
+                             (desktop-NAME for a desktop)
 
 If the hub accepts only SSH keys (no passwords), the login in step 3 or 4 fails. Use
 --no-ssh instead: setup prints the line, you run it on the hub, and that's all. If you forgot,
 setup prints the same line after the failed login; running it on the hub finishes the job.
 
 Every setup command is safe to run again. Running it again is also how you point a machine
-at a new hub, or fix a key. Never run `setup node` on the hub: the hub already reports on
-itself, and setup refuses. To watch from the hub, run `stix setup client` there.
+at a new hub, or fix a key. Never run `setup node` or `setup desktop` on the hub: the hub
+already reports on itself, and setup refuses. To watch from the hub, run `stix setup client`
+there.
 
 ## The dashboard
 
@@ -325,10 +333,21 @@ CPU, MEM, GPU - busy for 20 minutes or longer
 Add a server
   Install stix on it and run `sudo stix setup node --hub ADDR`. It appears within 10 minutes.
 
-Retire a server
+Add desktops to a hub that is set up already
+  After the upgrade nothing changes until you want desktops. Then, on the hub, run
+  `sudo stix setup hub` again: it adds the desktops' account, and leaves the servers' as it is.
+  On each client run `stix setup client --hub ADDR` again, so that it may read them. On each
+  desktop run `sudo stix setup desktop --hub ADDR`.
+
+Make a server a desktop, or a desktop a server
+  Run the setup for what it is to be (`setup desktop` or `setup node`) on it. Setup changes
+  nothing, and prints the three steps with the names filled in.
+
+Retire a server or a desktop
   On the hub: `sudo stix hub forget NAME`. Its file and its key are removed, so it leaves
   every client at their next check and can't report again. If it finds no key for NAME it
-  says so and exits with an error, because the server could still report.
+  says so and exits with an error, because the server could still report. When a server and a
+  desktop have the same name, it asks which: add `--server` or `--desktop`.
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its
@@ -367,14 +386,14 @@ Look back at what happened
 A server is missing from the list
   It has never delivered a file, or the file was removed. Run
   `sudo /usr/lib/stix/collect_vitals.sh` on it and read the line it prints. If it prints
-  nothing, check /etc/default/stix: it must say STIX_ROLE=node and give the hub's address. If
-  not, run `sudo stix setup node` again.
+  nothing, check /etc/default/stix: it must say STIX_ROLE=node (STIX_ROLE=desktop on a
+  desktop) and give the hub's address. If not, run its setup again.
   stix only knows servers that have a file on the hub. To be told when one has none, add a
   line per server to ~/.config/stix/config: `expect=NAME`, the name it has on the dashboard.
   `stix setup client` run again keeps these lines and your comments (lines starting with #).
-  It changes only `hub=` and `user=`, where they stand. If it can't read the file, or there is a
-  line it doesn't know or that is no good, it says so, with the line's number, and changes
-  nothing.
+  It changes only `hub=`, `user=` and `desktop_user=`, where they stand. If it can't read the
+  file, or there is a line it doesn't know or that is no good, it says so, with the line's
+  number, and changes nothing.
 
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its
@@ -387,9 +406,10 @@ A server stopped reporting after stix was removed and installed again
 
 The whole list is stale or offline at once
   Probably the hub, not the servers: is the hub up, and is its own file fresh? On the hub,
-  `sudo ls -l /var/server-status/files` shows when each file last arrived. If every machine
-  gets "Permission denied (publickey)", run `sudo stix setup hub` on the hub: it puts its
-  key list and lock-down right again, and keeps the keys.
+  `sudo ls -l /var/server-status/files` shows when each file last arrived (desktops:
+  /var/desktop-status/files). If every machine gets "Permission denied (publickey)", run
+  `sudo stix setup hub` on the hub: it puts its key list and lock-down right again, and keeps
+  the keys.
 
 `stix` says "config not found; run `stix setup client` first"
   This machine (or this user) is not set up as a client yet. Run `stix setup client`.
@@ -484,7 +504,7 @@ copy in /usr/share/doc/stix/examples/.
     ~/.cache/stix/                 the last good copy of every server's file
     ~/.local/state/stix/           the problem log
 
-  On a server (node)
+  On a server (node) or a desktop
     /etc/default/stix              its role and the hub's address
     /etc/stix/node_key             its key for the hub (readable by root only)
     /etc/cron.d/stix               runs the collector every 10 minutes
@@ -500,19 +520,23 @@ copy in /usr/share/doc/stix/examples/.
 
   On the hub
     /var/server-status/files/      one NAME.vitals file per server
-    /etc/stix/authorized_keys/vitals   the keys allowed to send and fetch files; only
+    /var/desktop-status/files/     one per desktop
+    /etc/stix/authorized_keys/vitals   the keys allowed to send and fetch the servers' files; only
                                    `sudo stix hub add-key` and `hub forget` change it
-    /etc/ssh/sshd_config.d/stix.conf   the lock-down of the vitals account
+    /etc/stix/authorized_keys/vitals-desktops   the same for the desktops' files
+    /etc/ssh/sshd_config.d/stix.conf   the lock-down of both accounts
 
 ## Security in short
 
   - The hub's `vitals` account can only copy files in and out of one folder. It has no
     shell, can't forward connections, can't see the rest of the hub, and can't change its
-    own key list.
+    own key list. `vitals-desktops` is the same with another folder: a desktop's key opens
+    nothing of the servers', and a server's key nothing of the desktops'.
   - stix never asks for, stores or passes on a password. You type passwords only into ssh
     and sudo during setup.
   - Anyone with a node or client key can read or overwrite any server's file on the hub,
-    but can't delete or rename one. So the files hold nothing secret: logins show who and
+    but can't delete or rename one. A desktop's or client's key does the same to the
+    desktops' files. So the files hold nothing secret: logins show who and
     when, never what was typed.
   - Setup always shows the hub's fingerprint for you to confirm, so a fake hub is refused.
 
@@ -522,9 +546,9 @@ copy in /usr/share/doc/stix/examples/.
     sudo apt remove stix    the program goes; its cron job stays but does nothing
     sudo apt purge stix     also its own settings and history
   The hub's files, keys and lock-down are left alone on purpose; on a retired hub remove
-  them by hand, the `vitals` user first (`sudo userdel -r vitals`), then
-  /etc/ssh/sshd_config.d/stix.conf (and `sudo systemctl reload ssh`), /var/server-status
-  and /etc/stix.
+  them by hand, the users first (`sudo userdel -r vitals` and
+  `sudo userdel -r vitals-desktops`), then /etc/ssh/sshd_config.d/stix.conf (and
+  `sudo systemctl reload ssh`), /var/server-status, /var/desktop-status and /etc/stix.
 
   Installed from the source: remove /usr/bin/stix, /usr/lib/stix, /etc/cron.d/stix,
   /etc/default/stix, /var/lib/stix and /etc/stix.

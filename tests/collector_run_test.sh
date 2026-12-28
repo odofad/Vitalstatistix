@@ -137,6 +137,19 @@ touch "$T/state/out.abc123"
 bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1
 check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
 
+# A server and a desktop report alike, each to its own account on the hub.
+stand_in scp "printf '%s\n' \"\${@: -1}\" >> '$T/sent'"
+touch "$T/node_key"
+for role in node desktop 'desktop STIX_HUB_USER=other' 'desktop STIX_HUB_USER='; do
+  printf 'STIX_ROLE=%s\n' "$role" | tr ' ' '\n' > "$T/stix"; echo 'STIX_HUB_HOST=10.0.0.1' >> "$T/stix"
+  STIX_NODE_KEY="$T/node_key" bash "$here/../scripts/collect_vitals.sh" 2>> "$T/refused"
+done
+host=$(hostname -s)
+check "where a server and a desktop report" "vitals@10.0.0.1:/files/$host.vitals vitals-desktops@10.0.0.1:/files/$host.vitals other@10.0.0.1:/files/$host.vitals" \
+  "$(paste -sd ' ' "$T/sent")"
+check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER in $T/stix" "$(cat "$T/refused")"
+rm "$T/node_key"
+
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.
 printf '' > "$T/stix"

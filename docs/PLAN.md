@@ -17,7 +17,7 @@ own key /etc/stix/node_key       writes its own file              own problem lo
 
 - **Files are the protocol.** One `key=value` file per node, every 10 minutes. A node exists because its file exists.
 - **History rides in the file.** Each file carries the last 12 samples, so the hub stays a plain folder and a client is right the moment it starts.
-- **One account, locked to SFTP.** Nodes and clients both use `vitals`; it can move files and nothing else.
+- **One account, locked to SFTP.** Nodes and clients both use `vitals`; it can move files and nothing else. Desktops have a second one like it, `vitals-desktops`, with a folder and a key list of its own (see Hub).
 - **Wrong is worse than missing.** A check that can’t run says `unknown`, never `healthy` or `0`.
 - **Setup runs on each machine.** It registers the machine's key on the hub over `ssh`; any password is typed into `ssh` and `sudo`, never into stix.
 
@@ -157,7 +157,7 @@ Updates available is not a problem; its line in the Servers pane says “! updat
 
 ## Hub
 
-The hub needs one user, one folder and one sshd block; it runs the same collector as every node. The sshd block is the only security addition: a stolen `vitals` key can move files in one folder, but can’t open a shell, see the rest of the hub or change the key list.
+The hub needs one user, one folder and one sshd block for the servers, and the same again for the desktops (below); it runs the same collector as every node. The sshd block is the only security addition: a stolen `vitals` key can move files in one folder, but can’t open a shell, see the rest of the hub or change the key list.
 
 | Item | Value |
 | --- | --- |
@@ -185,6 +185,20 @@ Why each line matters (security audit, `docs/audits/security-audit-6a085d3.md`):
 
 This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, uses the SFTP protocol for `scp`.
 
+**The desktops' side.** A desktop is monitored as a server is, but it is a machine that people use, carry about and lose, and its key goes with it. So desktops report to an account of their own, and a desktop's key can neither read nor write a server's file, nor a server's key a desktop's.
+
+| Item | Servers | Desktops |
+| --- | --- | --- |
+| User | `vitals` | `vitals-desktops` |
+| Chroot | `/var/server-status/` | `/var/desktop-status/` |
+| Folder, seen as `/files` | `/var/server-status/files/` | `/var/desktop-status/files/` |
+| Key list | `/etc/stix/authorized_keys/vitals` | `/etc/stix/authorized_keys/vitals-desktops` |
+| Whose keys | `node-<host>`, clients | `desktop-<host>`, clients |
+
+Owners, modes and the sshd block are the same but for the names (`stix.conf` has both blocks; `tests/sshd_test.sh` asks sshd itself). A client reads both sides, so its key is in both lists. A machine is a server or a desktop, never both: `add-key` refuses a key that is in the other side's list, and says how to take it out there.
+
+**A hub that was set up before there were desktops** goes on as it is after the upgrade: servers report and clients read, and `add-key` puts a client's key in the servers' list, as before. For desktops, run `sudo stix setup hub` on it once more: it adds the second account and changes nothing of the first. Then run `stix setup client` again on each client that is to see desktops: its key goes into the second list, and its config gets a `desktop_user=` line, which it doesn't get before that hub has let it in there. A client of 0.1.4 or older works with such a hub, for the servers.
+
 **The hub’s own file.** The hub’s collector runs as root and writes locally: `install -o vitals -g vitals -m 640` to `/var/server-status/.{host}.tmp`, then `mv` to `files/{host}.vitals`. The temp file is in the root-owned folder above `files/`, out of the `vitals` account's reach, and on the same filesystem, so the rename is atomic.
 
 ## Collector
@@ -193,7 +207,7 @@ This works with plain `scp` because OpenSSH 9.0 and later, as shipped in 26.04, 
 
 **Each run**
 
-1. Read `/etc/default/stix`: `STIX_ROLE=hub|node`, `STIX_HUB_HOST`. No role set: exit quietly, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node` again, exit 1. A node with no hub host: one error line, exit 1.
+1. Read `/etc/default/stix`: `STIX_ROLE=hub|node|desktop`, `STIX_HUB_HOST`. A desktop runs as a node does, and delivers to `vitals-desktops`. No role set: exit quietly, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node` again, exit 1. A node with no hub host: one error line, exit 1.
 2. `flock -n /run/stix.lock`, so a slow run can’t pile up behind another.
 3. Run every check through `run()`, so one failing tool can’t stop the report.
 4. Shift the history ring and write the file, ending with `end=1`.
@@ -258,15 +272,16 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 
 | Command | Run on | Does |
 | --- | --- | --- |
-| `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
-| `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; says how to switch off the service of smartmontools, when that has failed and `smartctl` says for certain that no disk here has SMART (setup doesn’t do it itself); runs the collector once to prove delivery |
-| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; run again it changes only the `hub=` and `user=` lines, where they stand, or stops before it changes anything: at a line it doesn’t know, or at a config that is a pipe, a device, a folder with something in it, or a link to anything but the user’s own file, in a folder they can write. A link to such a file stays, and the file behind it is written. `stix status` and the dashboard refuse the same things in the same words, with two differences, because they only read: the folder doesn’t matter, and the file behind a link may also be root’s, for a config that is managed centrally |
-| `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
-| `sudo stix hub forget <name>` | hub | removes a retired server's file and its `node-<name>` key, so it drops off every client and can't report again; refuses the hub's own name; safe to repeat |
+| `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`, and the same for `vitals-desktops`; what is there already stays, keys and files too; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
+| `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; says how to switch off the service of smartmontools, when that has failed and `smartctl` says for certain that no disk here has SMART (setup doesn’t do it itself); runs the collector once to prove delivery; refuses on the hub and on a desktop, and there names the steps to change over |
+| `sudo stix setup desktop` | each desktop | as `setup node`, with the label `desktop-<host>` and `STIX_ROLE=desktop`; refuses on the hub and on a server, and there names the steps to change over: take away `/etc/default/stix`, `hub forget` on the hub, set up again |
+| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; adds `desktop_user=vitals-desktops` once the hub lets its key in there; run again it changes only the `hub=`, `user=` and `desktop_user=` lines, where they stand, or stops before it changes anything: at a line it doesn’t know, or at a config that is a pipe, a device, a folder with something in it, or a link to anything but the user’s own file, in a folder they can write. A link to such a file stays, and the file behind it is written. `stix status` and the dashboard refuse the same things in the same words, with two differences, because they only read: the folder doesn’t matter, and the file behind a link may also be root’s, for a config that is managed centrally |
+| `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in the key list of the side it is for, by the label; a client's in both |
+| `sudo stix hub forget <name>` | hub | removes the file and the key of a retired server or desktop, so it drops off every client and can't report again; when both have the name it changes nothing and asks for `--server` or `--desktop`; refuses the hub's own name |
 
-Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
+Options for `setup node`, `setup desktop` and `setup client`: `--hub ADDR`, `--admin USER`, `--fingerprint SHA256:…` (confirms the host key without a prompt) and `--no-ssh` (skips registering and prints the `add-key` command to run on the hub instead, for when the admin login can't be reached from this machine).
 
-**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key 'ssh-ed25519 AAAA…' node-<host>` (or `client-<host>-<user>`, so two users on one machine keep their own keys). `add-key` takes no other labels. `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` accepts only one well-formed ed25519 key and a label of `[A-Za-z0-9._-]`, and writes `restrict ssh-ed25519 AAAA… stix:<label>`, replacing any older line with the same label or the same key.
+**Registering a key** runs `ssh -t admin@hub sudo stix hub add-key 'ssh-ed25519 AAAA…' node-<host>` (or `desktop-<host>`, or `client-<host>-<user>`, so two users on one machine keep their own keys). `add-key` takes no other labels. `ssh` asks for the admin password and `sudo` may ask again; stix never sees either. On the hub, `add-key` accepts only one well-formed ed25519 key and a label of `[A-Za-z0-9._-]`, and writes `restrict ssh-ed25519 AAAA… stix:<label>`, replacing any older line with the same label or the same key.
 
 **The hub's host key** comes from `ssh-keyscan`, is shown as a fingerprint to compare with the one `setup hub` printed, and is saved only after you confirm it. The collector and the client then use `StrictHostKeyChecking=yes` against that file, so a spoofed hub is refused instead of trusted on first contact.
 
@@ -431,6 +446,7 @@ These wait until v1 has run on real machines; none blocks the build.
 - A server that checks don't get to copy keeps the state and problems it was last shown with for up to 30 minutes, with a HUB line. One that was never copied is not in the list at all: only that line's count tells of it. After that a server that is fine can show STALE or OFFLINE: on a link so slow that its turn comes less than every half hour, or past the 500 limit (it passes over the same ones each time).
 - A client that checks less often than every 20 minutes, such as an hourly cron `stix status`, never reaches those 30 minutes: a server missed at every check keeps its last shown state. The HUB line and exit code 1 are the sign.
 - Anyone holding a `vitals` key, from any node or client, can read or overwrite any node’s file. They can’t delete, rename or link files, make folders, or change a file’s permissions or times except while writing it (`internal-sftp -P`; scp needs that to cut a file to length, and it gives no more than overwriting does), get a shell, change the key list (it is root’s, in `/etc/stix/authorized_keys/vitals`) or see anything outside `/var/server-status` (the account is chrooted there). A file they spoil shows as UNREADABLE for that server only, and one they make huge is not copied. A file that grows between a check's listing and its copying is still copied until the check's 90-second limit, so it can put about 90 MB on a client's disk until the check ends, and keep the servers after it from being copied. From the next check on it is copied last, until it has been copied whole, and those it held up go first, so they recover. A key holder can still hold up the rest by growing several files, for one check each, and start again once those have been copied whole. That shows: the HUB line at each such check, UNREADABLE for a file that grew twice in a row, and after about half an hour the servers held up are judged by the age of their copy again, so none hides behind it for longer. On a link too slow for all files, one that was too large once can wait long for its next copy, because it goes last. A key holder can also fill the 500 places: a junk file that never parsed takes no known server's place, but one that parsed once counts as known and can keep out servers added later. The HUB line about files not copied shows it. So the files carry nothing secret: `sudo_recent` holds who and when, never the command line (security audit, `docs/audits/security-audit-6a085d3.md`).
+- The same goes for the key of a desktop on the desktops' side: it can read and overwrite every desktop's file, and no server's. A client's key opens both sides, so a client lost with its key is still the larger loss: `hub add-key` with a new key for the same label replaces it.
 - Anyone who can read the reports, with any node's or client's key, sees the addresses of the web pages, and the names of the accounts that run Syncthing. No secret is among them, and the programs ask for their own login. The names and addresses in a server's own list are as public as that.
 - The list of web pages is what each server's file says, and any `vitals` key can overwrite any server's file: whoever holds the hub key of any server or client can list any address under any name. Look at the host before logging in.
 - The addresses are what the settings say now. A program that wasn't started again since they changed still listens at the old one.

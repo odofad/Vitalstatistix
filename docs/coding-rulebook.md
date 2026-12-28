@@ -29,7 +29,7 @@ src/
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # what the setup commands share: questions, name checks, writing files
-  setup/           # hub (and hub add-key|forget), join (node and client alike), node, client
+  setup/           # hub (and hub add-key|forget), account (the hub's two), join (what all share), node, client
   smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
@@ -162,7 +162,8 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 
 ## 13. One Write Path
 
-- Nodes write only their own file on the hub, through the collector. Clients write only their own empty clock probe (`/files/.clock-<host>-<user>`), nothing else. Only `stix hub add-key` and `stix hub forget` write the key list, `/etc/stix/authorized_keys/vitals` (root-owned; the `vitals` account never owns anything it authenticates with). Root never writes through a path the `vitals` account can change.
+- Nodes write only their own file on the hub, through the collector. Clients write only their own empty clock probe (`/files/.clock-<host>-<user>`), nothing else. Only `stix hub add-key` and `stix hub forget` write the key lists, `/etc/stix/authorized_keys/vitals` and `vitals-desktops` (root-owned; neither account ever owns anything it authenticates with). Root never writes through a path that one of these accounts can change.
+- A server's key goes only in the servers' list and a desktop's only in the desktops'; only a client's goes in both.
 
 ## 14. Typed Vocabulary
 

@@ -1,4 +1,4 @@
-//! The setup commands: `stix setup hub|node|client`, `stix hub add-key` and `stix hub forget`.
+//! The setup commands: `stix setup hub|node|desktop|client`, `stix hub add-key` and `stix hub forget`.
 //!
 //! Each machine is set up where it stands (docs/PLAN.md, "Setup commands").
 //! Every step is safe to repeat. Passwords are only typed into `ssh` and `sudo`

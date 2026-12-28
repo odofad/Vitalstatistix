@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
-use super::node::{node_of, run_collector_once, say_web_list_faults};
+use super::node::{reports_to, run_collector_once, say_web_list_faults};
 use super::{
     fingerprint_of, hostname_of, read_if_there, require, run_ok, say, usage, write_atomic, Machine, RunBy,
     DEFAULT_FILE, NODE_DIR, SSHD_CONF,
@@ -34,13 +34,14 @@ pub fn setup_hub() -> Result<()> {
 /// The work of [`setup_hub`].
 fn make_hub(on: &Machine) -> Result<()> {
     let default_file = on.at(DEFAULT_FILE);
-    if let Some(hub) = node_of(&default_file)? {
-        // A node turned hub stops reporting to the real hub.
+    if let Some((account, hub)) = reports_to(&default_file)? {
+        // A machine turned hub stops reporting to the real hub.
         return Err(Error::new(
             ErrorKind::BadInput,
             format!(
-                "this machine is a node reporting to {hub}; setup hub would stop that. \
-                 To make it the hub instead, remove {DEFAULT_FILE} first"
+                "this machine is a {} reporting to {hub}; setup hub would stop that. \
+                 To make it the hub instead, remove {DEFAULT_FILE} first",
+                account.machine
             ),
         ));
     }
@@ -651,7 +652,7 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
         calls(&on);
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
-        assert!(why.contains("a node reporting to 10.77.0.1"), "{why}");
+        assert!(why.contains("a server reporting to 10.77.0.1"), "{why}");
         assert_eq!(calls(&on), "", "nothing was done");
         fs::remove_dir_all(&on.root).unwrap();
     }

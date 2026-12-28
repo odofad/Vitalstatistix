@@ -40,12 +40,13 @@ version line can only change by changing that line, together with its readers an
 
 ## Server settings — `/etc/default/stix`
 
-- **Writer:** `stix setup hub` / `stix setup node`. **Reader:** the collector (read, never
-  sourced).
-- `STIX_ROLE=hub` or `STIX_ROLE=node`; a node also has `STIX_HUB_HOST=<address>` and may have
-  `STIX_HUB_USER=<user>` (default `vitals`). Missing file or no role: the collector does
-  nothing, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to
-  run `setup node` again, exit 1.
+- **Writer:** `stix setup hub`, `stix setup node`, `stix setup desktop`. **Reader:** the
+  collector (read, never sourced).
+- `STIX_ROLE=hub`, `STIX_ROLE=node` or `STIX_ROLE=desktop`; the last two also have
+  `STIX_HUB_HOST=<address>` and may have `STIX_HUB_USER=<user>` (default `vitals` for a node,
+  `vitals-desktops` for a desktop). A stix from before the role `desktop` says so and stops.
+  Missing file or no role: the collector does nothing, unless `/etc/stix/node_key` is there.
+  Then the settings were lost: one line says to run `setup node` again, exit 1.
 
 ## A server's own list of web pages — `/etc/stix/web_addresses`
 
@@ -88,22 +89,33 @@ version line can only change by changing that line, together with its readers an
   a link to a file of root's.
 - `hub=<address>` (required) and `user=<user>` (default `vitals`). Blank lines and `#` comments
   are allowed; any other line is an error.
+- `desktop_user=<user>`, optional: the hub's account for the desktops. `stix setup client` writes
+  `desktop_user=vitals-desktops` once that account lets its key in. Without the line the client
+  doesn't ask for desktops.
+- `expect_desktop=<desktop>`, optional, any number of them, written by the operator: a desktop
+  that is to be listed even when it never reported. The name follows the rules of `expect=`. It is
+  checked, but nothing shows desktops yet.
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
-  (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
-  `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
-  `stix setup client` changes only the values of `hub=` and `user=`, where they stand (all of
-  them, should one be there twice; the last one counts), and adds at the end what isn't there
-  yet. Every other line stays as it is. It changes nothing when the file can't
-  be read (its mode, or not UTF-8) or has a line that is no good or not known, and names the file
-  and the line. stix up to 0.1.4 refuses a config that has them.
+  (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting
+  with `.` or `-`; another one is an error, the same one twice counts once. Written by the
+  operator; `stix setup client` changes only the values of `hub=`, `user=` and `desktop_user=`,
+  where they stand (all of them, should one be there twice; the last one counts), and adds at
+  the end what isn't there yet. Every other line stays as it is. It changes nothing when the
+  file can't be read (its mode, or not UTF-8) or has a line that is no good or not known, and
+  names the file and the line. stix up to 0.1.4 refuses a config that has them, and one with the
+  desktops' lines.
 
-## Key list — `/etc/stix/authorized_keys/vitals` (hub)
+## Key lists — `/etc/stix/authorized_keys/vitals` and `vitals-desktops` (hub)
 
 - **Writers:** `stix hub add-key`, `stix hub forget`. **Reader:** sshd (`AuthorizedKeysFile`).
-- Root-owned, mode 644. One line per node or client:
-  `restrict ssh-ed25519 <base64> stix:<label>`, label `node-<host>` or `client-<host>-<user>`
-  (older clients: `client-<host>`). `add-key` takes no other labels.
-- Only ed25519 keys; a new line replaces any with the same label or the same key.
+- One list per account, named after it: `vitals` for the servers, `vitals-desktops` for the
+  desktops. A hub that was set up before there were desktops has only the first.
+- Root-owned, mode 644. One line per node, desktop or client:
+  `restrict ssh-ed25519 <base64> stix:<label>`, label `node-<host>` (in `vitals` only),
+  `desktop-<host>` (in `vitals-desktops` only) or `client-<host>-<user>` (in both; older clients:
+  `client-<host>`). `add-key` takes no other labels.
+- Only ed25519 keys; a new line replaces any with the same label or the same key. A node's or
+  desktop's key that is in the other list already is refused.
 
 ## Problem log — `~/.local/state/stix/problems.log`
 

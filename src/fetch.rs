@@ -61,6 +61,8 @@ pub struct Config {
 
 /// The config key of a server that should be there.
 pub const EXPECT: &str = "expect";
+/// And of a desktop.
+const EXPECT_DESKTOP: &str = "expect_desktop";
 
 /// Where a client keeps its files.
 #[derive(Debug, Clone)]
@@ -212,7 +214,8 @@ pub struct Fetched {
     pub warnings: Vec<Warning>,
 }
 
-/// Parses `~/.config/stix/config` (`hub=`, optional `user=`).
+/// Parses `~/.config/stix/config` (`hub=`, optional `user=` and `expect=`). The lines about desktops
+/// are checked too, but nothing here shows desktops yet.
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] for a missing or invalid hub, a bad user, or a stray line.
@@ -225,7 +228,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
             ConfigLine::Hub(v) => hub = Some(setup::validate_host(v)?.to_string()),
             ConfigLine::User(v) => user = setup::validate_user(v)?.to_string(),
             ConfigLine::Expect(name) => _ = expect.insert(name.to_string()),
-            ConfigLine::Comment => {}
+            ConfigLine::DesktopUser(v) => _ = setup::validate_user(v)?,
+            ConfigLine::ExpectDesktop | ConfigLine::Comment => {}
         }
         Ok(())
     })?;
@@ -238,6 +242,9 @@ pub enum ConfigLine<'a> {
     Hub(&'a str),
     User(&'a str),
     Expect(&'a str),
+    /// The hub's account for the desktops.
+    DesktopUser(&'a str),
+    ExpectDesktop,
     Comment,
 }
 
@@ -252,7 +259,11 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
             _ if line.starts_with('#') => Ok(ConfigLine::Comment),
             Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
             Some(("user", v)) => Ok(ConfigLine::User(v)),
-            Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
+            Some(("desktop_user", v)) => Ok(ConfigLine::DesktopUser(v)),
+            Some((key, v)) if key.trim() == EXPECT => expected(EXPECT, key, v).map(ConfigLine::Expect),
+            Some((key, v)) if key.trim() == EXPECT_DESKTOP => {
+                expected(EXPECT_DESKTOP, key, v).map(|_| ConfigLine::ExpectDesktop)
+            }
             _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
         };
         known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
@@ -260,21 +271,24 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
     Ok(())
 }
 
-/// The name in an `expect=NAME` line, given both sides of the `=`.
+/// The name in an `expect=NAME` or `expect_desktop=NAME` line (`wanted`), given both sides of the `=`.
 ///
 /// # Errors
-/// It can't be a server's name, or there are spaces before the `=`.
-fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+/// It can't be a machine's name, or there are spaces before the `=`.
+fn expected<'a>(wanted: &str, key: &str, name: &'a str) -> Result<&'a str> {
     let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
-    if key != EXPECT {
-        return bad(format!("write {EXPECT}=NAME without spaces"));
+    if key != wanted {
+        return bad(format!("write {wanted}=NAME without spaces"));
     }
     match name.strip_suffix(SUFFIX) {
         Some(short) if safe_name(short) => {
-            bad(format!("{} after {EXPECT}=: leave out the ending {SUFFIX}", quoted(name)))
+            bad(format!("{} after {wanted}=: leave out the ending {SUFFIX}", quoted(name)))
         }
         _ if safe_name(name) => Ok(name),
-        _ => bad(format!("{} after {EXPECT}= is not a server name", quoted(name))),
+        _ => {
+            let machine = if wanted == EXPECT { "server" } else { "desktop" };
+            bad(format!("{} after {wanted}= is not a {machine} name", quoted(name)))
+        }
     }
 }
 
@@ -1155,6 +1169,17 @@ pub mod tests {
         for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", ".vitals", &"x".repeat(65)] {
             let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
             assert!(why.contains("is not a server name"), "{bad}: {why}");
+        }
+        // The desktops' lines are checked alike, and are no servers.
+        assert!(expect("desktop_user=vitals-desktops\nexpect_desktop=pc1\n").unwrap().is_empty());
+        for (bad, says) in [
+            ("desktop_user=-l root", "line 2: "),
+            ("expect_desktop=../x", "line 2: \"../x\" after expect_desktop= is not a desktop name"),
+            ("expect_desktop = pc1", "line 2: write expect_desktop=NAME without spaces"),
+            ("expect_desktops=pc1", "line 2: unexpected line in config"),
+        ] {
+            let why = expect(bad).unwrap_err().to_string();
+            assert!(why.starts_with(says), "{why}");
         }
     }
 

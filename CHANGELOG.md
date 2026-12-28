@@ -21,9 +21,24 @@ Updating
 - stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below), and
   then don't start. Update a client before you add such lines, and take them out before you go
   back to an older version.
+- The same goes for the `desktop_user=` line that `stix setup client` adds for desktops (see
+  "Desktops"), and for `expect_desktop=`: take them out before you go back. A desktop can't go
+  back: 0.1.4 doesn't know that role.
 - Going back to 0.1.4 is safe for the problem log.
 - If a script reads the output of `stix status`: it has a new last line, and the problems have a
   new order (see "Using it").
+
+Desktops (the hub's part; the dashboard doesn't show them yet)
+- `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
+  server, but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read
+  or write a server's file, nor a server's key a desktop's.
+- A hub that is set up already works on as it is. When you want desktops: run
+  `sudo stix setup hub` on it again, which adds the second account and leaves the first alone,
+  then `stix setup client` again on each client that is to see them.
+- `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
+  asks for `--server` or `--desktop`.
+- `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
+  the steps to change over.
 
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one

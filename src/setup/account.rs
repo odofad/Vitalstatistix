@@ -42,6 +42,11 @@ impl Account {
         format!("{KEYS_DIR}/{}", self.user)
     }
 
+    /// What `stix setup` and `STIX_ROLE=` call such a machine.
+    pub fn role(&self) -> &'static str {
+        self.label.trim_end_matches('-')
+    }
+
     /// The other of the two.
     pub fn other(&self) -> &'static Account {
         if self.user == SERVERS.user {
