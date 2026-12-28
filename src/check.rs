@@ -95,8 +95,9 @@ pub fn run_within(
 
 /// Judges what a fetch gave, and records it.
 fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
-    let mut problems = problems(cfg, paths, &fetched)?;
-    problemlog::record(&paths.log, &problems, &starts(&fetched, &problems), now)?;
+    let Found { listed: mut problems, silent } = found(cfg, paths, &fetched)?;
+    let open: Vec<Problem> = problems.iter().chain(&silent).cloned().collect();
+    problemlog::record(&paths.log, &open, &starts(&fetched, &problems), now)?;
     let since = problemlog::open_since(&paths.log)?;
     status::serious_first(&mut problems);
     Ok(Check { fetched, problems, since, at: now })
@@ -117,9 +118,16 @@ fn starts(fetched: &Fetched, problems: &[Problem]) -> Starts {
     problems.iter().filter_map(start).collect()
 }
 
+/// Every problem that is open after a fetch.
+struct Found {
+    listed: Vec<Problem>,
+    /// Those of offline servers, which only stay open in the log.
+    silent: Vec<Problem>,
+}
+
 /// Every problem after a fetch: judged from the files, or with the hub unreachable the
 /// ones shown last time.
-fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Problem>> {
+fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
     let views: Vec<status::ServerView<'_>> = fetched
         .servers
         .iter()
@@ -137,9 +145,15 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
     let hub_detail = fetched.hub_error.as_ref().map(fetch::HubError::detail);
     let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
+    let last = problemlog::last_open(&paths.log)?;
+    let silent;
     if fetched.hub_error.is_some() {
-        problems = status::with_last_shown(problems, problemlog::last_shown(&paths.log)?);
+        let last = status::as_last_listed(last);
+        silent = last.silent;
+        problems = status::with_last_shown(problems, last.listed);
     } else {
+        let still = status::still_open(&views, &problems, &last);
+        problems.extend(still.listed);
         problems.extend(client_problems(cfg, fetched));
         // Not copied this time, so nothing new is known about them. This client's own CLOCK
         // line can carry the name of one of them, but this check's probe settled it.
@@ -148,12 +162,13 @@ fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Proble
                 && !(p.kind == ProblemKind::Clock && p.subject == CLIENT)
                 && fetched.servers.iter().any(|c| c.left_out && c.name == p.server)
         };
-        let last = problemlog::last_shown(&paths.log)?;
         problems.extend(missing(cfg, fetched, &last));
-        problems.extend(last.into_iter().filter(keep));
+        let left_out = status::as_last_listed(last.into_iter().filter(keep).collect());
+        problems.extend(left_out.listed);
+        silent = [still.silent, left_out.silent].concat();
         status::sort_stable(&mut problems);
     }
-    Ok(problems)
+    Ok(Found { listed: problems, silent })
 }
 
 /// The expected servers without a file on the hub. A listing that was cut off can't tell that a
@@ -170,6 +185,12 @@ fn missing(cfg: &Config, fetched: &Fetched, last: &[Problem]) -> Vec<Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const UTC: clock::Local = clock::Local { offset: 0 };
+
+    fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Problem>> {
+        Ok(found(cfg, paths, fetched)?.listed)
+    }
 
     fn config(expect: &str) -> Config {
         fetch::parse_config(&format!("hub=10.77.0.1\n{expect}")).unwrap()
@@ -250,7 +271,7 @@ mod tests {
         let shown: Vec<_> = check.problems.iter().map(|p| (p.kind, p.server.as_str())).collect();
         let serious = [(Hub, "10.77.0.1"), (Offline, "z"), (Zfs, "b"), (Smart, "a"), (Smart, "b")];
         assert_eq!(shown, [&serious[..], &[(Missing, "c"), (Unit, "a"), (Logins, "a")]].concat());
-        assert!(status::report(&check.problems, None).starts_with("HUB      10.77.0.1  "), "and so the text");
+        assert!(status::report(&check.problems, None, UTC, 0).starts_with("HUB      10.77.0.1  "), "and so the text");
         // The log goes by kind alone: MISSING is noticed before ZFS.
         std::fs::remove_file(&paths.log).unwrap();
         let samples = since::tests::file(key::ZFS, &[(0, "not_healthy")], &[]);
@@ -650,6 +671,142 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    /// A client, and what it says and logs at each check of one server.
+    struct Client {
+        dir: std::path::PathBuf,
+        paths: Paths,
+    }
+
+    impl Client {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("stix-check-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Self { paths: Paths::under(&dir, None, None), dir }
+        }
+
+        /// A check at `minute`, when the newest file is `age` minutes old and has these values, newest first,
+        /// of its ZFS pools. `None`: the hub doesn't answer.
+        fn check(&self, minute: i64, server: Option<(i64, &[&str])>) -> Vec<String> {
+            let offset = clock::epoch(at(minute)) - since::tests::NOW;
+            let servers = server.map(|(age, zfs)| {
+                let samples: Vec<(i64, &str)> =
+                    zfs.iter().enumerate().map(|(n, v)| (age - offset / 60 + n as i64 * 10, *v)).collect();
+                Cached {
+                    name: "a".into(),
+                    vitals: Some(since::tests::file(key::ZFS, &samples, &[(key::PROBES_FAILED, "zfs:zpool")])),
+                    age: std::time::Duration::from_secs(u64::try_from(age * 60).unwrap()),
+                    ahead: std::time::Duration::ZERO,
+                    future: None,
+                    unreadable: None,
+                    broken_ago: None,
+                    duplicate: None,
+                    left_out: false,
+                }
+            });
+            let fetched = Fetched {
+                hub_error: servers.is_none().then(|| fetch::HubError::Unreachable("away".into())),
+                servers: servers.into_iter().collect(),
+                clock_offset: Some(0),
+                hub_now: HubTime(at(minute)),
+                listed: Some(["a".to_string()].into()),
+                warnings: Vec::new(),
+            };
+            let check = judged(&config(""), &self.paths, fetched, at(minute)).unwrap();
+            let local = clock::Local { offset: 0 };
+            check
+                .problems
+                .iter()
+                .map(|p| format!("{} {}", p.label(), p.text(local, clock::epoch(at(minute)))))
+                .collect()
+        }
+
+        /// The log: the minute, the event and the kind of each line.
+        fn log(&self) -> Vec<String> {
+            let lines = problemlog::entries(&self.paths.log).unwrap();
+            let minute = |e: &problemlog::Entry| (e.at.at - clock::epoch(at(0))) / 60;
+            lines.iter().map(|e| format!("{} {:?} {}", minute(e), e.event, e.kind.as_str())).collect()
+        }
+    }
+
+    impl Drop for Client {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    const ZFS: &str = "ZFS a ZFS pool is not healthy";
+
+    /// Nothing is known of an offline server, so what was wrong isn't solved: it isn't listed, and stays
+    /// open in the log. Back again, it is judged as any other.
+    #[test]
+    fn a_server_that_was_offline_with_a_problem() {
+        for (back, listed, logged) in [
+            ("healthy", vec![], Some("70 Resolved ZFS")),
+            ("not_healthy", vec![ZFS.to_string()], None),
+            ("unknown", vec![format!("{ZFS}; reading unknown since <{}", clock_at(70))], None),
+        ] {
+            let c = Client::new(&format!("back-{back}"));
+            assert_eq!(c.check(0, Some((0, &["not_healthy", "healthy"]))), [ZFS]);
+            assert_eq!(c.check(20, Some((20, &["not_healthy", "healthy"]))), [ZFS, "STALE no vitals for 20 min"]);
+            assert_eq!(c.check(40, Some((40, &["not_healthy", "healthy"]))), ["OFFLINE no vitals for 40 min"]);
+            // With the hub away the same is shown as before, and nothing is logged of the server.
+            assert_eq!(c.check(50, None)[1..], ["OFFLINE no vitals for 40 min"]);
+            assert_eq!(c.check(60, Some((60, &["not_healthy", "healthy"]))), ["OFFLINE no vitals for 60 min"]);
+            assert_eq!(c.check(70, Some((0, &[back]))), listed, "{back}");
+            let mut want = vec!["0 Appeared ZFS", "20 Appeared STALE", "40 Appeared OFFLINE", "40 Resolved STALE"];
+            want.extend(["50 Appeared HUB", "60 Resolved HUB", "70 Resolved OFFLINE"]);
+            let mut log = c.log();
+            log.sort_by_key(|l| l.split(' ').next().unwrap().parse::<i64>().unwrap());
+            let of = |kind: &str| log.iter().filter(|l| l.ends_with(kind)).cloned().collect::<Vec<_>>();
+            assert_eq!(of("ZFS")[1..], logged.iter().map(ToString::to_string).collect::<Vec<_>>(), "{back}");
+            assert_eq!(log.iter().filter(|l| !want.contains(&l.as_str())).count(), logged.iter().count(), "{log:?}");
+        }
+    }
+
+    fn clock_at(minute: i64) -> String {
+        clock::Local { offset: 0 }.time(clock::epoch(at(minute)))
+    }
+
+    /// The log of an earlier stix, which called the problems of an offline server resolved.
+    #[test]
+    fn a_log_that_says_resolved_while_the_server_was_offline() {
+        for (back, listed, more) in [
+            ("not_healthy", vec![ZFS.to_string()], vec!["50 Appeared ZFS"]),
+            ("healthy", vec![], vec![]),
+            // Nobody knows of it any more, until the reading is there again.
+            ("unknown", vec![], vec![]),
+        ] {
+            let c = Client::new(&format!("earlier-{back}"));
+            let old = |kind, detail: &str| Problem::new(kind, "a", "", detail);
+            let (zfs, offline) = (old(ProblemKind::Zfs, "x"), old(ProblemKind::Offline, "no vitals for 40 min"));
+            problemlog::record(&c.paths.log, &[zfs], &Starts::new(), at(0)).unwrap();
+            problemlog::record(&c.paths.log, &[offline], &Starts::new(), at(40)).unwrap();
+            assert_eq!(c.check(50, Some((50, &["not_healthy"]))), ["OFFLINE no vitals for 50 min"]);
+            assert_eq!(c.log().len(), 3, "nothing is written for that");
+            assert_eq!(c.check(60, Some((0, &[back]))), listed);
+            let mut want = vec!["0 Appeared ZFS", "40 Appeared OFFLINE", "40 Resolved ZFS"];
+            want.extend(more.iter().map(|_| "60 Appeared ZFS").chain(["60 Resolved OFFLINE"]));
+            assert_eq!(c.log(), want);
+        }
+    }
+
+    /// An unknown reading writes nothing into the log; what it hid is solved by a good one alone.
+    #[test]
+    fn an_unknown_reading_resolves_nothing() {
+        let c = Client::new("no-answer");
+        let unknown = |minute| vec![format!("{ZFS}; reading unknown since {}", clock_at(minute))];
+        c.check(0, Some((0, &["not_healthy", "healthy"])));
+        assert_eq!(c.check(10, Some((0, &["unknown", "not_healthy", "healthy"]))), unknown(10));
+        assert_eq!(c.check(20, Some((0, &["unknown", "unknown", "not_healthy", "healthy"]))), unknown(10));
+        assert_eq!(c.log(), ["0 Appeared ZFS"]);
+        // Another client starts now, and knows since when.
+        let new = Client::new("no-answer-new");
+        assert_eq!(new.check(20, Some((0, &["unknown", "unknown", "not_healthy", "healthy"]))), unknown(10));
+        assert_eq!(new.log(), ["0 Appeared ZFS"]);
+        assert_eq!(c.check(30, Some((0, &["healthy", "unknown", "unknown", "not_healthy"]))), [""; 0]);
+        assert_eq!(c.log(), ["0 Appeared ZFS", "30 Resolved ZFS"]);
     }
 
     #[test]

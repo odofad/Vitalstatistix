@@ -38,6 +38,22 @@ sed 's/^history_count=/probes_hung=zpool smartctl\nhistory_count=/; s/^ips=.*/ip
 sed 's/^history_count=/probes_hung=\nhistory_count=/' "$base" > "$tmp/hung-bad.vitals"
 out=$(bash "$here/check_vitals.sh" "$tmp/hung-good.vitals") || { echo "FAIL probes_hung: good file rejected: $out"; fail=1; }
 grep -q "probes_hung: " <<<"$(bash "$here/check_vitals.sh" "$tmp/hung-bad.vitals")" || { echo "FAIL probes_hung: empty list accepted"; fail=1; }
+# probes_failed: optional; what got no answer, and those readings are unknown.
+# failed KEY VALUE [SED...]: the checker's answer for a file with this line.
+failed() { local k="$1" v="$2"; shift 2; sed "$@" -e "s/^nproc=/$k=$v\n&/" "$base" > "$tmp/failed.vitals"; bash "$here/check_vitals.sh" "$tmp/failed.vitals"; }
+silent=(-e 's/^zfs=.*/zfs=unknown/' -e 's/^fail2ban=.*/fail2ban=unknown/' -e 's/^history_count=/app_x=unknown\napp_x_problems=no state\n&/')
+for v in none zfs:zpool 'zfs:zpool fail2ban:fail2ban-client:stopped app_x'; do
+  out=$(failed probes_failed "$v" "${silent[@]}") || { echo "FAIL probes_failed=$v rejected: $out"; fail=1; }
+done
+for v in '' zfs 'none zfs:zpool' zfs:zpool:slow 'Zfs:zpool' root_pct:df; do
+  grep -q probes_failed <<<"$(failed probes_failed "$v" "${silent[@]}")" || { echo "FAIL probes_failed=$v accepted"; fail=1; }
+done
+for kv in 'probes_failed zfs:zpool' 'fail2ban banned 2' 'fail2ban not_present' 'fail2ban unknown'; do
+  out=$(failed "history_1_${kv%% *}" "${kv#* }" -e '/^history_1_fail2ban=/d') || { echo "FAIL history_1 $kv rejected: $out"; fail=1; }
+done
+for kv in 'probes_failed none' 'probes_failed ' 'fail2ban banned' 'fail2ban 2'; do
+  grep -q "history_1_${kv%% *}" <<<"$(failed "history_1_${kv%% *}" "${kv#* }" -e '/^history_1_fail2ban=/d')" || { echo "FAIL history_1 $kv accepted"; fail=1; }
+done
 # home_pct: optional; a number or unknown, in history too.
 for k in home_pct history_1_home_pct; do for v in 7 unknown x; do sed "s/^root_pct=.*/&\n$k=$v/" "$base" > "$tmp/$k-$v.vitals"; done; done
 for f in "$tmp"/*home_pct-{7,unknown}.vitals; do

@@ -2,6 +2,9 @@
 
 use std::fmt;
 
+use crate::clock::Local;
+use crate::since::Since;
+
 /// Separator between app name and record in an APP problem's subject.
 pub(super) const APP_SUBJECT_SEP: char = '|';
 
@@ -84,11 +87,26 @@ pub struct Problem {
     /// Stable subject: the unit for UNIT, the tool for CHECK, `home` for that DISK, `app|record` for APP, empty otherwise.
     pub subject: String,
     pub detail: String,
+    /// Set when it is open only because nothing newer is known: since when its reading is unknown.
+    pub unknown: Option<Since>,
 }
 
 impl Problem {
     pub fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into() }
+        Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into(), unknown: None }
+    }
+
+    /// What to say after its detail when its reading is unknown.
+    pub fn unknown_since(&self, local: Local, now: i64) -> Option<String> {
+        self.unknown.map(|since| format!("reading unknown since {}", since.in_words(local, now)))
+    }
+
+    /// Its detail, and that its reading is unknown, if so.
+    pub fn text(&self, local: Local, now: i64) -> String {
+        match self.unknown_since(local, now) {
+            Some(unknown) => format!("{}; {unknown}", self.detail),
+            None => self.detail.clone(),
+        }
     }
 
     /// The label shown first on a Problems line: the kind, or for APP the app's name.

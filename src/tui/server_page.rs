@@ -394,7 +394,10 @@ fn problems(app: &App, name: &str, w: usize) -> Vec<Line<'static>> {
         let mark = words::kind(p.problem.kind);
         let label = wrap(&p.problem.label(), kind_w, usize::MAX).into_iter().enumerate();
         let label = label.map(|(i, s)| if i == 0 { mark.with(&s) } else { mark.goes_on(&s) }).collect();
-        let text = wrap(&p.problem.detail, text_w, usize::MAX).iter().map(|s| plain(s)).collect();
+        let unknown = p.problem.unknown_since(app.local, app.now).unwrap_or_default();
+        let unknown = wrap(&unknown, text_w, usize::MAX).into_iter().filter(|s| !s.is_empty());
+        let text = wrap(&p.problem.detail, text_w, usize::MAX).iter().map(|s| plain(s)).collect::<Vec<_>>();
+        let text = text.into_iter().chain(unknown.map(|s| quiet(&s))).collect();
         let since = Span::styled(right(&since(p), since_w), look::quiet());
         l.extend(columns(vec![(label, kind_col), (text, text_w), (vec![since], since_w)]));
     }

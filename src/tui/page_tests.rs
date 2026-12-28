@@ -377,6 +377,18 @@ fn a_servers_problems_are_not_cut() {
     }
 }
 
+/// A problem whose reading is unknown says since when, after what it was.
+#[test]
+fn a_problem_with_an_unknown_reading() {
+    let mut p = Problem::new(ProblemKind::Zfs, "web01", "", "not healthy");
+    p.unknown = Since::parse("2026-12-17T14:40:00Z");
+    let a = page_of(cached("web01", vitals("healthy-resolute.vitals", &[]), 1), vec![p]);
+    for (w, h) in SIZES {
+        let all = whole(&a, w, h);
+        assert!(all.contains("✖ ZFS not healthy before 16 Dec 2026 22:30 reading unknown since 16:40"), "{all}");
+    }
+}
+
 fn log(n: usize) -> App {
     let entry = |i: usize| Entry {
         at: Since::parse("2026-12-17T14:40:00Z").unwrap(),
