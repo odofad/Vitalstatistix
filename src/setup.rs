@@ -554,7 +554,7 @@ fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
 ///
 /// # Errors
 /// The file exists but can't be read.
-fn node_of(default_file: &Path) -> Result<Option<String>> {
+pub(super) fn node_of(default_file: &Path) -> Result<Option<String>> {
     let text = match fs::read_to_string(default_file) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -568,7 +568,7 @@ fn node_of(default_file: &Path) -> Result<Option<String>> {
 }
 
 /// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
-fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
+pub(super) fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
     let role_hub = fs::read_to_string(default_file).is_ok_and(|t| t.lines().any(|l| l.trim() == "STIX_ROLE=hub"));
     role_hub || sshd_conf.exists()
 }
@@ -621,7 +621,7 @@ fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()
     Ok(())
 }
 
-fn client_config() -> Result<PathBuf> {
+pub(super) fn client_config() -> Result<PathBuf> {
     Ok(home()?.join(".config/stix/config"))
 }
 
@@ -673,7 +673,7 @@ fn registration_failure(login_failed: bool, admin: &str) -> Vec<String> {
 
 /// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
 /// that list is a directory, so a check that fails says nothing either.
-fn say_web_list_faults() {
+pub(super) fn say_web_list_faults() {
     if let Ok(r) = cmd::capture(COLLECTOR, &["--check-web-list"], None, cmd::SHORT) {
         web_list_faults(&r.stdout).iter().for_each(|line| say(line));
     }
@@ -686,7 +686,7 @@ fn web_list_faults(answer: &str) -> Vec<String> {
     answer.lines().map(|fault| format!("{WEB_LIST}: {fault}{}", skipped(fault))).collect()
 }
 
-fn prove_delivery() -> Result<()> {
+pub(super) fn prove_delivery() -> Result<()> {
     let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
     if !r.ok() {
         return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {}", r.stderr_line())));
@@ -697,7 +697,7 @@ fn prove_delivery() -> Result<()> {
 
 /// One real check with the new config: the same fetch, lock and folders as `stix`
 /// and `stix status` use (audit A-M10).
-fn test_pull() -> Result<()> {
+pub(super) fn test_pull() -> Result<()> {
     let paths = crate::check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     // All files are written and the key is on the hub, so nothing is lost by ending here.
@@ -751,7 +751,7 @@ pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, tty: b
 }
 
 /// `/etc/default/stix` for a node.
-pub fn render_node_default(hub: &str) -> String {
+pub(super) fn render_node_default(hub: &str) -> String {
     format!("STIX_ROLE=node\nSTIX_HUB_HOST={hub}\n")
 }
 
@@ -759,7 +759,7 @@ pub fn render_node_default(hub: &str) -> String {
 /// and the user in the lines that have them. Every other line stays as it is, where it is; what
 /// isn't there yet goes to the end. Of two `hub=` lines the checks go by the last, so both get the
 /// address: neither may say something that isn't so.
-pub fn render_client_config(old: &str, hub: &str) -> String {
+pub(super) fn render_client_config(old: &str, hub: &str) -> String {
     let own = [("hub=", hub), ("user=", VITALS_USER)];
     let mut new = String::new();
     for line in old.split_inclusive('\n') {
@@ -790,7 +790,7 @@ pub fn render_client_config(old: &str, hub: &str) -> String {
 /// # Errors
 /// [`config::look`] refuses it, the folder behind a link can't be written, or [`checked_config`]
 /// refuses the text.
-fn old_config(config: &Path) -> Result<(PathBuf, String)> {
+pub(super) fn old_config(config: &Path) -> Result<(PathBuf, String)> {
     let Found::File(path, text) = config::look(config, Purpose::Write)? else {
         return Ok((config.to_path_buf(), String::new()));
     };
@@ -825,7 +825,7 @@ fn checked_config(text: String) -> Result<String> {
 }
 
 /// Whether a config has lines of the operator: comments, or servers to expect.
-fn has_own_lines(text: &str) -> bool {
+pub(super) fn has_own_lines(text: &str) -> bool {
     let mut own = false;
     let all = fetch::config_lines(text, |_, what| {
         own |= matches!(what, ConfigLine::Comment | ConfigLine::Expect(_));
@@ -971,7 +971,7 @@ fn run_ok(prog: &str, args: &[&str]) -> Result<()> {
     }
 }
 
-fn run_collector_once() -> Result<()> {
+pub(super) fn run_collector_once() -> Result<()> {
     if !Path::new(COLLECTOR).exists() {
         return Err(not_installed());
     }
@@ -983,7 +983,7 @@ fn run_collector_once() -> Result<()> {
     }
 }
 
-fn not_installed() -> Error {
+pub(super) fn not_installed() -> Error {
     Error::new(
         ErrorKind::Command,
         format!("{COLLECTOR} is missing; install the stix package first (or scripts/install-from-git.sh)"),
@@ -1018,14 +1018,14 @@ fn usage(msg: impl Into<String>) -> Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_string()).collect()
     }
 
-    const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
+    pub const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
     const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVbXUiys61fp05wWaXvxugz4RjauynH/KfyoN0SgiwC test@host";
 
     #[test]

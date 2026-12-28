@@ -38,7 +38,7 @@ pub const HOME_DISK: &str = "home";
 /// The subject of the UNIT line for the units past [`MAX_UNITS`].
 const MORE_UNITS: &str = "+more";
 /// Separator between app name and record in an APP problem's subject.
-const APP_SUBJECT_SEP: char = '|';
+pub(super) const APP_SUBJECT_SEP: char = '|';
 
 /// How recent a server's file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,7 +109,7 @@ macro_rules! problem_kinds {
 
         /// Every kind, in order (for tests).
         #[cfg(test)]
-        const ALL_KINDS: &[ProblemKind] = &[$(ProblemKind::$kind),+];
+        pub const ALL_KINDS: &[ProblemKind] = &[$(ProblemKind::$kind),+];
     };
 }
 
