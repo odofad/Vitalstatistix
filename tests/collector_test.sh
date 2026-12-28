@@ -1079,9 +1079,32 @@ check "rocm-smi, the driver isn't loaded" "" "$(card "$gone" never)"
 stub rocm-smi 'echo "GPU[0] : GPU use (%): 5"; exit 2'
 check "rocm-smi tells and ends with an error" "" "$(card "$here_is" never)"
 check "its number counts" 5 "$(probe gpu)"
-stub rocm-smi 'exit 2'
+stub rocm-smi 'printf "GPU[0] : GPU use (%%): 7"'
+check "rocm-smi, a last line without its end" 7 "$(probe gpu)"
+stub rocm-smi 'sleep 60'
+check "rocm-smi hangs: named, in one limit" "gpu_util:rocm-smi" "$(LIMIT=1 card "$gone" never)"
+check "and by its own name" "rocm-smi" "$(HUNG_FILE="$hang/hung" probes_hung)"
+stub rocm-smi 'exit 2'; : > "$hang/answered.gpu_util"
 check "rocm-smi fails after a number" "gpu_util:rocm-smi" "$(card "$gone")"
 rm "$hang/rocm-smi"; mv "$hang/no-nvidia-smi" "$hang/nvidia-smi"; rm -f "$hang"/answered.*
+# After an upgrade the samples tell what has answered, and only once.
+marks() { find "$hang" -name 'answered.*' -printf '%f ' | tr ' ' '\n' | sort | paste -sd' ' | sed 's/^ //; s/answered\.//g'; }
+while IFS='|' read -r what lines want; do
+  rm -f "$hang"/answered.*
+  printf '%b' "$lines" > "$hang/history"
+  STATE_DIR="$hang" answered_before
+  check "after an upgrade: $what" "$want" "$(marks)"
+done <<'EOF'
+values|history_1_gpu_util=12\nhistory_1_zfs=not_healthy\n|gpu_util history zfs
+the newest known one counts|history_10_zfs=healthy\nhistory_2_zfs=not_present\nhistory_1_zfs=unknown\n|history
+broken when it came|history_1_gpu_util=unknown\nhistory_2_gpu_util=\nhistory_3_gpu_util=0\n|gpu_util history
+not in use|history_1_gpu_util=not_present\nhistory_1_zfs=unknown\n|history
+fail2ban|history_1_fail2ban=banned 0\n|fail2ban history
+no samples||history
+EOF
+printf 'history_1_zfs=healthy\n' > "$hang/history"; STATE_DIR="$hang" answered_before
+check "a mark that was removed stays away" "history" "$(marks)"
+rm -f "$hang"/answered.* "$hang/history"
 # The journal: one that isn't there is no failure; one that can't be asked is.
 stub last 'exit 0'
 stub journalctl 'echo "No journal files were found." >&2'

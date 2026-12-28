@@ -28,7 +28,9 @@ version line can only change by changing that line, together with its readers an
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
 - `answered.<reading>`: empty; `zfs`, `gpu_util` or `fail2ban` has had a value on this machine, so an
-  error from its tool is a failure. The one for `zfs` goes when there are no pools any more.
+  error from its tool is a failure. The one for `zfs` goes when there are no pools any more. An admin
+  can delete one, for what is no longer in use. `answered.history`: they have been filled once from
+  the samples of an older version.
 - `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
   one per line (`probes_hung`), with the readings that got no answer (`probes_failed`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not

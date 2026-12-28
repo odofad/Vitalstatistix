@@ -359,6 +359,9 @@ CHECK - a check on the server hung, or keeps failing (one line per tool)
   to see why: `sudo zpool status -x`, `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is
   a common cause. For `journalctl` it can also be a damaged journal file: `sudo journalctl --verify`
   names it. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
+  When something is no longer in use here on purpose, such as a graphics card that a virtual machine
+  has now, or ZFS, remove the tool, or tell stix to forget that it ever worked, with
+  `sudo rm /var/lib/stix/answered.gpu_util` (for ZFS answered.zfs, for fail2ban answered.fail2ban).
   With a program's name in place of a tool, the file with its health can't be read; the server's
   page says why.
 

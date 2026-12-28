@@ -416,6 +416,26 @@ no_answer() {
 has_answered() { [ -e "$STATE_DIR/answered.$1" ]; }
 answered() { has_answered "$1" || { : > "$STATE_DIR/answered.$1"; } 2>/dev/null || true; }
 
+# Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
+# because an admin can remove a mark.
+answered_before() {
+  local reading
+  ! has_answered history || return 0
+  while read -r reading; do
+    answered "$reading"
+  done < <(awk '
+      match($0, /^history_[0-9]+_(gpu_util|zfs|fail2ban)=/) {
+        n = substr($0, 9) + 0
+        key = substr($0, 1, RLENGTH - 1); sub(/^history_[0-9]+_/, "", key)
+        value = substr($0, RLENGTH + 1)
+        if (value == "" || value == "unknown" || (key in at && at[key] < n)) next
+        at[key] = n; newest[key] = value
+      }
+      END { for (key in newest) if (newest[key] ~ /^([0-9]+|healthy|not_healthy|banned [0-9]+)$/) print key }
+    ' "$STATE_DIR/history" 2>/dev/null)
+  answered history
+}
+
 # Print key=value with the value made safe for the format.
 kv() {
   local key="$1" val="$2"
@@ -821,9 +841,11 @@ probe_gpu() {
     case "$said" in *"No devices were found"*) node="" ;; esac
   elif command -v rocm-smi >/dev/null 2>&1; then
     tool=rocm-smi vendor=0x1002 node="$AMD_NODE"
-    out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
-    # Without a number it is asked again, for how it ends.
-    if [ -z "$out" ] && MUST_SUCCEED=1 run rocm-smi --showuse >/dev/null; then out=none; fi
+    # How it ends stands after its answer: without a number that decides.
+    # shellcheck disable=SC2016  # sh's own $?
+    said=$(TOOL_NAME=rocm-smi run sh -c 'rocm-smi --showuse; printf "\nended %s\n" "$?"') || said=""
+    out=$(grep 'GPU use' <<<"$said" | parse_gpu) || out=""
+    if [ -z "$out" ] && [ "${said##*$'\n'}" = "ended 0" ]; then out=none; fi
   else
     echo not_present; return
   fi
@@ -2207,6 +2229,7 @@ main() {
   # The settings are good, so what `refuse` told of them is over.
   rm -f "$STATE_DIR"/out.?????? "$STATE_DIR/settings" 2>/dev/null || true
   HUNG_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || HUNG_FILE=""
+  answered_before
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
   case "$host" in ''|*[!A-Za-z0-9._-]*|.*) die "unusable hostname '$host'" ;; esac
