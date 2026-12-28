@@ -1051,6 +1051,28 @@ Pass when stix is `still there` 7 seconds after HUP, with the dashboard on the s
 
 **Put back:** `tmux kill-session -t stix; mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`.
 
+#### D.20 · AD-20 · A signal during `stix status` (`silly_client`)
+
+This uses `shell`, `type`, `copies` and `after` from D.16; define them again in a new session. stix runs in tmux here too, because a shell script starts its background jobs with INT and QUIT ignored.
+
+```bash
+sums() { md5sum ~/.local/state/stix/problems.log ~/.cache/stix/*.vitals; }
+left() { echo "folders: $(ls -A ~/.cache/stix | grep -c '^\.incoming')"; }
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
+st; sums > /tmp/stixtest-sums
+sed -i 's/^hub=.*/hub=192.0.2.1/' ~/.config/stix/config
+for s in TERM HUP INT QUIT; do
+  echo "== $s"; shell; type 'clear; stix status' 2; copies; kill -$s $(pgrep -x stix); after
+done
+echo "== Ctrl-C"; shell; type 'clear; stix status' 2; copies; tmux send-keys -t stix C-c; after
+sums | diff /tmp/stixtest-sums - && echo same; left
+mv ~/stix-config.bak-stixtest ~/.config/stix/config
+st; left
+tmux kill-session -t stix; rm /tmp/stixtest-sums
+```
+
+Pass when `copies` is not 0 before each signal and 0 after it; each `show` has no line from stix, only the shell's own (such as `Terminated` or `^C`) and `rc=143`, `129`, `130`, `131` and for Ctrl-C `130`; then `same`; and the last `st` prints what the first did, at once, with the same `rc`, and `folders: 0` after it. An `.incoming` folder may be there before that `st`: the next check removes it.
+
 Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
 
 ## Report
