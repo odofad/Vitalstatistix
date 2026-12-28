@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{home, say, temp_beside, HOST_MAX, VITALS_USER};
+use super::account::{DESKTOPS, SERVERS};
+use super::{home, say, temp_beside, HOST_MAX};
 use crate::config::{self, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, ConfigLine};
@@ -14,7 +15,7 @@ pub(super) fn client_config() -> Result<PathBuf> {
 }
 
 /// One real check with the new config: the same fetch, lock and folders as `stix`
-/// and `stix status` use (audit A-M10).
+/// and `stix status` use.
 pub(super) fn test_pull() -> Result<()> {
     let paths = crate::check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
@@ -35,12 +36,23 @@ pub(super) fn test_pull() -> Result<()> {
     Ok(())
 }
 
+/// What setup does with the `desktop_user=` line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Desktops {
+    /// The hub let this client in there.
+    Open,
+    AsBefore,
+}
+
 /// `~/.config/stix/config` for a client: `old`, which [`checked_config`] has seen, with the address
 /// and the user in the lines that have them. Every other line stays as it is, where it is; what
 /// isn't there yet goes to the end. Of two `hub=` lines the checks go by the last, so both get the
 /// address: neither may say something that isn't so.
-pub(super) fn render_client_config(old: &str, hub: &str) -> String {
-    let own = [("hub=", hub), ("user=", VITALS_USER)];
+pub(super) fn render_client_config(old: &str, hub: &str, desktops: Desktops) -> String {
+    let mut own = vec![("hub=", hub), ("user=", SERVERS.user)];
+    if desktops == Desktops::Open {
+        own.push(("desktop_user=", DESKTOPS.user));
+    }
     let mut new = String::new();
     for line in old.split_inclusive('\n') {
         let said = line.trim();
@@ -94,7 +106,7 @@ pub(super) fn old_config(config: &Path) -> Result<(PathBuf, String)> {
 /// reads.
 fn checked_config(text: String) -> Result<String> {
     fetch::config_lines(&text, |_, _| Ok(()))?;
-    if render_client_config(&text, &"x".repeat(HOST_MAX)).len() as u64 > private::TEXT_MAX {
+    if render_client_config(&text, &"x".repeat(HOST_MAX), Desktops::Open).len() as u64 > private::TEXT_MAX {
         let why = "with setup's own lines it would be larger than 1 MB, which stix doesn't read; shorten its comments";
         return Err(Error::new(ErrorKind::BadInput, why));
     }
@@ -105,7 +117,7 @@ fn checked_config(text: String) -> Result<String> {
 pub(super) fn has_own_lines(text: &str) -> bool {
     let mut own = false;
     let all = fetch::config_lines(text, |_, what| {
-        own |= matches!(what, ConfigLine::Comment | ConfigLine::Expect(_));
+        own |= matches!(what, ConfigLine::Comment | ConfigLine::Expect(_) | ConfigLine::ExpectDesktop);
         Ok(())
     });
     all.is_ok() && own
@@ -134,12 +146,25 @@ mod tests {
             ("hub=b\n# or\nhub=c\nuser=x\n", "hub=10.77.0.1\n# or\nhub=10.77.0.1\nuser=vitals\n"),
             ("hub=b\r\nuser=x\r\n#c\r\n", "hub=10.77.0.1\r\nuser=vitals\r\n#c\r\n"),
         ] {
-            assert_eq!(render_client_config(old, "10.77.0.1"), new);
-            assert_eq!(render_client_config(new, "10.77.0.1"), new, "again changes nothing");
+            assert_eq!(render_client_config(old, "10.77.0.1", Desktops::AsBefore), new);
+            assert_eq!(render_client_config(new, "10.77.0.1", Desktops::AsBefore), new, "again changes nothing");
             let read = fetch::parse_config(new).unwrap();
-            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.77.0.1", VITALS_USER));
+            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.77.0.1", SERVERS.user));
             assert_eq!(read.expect, fetch::parse_config(&(old.to_string() + "\nhub=a")).unwrap().expect);
         }
+    }
+
+    /// The line for the desktops comes only once the hub let this client in there, and then stays.
+    #[test]
+    fn the_desktops_line_comes_when_they_are_open() {
+        let old = "# mine\nhub=a\nuser=vitals\nexpect=web01\nexpect_desktop=pc1\n";
+        let new = render_client_config(old, "a", Desktops::Open);
+        assert_eq!(new, format!("{old}desktop_user=vitals-desktops\n"));
+        for again in [Desktops::Open, Desktops::AsBefore] {
+            assert_eq!(render_client_config(&new, "a", again), new);
+        }
+        assert_eq!(render_client_config(old, "a", Desktops::AsBefore), old, "an older hub");
+        assert!(fetch::parse_config(&new).is_ok());
     }
 
     /// Setting up again keeps what the operator wrote, or changes nothing at all.
@@ -150,7 +175,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config");
         // What the file says after setup, for the hub `new`.
-        let kept_in = |path: &Path| old_config(path).map(|(_, old)| render_client_config(&old, "new"));
+        let kept_in =
+            |path: &Path| old_config(path).map(|(_, old)| render_client_config(&old, "new", Desktops::AsBefore));
         let kept = |old: &[u8]| {
             fs::write(&path, old).unwrap();
             let kept = kept_in(&path).map_err(|e| e.to_string());
@@ -235,7 +261,9 @@ mod tests {
         let longest = format!("{0}.{0}.{0}.{1}", "a".repeat(63), "a".repeat(61));
         assert!(validate_host(&longest).is_ok() && validate_host(&(longest.clone() + "a")).is_err());
         assert_eq!(longest.len(), HOST_MAX);
-        assert!(render_client_config(&check("one with room").unwrap().1, &longest).len() <= 1024 * 1024);
+        assert!(
+            render_client_config(&check("one with room").unwrap().1, &longest, Desktops::Open).len() <= 1024 * 1024
+        );
         // Every one of many such lines grows.
         fs::write(&path, "hub=a\n".repeat(5000)).unwrap();
         refused("many addresses", "larger than 1 MB, which stix doesn't read");

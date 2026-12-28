@@ -103,7 +103,7 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
             out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
         }
     }
-    // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
+    // One line per unit, up to a limit; the rest fold into one line.
     for unit in failed_units(v, 0).into_iter().flatten().take(MAX_UNITS) {
         out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
     }

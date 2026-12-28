@@ -12,6 +12,7 @@
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
 #   home_pct (only when /home is a local file system of its own);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
+#   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe;
 #   web_N_name, web_N_addr and web_N_note for N = 1 .. 20: the programs with a web page.
@@ -19,7 +20,9 @@
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
 #     failed_logins gpu_util smart, and home_pct when there was one
 #
-# Config: /etc/default/stix (STIX_ROLE=hub|node, STIX_HUB_HOST, STIX_HUB_USER).
+# Config: /etc/default/stix (STIX_ROLE=hub|node|desktop, STIX_HUB_HOST, STIX_HUB_USER). A desktop
+# reports like a node, but to an account of its own on the hub. It is silent while the hub can't be
+# reached, its last login is the one at the login screen, and /etc/stix/ignored_units counts.
 # No role set means a client-only machine: exit quietly.
 #
 # The history keys are exactly the keys built into "current" in main.
@@ -34,10 +37,16 @@ readonly SCHEMA=1
 readonly HISTORY_MAX=12
 
 CONFIG_FILE="${STIX_CONFIG:-/etc/default/stix}"
+# Set when `stix setup` asks about that file.
+ASKED=""
+# What some editors put at the start of a file.
+readonly BOM=$'\xEF\xBB\xBF'
 STATE_DIR="${STIX_STATE_DIR:-/var/lib/stix}"
 # The hub's own disk path, and the same folder as the chrooted vitals account sees it.
 HUB_DIR="${STIX_HUB_DIR:-/var/server-status/files}"
 REMOTE_DIR="/files"
+# The exit status of a desktop's run that couldn't reach the hub; src/setup/node.rs knows it too.
+readonly NOT_REACHED=75
 NODE_KEY="${STIX_NODE_KEY:-/etc/stix/node_key}"
 KNOWN_HOSTS="${STIX_KNOWN_HOSTS:-/etc/stix/known_hosts}"
 LOCK_FILE="${STIX_LOCK:-/run/stix.lock}"
@@ -45,6 +54,8 @@ APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
 # The machine's own list of web pages, beside the ones that are found.
 WEB_LIST="${STIX_WEB_LIST:-/etc/stix/web_addresses}"
+# A desktop's own list of units whose failure is no problem.
+UNIT_LIST="${STIX_IGNORED_UNITS:-/etc/stix/ignored_units}"
 # In front of every path of the programs whose web pages are looked for; for the tests.
 WEB_ROOT="${STIX_WEB_ROOT:-}"
 # For all of that search together, what is kept of it for the accounts' own programs, and how much
@@ -75,7 +86,7 @@ APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
 FSTAB=/etc/fstab
 # The accounts stix and syncstix log in with, every few minutes or less: not people.
-SERVICE_ACCOUNTS="vitals stix syncstix"
+SERVICE_ACCOUNTS="vitals vitals-desktops stix syncstix"
 # Global, not local to main: the EXIT trap runs after main returns.
 OUT_FILE=""
 
@@ -111,18 +122,27 @@ on_exit() {
 # Sets NOW, the seconds since boot, for a time limit. Bash's SECONDS goes by the wall clock and jumps
 # when that is set, so it only helps out when UPTIME can't be read, isn't a number or stands still:
 # then the seconds since the last good reading are its, so that every limit still comes.
+# UPTIME has hundredths, so two readings can be alike only when they are that close. It stands still when
+# it reads the same UPTIME_TRIES times in a row, which takes longer than a hundredth on any machine, and
+# no clock is asked. That is only tried when SECONDS says that time went by.
 NOW=0
-UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0
+UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0 UPTIME_STILL=""
+readonly UPTIME_TRIES=1000
 uptime_now() {
-  local text="" up passed
-  { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
-  up="${text%%[. ]*}"
-  # It has hundredths, so it reads differently each time. Never taken as octal.
-  if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
-    UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS NOW=$((10#$up))
-    return 0
-  fi
-  passed=$((SECONDS - UPTIME_SECONDS))
+  local text up passed tries=0
+  while :; do
+    text=""
+    { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
+    up="${text%%[. ]*}"
+    # Never taken as octal.
+    if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+      UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS UPTIME_STILL="" NOW=$((10#$up))
+      return 0
+    fi
+    passed=$((SECONDS - UPTIME_SECONDS))
+    if [ -z "$text" ] || [ "$text" != "$UPTIME_LAST" ] || [ -n "$UPTIME_STILL" ] || [ "$passed" -eq 0 ]; then break; fi
+    tries=$((tries + 1)); [ "$tries" -lt "$UPTIME_TRIES" ] || UPTIME_STILL=yes
+  done
   # The clock was set back: from here on, then.
   if [ "$passed" -lt 0 ]; then UPTIME_NOW=$NOW UPTIME_SECONDS=$SECONDS passed=0; fi
   NOW=$((UPTIME_NOW + passed))
@@ -447,14 +467,17 @@ LOGIN_RECORDS=(_SYSTEMD_UNIT=systemd-logind.service MESSAGE_ID=8d45620c1a4348dbb
 # the escapes only \\ is read (DOM\user from winbind); a value with another one is no name.
 # TYPE is `tty` over SSH as well as on the console, and the seat isn't recorded. LEADER is the
 # process that logged the user in; over SSH, sshd's "Accepted" line has that number as its _PID.
+# With the argument `graphical` only a session on a graphical screen counts, which logind calls x11,
+# wayland or mir: that is what a display manager opens for a person.
 parse_session_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " '
+  awk -v service=" $SERVICE_ACCOUNTS " -v graphical="${1:-}" '
        function field(name) {
          if (!match($0, "\"" name "\" ?: ?\"([^\"\\\\]|\\\\\\\\)*\"")) return ""
          name = substr($0, RSTART, RLENGTH - 1); sub(/^"[^"]*" ?: ?"/, "", name)
          gsub(/\\\\/, "\\", name); return name
        }
        { user = field("USER_ID"); class = field("CLASS"); at = substr(field("__REALTIME_TIMESTAMP"), 1, 10)
+         if (graphical && field("TYPE") !~ /^(x11|wayland|mir)$/) next
          if (user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
              word[2] ~ /^(publickey|password|keyboard-interactive.*)$/) { user = word[4]; class = "user" }
          if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) { print user, "@" at; exit }
@@ -503,7 +526,7 @@ parse_failed_logins() {
 
 # sudo journal lines (short-iso): who used sudo and when, for the last 5 uses,
 # "user UTC-time" records "|"-separated, or nothing. Command lines are left out:
-# any vitals key can read every file on the hub (audit M5).
+# any vitals key can read every file on the hub.
 parse_sudo() {
   local t user out=""
   while read -r t _ _ user _; do
@@ -601,17 +624,32 @@ probe_sudo() {
 # Both list the newest first and hold every kind of login, so one found before the time ran
 # out stands; none found is then `unknown`, not `none`, and the journal can't settle it for
 # `last`.
+# journal_login HOW MATCH...: puts the newest login of those records into the caller's `line`, empty when
+# there is none. HOW is for parse_session_login. Fails when the journal gave no whole answer.
+journal_login() {
+  local how="$1" fields=MESSAGE,USER_ID,CLASS
+  shift
+  [ -z "$how" ] || fields+=,TYPE
+  IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
+    --output-fields="$fields" "$@" | parse_session_login "$how") || wait "$!"
+}
+
+# On a desktop: the last person at the login screen, whoever came over SSH since. Only when there was
+# none, whoever a server would name.
 probe_last_login() {
   local line="" user when
-  if command -v last >/dev/null 2>&1; then
+  if [ "${STIX_ROLE:-}" = desktop ] && command -v journalctl >/dev/null 2>&1; then
+    journal_login graphical "${LOGIN_RECORDS[@]:0:2}" || { echo unknown; return; }
+  fi
+  if [ -n "$line" ]; then :
+  elif command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
     # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
     IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login) \
       || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
-      --output-fields=MESSAGE,USER_ID,CLASS "${LOGIN_RECORDS[@]}" | parse_session_login) || wait "$!" || { echo unknown; return; }
+    journal_login "" "${LOGIN_RECORDS[@]}" || { echo unknown; return; }
     [ -n "$line" ] || journal_there || { echo unknown; return; }
   elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
     echo unknown; return
@@ -787,7 +825,7 @@ probe_smart() {
 # App names: 1-32 of [a-z0-9-], starting with a letter or digit.
 valid_app_name() {
   # Not ending in -problems: app_<name>_problems is the problems key of app <name>, so
-  # such an app would hide itself or clash with another (audit A-M6).
+  # such an app would hide itself or clash with another.
   [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] && [[ "$1" != *-problems ]]
 }
 
@@ -1479,39 +1517,49 @@ parse_web_list() {
     }'
 }
 
-# The machine's own list, parsed; "bad|0|REASON" when the whole file is ignored.
-web_list() {
-  local facts text read=(dd if="$WEB_LIST")
+NOT_READ="could not be read"
+# own_list FILE PARSER: a list of this machine's admin, parsed; "bad|0|REASON" when the whole file is
+# ignored. Only inside `in_time`.
+own_list() {
+  local file="$1" parser="$2" facts text read=(dd if="$1")
   # shellcheck disable=SC2206  # words of our own
   read+=($WEB_DD)
-  facts=$(file_facts "$WEB_LIST") || return 0
+  facts=$(file_facts "$file") || return 0
   if ! trusted "$facts" regular; then
     facts=$(untrusted_reason "$facts"); echo "bad|0|${facts#registration }"
-  elif ! root_only "$WEB_LIST"; then echo "bad|0|in a folder that others than root can change"
-  elif [ "$(stat -c %s -- "$WEB_LIST")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
-  elif text=$(web_run list 1 "${read[@]}" | tr -d '\000' | parse_web_list); then [ -z "$text" ] || printf '%s\n' "$text"
-  else echo "bad|0|could not be read"
+  elif ! root_only "$file"; then echo "bad|0|in a folder that others than root can change"
+  elif [ "$(stat -c %s -- "$file")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
+  elif text=$(web_run list 1 "${read[@]}" | tr -d '\000' | "$parser"); then [ -z "$text" ] || printf '%s\n' "$text"
+  else echo "bad|0|$NOT_READ"
   fi
 }
 
-# The "bad" lines of web_list on stdin, as people read them.
-web_list_faults() {
-  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3 "; entries that it hides may show"; next } { print "line " $2 ": " $3 }'
+# list_faults MEANING: the "bad" lines of own_list on stdin, as people read them. MEANING: what follows
+# when the whole file is ignored.
+list_faults() {
+  awk -F'|' -v meaning="$1" '$1 != "bad" { next } $2 == 0 { print "ignored: " $3 "; " meaning; next } { print "line " $2 ": " $3 }'
 }
 
-# note_web_list PARSED: tells the journal once per change of the machine's own list what is wrong
-# in it. That is not worth a mail from cron. The file as it was then is kept in STATE_DIR, and
-# where that can't be written nothing is told, or it would be told again in every run.
-note_web_list() {
-  local file="$STATE_DIR/web_list" now last="" tmp faults
-  now=$(stat -c '%d %i %u %a %s %y %z' -- "$WEB_LIST" 2>/dev/null) || { rm -f "$file"; return 0; }
+# note_list FILE NAME FAULTS PARSED: tells the journal once per change of the machine's own list what is
+# wrong in it, as the function FAULTS puts it. That is not worth a mail from cron. The file as it was
+# then is kept in STATE_DIR as NAME, and where that can't be written nothing is told, or it would be
+# told again in every run. That it could not be read has nothing to do with a change: it is told when it
+# begins, which NAME.unread remembers, and again only after it could be read.
+note_list() {
+  local list="$1" file="$STATE_DIR/$2" now last="" tmp faults
+  now=$(stat -c '%d %i %u %a %s %y %z' -- "$list" 2>/dev/null) || { rm -f "$file" "$file.unread"; return 0; }
+  if [ "$4" = "bad|0|$NOT_READ" ]; then file+=.unread now=unread; else rm -f "$file.unread"; fi
   if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
   [ "$now" != "$last" ] || return 0
   tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
   if ! printf '%s\n' "$now" > "$tmp" || ! mv -fT "$tmp" "$file"; then rm -f "$tmp"; return 0; fi
-  faults=$(printf '%s\n' "$1" | web_list_faults | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
-  [ -z "$faults" ] || web_run journal 2 systemd-cat -t stix -p warning printf '%s\n' "$WEB_LIST: $faults" > /dev/null || true
+  faults=$(printf '%s\n' "$4" | "$3" | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
+  [ -z "$faults" ] || web_run journal 2 systemd-cat -t stix -p warning printf '%s\n' "$list: $faults" > /dev/null || true
 }
+
+web_list() { own_list "$WEB_LIST" parse_web_list; }
+web_list_faults() { list_faults "entries that it hides may show"; }
+note_web_list() { note_list "$WEB_LIST" web_list web_list_faults "$1"; }
 
 # web_table: the search's lines and those of the machine's own list on stdin -> the web_N_* keys.
 # Whatever stands in an address or a note that doesn't belong there makes it unknown. No awk: it
@@ -1616,14 +1664,14 @@ heard() {
   part=""
 }
 
-# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS, and ends it with all that it
-# started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
+# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS from the caller's NOW, and ends it
+# with all that it started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
 # `over` is empty when it was ended, and `done_homes` when it hadn't come so far.
 in_time() {
   local from="" leader="" part="" end sig
   # shellcheck disable=SC2064  # this signal, now
   for sig in INT TERM HUP; do trap "search_interrupted $sig" "$sig"; done
-  uptime_now; end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
+  end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
   # With job control the search gets a process group of its own, whose number it tells first. Inside it
   # that is off again, see `limited`. Where nobody listens any more it doesn't begin. It holds neither
   # the lock nor cron's mail.
@@ -1666,31 +1714,154 @@ probe_web() {
   printf '%s' "$found" | web_table
 }
 
-# For `stix setup node`: what is wrong in the machine's own list, if anything. Under the same limit.
-check_web_list() {
+# check_list LIST FAULTS FILE: for `stix setup`: what is wrong in one of the machine's own lists, if
+# anything. Two functions of ours, and the list's file. Under the same limit; past it, it says so and fails.
+check_list() {
   # shellcheck disable=SC2034  # `heard` sets them
   local found="" over="" done_homes=""
   uptime_now; WEB_END=$((NOW + WEB_SECONDS))
-  in_time list_faults
+  in_time checked "$1" "$2"
+  [ -n "$over" ] || die "could not check $3 in time"
   printf '%s' "$found"
 }
-list_faults() { web_list | web_list_faults; }
+checked() { "$1" | "$2"; }
+
+# --- a desktop's ignored units -------------------------------------------------
+
+# The list on stdin (docs/formats.md) -> "unit|NAME" and "bad|LINE|REASON" lines.
+parse_unit_list() {
+  awk '
+    function bad(why) { print "bad|" NR "|" why }
+    { sub(/\r$/, ""); sub(/^[ \t]*#.*/, ""); sub(/[ \t]+#.*/, ""); gsub(/^[ \t]+|[ \t]+$/, "") }
+    $0 == "" { next }
+    /[ \t]/ { bad("more than one name"); next }
+    /[*?\[\]]/ { bad("a pattern; only whole names count"); next }
+    /[^A-Za-z0-9:_.\\@-]/ { bad("not a unit name"); next }
+    !/\.(service|socket|device|mount|automount|swap|target|path|timer|slice|scope)$/ { $0 = $0 ".service" }
+    length($0) > 255 { bad("longer than 255 characters"); next }
+    /^[.@]/ { bad("not a unit name"); next }
+    /@\.[a-z]+$/ { bad("a template; name the unit made from it, as in NAME@this.service"); next }
+    { print "unit|" $0 }'
+}
+unit_list() { own_list "$UNIT_LIST" parse_unit_list; }
+unit_list_faults() { list_faults "every failed unit counts"; }
+
+# What `in_time` runs: the list, and a word to the journal.
+unit_search() {
+  local list
+  WEB_END="$1"
+  list=$(unit_list) || list=""
+  [ -z "$list" ] || printf '%s\n' "$list"
+  note_list "$UNIT_LIST" ignored_units unit_list_faults "$list"
+}
+
+# split_failed UNITS: puts those that the list names into FAILED_IGNORED and the others into FAILED, both
+# as names with a space between. UNITS is what probe_failed_units said; without a list that is read, all
+# of it stays.
+FAILED="" FAILED_IGNORED=""
+split_failed() {
+  local found="" over="" done_homes="" unit units WEB_SECONDS=5
+  FAILED="$1" FAILED_IGNORED=""
+  case "$1" in none|unknown) ;; *) FAILED="" ;; esac
+  uptime_now
+  in_time unit_search "$((NOW + WEB_SECONDS))"
+  [ -z "$FAILED" ] || return 0
+  read -ra units <<<"$1"
+  for unit in "${units[@]}"; do
+    case $'\n'"$found" in
+      *$'\n'"unit|$unit"$'\n'*) FAILED_IGNORED+="${FAILED_IGNORED:+ }$unit" ;;
+      *) FAILED+="${FAILED:+ }$unit" ;;
+    esac
+  done
+  FAILED="${FAILED:-none}"
+}
 
 # --- config and delivery -------------------------------------------------------
 
-# Read STIX_* settings without executing the file.
+# refuse REASON: the settings can't be gone by. On stderr in every run, which cron mails, and once per
+# change of the file in the journal too. `stix setup`, which asks, shows it itself.
+refuse() {
+  local file="$STATE_DIR/settings" now last=""
+  if [ -z "$ASKED" ] && mkdir -p "$STATE_DIR" 2>/dev/null && chmod 700 "$STATE_DIR" 2>/dev/null; then
+    now=$(stat -L -c '%d %i %u %a %s %y %z' -- "$CONFIG_FILE" 2>/dev/null) || now=none
+    if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
+    # Where it can't be kept nothing is told, or it would be told again in every run.
+    if [ "$now" != "$last" ] && printf '%s\n' "$now" 2>/dev/null > "$file.tmp" && mv -fT "$file.tmp" "$file" 2>/dev/null; then
+      timeout -k 1 5 systemd-cat -t stix -p warning printf '%s\n' "$1" > /dev/null 2>&1 < /dev/null || true
+    fi
+  fi
+  die "$1"
+}
+
+# Read STIX_* settings without executing the file. This is the one rule for what a machine is:
+# `stix setup` asks for it here (`--settings`). Lines are read as 0.1.5 did, so that a machine that
+# reported goes on reporting: NAME=VALUE from the start of the line, with or without double quotes, and
+# the last one counts. All else is passed over. Only where that gives no role is a line refused that
+# was meant to give one: such a file must not pass for one of a machine that isn't set up.
 load_config() {
-  local k v
-  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:-vitals}"
-  [ -f "$CONFIG_FILE" ] || return 0
-  while IFS='=' read -r k v; do
-    v="${v%\"}"; v="${v#\"}"
-    case "$k" in
-      STIX_ROLE) STIX_ROLE="$v" ;;
-      STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
-      STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+  local k v line
+  STIX_ROLE="${STIX_ROLE:-}"; STIX_HUB_HOST="${STIX_HUB_HOST:-}"; STIX_HUB_USER="${STIX_HUB_USER:--}"
+  ROLES=0
+  # A link to /dev/null is a file with nothing in it.
+  if [ ! -c "$CONFIG_FILE" ] && { [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; }; then
+    if [ ! -f "$CONFIG_FILE" ] || [ ! -r "$CONFIG_FILE" ]; then refuse "$CONFIG_FILE is no file that can be read"; fi
+    while IFS='=' read -r k v; do
+      v="${v%\"}"; v="${v#\"}"
+      case "$k" in
+        STIX_ROLE) STIX_ROLE="$v"; ROLES=$((ROLES + 1)) ;;
+        STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
+        STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+      esac
+    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+    if [ -z "$STIX_ROLE" ]; then
+      line=$(grep -aiE "^($BOM)?[[:space:]]*(export[[:space:]]+(.*[[:space:]])?)?STIX_ROLE[[:space:]]*=[[:space:]\"']*[a-z]" "$CONFIG_FILE" \
+        | grep -avE -m 1 '^STIX_ROLE=') || line=""
+      [ -z "$line" ] || refuse "$CONFIG_FILE: the line '$(one_line "${line:0:80}")' gives no role; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, from the start of the line"
+    fi
+  fi
+  case "$STIX_ROLE:$STIX_HUB_HOST$STIX_HUB_USER" in
+    :*|hub:*) ;;
+    *$'\r'*) refuse "$CONFIG_FILE has Windows line ends; save it with Unix ones (\`sudo sed -i 's/\\r\$//' $CONFIG_FILE\` does that)" ;;
+  esac
+  case "$STIX_ROLE" in
+    ''|hub|node|desktop) ;;
+    *) refuse "unknown STIX_ROLE '$(one_line "${STIX_ROLE:0:80}")' in $CONFIG_FILE; it must be hub, node or desktop, with nothing before or after it" ;;
+  esac
+  # Not said. An empty one is a mistake, which deliver_node tells.
+  case "$STIX_HUB_USER $STIX_ROLE" in
+    '- desktop') STIX_HUB_USER=vitals-desktops ;;
+    '- '*) STIX_HUB_USER=vitals ;;
+  esac
+}
+
+# unreachable TEXT: whether that, all that scp and ssh said, means that the hub can't be reached: no name,
+# no route, refused, or no answer in time. ssh's own words, each a line of its own (LC_ALL=C). With
+# any other line in it, such as a refused key after a first address that didn't answer, it isn't that.
+unreachable() {
+  local line seen=""
+  while IFS= read -r line; do
+    case "${line%$'\r'}" in
+      'ssh: Could not resolve hostname '*': '*) seen=yes ;;
+      'ssh: connect to host '*' port '*': '*)
+        case "${line##*: }" in
+          'No route to host'*|'Connection refused'*|'Connection timed out'*|'Network is unreachable'*|'Network is down'*|'Host is down'*) seen=yes ;;
+          *) return 1 ;;
+        esac ;;
+      'Connection timed out during banner exchange') seen=yes ;;
+      ''|'Connection to '*' port '*' timed out'|'scp: Connection closed'|'lost connection') ;;
+      *) return 1 ;;
     esac
-  done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+  done <<<"$1"
+  [ -n "$seen" ]
+}
+
+# For `stix setup`: what this machine is and reports to, by its file alone, and how many lines give a
+# role when that is more than one.
+say_settings() {
+  STIX_ROLE="" STIX_HUB_HOST="" STIX_HUB_USER="" ASKED=yes
+  load_config
+  printf 'role=%s\nhub=%s\n' "$STIX_ROLE" "$STIX_HUB_HOST"
+  [ "$ROLES" -lt 2 ] || printf 'roles=%s\n' "$ROLES"
 }
 
 deliver_node() {
@@ -1698,7 +1869,7 @@ deliver_node() {
   case "$STIX_HUB_HOST" in ''|-*|*[!A-Za-z0-9.:-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
   case "$STIX_HUB_HOST" in *:*) target="[$STIX_HUB_HOST]" ;; *) target="$STIX_HUB_HOST" ;; esac
   case "$STIX_HUB_USER" in ''|*[!a-z0-9_-]*) die "bad STIX_HUB_USER in $CONFIG_FILE" ;; esac
-  [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup node)"
+  [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup $STIX_ROLE)"
   chmod 640 "$file"
   # scp's and ssh's messages are folded into our single error line (one stderr line per failure);
   # no -q, which would hide ssh's reason ("Connection timed out", "Host key verification failed").
@@ -1708,6 +1879,12 @@ deliver_node() {
       -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes \
       "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
   rc=$?
+  # A desktop is away from its hub now and then: the next run tries again. Whoever runs this by hand is
+  # told, and `stix setup` by the exit status.
+  if [ "$STIX_ROLE" = desktop ] && [ "$rc" -eq 255 ] && unreachable "$err"; then
+    [ ! -t 2 ] || echo "collect_vitals: the hub can't be reached: $(one_line "$err")" >&2
+    exit "$NOT_REACHED"
+  fi
   [ "$rc" -eq 124 ] && err="timed out after 60 s"
   die "scp to ${STIX_HUB_USER}@${STIX_HUB_HOST} failed: $(one_line "${err:-exit $rc}")"
 }
@@ -1716,8 +1893,8 @@ deliver_hub() {
   local file="$1" host="$2" tmp
   # The temp file goes in the folder above, which only root can write (the chroot,
   # /var/server-status). In $HUB_DIR the vitals account could swap it for a symlink
-  # between install's chown and chmod, and root would chmod the link's target
-  # (audit A-S1). The rename into $HUB_DIR replaces a link, never follows one.
+  # between install's chown and chmod, and root would chmod the link's target.
+  # The rename into $HUB_DIR replaces a link, never follows one.
   tmp="${HUB_DIR%/*}/.${host}.tmp"
   if is_root; then
     install -o vitals -g vitals -m 640 "$file" "$tmp" 2>/dev/null \
@@ -1733,17 +1910,15 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local up_s uptime_h ips hung current history_old history_count ring
+  local uptime_h ips hung current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
     '')
       # Not set up: nothing to do. But a node key without a role means the settings were
       # removed (apt purge, then install again): say so instead of stopping quietly.
-      [ -e "$NODE_KEY" ] && die "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again"
+      [ -e "$NODE_KEY" ] && refuse "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
       exit 0 ;;
-    hub|node) ;;
-    *) die "unknown STIX_ROLE '$STIX_ROLE' in $CONFIG_FILE" ;;
   esac
 
   exec 9>"$LOCK_FILE"
@@ -1752,7 +1927,8 @@ main() {
   mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
   # Left by a run that was killed; the lock says that none is busy now.
   # A folder with such a name is no reason to stop.
-  rm -f "$STATE_DIR"/out.?????? 2>/dev/null || true
+  # The settings are good, so what `refuse` told of them is over.
+  rm -f "$STATE_DIR"/out.?????? "$STATE_DIR/settings" 2>/dev/null || true
   HUNG_FILE=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || HUNG_FILE=""
 
   host="${STIX_HOSTNAME:-$(hostname -s)}"
@@ -1767,9 +1943,12 @@ main() {
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
   root_pct=$(probe_root_pct)
   home_pct=$(probe_home_pct)
-  up_s=$(awk '{ print int($1) }' /proc/uptime)
-  uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
+  uptime_now
+  uptime_h=unknown
+  [ -z "$UPTIME_LAST" ] || uptime_h="$((NOW / 86400))d $(((NOW % 86400) / 3600))h"
   ips=$(probe_ips)
+  FAILED=$(probe_failed_units)
+  [ "$STIX_ROLE" != desktop ] || split_failed "$FAILED"
 
   current=$(
     kv timestamp "$ts"
@@ -1779,7 +1958,7 @@ main() {
     kv root_pct "$root_pct"
     [ -z "$home_pct" ] || kv home_pct "$home_pct"
     kv zfs "$(probe_zfs)"
-    kv failed_units "$(probe_failed_units)"
+    kv failed_units "$FAILED"
     kv failed_logins "$(probe_failed_logins)"
     kv gpu_util "$(probe_gpu)"
     kv smart "$(probe_smart)"
@@ -1811,6 +1990,7 @@ main() {
     # After the last probe, so none is missed.
     hung=$(probes_hung)
     [ -z "$hung" ] || kv probes_hung "$hung"
+    [ -z "$FAILED_IGNORED" ] || kv failed_units_ignored "$FAILED_IGNORED"
     probe_apps
     # Whatever goes wrong in there, the report is worth more.
     if [ "$STIX_ROLE" = hub ]; then probe_web "" "$ips" || true; else probe_web "$STIX_HUB_HOST" "$ips" || true; fi
@@ -1833,7 +2013,9 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    --check-web-list) check_web_list ;;
+    --check-web-list) check_list web_list web_list_faults "$WEB_LIST" ;;
+    --check-ignored-units) check_list unit_list unit_list_faults "$UNIT_LIST" ;;
+    --settings) say_settings ;;
     *) main "$@" ;;
   esac
 fi

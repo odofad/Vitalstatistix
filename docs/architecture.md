@@ -43,7 +43,7 @@ last line end=1              vitals                                       dashbo
 | `web.rs` | the web pages in a server's file, checked again, and what `stix web` prints |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
 | `setup.rs` | what the setup commands share: questions, checks of names, writing a file as root |
-| `setup/` | `hub` (`setup hub`, `hub add-key`, `hub forget`), `join` (what `setup node` and `setup client` share: the key, the hub's fingerprint, registering), `node` and `client` (what each writes) |
+| `setup/` | `hub` (`setup hub`), `keys` (`hub add-key`, `hub forget`), `account` (the hub's two accounts, for servers and for desktops), `stix.conf` (the sshd text for them), `login` (whether the hub's ssh settings let both in), `join` (what `setup node`, `setup desktop` and `setup client` share: the key, the hub's fingerprint, registering), `node` (a node or a desktop) and `client` (what each writes) |
 | `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
@@ -105,13 +105,15 @@ is judged, and the cache, its records and the log stay as they are.
 | `/usr/lib/stix/collect_vitals.sh` | the collector | package |
 | `/etc/cron.d/stix` | runs the collector every 10 minutes | package |
 | `/etc/default/stix` | the machine's role and hub | `stix setup` |
-| `/etc/stix/node_key`, `known_hosts` | a node's key and the hub's host key | `stix setup node` |
+| `/etc/stix/node_key`, `known_hosts` | a node's or desktop's key and the hub's host key | `stix setup node`, `stix setup desktop` |
 | `/etc/stix/apps.d/` | app health registrations | other packages, root |
 | `/etc/stix/web_addresses` | the server's own list of web pages, if it has one | an admin, by hand |
+| `/etc/stix/ignored_units` | a desktop's failed units that are no problem, if it has any | an admin, by hand |
 | `/var/lib/stix/` | the collector's history, daily SMART result, which tools are stuck (`stuck.<tool>`), and which own list of web pages the journal was told about | collector |
 | `/var/server-status/files/` | every server's file (hub) | `vitals` account |
-| `/etc/stix/authorized_keys/vitals` | the hub's key list | `hub add-key`, `hub forget` |
-| `/etc/ssh/sshd_config.d/stix.conf` | the `vitals` lock-down | `stix setup hub` |
+| `/var/desktop-status/files/` | every desktop's file (hub) | `vitals-desktops` account |
+| `/etc/stix/authorized_keys/vitals`, `vitals-desktops` | the hub's key lists | `hub add-key`, `hub forget` |
+| `/etc/ssh/sshd_config.d/stix.conf` | the lock-down of both accounts | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
 | `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits`, `.future`; mode 700 | client |
 | `~/.local/state/stix/problems.log` | the problem log; mode 600, its folder 700 | client |
@@ -121,7 +123,9 @@ is judged, and the cache, its records and the log stay as they are.
 - Vitals files are untrusted everywhere they are read: sizes and lines are capped, control
   characters stripped, names checked, and nothing from a file is passed to a tool unless it is
   checked first (ping takes only a parsed IP address).
-- Root never writes through a path the `vitals` account can change (security audits S1 and
+- A desktop's key and a server's open different accounts on the hub, each locked into its own
+  folder; only a client's key opens both (`docs/PLAN.md`, "Hub").
+- Root never writes through a path that one of those accounts can change (security audits S1 and
   A-S1: the hub's own file is written in the root-owned folder above `files/`, then moved in).
 - App health files are read as `nobody`, so they show nothing a normal user could not read.
 - The settings of a program with a web page are read with the rights of the account that runs it,

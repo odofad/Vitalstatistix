@@ -9,7 +9,7 @@ must leave a machine exactly as that script does.
 
 ## The package
 
-- One binary package, `stix`, for every role (hub, node, client). 0.1.4 was released for
+- One binary package, `stix`, for every role (hub, node, desktop, client). 0.1.4 was released for
   Ubuntu 26.04 (resolute), 0.1.5 for 26.04 and 26.10 (stonking). The nightly and the stable build are both for
   these two; the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
@@ -83,19 +83,19 @@ Some tools the collector uses are not in the list:
 ## Maintainer scripts
 
 - **postinst:** nothing is required. Don't create users, keys or folders: `stix setup hub`,
-  `stix setup node` and `stix setup client` do that, and only when the admin runs them.
+  `stix setup node`, `stix setup desktop` and `stix setup client` do that, and only when the admin runs them.
   Print the same hint as the installer if you like:
-  `next: sudo stix setup hub (on the hub), sudo stix setup node (servers), stix setup client (clients)`.
+  `next: sudo stix setup hub (on the hub), sudo stix setup node (servers), sudo stix setup desktop (desktops), stix setup client (clients)`.
 - **remove:** the shipped files go. `/etc/cron.d/stix` is a conffile, so dpkg keeps it until
   purge; its line runs the collector only if it is installed (`[ -x … ] && …`).
 - **purge:** also remove what the collector keeps for itself: `/etc/default/stix`,
   `/var/lib/stix`, `/run/stix.lock`. Leave alone, because they belong to the hub or to the
   admin's setup, not to the package:
-  - `/etc/stix/` (a node's key and the hub's host key, the hub's key list, `apps.d`
-    registrations made by other packages, a server's own list `web_addresses`)
-  - `/var/server-status/` (every server's file on the hub)
-  - the `vitals` user and `/etc/ssh/sshd_config.d/stix.conf` (the hub's lock-down; removing
-    it without the user would be the wrong half to remove)
+  - `/etc/stix/` (a node's key and the hub's host key, the hub's key lists, `apps.d`
+    registrations made by other packages, a machine's own lists `web_addresses` and `ignored_units`)
+  - `/var/server-status/` and `/var/desktop-status/` (every machine's file on the hub)
+  - the `vitals` and `vitals-desktops` users and `/etc/ssh/sshd_config.d/stix.conf` (the hub's lock-down; removing
+    it without the users would be the wrong half to remove)
   - each user's `~/.config/stix`, `~/.cache/stix`, `~/.local/state/stix`
 
   Say in `debian/README.Debian` how to remove those by hand on a retired hub.

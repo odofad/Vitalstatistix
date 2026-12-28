@@ -1,75 +1,128 @@
 //! A machine that reports, which the hub does too: its role, the collector, its list of web pages.
 
-use std::fs;
-use std::io;
 use std::path::Path;
 
-use super::say;
+use super::account::{Account, DESKTOPS, SERVERS};
+use super::{say, Machine, DEFAULT_FILE};
 use crate::cmd;
-use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
-/// A machine's own list of web pages (`WEB_LIST` in the collector).
-const WEB_LIST: &str = "/etc/stix/web_addresses";
+/// The collector's exit status when a desktop can't reach the hub (`NOT_REACHED` there). It prints
+/// nothing then, since a desktop is often away from its hub.
+const NOT_REACHED: i32 = 75;
 
-/// The hub a node reports to, when `default_file` says this machine is a node.
+/// A list that the machine's admin writes, and how the collector is asked what is wrong in it.
+pub(super) struct OwnList {
+    file: &'static str,
+    check: &'static str,
+}
+
+/// A machine's own list of web pages (`WEB_LIST` in the collector).
+pub(super) const WEB_LIST: OwnList = OwnList { file: "/etc/stix/web_addresses", check: "--check-web-list" };
+/// A desktop's list of units whose failure is no problem (`UNIT_LIST` in the collector).
+pub(super) const IGNORED_UNITS: OwnList = OwnList { file: "/etc/stix/ignored_units", check: "--check-ignored-units" };
+
+/// What this machine is set up as.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum SetUpAs {
+    Nothing,
+    Hub,
+    /// A server or a desktop, and the hub that it reports to.
+    Reporter(&'static Account, String),
+}
+
+/// What /etc/default/stix makes of this machine. The collector reads it, so that setup and the report
+/// always see the same.
 ///
 /// # Errors
-/// The file exists but can't be read.
-pub(super) fn node_of(default_file: &Path) -> Result<Option<String>> {
-    let text = match fs::read_to_string(default_file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("reading {}", default_file.display())),
-    };
-    if !text.lines().any(|l| l.trim() == "STIX_ROLE=node") {
-        return Ok(None);
+/// The collector isn't installed, or the file can't be read in one way: that is never taken for a
+/// machine that isn't set up, and nothing may be changed then.
+pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
+    let collector = on.tool(COLLECTOR);
+    if !Path::new(&collector).exists() {
+        return Err(not_installed());
     }
-    let hub = text.lines().find_map(|l| l.trim().strip_prefix("STIX_HUB_HOST=")).unwrap_or("its hub");
-    Ok(Some(hub.to_string()))
+    let r = cmd::capture(&collector, &["--settings"], None, cmd::SHORT)?;
+    if !r.ok() {
+        let why = r.stderr_line();
+        let why = why.strip_prefix("collect_vitals: ").unwrap_or(&why);
+        return Err(Error::new(ErrorKind::BadInput, format!("{why}; nothing was changed")));
+    }
+    if let Some(roles) = r.stdout.lines().find_map(|l| l.strip_prefix("roles=")) {
+        let roles = if roles == "2" { "two" } else { roles };
+        say(&format!("Warning: {roles} STIX_ROLE lines in {DEFAULT_FILE}; the last is used"));
+    }
+    let of = |key: &str| r.stdout.lines().find_map(|l| l.strip_prefix(key));
+    let hub = of("hub=").filter(|h| !h.is_empty()).unwrap_or("its hub").to_string();
+    match of("role=") {
+        Some("") => Ok(SetUpAs::Nothing),
+        Some("hub") => Ok(SetUpAs::Hub),
+        Some("node") => Ok(SetUpAs::Reporter(&SERVERS, hub)),
+        Some("desktop") => Ok(SetUpAs::Reporter(&DESKTOPS, hub)),
+        _ => Err(Error::new(
+            ErrorKind::Command,
+            format!("{COLLECTOR} is of another version than stix; install both again. Nothing was changed"),
+        )),
+    }
 }
 
-/// Is this machine a hub? Its role says so, or the hub's sshd lock-down is here.
-pub(super) fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
-    let role_hub = fs::read_to_string(default_file).is_ok_and(|t| t.lines().any(|l| l.trim() == "STIX_ROLE=hub"));
-    role_hub || sshd_conf.exists()
+/// Says which lines of this machine's own list are skipped, and why, or that it could not be checked.
+/// No reason to stop: without them the report only says more.
+pub(super) fn say_list_faults(on: &Machine, list: &OwnList) {
+    match cmd::capture(&on.tool(COLLECTOR), &[list.check], None, cmd::SHORT) {
+        Ok(r) if r.ok() => list_faults(list, &r.stdout).iter().for_each(|line| say(line)),
+        Ok(r) => say(&not_checked(list, &r.stderr_line())),
+        Err(e) => say(&not_checked(list, &e.to_string())),
+    }
 }
 
-/// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
-/// that list is a directory, so a check that fails says nothing either.
-pub(super) fn say_web_list_faults() {
-    if let Ok(r) = cmd::capture(COLLECTOR, &["--check-web-list"], None, cmd::SHORT) {
-        web_list_faults(&r.stdout).iter().for_each(|line| say(line));
+/// The warning for a list that could not be checked. The collector names the file itself.
+fn not_checked(list: &OwnList, why: &str) -> String {
+    match why.strip_prefix("collect_vitals: ") {
+        Some(said) => format!("Warning: {said}"),
+        None => format!("Warning: could not check {}: {why}", list.file),
     }
 }
 
 /// What to say for the collector's answer: one line per fault, `line 3: REASON` or `ignored: REASON`.
 /// It never holds the text of a line, which could be a password in the wrong place.
-fn web_list_faults(answer: &str) -> Vec<String> {
+fn list_faults(list: &OwnList, answer: &str) -> Vec<String> {
     let skipped = |fault: &str| if fault.starts_with("line ") { " (line skipped)" } else { "" };
-    answer.lines().map(|fault| format!("{WEB_LIST}: {fault}{}", skipped(fault))).collect()
+    answer.lines().map(|fault| format!("{}: {fault}{}", list.file, skipped(fault))).collect()
 }
 
 pub(super) fn prove_delivery() -> Result<()> {
     let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
     if !r.ok() {
-        return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {}", r.stderr_line())));
+        let why = not_delivered(r.status.code(), r.stderr_line());
+        return Err(Error::new(ErrorKind::Command, format!("first delivery failed: {why}")));
     }
     say("first delivery to the hub worked; cron sends a new file every 10 minutes");
     Ok(())
 }
 
-/// `/etc/default/stix` for a node.
-pub(super) fn render_node_default(hub: &str) -> String {
-    format!("STIX_ROLE=node\nSTIX_HUB_HOST={hub}\n")
+/// Why the collector delivered nothing: `said`, or what its exit status means where it is silent.
+fn not_delivered(status: Option<i32>, said: String) -> String {
+    if status == Some(NOT_REACHED) {
+        "the hub can't be reached; cron tries again every 10 minutes".to_string()
+    } else {
+        said
+    }
 }
 
-pub(super) fn run_collector_once() -> Result<()> {
-    if !Path::new(COLLECTOR).exists() {
+/// `/etc/default/stix` for a machine that reports: the role `node` or `desktop`.
+pub(super) fn render_default(role: &str, hub: &str) -> String {
+    format!("STIX_ROLE={role}\nSTIX_HUB_HOST={hub}\n")
+}
+
+pub(super) fn run_collector_once(on: &Machine) -> Result<()> {
+    let collector = on.tool(COLLECTOR);
+    if !Path::new(&collector).exists() {
         return Err(not_installed());
     }
-    let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
+    let r = cmd::capture(&collector, &[], None, cmd::NETWORK)?;
     if r.ok() {
         Ok(())
     } else {
@@ -87,37 +140,35 @@ pub(super) fn not_installed() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
 
     #[test]
-    fn faults_of_the_web_list_name_the_file() {
-        assert!(web_list_faults("").is_empty());
+    fn faults_of_a_list_name_its_file() {
+        assert!(list_faults(&WEB_LIST, "").is_empty());
         assert_eq!(
-            web_list_faults("line 2: no name\nignored: not owned by root; entries that it hides may show\n"),
+            list_faults(&WEB_LIST, "line 2: no name\nignored: not owned by root; entries that it hides may show\n"),
             [
                 "/etc/stix/web_addresses: line 2: no name (line skipped)",
                 "/etc/stix/web_addresses: ignored: not owned by root; entries that it hides may show"
             ]
         );
+        assert_eq!(
+            list_faults(&IGNORED_UNITS, "line 1: not a unit name\n"),
+            ["/etc/stix/ignored_units: line 1: not a unit name (line skipped)"]
+        );
+        let late = not_checked(&WEB_LIST, "collect_vitals: could not check /etc/stix/web_addresses in time");
+        assert_eq!(late, "Warning: could not check /etc/stix/web_addresses in time");
+        assert_eq!(not_checked(&WEB_LIST, "x"), "Warning: could not check /etc/stix/web_addresses: x");
     }
 
     #[test]
-    fn a_hub_is_recognised_by_its_role_or_its_sshd_block() {
-        let dir = env::temp_dir().join(format!("stix-is-hub-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let (def, conf) = (dir.join("stix"), dir.join("stix.conf"));
-        assert!(!is_hub(&def, &conf), "nothing set up");
-        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert!(!is_hub(&def, &conf));
-        fs::write(&def, "STIX_ROLE=hub\n").unwrap();
-        assert!(is_hub(&def, &conf));
-        fs::write(&def, "").unwrap();
-        fs::write(&conf, "Match User vitals\n").unwrap();
-        assert!(is_hub(&def, &conf), "the lock-down alone is enough");
-        assert_eq!(node_of(&def).unwrap(), None);
-        fs::write(&def, "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
-        assert_eq!(node_of(&def).unwrap().as_deref(), Some("10.77.0.1"), "setup hub refuses on a node (A-M4)");
-        fs::remove_dir_all(&dir).unwrap();
+    fn the_collector_and_setup_agree() {
+        let collector = include_str!("../../scripts/collect_vitals.sh");
+        assert!(collector.contains(&format!("\nreadonly NOT_REACHED={NOT_REACHED}\n")));
+        for list in [WEB_LIST, IGNORED_UNITS] {
+            assert!(collector.contains(&format!(":-{}}}\"\n", list.file)), "{}", list.file);
+            assert!(collector.contains(&format!("\n    {}) check_list ", list.check)), "{}", list.check);
+        }
+        assert!(not_delivered(Some(NOT_REACHED), String::new()).starts_with("the hub can't be reached"));
+        assert_eq!(not_delivered(Some(1), "key refused".into()), "key refused");
     }
 }

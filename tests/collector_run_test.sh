@@ -15,8 +15,10 @@ if [ -n "$(trap -p INT)" ]; then
 fi
 
 T=$(mktemp -d)
-# What a failed test left running goes too: it has this folder in its command line.
-trap 'pkill -KILL -f "$T/"; rm -rf "$T"' EXIT
+# shellcheck source-path=SCRIPTDIR source=stand_ins.sh
+. "$here/stand_ins.sh"
+# What a failed test left running goes too.
+trap 'end_tools; rm -rf "$T"' EXIT
 mkdir "$T/out"
 printf 'STIX_ROLE=hub\n' > "$T/stix"
 # One registered app, owned by this user (accepted because the run is not root).
@@ -34,7 +36,7 @@ printf '<configuration><gui enabled="true" tls="true">\n<address>127.0.0.1:8384<
 printf 'Photo box = http://10.0.0.9/photos\nBad = http://ann:MARKER-SECRET@10.0.0.9\n' > "$T/root/etc/stix/web_addresses"
 echo 'ann:x:1000:1000::/home/ann:/bin/sh' > "$T/root/etc/passwd"
 chmod 755 "$T/root" "$T/root/etc" "$T/root/etc/stix"; chmod 644 "$T/root/etc/stix/web_addresses"
-stand_in() { printf '#!/bin/bash\n%s\n' "$2" > "$T/web/$1"; chmod +x "$T/web/$1"; }
+stand_in() { make_tool "$T/web/$1" "$2"; }
 stand_in systemctl "[ \"\$1\" = show ] || exec $(type -P systemctl) \"\$@\"
 printf 'Id=forgejo.service\nLoadState=loaded\nUser=$(id -un)\nGroup=\n\n'"
 # shellcheck disable=SC2016  # expanded by the stand-in
@@ -51,7 +53,8 @@ export STIX_CONFIG="$T/stix" STIX_STATE_DIR="$T/state" STIX_HUB_DIR="$T/out" STI
 # is left behind and holds a pipe would keep this test waiting.
 said() {
   local rc=0
-  timeout -k 5 120 "$@" > "$T/said" 2>&1 || rc=$?
+  # `timeout` is noted as a stand-in is: it leads a group of its own, with the run in it.
+  bash -c "$STAND_IN_NOTES\"\$0\"; exec timeout -k 5 120 \"\$@\"" "$T/stand_ins" "$@" > "$T/said" 2>&1 || rc=$?
   cat "$T/said"
   return "$rc"
 }
@@ -85,7 +88,7 @@ check "no secret in the file, the state or the journal" "" "$(grep -rl MARKER-SE
 check "no temp files left" "" "$(find "$T/state" -name 'out.*' -o -name 'history.tmp')"
 check "no hidden temp in hub dir" "" "$(find "$T/out" -name '.*.tmp')"
 check "no temp left beside the hub dir" "" "$(find "$T" -maxdepth 1 -name '.*.tmp')"
-# A-S1: the temp file is written in the folder above the hub dir, never inside it.
+# The temp file is written in the folder above the hub dir, never inside it.
 # shellcheck disable=SC2016  # the pattern is the script's own text, not to be expanded
 check "temp written above the hub dir" yes "$(grep -q 'tmp="${HUB_DIR%/\*}/' "$here/../scripts/collect_vitals.sh" && echo yes || echo no)"
 
@@ -98,7 +101,7 @@ rmdir "$T/state/out.abcdef"
 
 # A tool that hangs is named in the file, only in that run. The limit is cut to 2 seconds.
 check "no probes_hung key when all answered" "" "$(grep '^probes_hung=' "$file")"
-mkdir "$T/bin"; printf '#!/bin/sh\nsleep 30\n' > "$T/bin/zpool"; chmod +x "$T/bin/zpool"
+mkdir "$T/bin"; make_tool "$T/bin/zpool" 'sleep 30'
 # shellcheck disable=SC2016  # expanded by the inner shell
 PATH="$T/bin:$PATH" said bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
 check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
@@ -124,6 +127,13 @@ check "stalled web search: what wasn't reached is unknown" "Syncthing unknown" "
 check "stalled web search: nothing is left" "" "$(find "$T/state" -name 'out.*'; pgrep -f "$T/web/tr")"
 rm "$T/web/tr"
 stand_in getent 'exit 0'
+# A time since boot that is no number: the report goes out, and doesn't make one up.
+for up in 99999999999999999999.00 text ''; do
+  printf '%s 1.00\n' "$up" > "$T/uptime"
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  output=$(said bash -c '. "$1"; UPTIME="$2"; main' _ "$here/../scripts/collect_vitals.sh" "$T/uptime")
+  check "uptime '$up': a report, and nothing said" "OK $file, uptime=unknown, " "$(bash "$here/check_vitals.sh" "$file"), $(grep '^uptime=' "$file"), $output"
+done
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
 # there PID: that process or one in its group. What the search for web pages starts beside its tools
@@ -133,8 +143,7 @@ there() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
 hung_in() {
   local signal="$1" tool="$2" when="${3:-*}" pid run to
   rm -f "$T/bin"/* "$T/pid"
-  printf '#!/bin/bash\ncase "$*" in %s) echo $$ > "%s"; trap "" TERM; sleep 60 & wait; sleep 60 ;; esac\n' "$when" "$T/pid" > "$T/bin/$tool"
-  chmod +x "$T/bin/$tool"
+  make_tool "$T/bin/$tool" "case \"\$*\" in $when) echo \$\$ > '$T/pid'; trap '' TERM; sleep 60 & wait; sleep 60 ;; esac"
   # Job control, so that the run is a group of its own that heeds INT, as in a terminal.
   set -m
   PATH="$T/bin:$PATH" bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!
@@ -168,6 +177,184 @@ done
 touch "$T/state/out.abc123"
 bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1
 check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
+
+# A server and a desktop report alike, each to its own account on the hub.
+stand_in scp "printf '%s\n' \"\${@: -1}\" >> '$T/sent'"
+touch "$T/node_key"
+for role in node desktop 'desktop STIX_HUB_USER=other' 'desktop STIX_HUB_USER='; do
+  printf 'STIX_ROLE=%s\n' "$role" | tr ' ' '\n' > "$T/stix"; echo 'STIX_HUB_HOST=10.0.0.1' >> "$T/stix"
+  STIX_NODE_KEY="$T/node_key" bash "$here/../scripts/collect_vitals.sh" 2>> "$T/refused"
+done
+host=$(hostname -s)
+check "where a server and a desktop report" "vitals@10.0.0.1:/files/$host.vitals vitals-desktops@10.0.0.1:/files/$host.vitals other@10.0.0.1:/files/$host.vitals" \
+  "$(paste -sd ' ' "$T/sent")"
+check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER in $T/stix" "$(cat "$T/refused")"
+
+# What the machine is, by its settings file: a file that 0.1.5 reported with goes on reporting, to the
+# same place. This is how 0.1.5 read it.
+read_by_015() (
+  STIX_ROLE="" STIX_HUB_HOST="" STIX_HUB_USER=vitals
+  while IFS='=' read -r k v; do
+    v="${v%\"}"; v="${v#\"}"
+    case "$k" in
+      STIX_ROLE) STIX_ROLE="$v" ;;
+      STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
+      STIX_HUB_USER) STIX_HUB_USER="$v" ;;
+    esac
+  done < <(grep -E '^STIX_[A-Z_]+=' "$1")
+  printf '%s %s@%s\n' "$STIX_ROLE" "$STIX_HUB_USER" "$STIX_HUB_HOST"
+)
+asked() { timeout 60 bash "$here/../scripts/collect_vitals.sh" --settings 2>&1; }
+settings() { printf '%b' "$1" > "$T/stix"; asked; }
+# A run with the settings as they are: what it says, then where the report went.
+deliver() {
+  rm -f "$T/sent"
+  STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh"
+  [ ! -e "$T/sent" ] || cat "$T/sent"
+}
+rm -f "$T/journal"
+hub='STIX_HUB_HOST=10.0.0.1\n'
+while IFS='|' read -r what text role; do
+  printf '%b' "$text" > "$T/stix"
+  check "0.1.5 reports with $what" "$role vitals@10.0.0.1" "$(read_by_015 "$T/stix")"
+  check "so does this version: $what" "vitals@10.0.0.1:/files/$host.vitals" "$(deliver)"
+  check "setup sees the same: $what" "role=$role"$'\n'"hub=10.0.0.1" "$(asked | grep -v '^roles=')"
+done <<EOF
+what setup writes|STIX_ROLE=node\n$hub|node
+lines of its own|# mine\n\n  # STIX_ROLE=other\nLANG=C\nSTIX_ROLE=node\n$hub|node
+an export of the names|STIX_ROLE=node\n${hub}export STIX_ROLE STIX_HUB_HOST\n|node
+the old role above the new|STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+other names with it in them|OLD_STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_ROLE_NOTE=a server\n$hub|node
+a note without #|STIX_ROLE is node here, was STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+an empty role above|STIX_ROLE=\nSTIX_ROLE=node\n$hub|node
+no quote at the end|STIX_ROLE="node\nSTIX_HUB_HOST="10.0.0.1\n|node
+no quote at the start|STIX_ROLE=node"\nSTIX_HUB_HOST=10.0.0.1"\n|node
+quotes|STIX_ROLE="node"\nSTIX_HUB_HOST="10.0.0.1"\n|node
+a role that isn't read beside it|export STIX_ROLE=hub\n STIX_ROLE=hub\nSTIX_ROLE=node\n$hub|node
+no line end at the end|${hub}STIX_ROLE=node|node
+EOF
+check "nothing of it in the journal" "" "$(grep -s "$T/stix" "$T/journal")"
+# 0.1.5 had no desktops; the hub's own file goes nowhere.
+check "settings: desktop" $'role=desktop\nhub=10.0.0.1' "$(settings "STIX_ROLE=desktop\n$hub")"
+check "settings: hub, as Windows ends the lines that it doesn't use" $'role=hub\nhub=x\r' "$(settings 'STIX_ROLE=hub\nSTIX_HUB_HOST=x\r\n')"
+check "settings: how many roles, for setup" $'role=node\nhub=10.0.0.1\nroles=2' "$(settings "STIX_ROLE=node\nSTIX_ROLE=node\n$hub")"
+# No role: as if it wasn't set up.
+while IFS='|' read -r what text; do
+  printf '%b' "$text" > "$T/stix"
+  check "settings: no role: $what" "role=" "$(asked | grep -v '^hub=\|^roles=')"
+  check "no role, no key: quiet: $what" "" "$(STIX_NODE_KEY="$T/nokey" said bash "$here/../scripts/collect_vitals.sh")"
+done <<EOF
+nothing|
+only notes|\n# STIX_ROLE=node\n
+other settings|$hub
+an empty one|STIX_ROLE=\n$hub
+an empty one below|STIX_ROLE=node\nSTIX_ROLE=""\n$hub
+only its name|export STIX_ROLE\nSTIX_ROLE_NOTE=node\nOLD_STIX_ROLE=node\n
+Windows line ends elsewhere|STIX_HUB_HOST=10.0.0.1\r\n
+EOF
+rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(asked)"
+ln -s /dev/null "$T/stix"; check "settings: a link to /dev/null" $'role=\nhub=' "$(asked)"; rm "$T/stix"
+check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a asked)"
+
+# refused WHAT: a run and `--settings` say one and the same line, and nothing goes out. The journal has it
+# from the first of two runs.
+refused() {
+  local run asked
+  rm -f "$T/journal" "$T/sent" "$T/state/settings"
+  asked=$(asked) && echo "settings took it"
+  [ ! -e "$T/journal" ] || echo "a question is in the journal"
+  for _ in 1 2; do run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"; done
+  [ "$run" = "$asked" ] || echo "differ: $run / $asked"
+  [ "$(wc -l <<<"$run")" -eq 1 ] || echo "more than a line"
+  [ ! -e "$T/sent" ] || echo sent
+  [ "collect_vitals: $(sed 's/^-t stix -p warning printf %s.n //' "$T/journal")" = "$run" ] || echo "journal: $(cat "$T/journal")"
+  case "$run" in *"$1"*) ;; *) echo "said: $run" ;; esac
+}
+while IFS='|' read -r text says; do
+  printf '%b' "$text" > "$T/stix"
+  check "settings: refused: $text" "" "$(refused "$says")"
+done <<'EOF'
+STIX_ROLE=Desktop\nSTIX_HUB_HOST=10.0.0.1\n|unknown STIX_ROLE 'Desktop'
+STIX_ROLE=node \n|unknown STIX_ROLE 'node '
+STIX_ROLE='node'\n|unknown STIX_ROLE ''node''
+STIX_ROLE=node\nSTIX_ROLE=nod\n|unknown STIX_ROLE 'nod'
+STIX_ROLE=node\r\nSTIX_HUB_HOST=10.0.0.1\r\n|has Windows line ends
+STIX_ROLE="node"\r\n|has Windows line ends
+STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\r\n|has Windows line ends
+export STIX_ROLE=node\n|the line 'export STIX_ROLE=node' gives no role
+export STIX_HUB_HOST=10.0.0.1 STIX_ROLE="node"\n|gives no role
+ STIX_ROLE=node\n|the line ' STIX_ROLE=node' gives no role
+STIX_ROLE = node\n|gives no role
+stix_role=node\n|gives no role
+\xEF\xBB\xBFSTIX_ROLE=node\n|gives no role
+STIX_ROLE=\nexport STIX_ROLE=node\n|the line 'export
+EOF
+# Changed, and refused once more: told again. Put right: a report goes out.
+echo 'STIX_ROLE=nod' > "$T/stix"; deliver > /dev/null
+check "a changed file is told again" 2 "$(wc -l < "$T/journal")"
+printf 'STIX_ROLE=node\r\nSTIX_HUB_HOST=10.0.0.1\r\n' > "$T/stix"
+# shellcheck disable=SC2016  # its backticks
+fix=$(asked | sed 's/.*`sudo //; s/`.*//'); bash -c "$fix"
+check "what it says to run puts it right" "vitals@10.0.0.1:/files/$host.vitals" "$(deliver)"
+rm "$T/stix"; mkfifo "$T/stix"; check "settings: a pipe is refused, not waited for" "" "$(refused "no file that can be read")"
+rm "$T/stix"; ln -s "$T/nowhere" "$T/stix"; check "settings: a link to nothing" "" "$(refused "no file that can be read")"
+rm "$T/stix"; mkdir "$T/stix"; check "settings: a folder" "" "$(refused "no file that can be read")"
+rmdir "$T/stix"
+
+# A desktop's own list of units whose failure is no problem.
+report() { STIX_NODE_KEY="$T/node_key" STIX_IGNORED_UNITS="$T/root/etc/stix/ignored_units" said bash "$here/../scripts/collect_vitals.sh"; }
+role() { printf 'STIX_ROLE=%s\nSTIX_HUB_HOST=10.0.0.1\n' "$1" > "$T/stix"; }
+stand_in scp "cp \"\${@: -2:1}\" '$T/got'"
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; printf '%s\n' 'cups.service loaded failed failed CUPS' 'cups.socket loaded failed failed CUPS' 'web.service loaded failed failed Web'"
+units() { grep '^failed_units' "$T/got"; }
+list="$T/root/etc/stix/ignored_units"
+check_list() { STIX_IGNORED_UNITS="$list" bash "$here/../scripts/collect_vitals.sh" --check-ignored-units; }
+role desktop; : > "$T/journal"
+check "desktop, no list: says nothing" "" "$(report)"
+check "desktop, no list" "failed_units=cups.service cups.socket web.service" "$(units)"
+printf '%s\n' '# the printer' cups 'web*' gone.service > "$list"; chmod 644 "$list"
+check "desktop, a list: says nothing" "" "$(report; report)"
+check "desktop, a list" $'failed_units=cups.socket web.service\nfailed_units_ignored=cups.service' "$(units)"
+check "desktop, a list: the report is good" "OK $T/got" "$(bash "$here/check_vitals.sh" "$T/got")"
+check "desktop, a list: history has what counts" "history_1_failed_units=cups.socket web.service" "$(grep '^history_1_failed_units' "$T/got")"
+told="$list: line 3: a pattern; only whole names count"
+check "desktop: a bad line is in the journal, once" "$told" "$(grep -F ignored_units "$T/journal" | sed 's/.*%s\\n //')"
+check "desktop: and setup names it" "line 3: a pattern; only whole names count" "$(check_list)"
+role node; report
+check "a server doesn't read that list" "failed_units=cups.service cups.socket web.service" "$(units)"
+role desktop
+printf '%s\n' cups cups.socket web > "$list"; report
+check "desktop, all of them ignored" $'failed_units=none\nfailed_units_ignored=cups.service cups.socket web.service' "$(units)"
+check "desktop, all of them ignored: the report is good" "OK $T/got" "$(bash "$here/check_vitals.sh" "$T/got")"
+chmod 666 "$list"; report
+check "desktop, a list that others can write: every unit counts" "failed_units=cups.service cups.socket web.service" "$(units)"
+check "desktop, a list that others can write: told" yes "$(tail -n 1 "$T/journal" | grep -q 'ignored_units: ignored: .*; every failed unit counts$' && echo yes || echo no)"
+chmod 644 "$list"
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac"; report
+check "desktop, nothing failed" "failed_units=none" "$(units)"
+# A file that doesn't answer: every unit counts, and the report goes out.
+stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; echo 'cups.service loaded failed failed CUPS'"
+stand_in dd "case \"\$*\" in *ignored_units*) sleep 30 ;; esac; exec $(type -P dd) \"\$@\""
+check "desktop, a list that hangs: says nothing" "" "$(report)"
+check "desktop, a list that hangs" "failed_units=cups.service" "$(units)"
+rm "$T/web/dd"; mv "$list" "$T/list_before"
+
+# A desktop that can't reach its hub is quiet, a server isn't, and nor is a desktop with another failure.
+fails() { stand_in scp "printf '%s\r\n' $(printf '%q ' "$@") 'scp: Connection closed' >&2; exit 255"; }
+fails 'ssh: connect to host 10.0.0.1 port 22: No route to host'
+role desktop; output=$(report); rc=$?
+check "desktop, no hub: quiet, with a status of its own" "75 " "$rc $output"
+check "desktop, no hub: nothing is left" "" "$(find "$T/state" -name 'out.*')"
+before=$(grep -c '^history_1_timestamp' "$T/state/history")
+check "desktop, no hub: the sample is kept" 1 "$before"
+role node; output=$(report); rc=$?
+check "server, no hub: one line, as ever" "1 collect_vitals: scp to vitals@10.0.0.1 failed: ssh: connect to host 10.0.0.1 port 22: No route to host" \
+  "$rc ${output%%; scp: *}"
+check "server, no hub: one line" 1 "$(wc -l <<<"$output")"
+fails 'vitals-desktops@10.0.0.1: Permission denied (publickey).'
+role desktop; output=$(report); rc=$?
+check "desktop, key refused: one line" "1 1 yes" "$rc $(wc -l <<<"$output") $(grep -q 'Permission denied' <<<"$output" && echo yes)"
+rm "$T/node_key"
 
 # No role: quiet, unless a node key is still there (settings purged, package installed
 # again), which says how to fix it.

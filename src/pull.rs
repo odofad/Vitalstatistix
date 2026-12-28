@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::clock::HubTime;
 use crate::cmd;
 use crate::error::{Ctx, ErrorKind, Result};
 use crate::fetch::{read_vitals, remove_if_there, ssh_options, Config, HubError, Paths, REMOTE_DIR, SUFFIX};
@@ -29,7 +30,7 @@ pub enum Pulled {
     /// The hub's folder was listed; the files that could be copied are in the download
     /// folder. `hub_now` is the hub's clock, from the probe. `unfinished`: the time limit
     /// passed before every file was copied.
-    Listed { plan: Plan, hub_now: Option<SystemTime>, unfinished: bool },
+    Listed { plan: Plan, hub_now: Option<HubTime>, unfinished: bool },
     /// No connection, refused login, or the folder can't be read.
     Failed(HubError),
 }
@@ -39,8 +40,7 @@ pub enum Pulled {
 /// 1. list the folder with sizes, write the clock probe and read its time back (the hub's clock);
 /// 2. copy, by name, only the files [`Plan`] wants.
 ///
-/// Decided by sftp's exit code and by what arrived, never by its message text (audit A-M1,
-/// A-S2, A-M2):
+/// Decided by sftp's exit code and by what arrived, never by its message text:
 /// - 255: no connection or no login: the hub is unreachable;
 /// - 1: connected, but the folder can't be listed (missing, unreadable);
 /// - 0: listed. A listed file that didn't arrive is a bad fetch for that server only.
@@ -98,7 +98,7 @@ fn pull_with(
     if let Some(why) = failure(&r) {
         return Ok(Pulled::Failed(why));
     }
-    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok();
+    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok().map(HubTime);
     let mut plan = Plan::new(&r.stdout, dir, r.stdout_cut, known);
 
     let batch: String = plan

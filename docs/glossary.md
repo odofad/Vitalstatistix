@@ -40,13 +40,21 @@ with `stix setup hub`. It reports on itself too.
 **Identity** — what makes two problems "the same": kind, server and subject (the unit for UNIT,
 the app and record for APP). The log records one appearance and one resolution per identity.
 
-**Key list** — `/etc/stix/authorized_keys/vitals` on the hub: the keys allowed to send and fetch
-files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
+**Key list** — `/etc/stix/authorized_keys/vitals` on the hub, and `vitals-desktops` beside it: the
+keys allowed to send and fetch files. Root-owned; only `stix hub add-key` and `stix hub forget`
+change them.
 
-**Label** — the name a key carries in the key list: `node-<host>` or `client-<host>-<user>`.
+**Label** — the name a key carries in the key list: `node-<host>`,
+`desktop-<host>` or `client-<host>-<user>`.
 
 **Machine id** — `/etc/machine-id`, sent as `machine_id` to tell two machines with one hostname
 apart (DUPLICATE).
+
+**Desktop** — a computer that people work at, watched like a server but reporting to the hub's
+`vitals-desktops` account. Set up with `stix setup desktop`.
+
+**Ignored unit** — a unit named in a desktop's `/etc/stix/ignored_units`: when it has failed, that is
+in the report but is no problem.
 
 **Expected server** — a name on an `expect=` line of a client's config. With no file on the hub
 it is MISSING, and has a row of its own after the others in the Servers pane, not counted as a
@@ -61,8 +69,9 @@ FAIL2BAN, CLOCK, CPU, MEM, GPU.
 **Problem log** — `~/.local/state/stix/problems.log` on each client: one line per appearance or
 resolution.
 
-**Role** — what a machine is to stix: `STIX_ROLE=hub` or `node` in `/etc/default/stix`, or a
-client (a user with `~/.config/stix/config`). A machine can have more than one.
+**Role** — what a machine is to stix: `STIX_ROLE=hub`, `node` or `desktop` in
+`/etc/default/stix`, or a client (a user with `~/.config/stix/config`). A machine can be a
+client beside one of the others.
 
 **Schema** — the vitals file's format version (`schema=1`). Adding an optional key keeps it;
 removing a key or changing what a value means bumps it.
@@ -84,4 +93,4 @@ things up in, never a problem.
 corrects and hides web pages (`docs/formats.md`).
 
 **`vitals` account** — the hub's locked-down user: SFTP only, chrooted to `/var/server-status`,
-no shell, no forwarding.
+no shell, no forwarding. `vitals-desktops` is the same for desktops, in `/var/desktop-status`.

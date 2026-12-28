@@ -9,7 +9,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "$(id -u)" -ne 0 ] || { echo "run as a normal user"; exit 2; }
 script="$here/../scripts/collect_vitals.sh"
 T=$(mktemp -d)
-trap 'rm -rf "${T:?}"' EXIT
+# shellcheck source-path=SCRIPTDIR source=stand_ins.sh
+. "$here/stand_ins.sh"
+# What a failed test left running goes too.
+trap 'end_tools; rm -rf "${T:?}"' EXIT
 R="$T/root" B="$T/bin" S="$T/state"
 mkdir -p "$R/etc/forgejo" "$R/etc/jellyfin" "$R/etc/cups" "$R/home/ann" "$R/home/bob" "$R/etc/stix" "$B" "$S" "$T/away"
 export STIX_WEB_ROOT="$R" STIX_WEB_LIST="$R/etc/stix/web_addresses" STIX_STATE_DIR="$S"
@@ -178,7 +181,7 @@ check "the same form as the client: all lines read" yes "$([ "$lines" -ge 70 ] &
 
 # --- the whole search, with stand-ins --------------------------------------------
 
-stub() { printf '#!/bin/bash\n%s\n' "$2" > "$B/$1"; chmod +x "$B/$1"; }
+stub() { make_tool "$B/$1" "$2"; }
 # unit NAME ACCOUNT ARGUMENTS: a service that is installed.
 unit() { printf 'Id=%s\nLoadState=loaded\nUser=%s\nGroup=\nExecStart={ path=/usr/bin/x ; argv[]=/usr/bin/x %s ; ignore_errors=no }\n\n' "$1" "$2" "$3" >> "$T/units"; }
 no_units() { printf 'Id=x.service\nLoadState=not-found\nUser=\nGroup=\n\n' > "$T/units"; }
@@ -590,6 +593,18 @@ cp "$T/passwd.slow" "$passwd"
 stopped '*/etc/*'
 # shellcheck disable=SC2030  # only here
 ( WEB_SECONDS=5; web ) > "$T/out"; check "slow services: Syncthing has its turn" "http://127.0.0.1:1111 local" "$(sed -n '/=Syncthing (ann)/,+2p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
+stopped '-'; own 'Good = http://10.0.0.7' 'Bad'; web > /dev/null; before=$(wc -l < "$T/journal")
+stopped '*web_addresses*'; web > /dev/null; web > /dev/null
+check "a list that can't be read: told when it begins, though it didn't change" "1 could not be read" \
+  "$(($(wc -l < "$T/journal") - before)) $(tail -n 1 "$T/journal" | grep -o 'could not be read')"
+stopped '-'; web > /dev/null
+check "read again without a change: nothing new to tell" 1 "$(($(wc -l < "$T/journal") - before))"
+stopped '*web_addresses*'; web > /dev/null
+check "and told when it begins once more" 2 "$(($(wc -l < "$T/journal") - before))"
+own 'Good = http://10.0.0.7' 'Bad' 'Worse'; web > /dev/null
+stopped '-'; web > /dev/null
+check "a change while it couldn't be read is told once it can" "3 line 3" "$(($(wc -l < "$T/journal") - before)) $(tail -n 1 "$T/journal" | grep -o 'line 3')"
+own 'Good = http://10.0.0.7'
 stopped '*web_addresses*'; check "the own list can't be read: the rest goes on" "ignored: could not be read; entries that it hides may show, , http://127.0.0.1:1111 local" "$(faults), $(web | grep Good), $(entry 'Syncthing (ann)')"
 
 # What a reader gets from the run: nothing to read, one pipe to write to.
@@ -623,7 +638,7 @@ stall() (
   W="$T/stall.$1"; STALLED="$B/stalled.$1"; STATE_DIR="$W/state" WEB_SECONDS=4 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=2
   mkdir -p "$STATE_DIR" "$STALLED"
   # shellcheck disable=SC2016  # expanded by the stand-in
-  printf '#!/bin/bash\ntrap "" HUP TERM\n: > "%s"\nwhile :; do sleep 1; done\n' "$W/ran" > "$STALLED/$1"; chmod +x "$STALLED/$1"
+  make_tool "$STALLED/$1" 'trap "" HUP TERM; : > "'"$W/ran"'"; while :; do sleep 1; done'
   # Two seconds more to end it, and to clear up.
   timed 8.5 > "$W/told"; echo "$TIMED" >> "$W/told"
   { [ -e "$W/ran" ] && echo ran; find "$STATE_DIR" -name 'out.*' | sed 's/.*/left: &/'; } > "$W/after"
@@ -664,6 +679,14 @@ check "a line in two parts is one line" "Forgejo http://10.0.0.5:3000 CUPS  unkn
 
 # The time since boot reads oddly, or stands still: a limit all the same, and nothing on stderr.
 uptime_reads() { ( UPTIME="$T/up"; printf '%s' "$1" > "$UPTIME"; uptime_now; [ "$NOW" -eq "$2" ] && echo yes || echo "$NOW" ) 2>&1; }
+# Readings that are alike because they are close are not one that stands still, however the clock is set.
+# shellcheck disable=SC2030,SC2031  # only here
+jumps=$(uptime_now; first=$NOW; for _ in $(seq 400); do SECONDS=$((SECONDS + 1000)); uptime_now; [ $((NOW - first)) -lt 100 ] || echo "$((NOW - first))"; done | sort -u | head -n 3)
+check "the clock is set between two close readings" "" "$jumps"
+# A second may pass meanwhile.
+# shellcheck disable=SC2030,SC2031  # only here
+still=$(UPTIME="$T/up"; echo '50.00 1.00' > "$UPTIME"; uptime_now; SECONDS=$((SECONDS + 7)); uptime_now; echo "$NOW $UPTIME_STILL"; echo '60.00 1.00' > "$UPTIME"; uptime_now; echo "$NOW $UPTIME_STILL")
+check "one that stands still goes on by the clock, until it moves" $'57 yes\n60 ' "${still/#58/57}"
 check "an uptime with a leading zero" yes "$(uptime_reads '08.50 1.00' 8)"
 check "an uptime with a fraction or without" "yes yes" "$(uptime_reads '1234.56 1.00' 1234) $(uptime_reads '1234' 1234)"
 stopped '*'; cp "$passwd" "$T/passwd.few"
@@ -685,11 +708,34 @@ early & waiting=$!; ( trap '' PIPE; early ) & deaf=$!
 sleep 0.5; kill -TERM "$waiting" "$deaf"; wait "$waiting" 2> /dev/null; rc=$?; wait "$deaf" 2> /dev/null; sleep 1.5
 check "a signal before the search has begun: it doesn't begin" "143 0" "$rc $(left_over)"
 
+# A signal between the start of the search and the first look at its group: the trap asks for the group.
+# shellcheck disable=SC2329  # called by the collector's functions
+asked() {
+  read() {
+    # Not the trap's own question, which has a time limit.
+    [ "${!#} $2" != "leader -u" ] || sleep 1
+    # shellcheck disable=SC2162  # the caller's own arguments
+    builtin read "$@"
+  }
+  web_search() { "$B/late"; }
+  web > /dev/null
+}
+asked & waiting=$!
+sleep 0.5; kill -TERM "$waiting"; wait "$waiting" 2> /dev/null; rc=$?; sleep 0.5
+check "a signal before the group is known: the search goes too" "143 0" "$rc $(left_over)"
+# Nobody listens any more, and no signal tells the search: it doesn't begin.
+# shellcheck disable=SC2329  # called by the collector's functions
+unheard() { trap '' PIPE; let_go() { sleep 1; }; web_search() { : > "$T/began"; }; probe_web 10.8.0.1 10.8.0.12 > /dev/null 2>&1; }
+unheard & waiting=$!
+sleep 0.5; kill -KILL "$waiting"; wait "$waiting" 2> /dev/null; sleep 1.5
+check "nobody listens: the search doesn't begin" no "$([ -e "$T/began" ] && echo yes || echo no)"
+
 # What `stix setup` asks has the same limit, whatever stalls.
 stub awk 'trap "" HUP TERM; for _ in {1..30}; do sleep 1; done'
-now from; found=$(WEB_SECONDS=2 WEB_ENDING_SECONDS=1; check_web_list); now to
+now from; found=$(WEB_SECONDS=2 WEB_ENDING_SECONDS=1; check_list web_list web_list_faults "$WEB_LIST" 2>&1); rc=$?; now to
 away "$B/awk"; hash -r
-check "a stalled check of the own list: it ends, and nothing is left" " yes 0" "$found $([ $((to - from)) -lt 9000 ] && echo yes || echo $((to - from))) $(left_over)"
+check "a stalled check of the own list: it says so, fails, and nothing is left" \
+  "1 collect_vitals: could not check $STIX_WEB_LIST in time yes 0" "$rc $found $([ $((to - from)) -lt 9000 ] && echo yes || echo $((to - from))) $(left_over)"
 
 # shellcheck disable=SC2034  # used by the collector's functions
 ( WEB_SECONDS=0; web ) > "$T/out"; check "no time at all: Syncthing is unknown" 1 "$(grep -c '^web_[0-9]*_name=Syncthing$' "$T/out")"

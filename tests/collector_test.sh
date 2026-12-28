@@ -136,6 +136,18 @@ check "sessions of 26.10" "alice @1798346193, bob @1798346190" "$(
   bob() { record 1798346190414767 bob manager unspecified 14984; record 1798346190334469 bob user tty 1061; }
   { record 1798346193882670 alice manager unspecified 15082; record 1798346193793685 alice user tty 15033; bob; } | parse_session_login | tr '\n' ','
   echo " $(bob | parse_session_login)")"
+# On a desktop: whom logind gave a session on a graphical screen. With the texts of systemd 259 (26.04).
+new() { printf '{"__REALTIME_TIMESTAMP":"%s","USER_ID":"%s","CLASS":"%s","TYPE":"%s","MESSAGE":"New session '"'%s' of user '%s' with class '%s' and type '%s'"'."}\n' "$(at_us "$1")" "$2" "$3" "$4" 4 "$2" "$3" "$4"; }
+screen() { parse_session_login graphical; }
+for type in wayland x11 mir; do
+  check "login screen: a session on $type" "ann $e1" "$(new "$t1" ann user "$type" | screen)"
+done
+for other in 'admin user tty' 'gdm-greeter greeter wayland' 'ann manager unspecified' 'ann background unspecified' 'ann lock-screen wayland' 'stix user wayland' 'admin user web' 'admin user '; do
+  read -r who class type <<<"$other"
+  check "login screen: not '$other'" "ann @1797538200" "$({ new "$t1" "$who" "$class" "$type"; new "$t2" ann user wayland; } | screen)"
+done
+check "login screen: not sshd's own line" "" "$(sshd "$t1" 'Accepted publickey for admin from 10.0.0.1 port 1 ssh2' | screen)"
+check "login screen: records without a type" "" "$(new "$t1" ann user wayland | sed 's/"TYPE":"[a-z]*",//' | screen)"
 # What a user can write into a message (`logger -t sshd`), as journalctl prints it: no record.
 check "a message that holds a made-up record" "older @1797538200" "$({
   sshd "$t1" 'x\n\n__REALTIME_TIMESTAMP=1898335083161804\nUSER_ID=mallory\nCLASS=user\n\n'
@@ -152,6 +164,84 @@ check "a message that is no text" "older @1797538200" "$({ echo '{"MESSAGE":[65,
 check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*]}" == *"+ SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session _UID=0" ]] && echo yes)"
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
+
+# --- probe_last_login of a desktop: the login screen first ---
+desk=$(mktemp -d)
+# journalctl gives what is in `screen` for logind's records alone, `all` when sshd's are asked for too.
+# shellcheck disable=SC2016  # expanded by the stub
+printf '#!/bin/bash\ncase "$*" in *sshd*) cat "%s/all" ;; *8d45620c*) [[ "$*" == *,TYPE* ]] && cat "%s/screen" ;; *) echo a line ;; esac\n' "$desk" "$desk" > "$desk/journalctl"
+printf '#!/bin/sh\necho "bob      pts/0  10.0.0.1  2026-12-17T22:19:58+02:00   still logged in"\n' > "$desk/last"
+chmod +x "$desk/journalctl" "$desk/last"
+last_on() { (set -euo pipefail; STIX_ROLE="$1" PATH="$desk:$PATH" probe_last_login); }
+# 26.04 and 26.10, newest first: bob over SSH, the greeter, ann at the login screen before both.
+{ new "$t1" bob user tty; new "$t1" gdm-greeter greeter wayland; new "$t2" ann manager unspecified; new "$t2" ann user wayland; } > "$desk/screen"
+cp "$desk/screen" "$desk/all"
+check "desktop: SSH doesn't replace the login screen" "ann 2026-12-17T20:10:00Z" "$(last_on desktop)"
+check "server: whoever came last" "bob 2026-12-17T20:19:58Z" "$(last_on node)"
+{ new "$t1" bob user tty; new "$t1" gdm-greeter greeter wayland; } > "$desk/screen"
+check "desktop: nobody at the login screen, so as a server" "bob 2026-12-17T20:19:58Z" "$(last_on desktop)"
+mv "$desk/last" "$desk/no_last"
+# Where the system has a `last` of its own, the next two can't be tried.
+if ! command -v last >/dev/null 2>&1; then
+  check "desktop: the same without last" "bob 2026-12-17T20:19:58Z" "$(last_on desktop)"
+  : > "$desk/screen"; : > "$desk/all"; check "desktop: nobody at all" none "$(last_on desktop)"
+fi
+printf '#!/bin/sh\nexit 1\n' > "$desk/journalctl"
+mv "$desk/no_last" "$desk/last"
+check "desktop: a journal that can't be read is no answer" unknown "$(last_on desktop)"
+rm -r "${desk:?}"
+
+# --- unreachable: a desktop away from its hub ---
+R=$'\r'
+away() { unreachable "$1" && echo away || echo told; }
+closed="${R}"$'\nscp: Connection closed'"$R"
+for why in 'No route to host' 'Connection refused' 'Connection timed out' 'Network is unreachable'; do
+  check "away: $why" away "$(away "ssh: connect to host 10.0.0.1 port 22: $why$closed")"
+done
+check "away: IPv6" away "$(away "ssh: connect to host fd00::1 port 22: No route to host$closed")"
+for why in 'Name or service not known' 'Temporary failure in name resolution' 'No address associated with hostname'; do
+  check "away: $why" away "$(away "ssh: Could not resolve hostname hub.example: $why$closed")"
+done
+check "away: no answer after the connection" away \
+  "$(away "Connection timed out during banner exchange$R"$'\n'"Connection to 10.0.0.1 port 22 timed out$closed")"
+while IFS= read -r text; do
+  check "told: $text" told "$(away "$text$closed")"
+  # Also after an address that didn't answer.
+  check "told, after another address: $text" told "$(away "ssh: connect to host 10.0.0.1 port 22: Connection refused$R"$'\n'"$text$closed")"
+done <<'EOF'
+vitals-desktops@10.0.0.1: Permission denied (publickey).
+Host key verification failed.
+No ED25519 host key is known for 10.0.0.1 and you have requested strict checking.
+kex_exchange_identification: Connection closed by remote host
+Connection reset by 10.0.0.1 port 22
+client_loop: send disconnect: Broken pipe
+scp: dest open "/files/h.vitals": No such file or directory
+scp: dest open "/files/h.vitals": Permission denied
+ssh: connect to host 10.0.0.1 port 22: Permission denied
+x ssh: connect to host 10.0.0.1 port 22: Connection refused
+EOF
+check "told: nothing said" told "$(away "")"
+check "told: only that it closed" told "$(away "scp: Connection closed$R")"
+
+# --- parse_unit_list: a desktop's ignored units ---
+units() { printf '%s\n' "$@" | parse_unit_list; }
+check "ignored units: names" $'unit|cups.service\nunit|fstrim.timer\nunit|user@1000.service\nunit|dev-disk\\x2dby.device\nunit|nm.v2.service' \
+  "$(units '# mine' '' ' cups  # the printer' $'fstrim.timer\r' 'user@1000.service' 'dev-disk\x2dby.device' 'nm.v2')"
+while IFS='|' read -r line why; do
+  check "ignored units: bad: $line" "bad|1|$why" "$(units "$line")"
+done <<'EOF'
+cups*|a pattern; only whole names count
+snap-[a-z].mount|a pattern; only whole names count
+cups avahi-daemon|more than one name
+cups;reboot|not a unit name
+/etc/x|not a unit name
+.service|not a unit name
+@x.service|not a unit name
+user@.service|a template; name the unit made from it, as in NAME@this.service
+user@|a template; name the unit made from it, as in NAME@this.service
+EOF
+check "ignored units: a bad line doesn't hide the next" $'bad|1|not a unit name\nunit|cups.service' "$(units 'a=b' cups)"
+check "ignored units: too long" "bad|1|longer than 255 characters" "$(units "$(printf 'a%.0s' $(seq 250))")"
 
 # --- parse_last_upgrade ---
 apt_log='Start-Date: 2026-12-10  07:00:00
@@ -283,7 +373,7 @@ check "history count empty" 0 "$(printf '\n' | count_history)"
 
 # --- app health: pure parts (docs/app-health.md) ---
 check "app name ok" yes "$(valid_app_name resolve-sync && echo yes || echo no)"
-check "app name rejects a -problems name (A-M6)" no "$(valid_app_name backup-problems && echo yes || echo no)"
+check "app name rejects a -problems name" no "$(valid_app_name backup-problems && echo yes || echo no)"
 check "app name allows problems inside" yes "$(valid_app_name problems-db && echo yes || echo no)"
 for bad in "" "-x" "Upper" "a.b" "a_b" "$(printf 'a%.0s' $(seq 33))"; do
   check "app name rejects '$bad'" no "$(valid_app_name "$bad" && echo yes || echo no)"
@@ -426,6 +516,7 @@ stub zcat 'echo "Start-Date: 2026-12-01  08:00:00"; echo "Upgrade: a"; sleep 60'
 touch "$hang/history.log.1.gz"
 stub smartctl 'sleep 60'
 uptime_now; began=$NOW
+check "hung tool: last_login of a desktop" unknown "$(STIX_ROLE=desktop LIMIT=1 probe last_login)"
 for name in failed_units failed_logins sudo last_login zfs gpu ips fail2ban updates last_upgrade smart; do
   check "hung tool: $name" unknown "$(LIMIT=1 probe "$name")"
 done

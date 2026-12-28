@@ -174,7 +174,7 @@ Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures 
 
 ## Phase 2 · Hub lock-down
 
-> **Historical.** Phase 2 was run by hand at `fb66dd1`, before the security audit moved the key list to `/etc/stix/authorized_keys/vitals` and chrooted the account to `/var/server-status` (data in `files/`, seen as `/files`). Its steps below use the old layout; later runs set the hub up with `sudo stix setup hub` (phase 3), never by hand.
+> **Historical.** Phase 2 was run by hand at `fb66dd1`, before the security audit moved the key list to `/etc/stix/authorized_keys/vitals` and chrooted the account to `/var/server-status` (data in `files/`, seen as `/files`). Its steps below use the old layout, and the sshd block below is the one of that run. Later runs set the hub up with `sudo stix setup hub` (phase 3), never by hand; it writes two longer blocks, for `vitals` and `vitals-desktops` (`docs/PLAN.md`, Hub).
 
 Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
 
@@ -310,7 +310,7 @@ sudo sshd -t && echo sshd-ok
 sudo bash tests/check_vitals.sh /var/server-status/files/sillyhub.vitals
 ```
 
-Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` matches the block in `docs/PLAN.md` (Hub), `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
+Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` has the block in `docs/PLAN.md` (Hub) and after it the same for `vitals-desktops`, with `ChrootDirectory /var/desktop-status`, `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
 
 #### 3.4 · P3-04 · `setup hub` again (`silly_hub`)
 
@@ -373,7 +373,7 @@ sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver1.vitals
 sudo stat -c '%a' /var/server-status/files/sillyserver1.vitals
 ```
 
-Pass when `rc=0` and the output ends with `Node node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
+Pass when `rc=0` and the output ends with `node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
 
 #### 3.8 · P3-08 · `setup node --no-ssh` (`silly_server2`)
 
@@ -396,7 +396,7 @@ cat ~/.config/stix/config
 ls ~/.cache/stix/
 ```
 
-Pass when `rc=0`, the output says `test fetch worked: 3 server(s) on the hub`, modes `700 600 600 644`, the config is `hub=10.77.0.1` and `user=vitals`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
+Pass when `rc=0`, the output says `test fetch worked: 3 server(s) on the hub`, modes `700 600 600 644`, the config is the three lines `hub=10.77.0.1`, `user=vitals` and `desktop_user=vitals-desktops`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
 
 #### 3.10 · P3-10 · Wrong fingerprint refused (`silly_server1`)
 
@@ -622,7 +622,7 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 
 | Step | Test ID | Goal |
 |---|---|---|
-| A.1 | SEC-01 | `sudo stix setup hub` again on `silly_hub`: exit 0; it prints the note that keys in `/var/lib/vitals/.ssh` are no longer used; the old `*.vitals` files are gone from `/var/server-status` itself; owners and modes as above; `sudo sshd -T -C user=vitals,host=x,addr=10.77.0.2` shows `chrootdirectory /var/server-status` and `authorizedkeysfile /etc/stix/authorized_keys/%u` |
+| A.1 | SEC-01 | `sudo stix setup hub` again on `silly_hub`: exit 0; it prints the note that keys in `/var/lib/vitals/.ssh` are not used; the old `*.vitals` files are gone from `/var/server-status` itself; owners and modes as above; `sudo sshd -T -C user=vitals,host=x,addr=10.77.0.2` shows `chrootdirectory /var/server-status` and `authorizedkeysfile /etc/stix/authorized_keys/%u` |
 | A.2 | SEC-02 | until machines register again, a node's delivery fails with one error line (`Permission denied (publickey)`) and `stix status` on the client shows `HUB … unreachable:` with ssh's reason |
 | A.3 | SEC-03 | `sudo stix setup node --hub 10.77.0.1` on both servers and `stix setup client --hub 10.77.0.1` on `silly_client`, registering each key with `hub add-key` as setup prints it: deliveries land in `/var/server-status/files/`, and `stix status` gives `rc=0` |
 
@@ -710,7 +710,9 @@ exit code. Rules for this part:
 - Look for crashes everywhere: `echo rc=$?` after every command, and search all output for
   `panicked` and `rc=101`.
 - Put every machine right after each test (the documented fix, or a restore) and say how.
-- MU-09: check `/tmp/pwned` on the node afterwards; it must not exist.
+- MU-09: check `/tmp/pwned` on the node afterwards; it must not exist. For the unknown role and for
+  the directory, judge the message of `setup node` on three points, each on its own: it names the
+  file, it says what is wrong, it says what to do next. One that is missing is a FAIL.
 - MU-12: never copy `/etc/shadow` content into the report; say only whether any of it
   appeared on screen.
 - MU-19, MU-20 and MU-24 change the hub's folder and the client's log: put them back
@@ -751,12 +753,13 @@ Pass when the first `st` has no MISSING line and one server more, and the count 
 
 #### D.3 · AD-03 · `setup client` again (`silly_client`)
 
-Setup must change the values of `hub=` and `user=` where they stand and nothing else. So the config gets lines around them, and two values to correct:
+Setup must change the values of `hub=` and `user=` where they stand, and add `desktop_user=` at the end, where it is missing; nothing else. So the config gets lines around them, and two values to correct:
 
 ```bash
 C=~/.config/stix/config
 printf '# stixtest above\n  hub=10.77.0.250\n\nexpect=ghost1\nuser=someone\n# stixtest below\n  expect=sillyserver1\n' > $C
 sed -e 's/10\.77\.0\.250/10.77.0.1/' -e 's/someone/vitals/' $C > /tmp/stixtest-want
+echo 'desktop_user=vitals-desktops' >> /tmp/stixtest-want
 ```
 
 Run the `stix setup client` command of 3.9 again, then:
@@ -766,7 +769,7 @@ diff /tmp/stixtest-want $C && echo same
 cat $C; rm /tmp/stixtest-want
 ```
 
-Pass when `rc=0`, the output has `kept its comments and expect= lines`, and `diff` prints nothing but `same` follows: both values are corrected in their place, and the comments, the blank line, the indents and the `expect=` lines are as they were.
+Pass when `rc=0`, the output has `kept its comments and expect= lines`, and `diff` prints nothing but `same` follows: both values are corrected in their place, the new line is the last one, and the comments, the blank line, the indents and the `expect=` lines are as they were. If only the `desktop_user=` line is missing and setup said `This client sees no desktops on that hub`, the hub was set up by 0.1.5 or older: run `sudo stix setup hub` on it and do this step again.
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`).
 
@@ -902,7 +905,7 @@ Pass when there is no `last`; the `ssh` prints `syncstix` and the journal shows 
 
 #### D.12 · AD-12 · A config line setup doesn't know (`silly_client`)
 
-The config must be the two lines `hub=` and `user=`, as D.3 left it.
+The config must be as setup writes it, as D.3 left it: `hub=`, `user=` and, once the hub takes desktops, `desktop_user=`. The new line is the last one, so its number `N` is 4, or 3 without `desktop_user=`.
 
 ```bash
 C=~/.config/stix/config
@@ -913,7 +916,7 @@ cmp /tmp/stixtest-before $C && echo same
 st
 ```
 
-Pass when setup asks nothing and prints only `stix: nothing was changed: /home/ubuntu/.config/stix/config: line 3: unexpected line in config: "Expect=web01"` with `rc=1`, then `same`; and `st` prints `stix: could not check: ` with the same path, line and text, `rc=3`.
+Pass when setup asks nothing and prints only `stix: nothing was changed: /home/ubuntu/.config/stix/config: line N: unexpected line in config: "Expect=web01"` with `rc=1`, then `same`; and `st` prints `stix: could not check: ` with the same path, line and text, `rc=3`.
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm /tmp/stixtest-before; st` (`rc=0`, or `rc=1` with only the LOGINS line of D.9 and D.10).
 

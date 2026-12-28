@@ -43,7 +43,7 @@ pub fn paths_from_env() -> Result<Paths> {
 
 /// The server's clock minus the hub's: the file's `timestamp` against when it
 /// arrived on the hub (its modification time, kept by `-get -p`). `hub_now` is the hub's
-/// clock, so this client's clock plays no part (audit A-M2). Only for a good, current
+/// clock, so this client's clock plays no part. Only for a good, current
 /// copy: an unreadable server's age is from another file.
 fn skew(c: &Cached, hub_now: HubTime) -> Option<i64> {
     if c.unreadable.is_some() {
@@ -193,7 +193,7 @@ mod tests {
                     }
                     let mut plan = crate::listing::Plan::new(&text, "/files", cut, &crate::listing::Known::new());
                     plan.set_not_reached(plan.take.iter().map(|e| e.name.clone()).collect());
-                    crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false }
+                    crate::pull::Pulled::Listed { plan, hub_now: Some(HubTime(now)), unfinished: false }
                 },
             );
             let inc = dir.join("in");
@@ -336,7 +336,7 @@ mod tests {
                 text += &format!("-rw-r----- 1 999 988 900 Dec 27 10:00 /files/{name}.vitals\n");
             }
             let plan = crate::listing::Plan::new(&text, "/files", false, &crate::listing::Known::new());
-            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false };
+            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(HubTime(now)), unfinished: false };
             let fetched = fetch::take_in(pulled, &paths, &inc, now)?;
             let of_hub = |p: &Problem| p.kind == ProblemKind::Hub || p.kind == ProblemKind::Unreadable;
             let found = problems(&config(""), &paths, &fetched)?;
@@ -396,7 +396,7 @@ mod tests {
             std::fs::File::options().write(true).open(&file).unwrap().set_modified(now).unwrap();
             let text = "-rw-r----- 1 999 988 900 Dec 27 10:00 /files/a.vitals\n";
             let plan = crate::listing::Plan::new(text, "/files", false, &crate::listing::Known::new());
-            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(now), unfinished: false };
+            let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(HubTime(now)), unfinished: false };
             let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
             let found = problems(&config(""), &paths, &fetched).unwrap();
             let logged = problemlog::record(&paths.log, &found, &Starts::new(), now).unwrap();
@@ -629,7 +629,7 @@ mod tests {
             } else {
                 plan.not_reached = vec![name];
             }
-            let hub_now = self.clock.then(|| at(minute));
+            let hub_now = self.clock.then(|| HubTime(at(minute)));
             let pulled = crate::pull::Pulled::Listed { plan, hub_now, unfinished: false };
             let fetched = fetch::take_in(pulled, &self.paths, &inc, at(minute)).unwrap();
             let cfg = config("");
