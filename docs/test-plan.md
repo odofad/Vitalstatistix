@@ -247,10 +247,11 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-17 | Two signals close together (`silly_client`) | HUP and, 0.1 seconds later, TERM: as after the first alone, with exit status 129 |
 | AD-18 | A stix that is stuck (`silly_client`) | with a terminal that takes no more output: one TERM ends stix after about 5.5 seconds, status 143; TERM and then HUP 1.5 seconds later end it within a second of the HUP, status 129; both times the terminal's settings are as before. That the old picture stays and the cursor is hidden until `reset` is a known limit, not a failure |
 | AD-19 | An ignored HUP stays ignored (`silly_client`) | started with HUP ignored, as `nohup` does it: the dashboard goes on after HUP, and TERM ends it as in AD-16 |
+| AD-20 | A signal during `stix status` (`silly_client`) | TERM, HUP, INT and QUIT (from `kill`) and Ctrl-C, each while it copies: it ends within about a second and prints nothing itself, no `sftp` of the check is left, and the exit status is 143, 129, 130, 131 and 130; the cached reports and the problem log are as before, and the next `stix status` works as usual |
 
 A network `/home` is not tested: no machine here has one.
 
-**Gate:** AD-01 to AD-19 pass.
+**Gate:** AD-01 to AD-20 pass.
 
 ### Phase 6 · Release (outline)
 
