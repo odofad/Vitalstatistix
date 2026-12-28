@@ -511,7 +511,7 @@ fn before_a_time() {
     assert_eq!(super::pages::log_text(&a), text);
 }
 
-/// The tester saw `syncstix healthok`: a name of eight letters filled its column.
+/// Not `syncstix healthok`: a name of eight letters fills its column.
 #[test]
 fn an_apps_name_never_runs_into_its_state() {
     let long = "a".repeat(32);

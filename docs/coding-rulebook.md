@@ -20,7 +20,7 @@ Sections 1–21 use the same numbers and titles as the Magvault rulebook, so a r
 
 ## 2. Project Structure
 
-Keep it flat while the project is small.
+Keep it flat while the project is small. A module gets a folder when its file has parts that can be read alone, such as one for each role; what they share stays in the file beside it.
 
 ```
 src/
@@ -28,13 +28,15 @@ src/
   error.rs         # ErrorKind and context
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
-  setup.rs         # stix setup hub|node|client, stix hub add-key|forget
+  setup.rs         # what the setup commands share: questions, name checks, writing files
+  setup/           # hub (and hub add-key|forget), join (node and client alike), node, client
   smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   web.rs           # the web pages a server reports, and what `stix web` prints
   since.rs         # when a problem began, from the samples (§17)
-  status.rs        # fresh/stale/offline, problem rules
+  status.rs        # fresh/stale/offline, judging all servers, the order of problems
+  status/          # problem (the kinds), rules (about the values in a server's file)
   config.rs        # what stands where the client's config belongs, and its text
   fetch.rs         # client config lines and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name

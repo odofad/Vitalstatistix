@@ -248,7 +248,7 @@ impl Output {
 /// When stdin is not a terminal (stix run from a script), the tool gets an empty
 /// stdin instead of ours, so it cannot swallow the rest of the script. `ssh` and
 /// `sudo` read passwords from the terminal itself, so prompts still work when
-/// there is one (phase 3 report, P3-07).
+/// there is one.
 ///
 /// # Errors
 /// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
@@ -413,8 +413,8 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(15));
     }
 
-    /// The tool ends, but something it started lives on and has one of its outputs open. Until now
-    /// stix read on for as long as that lived.
+    /// The tool ends, but something it started lives on and has one of its outputs open. That
+    /// must not keep stix reading for as long as it lives.
     #[test]
     fn an_output_that_stays_open_holds_nothing_up() {
         for kept in ["2>/dev/null", ">/dev/null"] {

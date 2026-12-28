@@ -189,13 +189,12 @@ fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
     Ok((f, tmp))
 }
 
-/// Writes `content` to a temp file beside `path`, sets `mode`, renames it into place.
-/// Writes `path` through a temp file and a rename. The temp name is unlinked
+/// Writes `content` to `path` with `mode`, through a temp file beside it and a rename. The temp name is unlinked
 /// first and then created new, so a file or symlink planted there is never
 /// written through (audit S1).
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     if path.is_dir() {
-        // A folder where the file belongs (MU-08, MU-09). An empty one is removed, which is
+        // A folder where the file belongs. An empty one is removed, which is
         // all `remove_dir` can do; anything in it is someone's data and stays.
         fs::remove_dir(path).map_err(|e| full_folder(path, &e.to_string()))?;
         say(&format!("note: {} was an empty folder; replaced it with the file", shown(path)));
@@ -300,7 +299,7 @@ pub mod tests {
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!dir.join(".config.stix-tmp").exists());
         // A folder where the file belongs: an empty one is replaced, a full one is refused
-        // by name, and no temp file is left either way (MU-08, MU-09).
+        // by name, and no temp file is left either way.
         let as_dir = dir.join("default");
         fs::create_dir(&as_dir).unwrap();
         write_atomic(&as_dir, "STIX_ROLE=hub\n", 0o644).unwrap();

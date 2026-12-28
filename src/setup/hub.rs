@@ -59,7 +59,7 @@ pub fn setup_hub() -> Result<()> {
             ),
         ));
     }
-    // Set up before? Then a missing key list is a lost one, not a first run (MU-10).
+    // Set up before? Then a missing key list is a lost one, not a first run.
     let was_hub = Path::new(SSHD_CONF).exists();
     ensure_vitals_user()?;
     prepare_chroot()?;
@@ -188,7 +188,7 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
 
 /// A label `hub add-key` accepts: `node-<host>` or `client-<host>-<user>`, as setup
 /// prints them. `hub forget NAME` finds a server's key by `node-NAME`, so a bare label
-/// would hide a key from it (PPA test of 0.1.1, bug 3).
+/// would hide a key from it.
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] for any other label.
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn sshd_block_matches_the_tested_one() {
-        // The lock-down tested on the testbed (phase 2, the security retest), plus -P.
+        // The lock-down that was tested against a real sshd, plus -P.
         for line in [
             "Match User vitals",
             "    ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename",
@@ -357,7 +357,7 @@ mod tests {
         }
         assert_eq!(format!("{KEYS_DIR}/{VITALS_USER}"), "/etc/stix/authorized_keys/vitals");
         // scp overwrites the old file, then cuts it to length with fsetstat. Blocking that
-        // leaves the end of a longer old report behind (the 0.1.3 testbed blocker).
+        // leaves the end of a longer old report behind.
         let force = SSHD_CONF_TEXT.lines().find(|l| l.contains("ForceCommand")).unwrap();
         let denied = force.split("-P ").nth(1).unwrap();
         assert!(!denied.split(',').any(|op| op == "fsetstat"), "fsetstat must stay allowed");

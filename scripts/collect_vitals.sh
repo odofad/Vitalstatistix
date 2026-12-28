@@ -56,8 +56,8 @@ WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
-# if it ignores that. The client's text names the seconds: PROBE_SECONDS in src/status.rs, to
-# be changed together. A tool that hangs would otherwise hold up this run and every later one.
+# if it ignores that. The client's text names the seconds: PROBE_SECONDS in
+# src/status/rules.rs, to be changed together. A tool that hangs would otherwise hold up this run and every later one.
 PROBE_SECONDS=20
 PROBE_GRACE=2
 # The most a tool may write, in bytes. Far more than any of them has to say.
@@ -93,7 +93,7 @@ disk_reason() {
 write_reason() { TOOL_SUBJECT="$1" run df --output=avail,itotal,iavail "$1" | disk_reason || true; }
 
 # The file being written, for on_exit: a write that fails under `set -e` ends the script
-# there, and on_exit turns that into the single error line (testbed MU-17).
+# there, and on_exit turns that into the single error line.
 WRITING=""
 on_exit() {
   local rc=$?

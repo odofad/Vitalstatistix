@@ -305,7 +305,7 @@ pub fn record(path: &Path, current: &[Problem], starts: &Starts, now: SystemTime
         text.push('\n');
     } else if !existing.ends_with('\n') {
         // A cut-off last line (a crash, a full disk): start on a new line, so only that
-        // line is lost and this entry is not joined onto it (MU-24).
+        // line is lost and this entry is not joined onto it.
         text.push('\n');
     }
     for e in &new {
@@ -453,8 +453,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// 0.1.4 ended these texts with "for 30 min". A problem that is open across the update stays
-    /// the same one: nothing new in the log, and its start stays.
+    /// Logs hold these texts with "for 30 min" at the end too. A problem that is open in one of them
+    /// stays the same one: nothing new in the log, and its start stays.
     #[test]
     fn an_older_text_of_an_open_problem_is_no_event() {
         let old = "# stix-problems/1\n\
@@ -470,8 +470,8 @@ mod tests {
         assert_eq!(changes(old, &now[..2], &Starts::new(), 1_798_400_000).len(), 1, "and it still ends once");
     }
 
-    /// Regression for test report phase4-c77c696, P4-06: an unreachable hub
-    /// logged OFFLINE as resolved and an old UNIT as appeared again.
+    /// An unreachable hub says nothing about the servers, so nothing of theirs is
+    /// logged as resolved or as appeared again.
     #[test]
     fn unreachable_hub_logs_only_hub() {
         let dir = std::env::temp_dir().join(format!("stix-log-hub-{}", std::process::id()));
@@ -540,7 +540,7 @@ mod tests {
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
         assert_eq!(text.matches(HEADER).count(), 1, "one header");
         assert_eq!(text.matches("appeared").count(), 1, "logged once");
-        // The next event starts on its own line, so it reads back whole (MU-24).
+        // The next event starts on its own line, so it reads back whole.
         let new = record(&path, &[], t).unwrap();
         assert_eq!(new.len(), 1, "the unit resolves");
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();

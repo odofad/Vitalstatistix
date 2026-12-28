@@ -712,8 +712,8 @@ mod tests {
         assert_eq!(hub.shown(50, Some(100_000)).len(), 2, "copied again: the same date all along");
     }
 
-    /// The tester's case: a key holder spoils this client's probe file, and a silent server's file
-    /// is dated a year ahead. It used to give "no problems".
+    /// A key holder spoils this client's probe file, and a silent server's file
+    /// is dated a year ahead. That must not read as "no problems".
     #[test]
     fn a_future_date_shows_while_the_hubs_clock_is_unknown() {
         const YEAR: i64 = 365 * 24 * 60;

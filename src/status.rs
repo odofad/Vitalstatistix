@@ -156,7 +156,7 @@ pub fn missing(expect: &BTreeSet<String>, listing: &BTreeSet<String>) -> Vec<Pro
 
 /// The list for an unreachable hub: the HUB line from [`judge`] plus the
 /// problems shown last time, unchanged. Re-judging cached files would log
-/// changes that never happened (test report phase4-c77c696, P4-06).
+/// changes that never happened.
 pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Problem> {
     hub_only.extend(last.into_iter().filter(|p| p.kind != ProblemKind::Hub));
     sort_stable(&mut hub_only);
@@ -170,7 +170,7 @@ pub fn sort_stable(p: &mut [Problem]) {
 }
 
 /// Puts the serious problems first; within each group the order stays. The one order for people,
-/// on every screen and in `stix status`. The log is written before this, as it always was.
+/// on every screen and in `stix status`. The log is written before this, in its own order.
 pub fn serious_first(p: &mut [Problem]) {
     p.sort_by_key(|p| !p.kind.is_serious());
 }
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(says(&mem), ["MEM  s  memory 95% used"]);
         let gpu = [("gpu_util", "85"), ("history_1_gpu_util", "81"), ("history_2_gpu_util", "90")];
         assert_eq!(says(&gpu), ["GPU  s  GPU 85% busy"]);
-        // Three runs within a minute are one moment, not 20 minutes (0.1.3 testbed finding).
+        // Three runs within a minute are one moment, not 20 minutes.
         let quick = [
             ("load", "2.5"),
             ("timestamp", "2026-12-19T10:20:40Z"),

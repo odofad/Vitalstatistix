@@ -98,7 +98,7 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::raw(""));
         lines.push(keys(&[("any key", "closes")]));
         // On the dashboard it covers the Servers pane exactly, so no cut-off pieces of the
-        // pane show beside it (testbed PPA run, 19 Dec 2026); on a page it sits in the middle.
+        // pane show beside it; on a page it sits in the middle.
         let r = over.unwrap_or_else(|| centered(area, PING_W, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX)));
         make_room(f, r);
         f.render_widget(

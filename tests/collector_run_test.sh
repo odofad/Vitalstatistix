@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Regression test for a full collector run, with one registered app (phase 1 report, P1-03: the EXIT
-# trap failed with "out: unbound variable", runs ended rc=1 and left temp files).
+# Test for a full collector run, with one registered app: it ends well, its EXIT trap too, and
+# leaves no temp files.
 # Runs the collector twice as a normal user in hub mode, entirely inside a temp
 # directory. It reads the system like any run but writes nothing outside $T.
 # Usage: bash tests/collector_run_test.sh   (not as root)

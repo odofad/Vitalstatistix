@@ -107,7 +107,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         return Err(not_installed());
     }
     if role == Role::Node && is_hub(Path::new(DEFAULT_FILE), Path::new(SSHD_CONF)) {
-        // Turning the hub into a node locked every machine out (PPA test of 0.1.1, bug 1).
+        // Turning the hub into a node would lock every machine out.
         return Err(Error::new(
             ErrorKind::BadInput,
             "this machine is the hub, and the hub already reports on itself; \
@@ -154,8 +154,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
     let status = register(&hub, &admin, &paths.known_hosts, &hub_cmd)?;
     if !status.success() {
         // Everything else is in place; only the key is missing on the hub, so say how to
-        // finish (testbed PPA run, 19 Dec 2026). Which advice depends on who refused:
-        // ssh itself (255) or the command on the hub (0.1.3 testbed run, MU-03).
+        // finish. Which advice depends on who refused: ssh itself (255) or the command on the hub.
         say("");
         for line in registration_failure(status.code() == Some(255), &admin) {
             say(line.as_str());

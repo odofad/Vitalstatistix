@@ -1936,7 +1936,7 @@ pub mod tests {
     }
 
     /// What stands in the way of a record: an empty folder goes, one with something in it stays,
-    /// and either way no temp file is left (the reviewer's case).
+    /// and either way no temp file is left.
     #[test]
     fn a_folder_where_a_record_belongs() {
         for name in [".waits", ".future"] {

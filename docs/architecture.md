@@ -34,14 +34,16 @@ last line end=1              vitals                                       dashbo
 | `future.rs` | how long each file date in the future has been seen (`.future`); the same one for 35 minutes is offline |
 | `waits.rs` | how many checks and how long each server has gone without a copy (`.waits`); sets the copy order, and when an old copy is judged by age again |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
-| `status.rs` | states (fresh, stale, offline) and every problem rule; problem identity and order |
+| `status.rs` | states (fresh, stale, offline), judging all servers, and the order of problems |
+| `status/` | `problem` (the kinds of problem, and what makes two the same one) and `rules` (the rules about the values in a server's file) |
 | `config.rs` | what stands where the client's config belongs (a file, a link, a pipe, nothing), and its text; setup and the checks both ask here |
 | `private.rs` | reads a file that something else could stand in for; creates the cache folder, the log's folder (both 700) and the log (600) for this user only, and closes ones an older stix left open |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
 | `clock.rs` | UTC parsing and local-time display without a date library |
 | `web.rs` | the web pages in a server's file, checked again, and what `stix web` prints |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
-| `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
+| `setup.rs` | what the setup commands share: questions, checks of names, writing a file as root |
+| `setup/` | `hub` (`setup hub`, `hub add-key`, `hub forget`), `join` (what `setup node` and `setup client` share: the key, the hub's fingerprint, registering), `node` and `client` (what each writes) |
 | `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
