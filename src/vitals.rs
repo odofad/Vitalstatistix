@@ -39,6 +39,8 @@ pub mod key {
     pub const MACHINE_ID: &str = "machine_id";
     /// Optional: the tools that didn't answer the collector in time.
     pub const PROBES_HUNG: &str = "probes_hung";
+    /// Optional: the web pages, `web_1_name`, `web_1_addr`, `web_1_note` and on (`web.rs`).
+    pub const WEB_PREFIX: &str = "web_";
     pub const APP_PREFIX: &str = "app_";
     pub const PROBLEMS_SUFFIX: &str = "_problems";
 
@@ -78,6 +80,8 @@ pub mod value {
     pub const WARNING: &str = "warning";
     pub const UNSAFE: &str = "unsafe";
     pub const BANNED_PREFIX: &str = "banned ";
+    pub const LOCAL: &str = "local";
+    pub const BY_HAND: &str = "hand";
     pub const APP_OK: &str = "ok";
     pub const APP_PROBLEM: &str = "problem";
 }

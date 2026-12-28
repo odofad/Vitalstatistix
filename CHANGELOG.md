@@ -44,10 +44,11 @@ Watching
 - A run of the collector that is stopped by hand (Ctrl-C) takes the tool it was running with it.
 - An app's health file on a dead network folder can no longer hold up the report either.
 - Every server reports which programs on it have a web page, and at which address: Forgejo,
-  Jellyfin, Syncthing, CUPS and Open WebUI. It is a list to look things up in, never a problem, and
-  stix never opens an address. An admin can add, correct and hide entries in
-  `/etc/stix/web_addresses` on the server (F1, Files and places). Everyone who can read the reports
-  sees the addresses, but nothing else from the programs' settings.
+  Jellyfin, Syncthing, CUPS and Open WebUI. The page of a server (Enter) shows them, and
+  `stix web` prints them for all servers or for one. It is a list to look things up in, never a problem,
+  and stix never opens an address. An admin can add, correct and hide entries in
+  `/etc/stix/web_addresses` on the server (F1, Files and places). Everyone who can read the
+  reports sees the addresses, but nothing else from the programs' settings.
 - DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
 - LOGINS also counts attempts that only tried a key, and every password tried for a user who
   doesn't exist, not only the first. The number can be higher than before on the same server.

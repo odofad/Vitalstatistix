@@ -240,6 +240,55 @@ fn the_state_of_an_unreadable_server() {
 /// Readings from before never look as if they were so now: one line says when they were taken,
 /// and none of them stands out, marks included. The words and marks are the same.
 #[test]
+fn web_pages_have_a_pane_of_their_own_under_the_readings() {
+    let address = format!("https://web.example.org/{}", "path/".repeat(35));
+    let web = [
+        ("web_1_name", "Forgejo"),
+        ("web_1_addr", "http://10.8.0.12:3000"),
+        ("web_2_name", "CUPS"),
+        ("web_2_addr", "http://localhost:631"),
+        ("web_2_note", "local"),
+        ("web_3_name", "Open WebUI"),
+        ("web_3_addr", ""),
+        ("web_3_note", "unknown"),
+        ("web_4_name", "Bad"),
+        ("web_4_addr", "http://ann:x@a"),
+        ("web_5_name", "Long"),
+        ("web_5_addr", &address),
+        ("web_5_note", "hand"),
+    ];
+    let a = page(&web);
+    for (w, h) in SIZES {
+        let last = App { scroll: max_scroll(&a, Rect::new(0, 0, w, h - 3)), ..a.clone() };
+        let s = screen(&last, w, h);
+        for line in [
+            "╭─ Web pages ──",
+            "── reported 17 Dec 2026 17:31 ─╮",
+            "│ Forgejo     http://10.8.0.12:3000  ",
+            "│ CUPS        http://localhost:631  ",
+            "  this machine only ",
+            "│ Open WebUI  — port unknown  ",
+            "│ Long        https://web.example.org/path/",
+            "  added by hand ",
+        ] {
+            assert!(s.contains(line), "{line}: {s}");
+        }
+        assert!(!s.contains("Bad") && !s.contains("ann"), "{s}");
+        assert!(whole(&a, w, h).replace([' ', '│'], "").contains("path/path/"), "{s}");
+    }
+    assert!(!whole(&page(&[]), 120, 36).contains("Web pages"), "nothing reported, no pane");
+    // From an offline server: all quiet, marks too.
+    let old = page_of(cached("web01", vitals("healthy-resolute.vitals", &web), 900), Vec::new());
+    let old = App { scroll: max_scroll(&old, Rect::new(0, 0, 120, 33)), ..old };
+    let (s, buf) = (screen(&old, 120, 36), drawn(&old, 120, 36));
+    let top = s.lines().position(|l| l.contains("─ Web pages ")).unwrap();
+    let texts = (top + 1..34).flat_map(|y| (1..119).map(move |x| (x, y as u16))).map(|p| &buf[p]);
+    let colours: BTreeSet<String> =
+        texts.filter(|c| !" │─╭╮╰╯".contains(c.symbol())).map(|c| format!("{:?}", c.fg)).collect();
+    assert_eq!(colours.len(), 1, "{colours:?} {s}");
+}
+
+#[test]
 fn old_readings_are_quiet() {
     let bad = [("zfs", "not_healthy"), ("root_pct", "93"), ("app_web", "problem"), ("sudo_recent", "none")];
     let of = |age, change: fn(&mut Cached)| {
@@ -483,8 +532,17 @@ fn every_page() -> Vec<App> {
     );
     let name = "日本語-a-server-with-a-very-long-name.of.a.deep.domain.example.org";
     let long = "日本語 text without an end ".repeat(12);
+    let address = format!("https://a/{}", "x".repeat(190));
+    let web = [
+        ("web_1_name", "x"),
+        ("web_1_addr", ""),
+        ("web_1_note", "unknown"),
+        ("web_2_name", "y"),
+        ("web_2_addr", &address),
+    ];
     let lots =
         [("ips", long.trim()), ("failed_units", long.trim()), ("app_web", "problem"), ("app_web_problems", &long)];
+    let lots = [&lots[..], &web[..]].concat();
     let server = cached(name, vitals("healthy-resolute.vitals", &lots), 1);
     let mut problems = status::content_problems(name, server.vitals.as_ref().unwrap());
     problems.push(Problem::new(ProblemKind::Hub, "hub", "", long.clone()));

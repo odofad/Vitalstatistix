@@ -32,6 +32,7 @@ src/
   smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
+  web.rs           # the web pages a server reports, and what `stix web` prints
   since.rs         # when a problem began, from the samples (§17)
   status.rs        # fresh/stale/offline, problem rules
   config.rs        # what stands where the client's config belongs, and its text
@@ -223,6 +224,7 @@ Keyboard first, the same keys as Magvault where they overlap:
 - A stored value reaches a screen only through the table in `words.rs`.
 - Tables: heads in quiet capitals, columns as wide as their content needs up to a limit, the same in every row. The free text gets the rest; only that and a very long name end in `…`. What a list leaves out is counted (`+2 more`, `3 more below`), and the selected row is always whole on the screen.
 - On a server's page a reading takes its mark from `status::content_problems`, the rule that lists the problem; the page has no limits of its own. Readings from before (the server is offline, can't be read or was left out) are all quiet, marks too, under a line with their time. The state of a server whose files can't be read is ✖ unreadable, never ✓ fresh, unless it is offline. A label is quiet, its value in one column with the others, and what is too long goes on under it (`widgets::flow`).
+- A server's web pages have a pane of their own under both columns, only when there are any, with the time of the report at the right end of its title's line. No entry has a mark but the — of one without an address: it is a directory, never a state.
 - Pages cut nothing: they scroll, and where the panes of a page are higher than the screen, the last row counts the lines that don't show. The heads of a table stay.
 - A pane in which nothing can be selected is never the one in use, and has no ▶.
 - An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.

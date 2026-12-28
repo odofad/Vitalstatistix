@@ -47,7 +47,7 @@ const THIN: [&str; 6] = ["╭", "╮", "╰", "╯", "─", "│"];
 const DOUBLE: [&str; 6] = ["╔", "╗", "╚", "╝", "═", "║"];
 
 /// The names of all panes and windows; a number can follow, and in a ping window the server.
-const TITLES: [&str; 13] = [
+const TITLES: [&str; 14] = [
     "Hub",
     "Problems",
     "Servers",
@@ -57,6 +57,7 @@ const TITLES: [&str; 13] = [
     "Apps",
     "Logins",
     "Recent sudo",
+    "Web pages",
     "Problem log",
     "Help",
     "About stix",
@@ -64,7 +65,8 @@ const TITLES: [&str; 13] = [
 ];
 
 /// Whether the rest of an upper border, from the column after its corner, is one: closed all along,
-/// or with a title that we know after its first column.
+/// or with a title that we know after its first column, and perhaps when that was reported before
+/// its last.
 fn is_top(cells: &[&str], flat: &str) -> bool {
     let closed = |cells: &[&str]| cells.iter().all(|c| *c == flat);
     let [first, " ", rest @ ..] = cells else { return closed(cells) };
@@ -73,6 +75,13 @@ fn is_top(cells: &[&str], flat: &str) -> bool {
     let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
     let known = |title: &str| {
         TITLES.contains(&title) || title.rsplit_once(' ').is_some_and(|(name, n)| TITLES.contains(&name) && number(n))
+    };
+    let after = match after.iter().position(|c| *c == " ") {
+        Some(at) if after[at..].concat().starts_with(" reported ") => match after[at..].concat().strip_suffix(flat) {
+            Some(text) if text.ends_with(' ') && !text.contains(flat) => &after[..at],
+            _ => after,
+        },
+        _ => after,
     };
     *first == flat && closed(after) && title.strip_suffix(' ').is_some_and(|t| known(t) || t.starts_with("Ping "))
 }

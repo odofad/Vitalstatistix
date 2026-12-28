@@ -24,6 +24,7 @@ mod status;
 mod tui;
 mod vitals;
 mod waits;
+mod web;
 
 use std::process::ExitCode;
 
@@ -34,6 +35,10 @@ usage:
   stix                                   the dashboard (at least 120x36; F1 for help)
   stix status                            fetch from the hub and print current problems
                                          (exit 0 none, 1 problems, 3 could not check)
+  stix web [SERVER]                      fetch from the hub and list the web pages that the
+                                         servers report, or that one server does
+                                         (exit 0; 1 no such server, or hub not reached;
+                                         3 could not check)
   sudo stix setup hub                    set up this machine as the hub
   sudo stix setup node   [options]       set up this server to report to the hub
   stix setup client      [options]       set up this user to read the hub
@@ -51,8 +56,14 @@ options for setup node / setup client:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args == ["status"] {
-        return match status() {
+    let checked = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["status"] => Some(status()),
+        ["web"] => Some(web(None)),
+        ["web", server] if !server.starts_with('-') => Some(web(Some(server))),
+        _ => None,
+    };
+    if let Some(done) = checked {
+        return match done {
             Ok(code) => code,
             Err(e) => {
                 cmd::err_line(&format!("stix: could not check: {e}"));
@@ -99,6 +110,7 @@ fn run(args: &[String]) -> Result<()> {
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
         ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
+        ["web", ..] => Err(Error::new(ErrorKind::Usage, "web takes the name of one server, or nothing")),
         ["setup", ..] => Err(Error::new(ErrorKind::Usage, "setup needs a role: setup hub, setup node or setup client")),
         ["hub", ..] => Err(Error::new(ErrorKind::Usage, "hub needs a command: hub add-key or hub forget")),
         _ => Err(Error::new(ErrorKind::Usage, format!("unknown command: {}", args.join(" ")))),
@@ -106,18 +118,37 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 /// `stix status`: fetch, judge, record changes in the problem log, print.
-/// Exit 0 with no problems, 1 with problems (an unreachable hub is one). A signal ends it as ever,
-/// but stops its copying first.
+/// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
 fn status() -> Result<ExitCode> {
+    let check::Check { fetched, problems, .. } = checked()?;
+    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
+    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+/// `stix web`: the same check, and then the web pages that the servers report, or one of them.
+/// Exit 1 without such a server, and when the hub gave nothing: then the list is from before.
+fn web(only: Option<&str>) -> Result<ExitCode> {
+    let check::Check { fetched, at, .. } = checked()?;
+    if let Some(e) = &fetched.hub_error {
+        cmd::err_line(&format!("stix: hub {}; the web pages are those of the last reports", e.detail()));
+    }
+    if let Some(name) = only.filter(|name| !fetched.servers.iter().any(|s| s.name == *name)) {
+        cmd::err_line(&format!("stix: no report from a server named {}", cmd::one_line(name)));
+        return Ok(ExitCode::from(1));
+    }
+    cmd::out(&web::report(&fetched.servers, only, at, clock::Local { offset: clock::local_offset() }))?;
+    Ok(if fetched.hub_error.is_none() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+/// One check for a command. A signal ends it as ever, but stops its copying first.
+fn checked() -> Result<check::Check> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
     // Without it the check is as good, only an end from outside isn't.
     let signals = signals::Signals::stop_the_tools().ok();
     let checked = check::run(&cfg, &paths);
     signals.iter().for_each(signals::Signals::follow);
-    let check::Check { fetched, problems, .. } = checked?;
-    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
-    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+    checked
 }
 
 #[cfg(test)]
@@ -134,6 +165,8 @@ mod tests {
             (&["setup"][..], "setup needs a role"),
             (&["setup", "nodes"][..], "setup needs a role"),
             (&["hub"][..], "hub needs a command"),
+            (&["web", "a", "b"][..], "one server"),
+            (&["web", "-x"][..], "one server"),
             (&["nonsense"][..], "unknown command: nonsense"),
         ] {
             let e = run(&args(a)).unwrap_err();
