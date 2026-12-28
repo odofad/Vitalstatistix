@@ -474,6 +474,7 @@ id -Gn vitals-desktops
             make_hub(&on).map_err(|e| e.to_string())
         };
         assert_eq!(with(""), Ok(()));
+        assert_eq!(with("PermitTunnel yes\n"), Ok(()), "for others: stix's block turns it off");
         let tcp = "    DisableForwarding no\n    AllowTcpForwarding yes\n";
         for account in [&SERVERS, &DESKTOPS] {
             let why = with(&format!("Match User {}\n{tcp}", account.user)).unwrap_err();
@@ -558,6 +559,7 @@ id -Gn vitals-desktops
                     "PermitTTY no",
                     "DisableForwarding yes",
                     "AllowTcpForwarding no",
+                    "PermitTunnel no",
                     "X11Forwarding no",
                 ],
             );

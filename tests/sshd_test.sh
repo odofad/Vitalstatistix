@@ -31,11 +31,13 @@ for pair in vitals:/var/server-status vitals-desktops:/var/desktop-status; do
   check "$account: a key list that is root's" /etc/stix/authorized_keys/%u "$(setting "$account" authorizedkeysfile)"
   check "$account: only SFTP" "internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename" \
     "$(setting "$account" forcecommand)"
-  for no in passwordauthentication permittty allowtcpforwarding x11forwarding; do
+  for no in passwordauthentication permittty allowtcpforwarding permittunnel x11forwarding; do
     check "$account: $no" no "$(setting "$account" "$no")"
   done
   check "$account: nothing is forwarded" yes "$(setting "$account" disableforwarding)"
 done
+check "a tunnel that others may have" "yes no" "$({ echo 'PermitTunnel yes'; cat "$T/sshd_config"; } > "$T/tunnel"
+  for who in admin vitals; do "$sshd" -T -f "$T/tunnel" -C "user=$who,host=pc1,addr=10.0.0.1" | sed -n 's/^permittunnel //p'; done | paste -sd ' ')"
 check "both alike, but for the folder" "$(of vitals | grep -v '^chrootdirectory')" "$(of vitals-desktops | grep -v '^chrootdirectory')"
 # A name that only starts like one of them is nobody's account here.
 for other in admin vitals-desktop vitals-desktops2 vitals2; do

@@ -317,7 +317,7 @@ mod tests {
             "port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\nmaxauthtries 6\nmaxsessions 10\n\
              refuseconnection no\npubkeyauthentication yes\nauthenticationmethods any\ngatewayports no\n\
              pubkeyacceptedalgorithms rsa-sha2-512,ssh-ed25519\nallowstreamlocalforwarding yes\n\
-             permittunnel no\n{ours}{more}"
+             {ours}{more}"
         )
     }
 
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn what_lets_an_account_in() {
-        assert_eq!(ours(&SERVERS).count(), 8);
+        assert_eq!(ours(&SERVERS).count(), 9);
         for fine in [
             "",
             "allowusers admin\nallowusers vitals-desktops\n",

@@ -178,6 +178,7 @@ Match User vitals
     PermitTTY no
     DisableForwarding yes
     AllowTcpForwarding no
+    PermitTunnel no
     X11Forwarding no
 ```
 
