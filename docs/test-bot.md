@@ -710,7 +710,9 @@ exit code. Rules for this part:
 - Look for crashes everywhere: `echo rc=$?` after every command, and search all output for
   `panicked` and `rc=101`.
 - Put every machine right after each test (the documented fix, or a restore) and say how.
-- MU-09: check `/tmp/pwned` on the node afterwards; it must not exist.
+- MU-09: check `/tmp/pwned` on the node afterwards; it must not exist. For the unknown role and for
+  the directory, judge the message of `setup node` on three points, each on its own: it names the
+  file, it says what is wrong, it says what to do next. One that is missing is a FAIL.
 - MU-12: never copy `/etc/shadow` content into the report; say only whether any of it
   appeared on screen.
 - MU-19, MU-20 and MU-24 change the hub's folder and the client's log: put them back
