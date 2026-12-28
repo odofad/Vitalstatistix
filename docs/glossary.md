@@ -51,7 +51,8 @@ change them.
 apart (DUPLICATE).
 
 **Desktop** — a computer that people work at, watched like a server but reporting to the hub's
-`vitals-desktops` account. Set up with `stix setup desktop`.
+`vitals-desktops` account. Set up with `stix setup desktop`. It is *reporting* when it was heard from
+within 15 minutes, else *last seen* at a date; that it is silent is never a problem.
 
 **Ignored unit** — a unit named in a desktop's `/etc/stix/ignored_units`: when it has failed, that is
 in the report but is no problem.

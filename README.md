@@ -109,7 +109,8 @@ To build from source instead (developers, or before the package reaches you):
   ping (p), help (F1), About (`a` in help). At least 120 x 36.
 - `stix status` — the same answer as text. Exit 0: no problems; 1: problems; 3: could not
   check. Handy for cron mail (see the help, "Everyday tasks").
-- `stix web [SERVER]` — the web pages that the servers report, with their addresses.
+- `stix status --desktops` — the same for the desktops, when this client reads them.
+- `stix web [NAME]` — the web pages that the servers and desktops report, with their addresses.
 - `stix about` — version, licence and third-party software.
 
 Keys follow Magvault's: Esc back, q quit, ↑↓ move, Tab switch panes, F1 help.

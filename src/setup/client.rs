@@ -23,7 +23,8 @@ pub(super) fn test_pull() -> Result<()> {
     let signals = crate::signals::Signals::stop_the_tools().ok();
     let checked = crate::check::run(&cfg, &paths);
     signals.iter().for_each(crate::signals::Signals::follow);
-    let c = checked?;
+    // Setup asks the desktops' account by itself, so what comes after the servers isn't needed.
+    let (c, _) = checked?;
     if let Some(e) = &c.fetched.hub_error {
         return Err(Error::new(ErrorKind::Command, format!("test fetch failed: {}", e.detail())));
     }
@@ -117,7 +118,7 @@ fn checked_config(text: String) -> Result<String> {
 pub(super) fn has_own_lines(text: &str) -> bool {
     let mut own = false;
     let all = fetch::config_lines(text, |_, what| {
-        own |= matches!(what, ConfigLine::Comment | ConfigLine::Expect(_) | ConfigLine::ExpectDesktop);
+        own |= matches!(what, ConfigLine::Comment | ConfigLine::Expect(_) | ConfigLine::ExpectDesktop(_));
         Ok(())
     });
     all.is_ok() && own

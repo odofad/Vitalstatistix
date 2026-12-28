@@ -5,13 +5,15 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use crate::clock::{self, HubTime};
+use crate::desktops::Rest;
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog;
 use crate::setup;
+use crate::side::Side;
 use crate::since::{self, Starts};
 use crate::status::{self, Problem, ProblemKind};
 use crate::vitals::{key, Vitals};
@@ -54,58 +56,77 @@ fn skew(c: &Cached, hub_now: HubTime) -> Option<i64> {
     Some(written - arrived)
 }
 
+/// What the rules look at.
+pub fn view(c: &Cached, hub_now: HubTime) -> status::ServerView<'_> {
+    status::ServerView {
+        name: &c.name,
+        vitals: c.vitals.as_ref(),
+        age: c.age,
+        future: c.future,
+        unreadable: c.unreadable.as_deref(),
+        skew: skew(c, hub_now),
+        duplicate: c.duplicate.as_deref(),
+    }
+}
+
 /// Lines about this client and the hub's folder, beside the servers' own problems.
 fn client_problems(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
-    let mut out = Vec::new();
+    let mut out = folder_problems(cfg, fetched, Side::Servers);
     if let Some(off) = fetched.clock_offset.filter(|o| o.abs() > status::CLOCK_OFF_OVER) {
         // off = hub minus client: positive means this client is behind.
         let way = if off > 0 { "behind" } else { "ahead of" };
         let me = setup::short_hostname().unwrap_or_else(|_| "this client".into());
         let detail = format!("this client's clock is {} min {way} the hub's", off.abs() / 60);
-        out.push(Problem::new(ProblemKind::Clock, &me, CLIENT, detail));
-    }
-    for w in &fetched.warnings {
-        out.push(Problem::new(ProblemKind::Hub, &cfg.hub, w.subject(), w.detail()));
+        out.insert(0, Problem::new(ProblemKind::Clock, &me, CLIENT, detail));
     }
     out
 }
 
-/// Fetches, judges and records.
+/// What a fetch that worked had to leave out, for the servers or the desktops.
+pub fn folder_problems(cfg: &Config, fetched: &Fetched, side: Side) -> Vec<Problem> {
+    let line = |w: &fetch::Warning| Problem::new(ProblemKind::Hub, &cfg.hub, w.subject(), w.detail(side));
+    fetched.warnings.iter().map(line).collect()
+}
+
+/// Fetches, judges and records: first the servers. The desktops are the rest of the same check, so
+/// that nothing on their side can hold up or change what is known about the servers.
 ///
 /// # Errors
 /// Local file problems, or another stix that hangs; an unreachable hub is a HUB problem, not an error.
-pub fn run(cfg: &Config, paths: &Paths) -> Result<Check> {
+pub fn run<'a>(cfg: &'a Config, paths: &'a Paths) -> Result<(Check, Rest<'a>)> {
     run_within(cfg, paths, &fetch::LIMITS, &|_| (), &|| ())
 }
 
 /// [`run`] within these limits; `waiting` is told when this check begins to wait for another
 /// stix, and when it no longer does; `copies_read` once the copies in the cache are read.
-pub fn run_within(
-    cfg: &Config,
-    paths: &Paths,
-    limits: &fetch::Limits,
+pub fn run_within<'a>(
+    cfg: &'a Config,
+    paths: &'a Paths,
+    limits: &'a fetch::Limits,
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
-) -> Result<Check> {
+) -> Result<(Check, Rest<'a>)> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log.
-    let _lock = fetch::lock(paths, limits, waiting)?;
-    let now = SystemTime::now();
-    judged(cfg, paths, fetch::refresh(cfg, paths, now, limits.copying, copies_read)?, now)
+    let lock = fetch::lock(paths, limits, waiting)?;
+    let (began, now) = (Instant::now(), SystemTime::now());
+    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(limits.copying), copies_read)?, now)?;
+    let rest = Rest::new(cfg, paths, limits, began, check.fetched.hub_error.clone(), lock);
+    Ok((check, rest))
 }
 
 /// Judges what a fetch gave, and records it.
 fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
     let Found { listed: mut problems, silent } = found(cfg, paths, &fetched)?;
     let open: Vec<Problem> = problems.iter().chain(&silent).cloned().collect();
-    problemlog::record(&paths.log, &open, &starts(&fetched, &problems), now)?;
-    let since = problemlog::open_since(&paths.log)?;
+    problemlog::record(&paths.log, Side::Servers, &open, &starts(&fetched, &problems), now)?;
+    let since = problemlog::open_since(&paths.log, Side::Servers)?;
     status::serious_first(&mut problems);
     Ok(Check { fetched, problems, since, at: now })
 }
 
-/// When the problems of the servers began, by the samples in their files. A sample carries its
-/// server's own time, so one whose clock is off, or not known to be right, says nothing.
-fn starts(fetched: &Fetched, problems: &[Problem]) -> Starts {
+/// When the problems of these machines began, by the samples in their files. A sample carries its
+/// machine's own time, so one whose clock is off, or not known to be right, says nothing.
+pub fn starts(fetched: &Fetched, problems: &[Problem]) -> Starts {
     let right = |c: &&Cached| {
         c.future.is_none() && skew(c, fetched.hub_now).is_some_and(|off| off.abs() <= status::CLOCK_OFF_OVER)
     };
@@ -128,24 +149,12 @@ struct Found {
 /// Every problem after a fetch: judged from the files, or with the hub unreachable the
 /// ones shown last time.
 fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
-    let views: Vec<status::ServerView<'_>> = fetched
-        .servers
-        .iter()
-        .filter(|c| !c.left_out)
-        .map(|c| status::ServerView {
-            name: &c.name,
-            vitals: c.vitals.as_ref(),
-            age: c.age,
-            future: c.future,
-            unreadable: c.unreadable.as_deref(),
-            skew: skew(c, fetched.hub_now),
-            duplicate: c.duplicate.as_deref(),
-        })
-        .collect();
+    let views: Vec<status::ServerView<'_>> =
+        fetched.servers.iter().filter(|c| !c.left_out).map(|c| view(c, fetched.hub_now)).collect();
     let hub_detail = fetched.hub_error.as_ref().map(fetch::HubError::detail);
     let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
-    let last = problemlog::last_open(&paths.log)?;
+    let last = problemlog::last_open(&paths.log, Side::Servers)?;
     let silent;
     if fetched.hub_error.is_some() {
         let last = status::as_last_listed(last);
@@ -222,7 +231,7 @@ mod tests {
             std::fs::create_dir_all(&paths.cache).unwrap();
             let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
             let p = problems(&config(expect), &paths, &fetched).unwrap();
-            let logged = problemlog::record(&paths.log, &p, &Starts::new(), now).unwrap().len();
+            let logged = problemlog::record(&paths.log, Side::Servers, &p, &Starts::new(), now).unwrap().len();
             let of_kind = p.iter().filter(|p| p.kind == ProblemKind::Missing);
             (of_kind.map(ToString::to_string).collect::<Vec<_>>(), logged)
         };
@@ -258,7 +267,7 @@ mod tests {
         // With the hub away these stay as they are in the log.
         let open = [(Unit, "a"), (Smart, "b"), (Logins, "a"), (Smart, "a"), (Missing, "c"), (Offline, "z"), (Zfs, "b")];
         let open: Vec<Problem> = open.iter().map(|(k, s)| Problem::new(*k, s, "", "x")).collect();
-        problemlog::record(&paths.log, &open, &Starts::new(), now).unwrap();
+        problemlog::record(&paths.log, Side::Servers, &open, &Starts::new(), now).unwrap();
         let fetched = Fetched {
             servers: Vec::new(),
             hub_error: Some(fetch::HubError::Unreachable("away".into())),
@@ -307,7 +316,7 @@ mod tests {
         let cfg = config("");
         let now = SystemTime::now();
         let old = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
-        problemlog::record(&paths.log, &[old], &Starts::new(), now).unwrap();
+        problemlog::record(&paths.log, Side::Servers, &[old], &Starts::new(), now).unwrap();
         let mut fetched = Fetched {
             servers: Vec::new(),
             hub_error: None,
@@ -325,14 +334,14 @@ mod tests {
                 "HUB  10.77.0.1  fetch did not finish: 11 of 12 servers not copied",
             ]
         );
-        let logged = problemlog::record(&paths.log, &found, &Starts::new(), now).unwrap();
+        let logged = problemlog::record(&paths.log, Side::Servers, &found, &Starts::new(), now).unwrap();
         let count = |ev| logged.iter().filter(|e| e.event == ev).count();
         assert_eq!((count(Event::Appeared), count(Event::Resolved)), (2, 1), "the old unit problem resolves");
         fetched.warnings = vec![Warning::LeftOut(2), Warning::Unfinished { missing: 3, of: 12 }];
         let found = problems(&cfg, &paths, &fetched).unwrap();
         assert!(found[1].to_string().ends_with("3 of 12 servers not copied"), "{found:?}");
         assert!(
-            problemlog::record(&paths.log, &found, &Starts::new(), now).unwrap().is_empty(),
+            problemlog::record(&paths.log, Side::Servers, &found, &Starts::new(), now).unwrap().is_empty(),
             "other numbers, the same problem"
         );
         std::fs::remove_dir_all(&dir).unwrap();
@@ -420,7 +429,7 @@ mod tests {
             let pulled = crate::pull::Pulled::Listed { plan, hub_now: Some(HubTime(now)), unfinished: false };
             let fetched = fetch::take_in(pulled, &paths, &inc, now).unwrap();
             let found = problems(&config(""), &paths, &fetched).unwrap();
-            let logged = problemlog::record(&paths.log, &found, &Starts::new(), now).unwrap();
+            let logged = problemlog::record(&paths.log, Side::Servers, &found, &Starts::new(), now).unwrap();
             // The fixture's time is not this test's: CLOCK is no part of it.
             let of_a = found.iter().filter(|p| p.server == "a").map(|p| p.kind);
             let of_a: Vec<_> = of_a.filter(|k| *k != ProblemKind::Clock).collect();
@@ -456,7 +465,7 @@ mod tests {
         let cfg = config("");
         let now = SystemTime::now();
         let open = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
-        problemlog::record(&paths.log, std::slice::from_ref(&open), &Starts::new(), now).unwrap();
+        problemlog::record(&paths.log, Side::Servers, std::slice::from_ref(&open), &Starts::new(), now).unwrap();
         let a = Cached {
             name: "a".into(),
             vitals: None,
@@ -478,7 +487,7 @@ mod tests {
         };
         let problems = problems(&cfg, &paths, &fetched).unwrap();
         assert_eq!(problems, [open]);
-        assert!(problemlog::record(&paths.log, &problems, &Starts::new(), now).unwrap().is_empty());
+        assert!(problemlog::record(&paths.log, Side::Servers, &problems, &Starts::new(), now).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -494,7 +503,7 @@ mod tests {
         let me = setup::short_hostname().unwrap();
         let own = Problem::new(ProblemKind::Clock, &me, "", "clock is 7 min ahead of the hub's");
         let client = Problem::new(ProblemKind::Clock, &me, "client", "this client's clock is 9 min behind the hub's");
-        problemlog::record(&paths.log, &[own.clone(), client], &Starts::new(), now).unwrap();
+        problemlog::record(&paths.log, Side::Servers, &[own.clone(), client], &Starts::new(), now).unwrap();
         let mut fetched = Fetched {
             servers: vec![Cached {
                 name: me,
@@ -558,7 +567,7 @@ mod tests {
         };
         let mut lines = || {
             let p = problems(&cfg, &paths, &fetched).unwrap();
-            let logged = problemlog::record(&paths.log, &p, &Starts::new(), now).unwrap().len();
+            let logged = problemlog::record(&paths.log, Side::Servers, &p, &Starts::new(), now).unwrap().len();
             fetched.servers[0].left_out = true;
             (p.iter().map(ToString::to_string).collect::<Vec<_>>(), logged)
         };
@@ -655,7 +664,8 @@ mod tests {
             let fetched = fetch::take_in(pulled, &self.paths, &inc, at(minute)).unwrap();
             let cfg = config("");
             let p = problems(&cfg, &self.paths, &fetched).unwrap();
-            let logged = problemlog::record(&self.paths.log, &p, &Starts::new(), at(minute)).unwrap().len();
+            let logged =
+                problemlog::record(&self.paths.log, Side::Servers, &p, &Starts::new(), at(minute)).unwrap().len();
             // The fixture's own problems and its old timestamp are beside the point here.
             let kinds = [ProblemKind::Offline, ProblemKind::Stale, ProblemKind::Hub];
             let of_date = |p: &&Problem| kinds.contains(&p.kind) || p.detail.starts_with("file dated");
@@ -781,8 +791,8 @@ mod tests {
             let c = Client::new(&format!("earlier-{back}"));
             let old = |kind, detail: &str| Problem::new(kind, "a", "", detail);
             let (zfs, offline) = (old(ProblemKind::Zfs, "x"), old(ProblemKind::Offline, "no vitals for 40 min"));
-            problemlog::record(&c.paths.log, &[zfs], &Starts::new(), at(0)).unwrap();
-            problemlog::record(&c.paths.log, &[offline], &Starts::new(), at(40)).unwrap();
+            problemlog::record(&c.paths.log, Side::Servers, &[zfs], &Starts::new(), at(0)).unwrap();
+            problemlog::record(&c.paths.log, Side::Servers, &[offline], &Starts::new(), at(40)).unwrap();
             assert_eq!(c.check(50, Some((50, &["not_healthy"]))), ["OFFLINE no vitals for 50 min"]);
             assert_eq!(c.log().len(), 3, "nothing is written for that");
             assert_eq!(c.check(60, Some((0, &[back]))), listed);

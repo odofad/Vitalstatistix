@@ -151,7 +151,7 @@ mod tests {
             take_in(pulled, &paths, &d.join("in"), at(0)).unwrap().warnings
         };
         assert_eq!(warnings(Plan::default()), [Warning::NoTimes(WAITS)]);
-        assert!(Warning::NoTimes(WAITS).detail().contains(".waits"));
+        assert!(Warning::NoTimes(WAITS).detail(crate::side::Side::Servers).contains(".waits"));
         fs::remove_dir(d.join(WAITS).join("x")).unwrap();
         assert_eq!(warnings(Plan::default()), [], "an empty folder is in nobody's way");
         fs::create_dir_all(d.join(crate::future::FUTURE).join("x")).unwrap();

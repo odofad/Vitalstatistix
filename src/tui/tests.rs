@@ -434,6 +434,7 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     a.log = vec![crate::problemlog::Entry {
         at: Since::parse("2026-12-19T13:46:00Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: ProblemKind::App,
         server: "s".repeat(20),
         subject: "resolve-sync|down".into(),
@@ -483,6 +484,7 @@ fn before_a_time() {
     .map(|(time, detail)| crate::problemlog::Entry {
         at: Since::parse(time).unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: ProblemKind::Unit,
         server: "sillyserver1".into(),
         subject: "u.service".into(),
@@ -579,6 +581,7 @@ fn log_screen_clear_asks_first() {
     a.log = vec![crate::problemlog::Entry {
         at: Since::parse("2026-12-19T13:45:43Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: crate::status::ProblemKind::Unit,
         server: "sillyserver1".into(),
         subject: "stix-fail.service".into(),

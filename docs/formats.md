@@ -141,8 +141,8 @@ version line can only change by changing that line, together with its readers an
   `desktop_user=vitals-desktops` once that account lets its key in. Without the line the client
   doesn't ask for desktops.
 - `expect_desktop=<desktop>`, optional, any number of them, written by the operator: a desktop
-  that is to be listed even when it never reported. The name follows the rules of `expect=`. It is
-  checked, but nothing shows desktops yet.
+  that is to be listed even when it never reported. The name follows the rules of `expect=`. It
+  counts only beside a `desktop_user=` line.
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
   (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting
   with `.` or `-`; another one is an error, the same one twice counts once. Written by the
@@ -175,7 +175,9 @@ version line can only change by changing that line, together with its readers an
   then the newest lines.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`; `<=2026-12-19T13:46:00Z`
   means then or earlier, on `appeared` lines only), `appeared` or `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
-  APP always has one, so there `-` is its name), detail. Open problems are found by replaying the file,
+  APP always has one, so there `-` is its name), detail. A line about a desktop, or about the desktops'
+  folder on the hub, has a seventh field, the word `desktop`; stix 0.1.5 and older pass over such a line, as over any
+  other that doesn't have six. Open problems are found by replaying the file,
   so there is no second state file.
 - The lines are in the order things were noticed. An `appeared` time comes from the samples in the
   server's file where they tell it (docs/PLAN.md), so it can be earlier than the line before it.
@@ -205,6 +207,7 @@ check.
   seconds, the second by this client's clock. The line stays until a file with another date is
   copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
   same date. A missing or damaged line, or a first sight in the future, starts that afresh.
+- `desktops/`: the same files and folders for the desktops, but for the lock.
 - `.incoming.<pid>/`: the fetch in progress, by the process that does it.
 - Not a contract: deleting the cache only costs one check's worth of history.
 

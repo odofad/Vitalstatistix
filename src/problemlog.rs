@@ -3,7 +3,8 @@
 //!
 //! Format (rulebook §17): a first line `# stix-problems/1`, then one line per
 //! event, tab-separated: UTC time (`<=` before it: then or earlier), `appeared` or `resolved`,
-//! kind, server, subject (or `-`), detail. The lines are in the order things were noticed; an
+//! kind, server, subject (or `-`), detail, and `desktop` on a line about a desktop. A stix from before
+//! there were desktops passes over a line with that seventh field. The lines are in the order things were noticed; an
 //! `appeared` time can be earlier than the line before it. The open problems are found by replaying the log,
 //! so no second state file can drift out of step with it.
 
@@ -16,6 +17,7 @@ use std::time::SystemTime;
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::private;
+use crate::side::Side;
 use crate::since::{Since, Starts};
 use crate::status::{Problem, ProblemKind};
 
@@ -24,6 +26,8 @@ pub const HEADER: &str = "# stix-problems/1";
 /// The log is shortened when it grows past this, keeping every open problem.
 pub const MAX_LOG: usize = 1024 * 1024;
 const NO_SUBJECT: &str = "-";
+/// The last field of a line about a desktop.
+const DESKTOP: &str = "desktop";
 
 /// What happened to a problem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +50,8 @@ impl Event {
 pub struct Entry {
     pub at: Since,
     pub event: Event,
+    /// Whether `server` is a server or a desktop.
+    pub side: Side,
     pub kind: ProblemKind,
     pub server: String,
     pub subject: String,
@@ -60,12 +66,24 @@ impl Entry {
         (self.kind, self.server.clone(), self.subject.clone())
     }
 
+    /// The machine for a list. The hub is neither, whichever side its line is about.
+    pub fn machine(&self) -> String {
+        if self.kind == ProblemKind::Hub {
+            self.server.clone()
+        } else {
+            self.side.named(&self.server)
+        }
+    }
+
     /// The entry as one log line (no newline). Tabs and control characters in
-    /// fields become spaces, so a line always splits back into six fields.
+    /// fields become spaces, so a line always splits back into its fields.
     pub fn to_line(&self) -> String {
         let subject = if self.subject.is_empty() { NO_SUBJECT } else { &self.subject };
-        [self.at.to_string().as_str(), self.event.as_str(), self.kind.as_str(), &self.server, subject, &self.detail]
+        let at = self.at.to_string();
+        let fields = [at.as_str(), self.event.as_str(), self.kind.as_str(), &self.server, subject, &self.detail];
+        fields
             .iter()
+            .chain((self.side == Side::Desktops).then_some(&DESKTOP))
             .map(|f| field(f))
             .collect::<Vec<_>>()
             .join("\t")
@@ -75,7 +93,11 @@ impl Entry {
     /// can't be read: the next check then writes it again.
     pub fn from_line(line: &str) -> Option<Self> {
         let f: Vec<&str> = line.split('\t').collect();
-        let [at, event, kind, server, subject, detail] = f.as_slice() else {
+        let (f, side) = match f.as_slice() {
+            [f @ .., DESKTOP] if f.len() == 6 => (f, Side::Desktops),
+            f => (f, Side::Servers),
+        };
+        let [at, event, kind, server, subject, detail] = f else {
             return None;
         };
         let event = match *event {
@@ -88,6 +110,7 @@ impl Entry {
         Some(Self {
             at: Since::parse(at)?,
             event,
+            side,
             kind,
             server: (*server).to_string(),
             subject: if none { String::new() } else { (*subject).to_string() },
@@ -100,9 +123,9 @@ fn field(s: &str) -> String {
     s.chars().map(|c| if crate::vitals::hidden(c) { ' ' } else { c }).collect()
 }
 
-/// The problems a log says are open, by identity.
-pub fn open_problems(log: &str) -> BTreeMap<Key, Entry> {
-    replay(log).0.into_iter().map(|(k, (_, e))| (k, e)).collect()
+/// The problems a log says are open on one side, by identity.
+pub fn open_problems(log: &str, side: Side) -> BTreeMap<Key, Entry> {
+    replay(log).0.into_iter().filter(|((of, _), _)| *of == side).map(|((_, k), (_, e))| (k, e)).collect()
 }
 
 /// The open problems in the order of their lines, which is not always that of their times.
@@ -112,32 +135,35 @@ fn open_in_order(log: &str) -> Vec<Entry> {
     open.into_iter().map(|(_, e)| e).collect()
 }
 
+/// By whose problem it is, and which.
+type Of<T> = BTreeMap<(Side, Key), T>;
+
 /// What a log says: the open problems, each with its line's place, and when each problem that
 /// was ever resolved was last resolved.
-fn replay(log: &str) -> (BTreeMap<Key, (usize, Entry)>, BTreeMap<Key, i64>) {
+fn replay(log: &str) -> (Of<(usize, Entry)>, Of<i64>) {
     let (mut open, mut resolved) = (BTreeMap::new(), BTreeMap::new());
     for (n, e) in log.lines().filter_map(Entry::from_line).enumerate() {
         match e.event {
             Event::Appeared => {
-                open.insert(e.key(), (n, e));
+                open.insert((e.side, e.key()), (n, e));
             }
             Event::Resolved => {
-                open.remove(&e.key());
-                resolved.insert(e.key(), e.at.at);
+                open.remove(&(e.side, e.key()));
+                resolved.insert((e.side, e.key()), e.at.at);
             }
         }
     }
     (open, resolved)
 }
 
-/// The problems the log says are open, in the order they appeared: the list shown last time, used while the
-/// hub cannot be reached, and those of offline servers, which weren't in it.
+/// The problems the log says are open on one side, in the order they appeared: the list shown last time,
+/// used while the hub cannot be reached, and those of silent machines, which weren't in it.
 ///
 /// # Errors
 /// The log can't be read, or isn't a stix log.
-pub fn last_open(path: &Path) -> Result<Vec<Problem>> {
-    let open = open_in_order(&read_log(path)?);
-    Ok(open.into_iter().map(|e| Problem::new(e.kind, &e.server, e.subject, e.detail)).collect())
+pub fn last_open(path: &Path, side: Side) -> Result<Vec<Problem>> {
+    let open = open_in_order(&read_log(path)?).into_iter().filter(|e| e.side == side);
+    Ok(open.map(|e| Problem::new(e.kind, &e.server, e.subject, e.detail)).collect())
 }
 
 /// Every entry in the log at `path`, oldest first (none if it can't be read).
@@ -175,12 +201,12 @@ fn replace(path: &Path, text: &str) -> Result<()> {
     fs::rename(&tmp, path).ctx(|| format!("replacing {}", path.display()))
 }
 
-/// When each open problem appeared, by identity; for the dashboard's "since".
+/// When each open problem of one side appeared, by identity; for the dashboard's "since".
 ///
 /// # Errors
 /// The log can't be read, or isn't a stix log.
-pub fn open_since(path: &Path) -> Result<Starts> {
-    Ok(open_problems(&read_log(path)?).into_iter().map(|(k, e)| (k, e.at)).collect())
+pub fn open_since(path: &Path, side: Side) -> Result<Starts> {
+    Ok(open_problems(&read_log(path)?, side).into_iter().map(|(k, e)| (k, e.at)).collect())
 }
 
 /// The log's text. A missing log is empty; any other failure is an error, and so is a
@@ -244,9 +270,9 @@ fn compact(log: &str) -> String {
     out
 }
 
-/// The entries that bring `log` up to the problems a check found at `at`. One that is new began
-/// when `starts` says; without a start, at the check.
-fn changes(log: &str, current: &[Problem], starts: &Starts, at: i64) -> Vec<Entry> {
+/// The entries that bring `log` up to the problems a check found on one side at `at`. One that is new
+/// began when `starts` says; without a start, at the check. The other side's stay as they are.
+fn changes(log: &str, side: Side, current: &[Problem], starts: &Starts, at: i64) -> Vec<Entry> {
     let (open, resolved) = replay(log);
     let now: BTreeMap<Key, &Problem> = current
         .iter()
@@ -261,36 +287,37 @@ fn changes(log: &str, current: &[Problem], starts: &Starts, at: i64) -> Vec<Entr
     for p in current {
         let (kind, server, subject) = p.identity();
         let k = (kind, server.to_string(), subject.to_string());
-        if !open.contains_key(&k) && written.insert(k.clone()) {
+        if !open.contains_key(&(side, k.clone())) && written.insert(k.clone()) {
             let from = starts.get(&k).copied().unwrap_or(Since::exactly(at));
-            let from = from.between(resolved.get(&k).copied(), at);
-            out.push(entry(from, Event::Appeared, p.kind, &p.server, &p.subject, &p.detail));
+            let from = from.between(resolved.get(&(side, k)).copied(), at);
+            out.push(entry(from, Event::Appeared, side, p));
         }
     }
-    for (k, (_, e)) in &open {
-        if !now.contains_key(k) {
-            out.push(entry(Since::exactly(at), Event::Resolved, e.kind, &e.server, &e.subject, &e.detail));
+    for ((of, k), (_, e)) in open {
+        if of == side && !now.contains_key(&k) {
+            out.push(Entry { at: Since::exactly(at), event: Event::Resolved, ..e });
         }
     }
     out
 }
 
-fn entry(at: Since, event: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
-    Entry { at, event, kind, server: server.to_string(), subject: subject.to_string(), detail: detail.to_string() }
+fn entry(at: Since, event: Event, side: Side, p: &Problem) -> Entry {
+    let (server, subject, detail) = (p.server.clone(), p.subject.clone(), p.detail.clone());
+    Entry { at, event, side, kind: p.kind, server, subject, detail }
 }
 
-/// Appends the changes from the log at `path` to `current`, whose problems began at `starts`,
-/// creating the log with its header if needed. Returns what was appended.
+/// Appends the changes from the log at `path` to `current`, the problems of one side, which began at
+/// `starts`, creating the log with its header if needed. Returns what was appended.
 ///
 /// # Errors
 /// File-system failures.
-pub fn record(path: &Path, current: &[Problem], starts: &Starts, now: SystemTime) -> Result<Vec<Entry>> {
+pub fn record(path: &Path, side: Side, current: &[Problem], starts: &Starts, now: SystemTime) -> Result<Vec<Entry>> {
     if let Some(dir) = path.parent() {
         private::dir(dir)?;
     }
     private::tighten(path);
     let mut existing = read_log(path)?;
-    let new = changes(&existing, current, starts, clock::epoch(now));
+    let new = changes(&existing, side, current, starts, clock::epoch(now));
     if new.is_empty() && !existing.is_empty() {
         return Ok(new);
     }
@@ -332,7 +359,7 @@ mod tests {
         let mine = path.with_file_name("mine");
         fs::write(&mine, "precious").unwrap();
         std::os::unix::fs::symlink(&mine, path.with_extension("log.stix-tmp")).unwrap();
-        record(&path, &[p(ProblemKind::Zfs, "a", "", "x")], UNIX_EPOCH).unwrap();
+        record(&path, Side::Servers, &[p(ProblemKind::Zfs, "a", "", "x")], UNIX_EPOCH).unwrap();
         assert_eq!(clear_keep_open(&path).unwrap(), 1);
         assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
         assert!(!path.is_symlink());
@@ -340,8 +367,44 @@ mod tests {
     }
 
     /// Records without knowing when anything began.
-    fn record(path: &Path, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
-        super::record(path, current, &Starts::new(), now)
+    fn record(path: &Path, side: Side, current: &[Problem], now: SystemTime) -> Result<Vec<Entry>> {
+        super::record(path, side, current, &Starts::new(), now)
+    }
+
+    /// A line about a server.
+    fn entry(at: Since, event: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
+        super::entry(at, event, Side::Servers, &p(kind, server, subject, detail))
+    }
+
+    /// A server and a desktop of one name have problems of their own in the one log, and a stix that
+    /// knows no desktops, which takes only lines of six fields, sees none of theirs.
+    #[test]
+    fn a_desktop_is_no_server_of_the_same_name() {
+        let path = temp_log("sides");
+        let t = |minute: u64| UNIX_EPOCH + Duration::from_secs(1_797_594_000 + minute * 60);
+        let unit = p(ProblemKind::Unit, "pc1", "x.service", "x.service failed");
+        for side in [Side::Servers, Side::Desktops] {
+            assert_eq!(record(&path, side, std::slice::from_ref(&unit), t(0)).unwrap().len(), 1, "{side:?}");
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], HEADER);
+        assert_eq!(lines[2], format!("{}\tdesktop", lines[1]));
+        assert_eq!(lines[1].split('\t').count(), 6);
+        let read: Vec<Entry> = lines[1..].iter().map(|l| Entry::from_line(l).unwrap()).collect();
+        assert_eq!(read.iter().map(Entry::machine).collect::<Vec<_>>(), ["pc1", "pc1 (desktop)"]);
+        assert_eq!(read[1].to_line(), lines[2]);
+        // The server's is solved; the desktop's stays, also in a log that is cleared.
+        assert_eq!(record(&path, Side::Servers, &[], t(5)).unwrap().len(), 1);
+        assert_eq!(clear_keep_open(&path).unwrap(), 1);
+        assert_eq!(last_open(&path, Side::Servers).unwrap(), []);
+        assert_eq!(last_open(&path, Side::Desktops).unwrap(), [unit]);
+        assert_eq!(open_since(&path, Side::Desktops).unwrap().len(), 1);
+        // Only the last field may say it, and only that word.
+        for bad in [format!("{}\tserver", lines[1]), format!("{}\tdesktop", lines[2])] {
+            assert_eq!(Entry::from_line(&bad), None, "{bad}");
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -363,11 +426,11 @@ mod tests {
         let smart = p(ProblemKind::Smart, "b", "", "a drive reports a SMART failure");
         let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
         let mut starts = Starts::from([(key(&zfs), ago(-120, true))]);
-        super::record(&path, std::slice::from_ref(&disk), &starts, t(0)).unwrap();
-        super::record(&path, &[disk.clone(), zfs.clone()], &starts, t(10)).unwrap();
+        super::record(&path, Side::Servers, std::slice::from_ref(&disk), &starts, t(0)).unwrap();
+        super::record(&path, Side::Servers, &[disk.clone(), zfs.clone()], &starts, t(10)).unwrap();
         starts = Starts::from([(key(&zfs), ago(-30, false)), (key(&smart), ago(-60, false))]);
         let all = [disk.clone(), zfs.clone(), smart.clone()];
-        super::record(&path, &all, &starts, t(20)).unwrap();
+        super::record(&path, Side::Servers, &all, &starts, t(20)).unwrap();
         let times = |text: &str| -> Vec<String> {
             text.lines().skip(1).map(|l| l.split('\t').take(3).collect::<Vec<_>>().join(" ")).collect()
         };
@@ -377,15 +440,16 @@ mod tests {
             "2026-12-18T10:40:00Z appeared SMART",
         ];
         assert_eq!(times(&fs::read_to_string(&path).unwrap()), want);
-        assert_eq!(last_open(&path).unwrap(), all, "read back as open, in that order");
-        assert_eq!(open_since(&path).unwrap()[&key(&zfs)], ago(-120, true));
+        assert_eq!(last_open(&path, Side::Servers).unwrap(), all, "read back as open, in that order");
+        assert_eq!(open_since(&path, Side::Servers).unwrap()[&key(&zfs)], ago(-120, true));
         // Shortened and cleared, it keeps the lines and their order.
         assert_eq!(times(&compact(&fs::read_to_string(&path).unwrap())), want);
         clear_keep_open(&path).unwrap();
         assert_eq!(times(&fs::read_to_string(&path).unwrap()), want);
         // Resolved at the check's time; back again, it began no earlier than that.
-        super::record(&path, std::slice::from_ref(&disk), &starts, t(30)).unwrap();
-        let again = super::record(&path, &all, &Starts::from([(key(&zfs), ago(-200, true))]), t(40)).unwrap();
+        super::record(&path, Side::Servers, std::slice::from_ref(&disk), &starts, t(30)).unwrap();
+        let again =
+            super::record(&path, Side::Servers, &all, &Starts::from([(key(&zfs), ago(-200, true))]), t(40)).unwrap();
         assert_eq!(again.iter().map(|e| e.at).collect::<Vec<_>>(), [ago(30, false), ago(40, false)]);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
@@ -420,11 +484,14 @@ mod tests {
             let path = temp_log(&format!("dash-{kind:?}"));
             let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
             let dash = p(kind, "a", "-", "- failed");
-            assert_eq!(record(&path, std::slice::from_ref(&dash), t).unwrap().len(), 1);
-            assert!(record(&path, std::slice::from_ref(&dash), t).unwrap().is_empty(), "{kind:?}: still open, not new");
-            assert_eq!(last_open(&path).unwrap(), [dash]);
-            assert_eq!(record(&path, &[], t).unwrap().len(), 1, "resolved once");
-            assert!(record(&path, &[], t).unwrap().is_empty());
+            assert_eq!(record(&path, Side::Servers, std::slice::from_ref(&dash), t).unwrap().len(), 1);
+            assert!(
+                record(&path, Side::Servers, std::slice::from_ref(&dash), t).unwrap().is_empty(),
+                "{kind:?}: still open, not new"
+            );
+            assert_eq!(last_open(&path, Side::Servers).unwrap(), [dash]);
+            assert_eq!(record(&path, Side::Servers, &[], t).unwrap().len(), 1, "resolved once");
+            assert!(record(&path, Side::Servers, &[], t).unwrap().is_empty());
             fs::remove_dir_all(path.parent().unwrap()).unwrap();
         }
     }
@@ -439,9 +506,12 @@ mod tests {
         let cpu2 = p(ProblemKind::Cpu, "a", "", "load 3.1 on 1 core");
         let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
 
-        assert_eq!(record(&path, &[cpu1.clone(), unit.clone()], t).unwrap().len(), 2);
-        assert!(record(&path, &[cpu2, unit.clone()], t).unwrap().is_empty(), "same identity, new numbers: no event");
-        let resolved = record(&path, &[unit], t).unwrap();
+        assert_eq!(record(&path, Side::Servers, &[cpu1.clone(), unit.clone()], t).unwrap().len(), 2);
+        assert!(
+            record(&path, Side::Servers, &[cpu2, unit.clone()], t).unwrap().is_empty(),
+            "same identity, new numbers: no event"
+        );
+        let resolved = record(&path, Side::Servers, &[unit], t).unwrap();
         assert_eq!(resolved.len(), 1);
         assert_eq!(resolved[0].event, Event::Resolved);
         assert_eq!(resolved[0].kind, ProblemKind::Cpu);
@@ -449,7 +519,7 @@ mod tests {
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().next(), Some(HEADER));
         assert_eq!(text.lines().count(), 4);
-        assert_eq!(open_problems(&text).len(), 1);
+        assert_eq!(open_problems(&text, Side::Servers).len(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -466,8 +536,12 @@ mod tests {
             p(ProblemKind::Mem, "a", "", "memory 95% used"),
             p(ProblemKind::Gpu, "a", "", "GPU 91% busy"),
         ];
-        assert_eq!(changes(old, &now, &Starts::new(), 1_798_400_000), []);
-        assert_eq!(changes(old, &now[..2], &Starts::new(), 1_798_400_000).len(), 1, "and it still ends once");
+        assert_eq!(changes(old, Side::Servers, &now, &Starts::new(), 1_798_400_000), []);
+        assert_eq!(
+            changes(old, Side::Servers, &now[..2], &Starts::new(), 1_798_400_000).len(),
+            1,
+            "and it still ends once"
+        );
     }
 
     /// An unreachable hub says nothing about the servers, so nothing of theirs is
@@ -481,7 +555,7 @@ mod tests {
         let app1 = p(ProblemKind::App, "a", "demo|serve down", "serve down");
         let app2 = p(ProblemKind::App, "a", "demo|drive failing", "drive failing");
         let offline = p(ProblemKind::Offline, "b", "", "no vitals for 40 min");
-        record(&path, &[app1.clone(), app2.clone(), offline.clone()], t).unwrap();
+        record(&path, Side::Servers, &[app1.clone(), app2.clone(), offline.clone()], t).unwrap();
 
         let hub = p(
             ProblemKind::Hub,
@@ -489,9 +563,9 @@ mod tests {
             "",
             "unreachable: ssh: connect to host 10.77.0.250 port 22: No route to host",
         );
-        let shown = crate::status::with_last_shown(vec![hub.clone()], last_open(&path).unwrap());
+        let shown = crate::status::with_last_shown(vec![hub.clone()], last_open(&path, Side::Servers).unwrap());
         assert_eq!(shown, vec![hub.clone(), offline, app1, app2], "HUB first, then last shown, app order kept");
-        let logged = record(&path, &shown, t).unwrap();
+        let logged = record(&path, Side::Servers, &shown, t).unwrap();
         assert_eq!(logged.len(), 1);
         assert_eq!((logged[0].event, logged[0].kind), (Event::Appeared, ProblemKind::Hub));
         fs::remove_dir_all(&dir).unwrap();
@@ -505,14 +579,14 @@ mod tests {
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
         let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
         let cpu = p(ProblemKind::Cpu, "a", "", "load 3 on 1 core");
-        record(&path, &[unit.clone(), cpu], t).unwrap();
-        record(&path, std::slice::from_ref(&unit), t).unwrap();
+        record(&path, Side::Servers, &[unit.clone(), cpu], t).unwrap();
+        record(&path, Side::Servers, std::slice::from_ref(&unit), t).unwrap();
         assert_eq!(entries(&path).unwrap().len(), 3);
         assert_eq!(clear_keep_open(&path).unwrap(), 1);
         let left = entries(&path).unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!((left[0].event, left[0].kind), (Event::Appeared, ProblemKind::Unit));
-        assert!(record(&path, &[unit], t).unwrap().is_empty(), "the open problem is not logged again");
+        assert!(record(&path, Side::Servers, &[unit], t).unwrap().is_empty(), "the open problem is not logged again");
         assert_eq!(fs::read_to_string(&path).unwrap().lines().next(), Some(HEADER));
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -531,21 +605,21 @@ mod tests {
         let path = temp_log("cut");
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
         let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
-        record(&path, std::slice::from_ref(&unit), t).unwrap();
+        record(&path, Side::Servers, std::slice::from_ref(&unit), t).unwrap();
         let mut f = OpenOptions::new().append(true).open(&path).unwrap();
         f.write_all(b"x\xC3").unwrap();
         for _ in 0..3 {
-            assert!(record(&path, std::slice::from_ref(&unit), t).unwrap().is_empty());
+            assert!(record(&path, Side::Servers, std::slice::from_ref(&unit), t).unwrap().is_empty());
         }
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
         assert_eq!(text.matches(HEADER).count(), 1, "one header");
         assert_eq!(text.matches("appeared").count(), 1, "logged once");
         // The next event starts on its own line, so it reads back whole.
-        let new = record(&path, &[], t).unwrap();
+        let new = record(&path, Side::Servers, &[], t).unwrap();
         assert_eq!(new.len(), 1, "the unit resolves");
         let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
         assert_eq!(text.lines().last().unwrap(), new[0].to_line());
-        assert!(open_problems(&text).is_empty());
+        assert!(open_problems(&text, Side::Servers).is_empty());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -554,12 +628,12 @@ mod tests {
         let path = temp_log("foreign");
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
         fs::write(&path, "hello\n").unwrap();
-        let e = record(&path, &[], t).unwrap_err().to_string();
+        let e = record(&path, Side::Servers, &[], t).unwrap_err().to_string();
         assert!(e.contains("is not a stix problem log"), "{e}");
         // A pipe or a folder: said the same way, and not opened, which could wait for ever.
         fs::remove_file(&path).unwrap();
         assert!(std::process::Command::new("mkfifo").arg(&path).status().unwrap().success());
-        let e = record(&path, &[], t).unwrap_err().to_string();
+        let e = record(&path, Side::Servers, &[], t).unwrap_err().to_string();
         assert!(e.contains("is not a stix problem log"), "{e}");
         fs::remove_file(&path).unwrap();
         fs::write(&path, "# stix-problems/2\n").unwrap();
@@ -575,7 +649,7 @@ mod tests {
         let path = temp_log("big");
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
         let keep = p(ProblemKind::Zfs, "old", "", "a ZFS pool is not healthy");
-        record(&path, std::slice::from_ref(&keep), t).unwrap();
+        record(&path, Side::Servers, std::slice::from_ref(&keep), t).unwrap();
         // Many short-lived problems after it, written straight in, past the limit.
         let mut text = String::new();
         let mut i = 0;
@@ -589,14 +663,18 @@ mod tests {
         let last = p(ProblemKind::Disk, "c", "", "root disk 95% full");
         // The root disk's line has no subject, so /home's is another problem.
         let home = p(ProblemKind::Disk, "c", "home", "home disk 95% full");
-        assert_eq!(record(&path, &[keep.clone(), last.clone(), home], t).unwrap().len(), 2);
-        assert_eq!(record(&path, &[keep.clone(), last.clone()], t).unwrap().len(), 1, "only /home is resolved");
+        assert_eq!(record(&path, Side::Servers, &[keep.clone(), last.clone(), home], t).unwrap().len(), 2);
+        assert_eq!(
+            record(&path, Side::Servers, &[keep.clone(), last.clone()], t).unwrap().len(),
+            1,
+            "only /home is resolved"
+        );
         let size = fs::metadata(&path).unwrap().len();
         assert!(size < MAX_LOG as u64, "shortened to {size}");
-        let open: Vec<Problem> = last_open(&path).unwrap();
+        let open: Vec<Problem> = last_open(&path, Side::Servers).unwrap();
         assert!(open.contains(&keep), "the old open problem is still open");
         assert!(open.contains(&last));
-        assert!(record(&path, &[keep, last], t).unwrap().is_empty(), "nothing logged again");
+        assert!(record(&path, Side::Servers, &[keep, last], t).unwrap().is_empty(), "nothing logged again");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

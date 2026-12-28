@@ -587,7 +587,10 @@ mod tests {
         let honest: Vec<String> = (1..=10).map(|i| format!("s{i:02}")).collect();
         let names: Vec<&str> = ["a0", "a1"].into_iter().chain(honest.iter().map(String::as_str)).collect();
         let checks: Vec<_> = ["a0", "a1", "a0", "a1", "a0", "a1"].map(|g| check_over(&d, &names, 99, &[g])).into();
-        assert_eq!(checks[0].1.warnings[0].detail(), "fetch did not finish: 12 of 12 servers not copied");
+        assert_eq!(
+            checks[0].1.warnings[0].detail(crate::side::Side::Servers),
+            "fetch did not finish: 12 of 12 servers not copied"
+        );
         let copied: Vec<String> = checks.iter().map(|(c, _)| c.concat()).collect();
         let all: Vec<bool> = copied.iter().map(|c| c.contains(&honest.concat())).collect();
         // Copied whole in check 4, a0 is in the usual order again, so check 5 is held up once.

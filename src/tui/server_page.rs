@@ -299,13 +299,16 @@ fn apps_lines(v: &Vitals, w: usize) -> Vec<Line<'static>> {
 }
 
 fn logins(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
-    let last = match v.get(key::LAST_LOGIN).map(|s| (s, s.split_once(' '))) {
+    let mut last = match v.get(key::LAST_LOGIN).map(|s| (s, s.split_once(' '))) {
         Some((s, Some((user, t)))) => match clock::parse_utc_iso(t) {
             Some(t) => vec![vec![plain(user)], vec![quiet(&app.local.day_time(t))]],
             None => vec![vec![plain(s)]],
         },
         other => vec![vec![words::says(key::LAST_LOGIN, other.map(|(s, _)| s))]],
     };
+    if v.get(key::LAST_LOGIN_VIA) == Some("ssh") {
+        last.push(vec![quiet("over ssh")]);
+    }
     let failed = match v.get(key::FAILED_LOGINS) {
         Some(n) if n != value::UNKNOWN => {
             reading(n, " in the last hour", ProblemKind::Logins, has(raised, ProblemKind::Logins, ""))
