@@ -50,8 +50,10 @@ version line can only change by changing that line, together with its readers an
 ## A server's own list of web pages — `/etc/stix/web_addresses`
 
 - **Writer:** an admin, by hand; stix never makes it. **Reader:** the collector.
-- Optional. Root's, a regular file, not writable by group or others, at most 64 KB; otherwise all of
-  it is ignored.
+- Optional. Root's, a regular file, not writable by group or others, in folders of which the same is
+  true, and at most 64 KB; otherwise all of it is ignored.
+- **Everyone who can read the reports on the hub sees the names and the addresses in it.** Nothing
+  secret belongs on either side of the `=`.
 - One entry per line; blank lines, and `#` comments on a line of their own or after a space:
 
   ```
@@ -61,12 +63,15 @@ version line can only change by changing that line, together with its readers an
   CUPS    = hide
   ```
 
-- **Name:** 1 to 32 plain characters (ASCII) without `=` and `|`; capitals don't matter. The name of
+- **Name:** 1 to 32 plain characters (ASCII) without `=`, `|`, `@` and `://`; capitals don't matter. The name of
   a program that stix found takes the place of what it found; any other name adds an entry; `hide`
-  leaves the entry out. Each name once.
+  leaves the entry out. Each name once. The name is the one that stix shows, so for Syncthing with
+  its account: `Syncthing (ann)`.
+- A Syncthing whose settings are in a home on a network, FUSE or automount file system isn't found:
+  add it here.
 - **Address:** `http://` or `https://`, a name or an address (IPv6 in brackets), a port if it needs
   one, and a path of letters, digits and `/ . _ ~ -`; at most 200 characters. No user name or
-  password, and nothing after `?` or `#`: everyone who may read the reports sees it.
+  password, and nothing after `?` or `#`.
 - At most 20 addresses. These have room first; what stix finds gets the rest.
 - A line that doesn't fit is skipped. `stix setup node` names it, and so does the journal
   (`journalctl -t stix`), once for each change of the file: the line's number and the reason, never

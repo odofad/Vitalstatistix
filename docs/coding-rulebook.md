@@ -155,7 +155,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 - A vitals file is used only if its last line is `end=1` and every required key is present; otherwise the last good copy stays.
 - A check that cannot run reports `unknown`, never `healthy` or `0`.
 - App health (`docs/app-health.md`): only root-owned registrations in a root-owned `/etc/stix/apps.d` are read, and health files are read as `nobody`, so an app's file can never show the collector anything a normal user could not read.
-- Web pages (`docs/PLAN.md`, "Collector"): a program's settings are read with the rights of the account that runs it, never as root in its place. Of what they hold, only the address may be printed, kept or passed on.
+- Web pages (`docs/PLAN.md`, "Collector"): a program's settings are read with the rights of the account that runs it, never as root in its place, and an address counts only when the machine has it. Of what they hold, only the address may be printed, kept or passed on.
 
 ## 13. One Write Path
 
