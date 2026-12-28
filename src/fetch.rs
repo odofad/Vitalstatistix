@@ -355,7 +355,7 @@ pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<(Vec<Repo
 fn newest(pulled: Pulled, cache: &Path, incoming: &Path, now: SystemTime) -> Result<(Vec<Report>, Option<HubError>)> {
     let (names, offset, hub_error) = match pulled {
         Pulled::Listed { plan, hub_now, .. } => {
-            (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h) - clock::epoch(now)), None)
+            (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h.0) - clock::epoch(now)), None)
         }
         Pulled::Failed(why) => (cached_names(cache)?.into_iter().collect(), 0, Some(why)),
     };
@@ -398,12 +398,12 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                 warnings.push(Warning::ClockUnknown);
             }
             passed_over = plan;
-            (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
+            (None, hub_now.map(|h| clock::epoch(h.0) - clock::epoch(now)))
         }
         Pulled::Failed(why) => (Some(why), None),
     };
     let hub_now = HubTime(clock_offset.map_or(now, |off| shift(now, off)));
-    let mut servers = load_cache(&paths.cache, hub_now.0)?;
+    let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     if listed.is_some() {
         // Both are written in silence, and the 30- and 35-minute rules live on them.
@@ -846,11 +846,12 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
     Ok(known)
 }
 
-/// Every server in the cache, by name; ages against `now`, the hub's clock when known.
+/// Every server in the cache, by name; ages against `hub_now`.
 ///
 /// # Errors
 /// File-system failures only.
-pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
+pub fn load_cache(cache: &Path, hub_now: HubTime) -> Result<Vec<Cached>> {
+    let now = hub_now.0;
     let bad_dir = cache.join(BAD);
     let mut out = Vec::new();
     for name in cached_names(cache)? {
@@ -1659,7 +1660,7 @@ pub mod tests {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
         assert!(s[0].age >= 3 * MIN && s[0].age < 4 * MIN);
@@ -1682,8 +1683,8 @@ pub mod tests {
             let s = take_in(pulled, &paths, &inc, now).unwrap().servers.remove(0);
             (s.age, s.ahead.as_secs().div_ceil(60))
         };
-        assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
-        assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
+        assert_eq!(ahead(Some(HubTime(now))), (Duration::ZERO, 12));
+        assert_eq!(ahead(Some(HubTime(now + 12 * MIN))).1, 0, "this client is behind, not the file ahead");
         assert_eq!(ahead(None).1, 12, "the hub's clock is unknown: this client's is left to go by");
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
         let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
@@ -1700,23 +1701,23 @@ pub mod tests {
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         assert_eq!(s[0].broken_ago, None);
         let now = SystemTime::now();
         drop_file(&inc, "a", &truncated, 3 * MIN);
         take_all(&d);
-        let s = load_cache(&d, now).unwrap();
+        let s = load_cache(&d, HubTime(now)).unwrap();
         assert!(s[0].vitals.is_some());
         assert!((179..=181).contains(&s[0].broken_ago.unwrap()), "of the broken file: {:?}", s[0].broken_ago);
         assert!(s[0].age < 2 * MIN, "of the good copy: {:?}", s[0].age);
-        let before = load_cache(&d, now - 10 * MIN).unwrap()[0].broken_ago.unwrap();
+        let before = load_cache(&d, HubTime(now - 10 * MIN)).unwrap()[0].broken_ago.unwrap();
         assert!((-421..=-419).contains(&before), "dated ahead of the hub: {before}");
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
         take_all(&d);
-        assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
+        assert!(load_cache(&d, HubTime(SystemTime::now())).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1726,16 +1727,16 @@ pub mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
         take_all(&d);
-        assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
+        assert!(load_cache(&d, HubTime(SystemTime::now())).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some() && s[0].broken_ago.is_some());
         // Refused before it was copied: stix knows nothing of when it was written.
         let refused = Entry { refused: Some("too large".into()), ..listed("b") };
         integrate(&inc, &d, &Plan { take: vec![refused], ..Plan::default() }, 0).unwrap();
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!((s[0].unreadable.as_deref(), s[0].broken_ago), (Some("too large"), None));
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1749,7 +1750,7 @@ pub mod tests {
         take_all(&d);
         drop_file(&inc, "a", &healthy(), MIN);
         take_all(&d);
-        let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
+        let names: Vec<_> = load_cache(&d, HubTime(SystemTime::now())).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1796,9 +1797,9 @@ pub mod tests {
         let want = |ages: &[(&str, i64)]| ages.iter().map(|(n, m)| ((*n).to_string(), *m)).collect::<Vec<_>>();
         let whole = |hub_now| Pulled::Listed { plan: listing(), hub_now, unfinished: true };
         let ages = want(&[("bad", 60), ("first", 3), ("late", 60), ("new", 3)]);
-        assert_eq!(minutes(whole(Some(now))), (ages.clone(), false), "a bad or late one from the cache");
+        assert_eq!(minutes(whole(Some(HubTime(now)))), (ages.clone(), false), "a bad or late one from the cache");
         assert_eq!(minutes(whole(None)), (ages, false), "the hub's clock is unknown");
-        let (ahead, _) = minutes(whole(Some(now + 10 * MIN)));
+        let (ahead, _) = minutes(whole(Some(HubTime(now + 10 * MIN))));
         assert_eq!(ahead[1], ("first".to_string(), 13), "by this client's clock");
         fs::remove_dir_all(&inc).unwrap();
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
@@ -1871,7 +1872,7 @@ pub mod tests {
         };
         let unreadable = || {
             integrate(&inc, &d, &plan, 0).unwrap();
-            let s = load_cache(&d, SystemTime::now()).unwrap();
+            let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
             assert!(s.iter().all(|c| c.vitals.is_some()));
             s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
         };

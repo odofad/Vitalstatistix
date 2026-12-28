@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::clock::HubTime;
 use crate::cmd;
 use crate::error::{Ctx, ErrorKind, Result};
 use crate::fetch::{read_vitals, remove_if_there, ssh_options, Config, HubError, Paths, REMOTE_DIR, SUFFIX};
@@ -29,7 +30,7 @@ pub enum Pulled {
     /// The hub's folder was listed; the files that could be copied are in the download
     /// folder. `hub_now` is the hub's clock, from the probe. `unfinished`: the time limit
     /// passed before every file was copied.
-    Listed { plan: Plan, hub_now: Option<SystemTime>, unfinished: bool },
+    Listed { plan: Plan, hub_now: Option<HubTime>, unfinished: bool },
     /// No connection, refused login, or the folder can't be read.
     Failed(HubError),
 }
@@ -98,7 +99,7 @@ fn pull_with(
     if let Some(why) = failure(&r) {
         return Ok(Pulled::Failed(why));
     }
-    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok();
+    let hub_now = fs::metadata(&probe_back).and_then(|m| m.modified()).ok().map(HubTime);
     let mut plan = Plan::new(&r.stdout, dir, r.stdout_cut, known);
 
     let batch: String = plan
