@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.5 is the latest release; what is new on `dev2` is for 0.1.6). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5 is the latest release; what is new on `dev2` is for 0.1.6, now 0.1.6-rc.1). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
