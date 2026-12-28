@@ -1,0 +1,112 @@
+//! A problem: its kind, what it is about, and how its line reads.
+
+use std::fmt;
+
+/// Separator between app name and record in an APP problem's subject.
+pub(super) const APP_SUBJECT_SEP: char = '|';
+
+/// Declares [`ProblemKind`] and its names in one list, so a new kind can never be
+/// left out of reading the log back (audit A-M12).
+macro_rules! problem_kinds {
+    ($($kind:ident => $name:literal),+ $(,)?) => {
+        /// Kinds of problem. A list has the serious ones first, each group in this order (see
+        /// [`serious_first`]).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub enum ProblemKind {
+            $($kind),+
+        }
+
+        impl ProblemKind {
+            /// Upper-case name, as in the Problems list and the problem log.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(ProblemKind::$kind => $name),+
+                }
+            }
+
+            /// The kind for an [`as_str`](Self::as_str) name, for reading the log.
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $($name => Some(ProblemKind::$kind),)+
+                    _ => None,
+                }
+            }
+        }
+
+        /// Every kind, in order (for tests).
+        #[cfg(test)]
+        pub const ALL_KINDS: &[ProblemKind] = &[$(ProblemKind::$kind),+];
+    };
+}
+
+problem_kinds! {
+    Hub => "HUB",
+    Offline => "OFFLINE",
+    Missing => "MISSING",
+    Stale => "STALE",
+    Unreadable => "UNREADABLE",
+    Duplicate => "DUPLICATE",
+    Zfs => "ZFS",
+    Smart => "SMART",
+    Disk => "DISK",
+    Unit => "UNIT",
+    Check => "CHECK",
+    Apps => "APPS",
+    App => "APP",
+    Logins => "LOGINS",
+    Fail2ban => "FAIL2BAN",
+    Clock => "CLOCK",
+    Cpu => "CPU",
+    Mem => "MEM",
+    Gpu => "GPU",
+}
+
+impl ProblemKind {
+    /// Whether it is serious; the others are warnings. On the screens, ✖ and !.
+    pub fn is_serious(self) -> bool {
+        use ProblemKind::{Disk, Duplicate, Hub, Offline, Smart, Unreadable, Zfs};
+        matches!(self, Hub | Offline | Unreadable | Duplicate | Zfs | Smart | Disk)
+    }
+
+    /// Whether every problem of this kind is about something named: a unit, a tool, an app's
+    /// record. In the log a subject `-` then is that name, not "none".
+    pub fn always_has_subject(self) -> bool {
+        matches!(self, Self::Unit | Self::Check | Self::App)
+    }
+}
+
+/// One current problem. Its identity is kind + server + subject; `detail`
+/// holds the changing numbers and is not part of it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Problem {
+    pub kind: ProblemKind,
+    pub server: String,
+    /// Stable subject: the unit for UNIT, the tool for CHECK, `home` for that DISK, `app|record` for APP, empty otherwise.
+    pub subject: String,
+    pub detail: String,
+}
+
+impl Problem {
+    pub fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into() }
+    }
+
+    /// The label shown first on a Problems line: the kind, or for APP the app's name.
+    pub fn label(&self) -> String {
+        match self.kind {
+            ProblemKind::App => self.subject.split(APP_SUBJECT_SEP).next().unwrap_or_default().to_ascii_uppercase(),
+            other => other.as_str().to_string(),
+        }
+    }
+
+    /// The identity used by the problem log.
+    pub fn identity(&self) -> (ProblemKind, &str, &str) {
+        (self.kind, &self.server, &self.subject)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}  {}  {}", self.label(), self.server, self.detail)
+    }
+}
