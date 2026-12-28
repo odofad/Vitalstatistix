@@ -356,7 +356,8 @@ CHECK - a check on the server hung, or keeps failing (one line per tool)
   The tool named did not answer within 20 seconds, or has given no answer for about 20 minutes.
   So what it checks is not known; the rest of the report is. On the server, run the tool by hand
   to see why: `sudo zpool status -x`, `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is
-  a common cause. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
+  a common cause. For `journalctl` it can also be a damaged journal file: `sudo journalctl --verify`
+  names it. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
   With a program's name in place of a tool, the file with its health can't be read; the server's
   page says why.
 

@@ -79,6 +79,10 @@ Watching
   "none" then, failed logins 0, fail2ban "none banned", updates "none waiting", and the addresses
   were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
 
+- Readings that said "fine" when they could not be taken are "unknown" now: SMART when a drive can't be
+  opened or read, and then it is asked again in the next run and not a day later; the last logins, failed
+  logins and sudo use when a journal file is cut off or damaged that could have newer ones; fail2ban
+  and `nvidia-smi` when their answer isn't whole.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
   "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
   check any more, such as after a tool was removed.

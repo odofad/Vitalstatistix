@@ -381,6 +381,8 @@ check "machine id: empty" unknown "$(parse_machine_id </dev/null)"
 # --- parse_gpu ---
 check "gpu nvidia max of all" 91 "$(parse_nvidia <<<$'12\n91\n40')"
 check "gpu nvidia idle" 0 "$(parse_nvidia <<<0)"
+check "gpu nvidia, each card" 91 "$(parse_nvidia 3 <<<$'12\n91\n[N/A]')"
+check "gpu nvidia, a card is missing" "" "$(parse_nvidia 3 <<<$'12\n91')"
 check "gpu nvidia, one that doesn't tell" 12 "$(parse_nvidia <<<$'[N/A]\n12\n[Not Supported]')"
 for text in '' '[N/A]' $'12\n[Unknown Error]' $'12\nUnable to talk to GPU 1' 'error 15' 101 -1 '1 2' '12 %'; do
   check "gpu nvidia, not whole: $text" "" "$(parse_nvidia <<<"$text")"
@@ -395,10 +397,19 @@ f2b_status='Status
 check "jail list" $'sshd\nrecidive' "$(parse_jail_list <<<"$f2b_status")"
 check "banned" 3 "$(parse_banned <<<$'Status for the jail: sshd\n`- Actions\n   |- Currently banned:\t3\n   `- Total banned:\t9')"
 
+check "no jails" "yes, " "$(parse_jail_list <<<$'|- Number of jail:\t0\n`- Jail list:' && printf 'yes, ')"
+check "no line for the jails" no "$(parse_jail_list <<<'Status' || echo no)"
+for text in 'Status for the jail: sshd' '|- Currently banned:' '|- Currently banned: ?'; do
+  check "banned, no number: $text" no "$(parse_banned <<<"$text" || echo no)"
+done
 # --- parse_smart_health ---
 check "smart passed" ok "$(parse_smart_health <<<'SMART overall-health self-assessment test result: PASSED')"
 check "smart sas ok" ok "$(parse_smart_health <<<'SMART Health Status: OK')"
 check "smart failed" failed "$(parse_smart_health <<<'SMART overall-health self-assessment test result: FAILED!')"
+for text in 'SMART support is:     Unavailable - device lacks SMART capability.' \
+  '/dev/vda: Unable to detect device type' '/dev/sda: Unknown USB bridge [0x1234:0x5678 (0x100)]'; do
+  check "smart, nothing to ask: $text" none "$(parse_smart_health <<<"$text")"
+done
 check "smart no verdict" "" "$(parse_smart_health <<<'Smartctl open device: /dev/sda failed: Permission denied')"
 
 # --- history ring ---
@@ -827,6 +838,32 @@ check "a stuck drive counts as the first hang" "unknown, asked b" "$(LIMIT=4 qui
 kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
 drives a=PASSED b=PASSED keep
 check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart), asked $(asked), files $(stuck_files)"
+# A drive that --scan lists and that can't be opened (real text), or whose SMART command fails (made up
+# after smartctl's manual page), isn't one without SMART, and says nothing about the others.
+lost="Smartctl open device: /dev/a failed: No such device or address; exit 2"
+# shellcheck disable=SC2034  # read by name
+broken="A mandatory SMART command failed: exiting.; exit 4"
+# shellcheck disable=SC2034  # read by name
+lacks="SMART support is:     Unavailable - device lacks SMART capability.; exit 4"
+odd_drives() { # OF_A OF_B: what smartctl does for each
+  rm -f "$hang/smart" "$hang"/stuck.*
+  stub smartctl "say() { echo \"\${1%; exit *}\"; exit \"\${1##*exit }\"; }
+case \"\$*\" in --scan) printf '/dev/a -d scsi # x\n/dev/b -d scsi # x\n' ;; *dev/a*) say '$1' ;; *) say '$2' ;; esac"
+}
+good="SMART Health Status: OK; exit 0"
+while IFS='|' read -r what a b want; do
+  odd_drives "${!a}" "${!b}"
+  check "smart: $what" "$want" "$(probe smart), kept $(kept)"
+done <<'END'
+one of two can't be opened|good|lost|unknown, kept no
+one of two can't be read|broken|good|unknown, kept no
+none can be opened|lost|lost|unknown, kept no
+one can't be opened, the other has none|lost|lacks|unknown, kept no
+one has none|good|lacks|healthy, kept healthy
+none has any|lacks|lacks|not_present, kept not_present
+END
+odd_drives "$lost" "SMART overall-health self-assessment test result: FAILED!; exit 8"
+check "smart: a failing one beside a lost one" "warning, kept no" "$(probe smart), kept $(kept)"
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
 check "tool in time" healthy "$(probe zfs)"
@@ -873,6 +910,45 @@ check "fail2ban: the server doesn't answer" unknown "$(probe fail2ban)"
 # shellcheck disable=SC2016  # the stub's own arguments
 stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && { echo "no such jail"; exit 255; }; echo "Currently banned: 3"'
 check "fail2ban: a jail can't be asked" unknown "$(probe fail2ban)"
+stub fail2ban-client 'echo "Status"'
+check "fail2ban: an answer without the jails" unknown "$(probe fail2ban)"
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && { echo "Status for the jail: b"; exit; }; echo "Currently banned: 3"'
+check "fail2ban: a jail without its count" unknown "$(probe fail2ban)"
+stub fail2ban-client 'printf "Status\n|- Number of jail:\t0\n\`- Jail list:\t\n"'
+check "fail2ban: no jails" "banned 0" "$(probe fail2ban)"
+# Two cards, as the driver has them, and a made-up nvidia-smi that can ask only one of them.
+mkdir -p "$hang/cards/0000:01:00.0" "$hang/cards/0000:02:00.0"
+stub nvidia-smi 'echo 34; echo "Unable to determine the device handle for GPU0000:02:00.0: Unknown Error" >&2; exit 15'
+check "gpu: one of two cards gives no answer" unknown "$(NVIDIA_CARDS="$hang/cards" probe gpu)"
+stub nvidia-smi 'echo 34; echo 56; echo "WARNING: infoROM is corrupted at gpu 0000:02:00.0" >&2; exit 14'
+check "gpu: both answer, and it ends with an error" 56 "$(NVIDIA_CARDS="$hang/cards" probe gpu)"
+stub nvidia-smi 'echo 12'
+# journalctl leaves out a file that is cut off or damaged (real texts) and ends well. That matters only
+# when the file is newer than what was found, or than the hour that is asked about.
+damaged() { # WRITTEN TEXT READING: with such a file, last written then
+  : > "$hang/hung"; : > "$hang/a b.journal"; touch -d "$1" "$hang/a b.journal"
+  stub last 'exit 0'
+  stub journalctl "echo \"Journal file $hang/a b.journal $2, ignoring file.\" >&2
+case \"\$*\" in *'-t sudo'*) echo '2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x' ;;
+  *'-t sshd-session _UID'*) echo '2026-12-17T22:19:58+02:00 h sshd[1]: x' ;; *MESSAGE*) cat '$hang/accepted' ;; esac
+case \"\$*\" in *'-n 1 '*) echo booted ;; esac"
+  probe "$3"
+}
+for how in "is truncated" corrupted; do
+  check "a file that $how is newer: logins" unknown "$(damaged '10 minutes ago' "$how" failed_logins)"
+  check "it is noted" "failed_logins:journalctl" "$(HUNG_FILE="$hang/hung" probes_failed)"
+  check "a file that $how is newer: sudo" unknown "$(damaged 2026-12-17T20:30:00Z "$how" sudo)"
+  check "a file that $how is newer: last login" unknown "$(damaged 2026-12-17T20:30:00Z "$how" last_login)"
+  check "a file that $how is older: logins" 0 "$(damaged '2 hours ago' "$how" failed_logins)"
+  check "a file that $how is older: sudo" "a 2026-12-17T20:19:58Z" "$(damaged 2026-12-17T20:00:00Z "$how" sudo)"
+  check "a file that $how is older: last login" "admin 2026-12-17T20:19:58Z" \
+    "$(damaged 2026-12-17T20:00:00Z "$how" last_login)"
+  check "and is not noted" "" "$(HUNG_FILE="$hang/hung" probes_failed)"
+done
+: > "$hang/accepted"
+check "no login found, and an old damaged file" unknown "$(damaged 2020-01-01T00:00:00Z corrupted last_login)"
+rm "$hang/hung"
 stub ip 'exit 1'
 check "ips: ip fails" unknown "$(probe ips)"
 stub ip 'exit 0'

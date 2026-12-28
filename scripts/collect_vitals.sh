@@ -79,8 +79,8 @@ PROBE_GRACE=2
 OUTPUT_MAX=1000000
 # Every tool the probes run, by the name probes_hung uses for it.
 readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
-# The tools that ran out of time in this run, one name per line, and what `no_answer` notes. A file,
-# because the probes run in subshells.
+# The tools that ran out of time in this run, one name per line, what `no_answer` notes, and what
+# journalctl says of files that it can't read. A file, because the probes run in subshells.
 HUNG_FILE=""
 # The readings that a client can raise a problem from, apart from the apps.
 readonly JUDGED="zfs smart root_pct home_pct failed_units failed_logins gpu_util fail2ban"
@@ -90,6 +90,7 @@ readonly CLOCK_MOVED=300
 SYSTEMD_RUN=/run/systemd/system
 ZFS_MODULE=/sys/module/zfs
 PCI_DEVICES=/sys/bus/pci/devices
+NVIDIA_CARDS=/proc/driver/nvidia/gpus
 UPTIME=/proc/uptime
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
@@ -424,6 +425,9 @@ utc_iso() {
   date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ
 }
 
+# The same as `date`: epoch seconds, or 0 for what is no time.
+epoch_of() { { [ -n "$1" ] && date -d "$1" +%s 2>/dev/null; } || echo 0; }
+
 is_root() { [ "$(id -u)" -eq 0 ]; }
 
 # Join text into one line: newlines become "; ", control characters and
@@ -572,13 +576,16 @@ parse_sudo() {
 }
 
 # `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits`: the highest GPU use in %, or
-# nothing when any line is something else, such as an error text. A GPU that doesn't tell its use has
-# "[N/A]" there, or "[Not Supported]".
-parse_nvidia() {
-  awk '/^[ \t]*$/ || /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { next }
+# nothing when any line is something else, such as an error text, or when there are fewer lines than
+# CARDS. A GPU that doesn't tell its use has "[N/A]" there, or "[Not Supported]".
+parse_nvidia() { # [CARDS]
+  awk -v cards="${1:-0}" '
+       /^[ \t]*$/ { next }
+       { told++ }
+       /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { next }
        /^[ \t]*[0-9]+[ \t]*$/ && $1 + 0 <= 100 { if (best == "" || $1 + 0 > best) best = $1 + 0; next }
        { bad = 1 }
-       END { if (!bad && best != "") print best }'
+       END { if (!bad && told >= cards + 0 && best != "") print best }'
 }
 
 # `rocm-smi --showuse`: the highest GPU use in %, or nothing.
@@ -587,20 +594,25 @@ parse_gpu() {
        END { if (best != "") print best }'
 }
 
-# `fail2ban-client status`: jail names, one per line.
+# `fail2ban-client status`: jail names, one per line. Fails without the line that lists them; with no
+# jails it is there too, and empty.
 parse_jail_list() {
-  awk -F':' '/Jail list/ { gsub(/[ \t]/, "", $2); n = split($2, j, ","); for (i = 1; i <= n; i++) if (j[i] != "") print j[i] }'
+  awk -F':' '/Jail list:/ { found = 1; gsub(/[ \t]/, "", $2); n = split($2, j, ","); for (i = 1; i <= n; i++) if (j[i] != "") print j[i] }
+              END { exit !found }'
 }
 
-# `fail2ban-client status <jail>`: currently banned count.
+# `fail2ban-client status <jail>`: currently banned count. Fails without one.
 parse_banned() {
-  awk -F':' '/Currently banned/ { gsub(/[ \t]/, "", $2); print $2 + 0; exit }'
+  awk -F':' '/Currently banned:/ { gsub(/[ \t]/, "", $2); if (found = $2 ~ /^[0-9]+$/) print $2 + 0; exit }
+             END { exit !found }'
 }
 
-# `smartctl -H`: ok, failed, or nothing when no verdict was printed.
+# `smartctl -H`: ok, failed, `none` for a drive without SMART or that smartctl has no way to ask, or
+# nothing when it gave no verdict.
 parse_smart_health() {
   awk '/FAILED/ { v = "failed"; exit }
        /PASSED|SMART Health Status: OK/ { v = "ok" }
+       v == "" && /lacks SMART capability|Unable to detect device type|Unknown USB bridge/ { v = "none" }
        END { if (v != "") print v }'
 }
 
@@ -629,24 +641,47 @@ probe_failed_units() {
   echo "$out"
 }
 
+# journalctl ARGUMENT...: what it says beside its answer goes to the run's notes, for `journal_whole`.
+journal() {
+  local notes=/dev/null
+  [ ! -e "$HUNG_FILE" ] || notes="$HUNG_FILE"
+  # Inside, because `run` throws away what a tool says there.
+  # shellcheck disable=SC2016  # sh's own arguments
+  TOOL_NAME=journalctl run sh -c 'exec journalctl "$@" 2>> "$0"' "$notes" "$@"
+}
+
 # journal_there READING: whether the journal has anything at all to show. journalctl also ends well when
 # there is no journal, so that it found nothing is an answer only when this is so. As JSON, because the
 # newest entry can be one without a text. No answer to this either is one that READING didn't get.
 journal_there() {
   local out rc=0
-  out=$(MUST_SUCCEED=1 run journalctl -q -n 1 --no-pager -o json) || rc=$?
+  out=$(MUST_SUCCEED=1 journal -q -n 1 --no-pager -o json) || rc=$?
   [ -z "$out" ] || return 0
   [ "$rc" -eq 0 ] || no_answer "$1" journalctl
   return 1
+}
+
+# journal_whole SINCE: whether journalctl could read every journal file that was written to after SINCE, in
+# epoch seconds. It leaves out one that is cut off or damaged, says so (see `journal`), and ends well. An
+# older one is no matter: what is asked for isn't in it.
+journal_whole() {
+  local line path written
+  while IFS= read -r line; do
+    path="${line#Journal file }"; path="${path%, ignoring file.}"
+    path="${path% is truncated}"; path="${path% corrupted}"
+    written=$(stat -c %Y -- "$path" 2>/dev/null) || continue
+    [ "$written" -lt "$1" ] || return 1
+  done < <(grep '^Journal file .*, ignoring file\.$' "$HUNG_FILE" 2>/dev/null)
 }
 
 # _UID=0: any user can log as "sshd", but sshd writes these lines from a process of root's.
 probe_failed_logins() {
   local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  n=$(ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session _UID=0 \
+  n=$(ENDLESS_OK=1 MUST_SUCCEED=1 journal -S -60min --no-pager -o short-iso -t sshd -t sshd-session _UID=0 \
     | parse_failed_logins) || { n=unknown; no_answer failed_logins journalctl; }
   [ "$n" != 0 ] || journal_there failed_logins || n=unknown
+  [ "$n" = unknown ] || journal_whole "$((EPOCHSECONDS - 3600))" || { n=unknown; no_answer failed_logins journalctl; }
   echo "$n"
 }
 
@@ -667,9 +702,11 @@ probe_machine_id() {
 probe_sudo() {
   local out
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  out=$(ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) \
+  out=$(ENDLESS_OK=1 MUST_SUCCEED=1 journal -t sudo -n 200 --no-pager -o short-iso | parse_sudo) \
     || { out=unknown; no_answer sudo_recent journalctl; }
   [ -n "$out" ] || journal_there sudo_recent || out=unknown
+  # The newest is the last. A file that is newer still could have a newer one.
+  [ "$out" = unknown ] || journal_whole "$(epoch_of "${out##* }")" || { out=unknown; no_answer sudo_recent journalctl; }
   echo "${out:-none}"
 }
 
@@ -683,14 +720,14 @@ journal_login() {
   local how="$1" fields=MESSAGE,USER_ID,CLASS
   shift
   case "$how" in graphical) fields+=,TYPE ;; ssh) fields+=,LEADER,_PID ;; esac
-  IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
+  IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 journal -q -r --no-pager -o json \
     --output-fields="$fields" "$@" | parse_session_login "$how") || wait "$!"
 }
 
 # On a desktop: the last person at the login screen, whoever came over SSH since. Only when there was
 # none, whoever a server would name, and then with " ssh" after it when that was over SSH.
 probe_last_login() {
-  local line="" user when how="" over=""
+  local line="" user when how="" over="" from=journal
   [ "${STIX_ROLE:-}" != desktop ] || how=ssh
   if [ "${STIX_ROLE:-}" = desktop ] && command -v journalctl >/dev/null 2>&1; then
     journal_login graphical "${LOGIN_RECORDS[@]:0:2}" || { no_answer last_login journalctl; echo unknown; return; }
@@ -701,12 +738,18 @@ probe_last_login() {
     # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
     IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login "$how") \
       || wait "$!" || { no_answer last_login last; echo unknown; return; }
+    [ -z "$line" ] || from=last
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
     journal_login "$how" "${LOGIN_RECORDS[@]}" || { no_answer last_login journalctl; echo unknown; return; }
     [ -n "$line" ] || journal_there last_login || { echo unknown; return; }
   elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
     echo unknown; return
+  fi
+  # As with sudo: a file that couldn't be read and is newer could have a newer login.
+  if [ "$from" = journal ]; then
+    when="${line% ssh}"
+    journal_whole "$(epoch_of "${when#* }")" || { no_answer last_login journalctl; echo unknown; return; }
   fi
   [ -n "$line" ] || { echo none; return; }
   [ "$line" = "${line% ssh}" ] || { line="${line% ssh}"; over=" ssh"; }
@@ -755,11 +798,13 @@ has_card() {
 }
 
 probe_gpu() {
-  local out="" tool vendor
+  local out="" tool vendor card cards=0
   if command -v nvidia-smi >/dev/null 2>&1; then
-    # It can end with an error and still have told all: its lines decide, not its exit status.
+    # It can end with an error and still have told all: its lines decide, not its exit status. A card that
+    # it can't ask may have none, so there must be one for each card that the driver has.
     tool=nvidia-smi vendor=0x10de
-    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_nvidia) || out=""
+    for card in "$NVIDIA_CARDS"/*; do [ ! -e "$card" ] || cards=$((cards + 1)); done
+    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_nvidia "$cards") || out=""
   elif command -v rocm-smi >/dev/null 2>&1; then
     tool=rocm-smi vendor=0x1002
     out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
@@ -789,15 +834,17 @@ fail2ban_silent() {
 }
 
 probe_fail2ban() {
-  local status jail n banned=0
+  local status jails jail n banned=0
   command -v fail2ban-client >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
   status=$(MUST_SUCCEED=1 run fail2ban-client status) || status=""
   [ -n "$status" ] || { fail2ban_silent; echo unknown; return; }
+  jails=$(printf '%s\n' "$status" | parse_jail_list) || { fail2ban_silent; echo unknown; return; }
   while read -r jail; do
+    [ -n "$jail" ] || continue
     n=$(MUST_SUCCEED=1 run fail2ban-client status "$jail" | parse_banned) || { fail2ban_silent; echo unknown; return; }
-    banned=$((banned + ${n:-0}))
-  done < <(printf '%s\n' "$status" | parse_jail_list)
+    banned=$((banned + n))
+  done <<<"$jails"
   echo "banned $banned"
 }
 
@@ -872,7 +919,7 @@ probes_hung() {
 }
 
 # What `no_answer` noted, each once; the apps by their keys alone.
-probes_failed() { awk '/:|^app/ && !seen[$0]++ { out = out (out == "" ? "" : " ") $0 } END { print out }' "$HUNG_FILE"; }
+probes_failed() { awk '/^[a-z0-9_]+:[a-z0-9-]+(:stopped)?$|^app[a-z0-9_]+$/ && !seen[$0]++ { out = out (out == "" ? "" : " ") $0 } END { print out }' "$HUNG_FILE"; }
 
 # Of that, what a client can raise a problem from: `probes_failed` for the samples.
 judged_failed() {
@@ -890,7 +937,7 @@ judged_failed() {
 # `unknown`, unless a drive that answered has failed, and that result is not kept: the next
 # run asks again.
 probe_smart() {
-  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0
+  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0 silent=0
   local -a args
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
@@ -910,14 +957,17 @@ probe_smart() {
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
       failed) checked=$((checked + 1)); failed=1 ;;
+      none) ;;
+      *) silent=1 ;; # It is there, and can't be opened or read.
     esac
   done <<<"$drives"
   if [ "$failed" -eq 1 ]; then verdict=warning
-  elif [ "$hung" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
+  elif [ "$((hung + silent))" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
   elif [ "$checked" -gt 0 ]; then verdict=healthy
   else verdict=not_present
   fi
-  [ "$hung" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
+  # Kept only when every drive has answered; else they are asked again in the next run.
+  [ "$((hung + silent))" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
   echo "$verdict"
 }
 

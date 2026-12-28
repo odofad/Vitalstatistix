@@ -275,6 +275,13 @@ Owners, modes and the sshd block are the same but for the names (`stix.conf` has
 | GPU | Highest value across all GPUs |
 | Header | Update the key list in the comment |
 
+**Readings that could not be taken** are `unknown`, never "all is well":
+
+- **SMART:** a drive that `smartctl --scan` lists and that can't be opened or read makes `smart` unknown, whatever the others say, unless one of them fails. Then nothing is kept for the day, and the next run asks again. `not_present` is only for drives without SMART, and those that smartctl has no way to ask.
+- **Journal:** `journalctl` leaves out a file that is cut off or damaged, says so on stderr, and ends well. When such a file was written to in the last hour, `failed_logins` is unknown. `sudo_recent`, and `last_login` from the journal, are unknown when it is newer than the newest record found. An older one changes nothing.
+- **fail2ban:** an answer without its `Jail list:` or a jail's `Currently banned:` is none. No jails at all is `banned 0`.
+- **NVIDIA:** `nvidia-smi` must have a line for each card that the driver has (`/proc/driver/nvidia/gpus`). Its exit status doesn't count: it can end with an error after telling all.
+
 **Tests:** `shellcheck` clean, and one sample output file per state (healthy, every problem, every `unknown`) saved to `tests/fixtures/` for the client’s tests.
 
 ## Client
@@ -490,7 +497,7 @@ These wait until v1 has run on real machines; none blocks the build.
 - After half a key sequence the library that reads the keys takes the next key for its rest. So the first Ctrl-C or `q` after one can be lost; the second works.
 - A hub whose disk is completely full can’t report on itself: its collector fails with one line (`can't write …: disk full`) and its own file stops updating, so clients show it STALE, then OFFLINE, and every node’s uploads fail too. DISK warns at 90 %, long before that.
 - Any user on a server can add false entries to its `sudo_recent`, and five of them push the real ones out of it, because it holds the last five. No field that the journal fills in itself marks every real sudo line, so stix can’t tell them apart without missing some real ones. The real lines stay in the server’s own journal for as long as it goes back.
-- A journal damaged in the middle gives fewer records and still ends well (`journalctl` exits 0). stix can’t see that: `last_login` may then be an older login, or `none`.
+- A journal damaged in the middle can give fewer records without a word about it. stix can’t see that: `last_login` may then be an older login, or `none`, and `failed_logins` too low. A journal file that `journalctl` leaves out because it is cut off or damaged is seen: see "Readings that could not be taken".
 - logind writes a session’s class into the journal only from systemd 258 on. On an older release where `last` isn’t installed, only SSH logins are found; Ubuntu 24.04 and older have `last`.
 - **Not yet tested:** a login at a graphical login screen as `last_login`. No test machine has one. It should count like any other session (class `user`); only a made-up record of it has been read so far.
 - `failed_logins` in rare cases: with more than 1000 connections open at the same moment some count twice (sshd lets in about 100 unfinished logins by default). Someone who logs in as the made-up user “Failed password for root” counted 2 in 0.1.4 and counts 1 now, which is right. At `LogLevel VERBOSE`, keys refused on a connection that never got a closing line count 0 when a later connection with the same process id logs in.
