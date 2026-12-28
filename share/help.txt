@@ -119,9 +119,11 @@ they were taken.
 "Web pages", at the bottom of that page, lists the programs on the server that have one, such as
 Forgejo or Jellyfin, and the address of each, from their own settings. "this machine only" can be
 opened on that server alone, "port unknown" means that stix couldn't read the settings, and "added
-by hand" comes from the server's own list (see Files and places). It is only a list: stix never
-opens an address, and nothing there is ever a problem. `stix web` prints the same, and always the
-whole address; the page leaves out the end of one that is too long.
+by hand" comes from the server's own list (see Files and places). stix looks for `forgejo.service`,
+`jellyfin.service`, `cups.service`, the `syncthing` program and the snap `open-webui`, each with its
+usual settings; a program set up under another name is added in /etc/stix/web_addresses. It is only
+a list: stix never opens an address, and nothing there is ever a problem. `stix web` prints the
+same, and always the whole address; the page leaves out the end of one that is too long.
 
 The list is what each server's file on the hub says. Whoever holds the hub key of any server or
 client can list any address under any name, so look at the host before you log in.
