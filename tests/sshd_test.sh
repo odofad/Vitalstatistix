@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # What the SSH server itself makes of the lock-down that `stix setup hub` writes: for each of the
 # hub's two accounts, and for everybody else. It asks `sshd -T`, which only reads settings. At the end it
-# starts an sshd of its own, on the loopback and as this user, to see what a key can forward. This
-# machine's own settings are not read.
+# starts an sshd of its own, on the loopback and as this user, to see what a key can forward, and what
+# copying a file needs. This machine's own settings are not read.
 # Usage: bash tests/sshd_test.sh   (not as root)
 
 set -uo pipefail
@@ -61,17 +61,22 @@ ssh-keygen -q -t ed25519 -N '' -f "$T/key"
 block=$(sed -n "/^Match User vitals\$/,/^Match User vitals-desktops\$/p" "$here/../src/setup/stix.conf" \
   | sed "\$d; s/^Match User .*/Match User $me/; s|AuthorizedKeysFile .*|AuthorizedKeysFile $T/keys|; /ChrootDirectory/d")
 free_port() { local p; for p in $(shuf -i 20000-30000 -n 20); do (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || { echo "$p"; return; }; done; }
+as_client=(-F none -i "$T/key" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile="$T/known")
+# serve PORT KEY_OPTIONS GLOBAL_LINES LINES: that sshd, with GLOBAL_LINES for everybody and LINES before
+# stix's own in the block.
+serve() {
+  printf '%s%s\n' "$2" "$(cat "$T/key.pub")" > "$T/keys"
+  printf 'HostKey %s\nListenAddress 127.0.0.1:%s\nPidFile none\nStrictModes no\nUsePAM no\n%bMatch User %s\n%b%s\n' \
+    "$T/host_key" "$1" "$3" "$me" "$4" "$block" > "$T/own"
+  "$sshd" -D -e -f "$T/own" 2> "$T/log" & server=$!
+  for _ in $(seq 50); do grep -q 'Server listening' "$T/log" && break; sleep 0.1; done
+}
 # forwards LINES KEY_OPTIONS: "open" or "shut", for a connection back to that sshd through itself.
 forwards() {
   local port to client got="" ssh
   port=$(free_port); to=$(free_port)
-  printf '%s%s\n' "$2" "$(cat "$T/key.pub")" > "$T/keys"
-  printf 'HostKey %s\nListenAddress 127.0.0.1:%s\nPidFile none\nStrictModes no\nUsePAM no\nMatch User %s\n%b%s\n' \
-    "$T/host_key" "$port" "$me" "$1" "$block" > "$T/own"
-  "$sshd" -D -e -f "$T/own" 2> "$T/log" & server=$!
-  for _ in $(seq 50); do grep -q 'Server listening' "$T/log" && break; sleep 0.1; done
-  ssh=(ssh -F none -N -i "$T/key" -p "$port" -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile="$T/known"
-    -o ExitOnForwardFailure=yes -L "127.0.0.1:$to:127.0.0.1:$port")
+  serve "$port" "$2" '' "$1"
+  ssh=(ssh -N "${as_client[@]}" -p "$port" -o ExitOnForwardFailure=yes -L "127.0.0.1:$to:127.0.0.1:$port")
   timeout 20 "${ssh[@]}" "$me@127.0.0.1" > /dev/null 2>&1 & client=$!
   # Its end of the tunnel opens once the key is let in.
   for _ in $(seq 100); do (exec 3<>"/dev/tcp/127.0.0.1/$to") 2>/dev/null && break; sleep 0.1; done
@@ -81,13 +86,32 @@ forwards() {
   kill "$client" "$server" 2>/dev/null; wait "$client" "$server" 2>/dev/null; server=""
   if [ "$got" = "SSH-" ]; then echo open; else echo shut; fi
 }
-if [ -z "$(free_port)" ] || ! type -P ssh > /dev/null; then echo "skipped: what a key can forward (no ssh or no free port)"
+# copies GLOBAL_LINES: what comes of a file by scp, as the servers send theirs, and by sftp, as the clients
+# get them.
+copies() {
+  local port got=""
+  port=$(free_port); echo x > "$T/file"; rm -f "$T/by_scp" "$T/by_sftp"
+  serve "$port" 'restrict ' "$1" ''
+  timeout 20 scp "${as_client[@]}" -P "$port" "$T/file" "$me@127.0.0.1:$T/by_scp" > /dev/null 2>&1
+  timeout 20 sftp "${as_client[@]}" -P "$port" -b - "$me@127.0.0.1" <<<"get $T/file $T/by_sftp" > /dev/null 2>&1
+  [ "$(grep -c '^Accepted publickey' "$T/log")" -eq 2 ] || echo "the key wasn't let in: $(tail -n 2 "$T/log")"
+  kill "$server" 2>/dev/null; wait "$server" 2>/dev/null; server=""
+  for file in by_scp by_sftp; do [ ! -s "$T/$file" ] || got+="${got:+ }$file"; done
+  echo "${got:-nothing}"
+}
+if [ -z "$(free_port)" ] || ! type -P ssh > /dev/null; then echo "skipped: what a key can do (no ssh or no free port)"
 else
   opens='    DisableForwarding no\n    AllowTcpForwarding yes\n'
   check "as stix wrote it" shut "$(forwards '' '')"
   check "with one of the two before it" shut "$(forwards '    AllowTcpForwarding yes\n' '')"
   check "with both before it a key can forward, whatever the forced command" open "$(forwards "$opens" '')"
   check "but not a key as stix writes it down" shut "$(forwards "$opens" 'restrict ')"
+  # The forced command replaces what the line runs, but without the line sshd refuses both (login.rs).
+  check "no Subsystem line: nothing can be copied" nothing "$(copies '')"
+  check "one with another name: nor then" nothing "$(copies 'Subsystem other internal-sftp\n')"
+  for line in internal-sftp /usr/lib/openssh/sftp-server /nowhere; do
+    check "Subsystem sftp $line" "by_scp by_sftp" "$(copies "Subsystem sftp $line\n")"
+  done
 fi
 
 [ "$fail" -eq 0 ] && echo "sshd_test: passed"

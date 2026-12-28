@@ -64,7 +64,8 @@ first file, and a retired one is removed with one command on the hub.
 
    If other lines of the hub's own ssh settings keep one of these accounts out, such as
    AllowUsers, or let it do more than copy files, it says so at the end and exits with an
-   error. Put that setting right for the account, reload ssh and run setup again.
+   error. So it does when they have no `Subsystem sftp` line, which copying needs. Put that
+   setting right, reload ssh and run setup again.
 
    At the end it prints the hub's host key fingerprint, for example
      SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM

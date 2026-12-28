@@ -245,6 +245,7 @@ esac"#,
   [ ! -e "$R/real" ] || exec /usr/sbin/sshd -T -f "$R/real" -C "$3"
   who="${3#user=}"; who="${who%%,*}"
   awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = tolower($1); print }' "$R/etc/ssh/sshd_config.d/stix.conf"
+  echo 'subsystem sftp /usr/lib/openssh/sftp-server'
   [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; [ ! -e "$R/sshd_hangs" ] || sleep 60; exit
 fi
 cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#;
@@ -479,10 +480,16 @@ id -Gn vitals-desktops
             return;
         }
         let with = |before: &str| {
-            fs::write(on.at("/real"), format!("HostKey {key}\n{before}{SSHD_CONF_TEXT}")).unwrap();
+            let sftp = if before.starts_with("Subsystem") { "" } else { "Subsystem sftp internal-sftp\n" };
+            fs::write(on.at("/real"), format!("HostKey {key}\n{sftp}{before}{SSHD_CONF_TEXT}")).unwrap();
             make_hub(&on).map_err(|e| e.to_string())
         };
         assert_eq!(with(""), Ok(()));
+        assert_eq!(with("Subsystem sftp /usr/lib/openssh/sftp-server -l INFO\n"), Ok(()));
+        let why = with("Subsystem other internal-sftp\n").unwrap_err();
+        for user in ["vitals", "vitals-desktops"] {
+            assert!(why.contains(&format!("without one {user} can't copy files; add `Subsystem sftp ")), "{why}");
+        }
         assert_eq!(with("PermitTunnel yes\n"), Ok(()), "for others: stix's block turns it off");
         let tcp = "    DisableForwarding no\n    AllowTcpForwarding yes\n";
         for account in [&SERVERS, &DESKTOPS] {
