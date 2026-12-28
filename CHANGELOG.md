@@ -61,6 +61,9 @@ Watching
   The dashboard and the log say since when. `stix status`, and so a mail from cron, no longer
   says how long. A problem that is open during the update stays the same one.
 - A machine with one core has "1 core" in its CPU line, where it said "1 cores".
+- When a tool on a server fails, its reading is now "unknown". Failed units and sudo use said
+  "none" then, failed logins 0, fail2ban "none banned", updates "none waiting", and the addresses
+  were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
 
 Using it
 - The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
