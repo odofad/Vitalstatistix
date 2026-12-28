@@ -618,8 +618,8 @@ tell() (
   if told "${4:-1}" "$2" "$3"; then echo "ended $TOLD"; else echo hung; fi
 )
 sleep 60 & alive=$!
-bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
-sleep 0.5
+bash -c 'sleep 2 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 4  # it ends only once bash, which would collect it, has become `sleep`
 check "told: the tool's status" "ended 3" "$(tell 'echo 3; sleep 3' "$alive" "$(started "$alive")")"
 check "told: silence, and the tool runs" hung "$(tell 'sleep 3' "$alive" "$(started "$alive")")"
 check "told: silence, and the tool is gone" "ended 137" "$(tell 'sleep 3' 4194304 1)"
@@ -732,8 +732,8 @@ if "$hang/a) S 1 (b" 0 2>/dev/null; then
   check "start time: brackets in the name" "$(awk '{ print $(NF - 30) }' "/proc/$odd/stat")" "$(started "$odd")"
   kill "$odd"
 fi
-bash -c 'sleep 0 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
-sleep 0.5
+bash -c 'sleep 2 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder=$!
+sleep 4  # it ends only once bash, which would collect it, has become `sleep`
 check "start time: a zombie is gone" "Z, " "$(awk '{ print $3 }' "/proc/$(cat "$hang/zombie.pid")/stat"), $(started "$(cat "$hang/zombie.pid")")"
 kill "$holder"
 stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 60'
