@@ -9,10 +9,35 @@ Updating
 - Nothing has to be set up again. Machines with 0.1.5 and with this version work together; the
   web pages of a server show once that server is updated too.
 - If a script reads the output of `stix status`: the problems have a new order (see "Using it").
+- stix 0.1.5 and older refuse a client config with the `desktop_user=` line that `stix setup client`
+  adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
+  them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
+
+Desktops (the hub's part; the dashboard doesn't show them yet)
+- `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
+  server, but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read
+  or write a server's file, nor a server's key a desktop's.
+- A hub that is set up already works on as it is. When you want desktops: run
+  `sudo stix setup hub` on it again, which adds the second account and leaves the first alone,
+  then `stix setup client` again on each client that is to see them.
+- `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
+  asks for `--server` or `--desktop`.
+- A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
+  another kind, and gives the command that takes it out there.
+- `sudo stix setup hub` ends with an error, with everything in place, when the hub's own ssh settings
+  keep one of the two accounts out, such as `AllowUsers`, or let it do more than copy files into its
+  folder. It names the setting. Other settings that differ from stix's own are a warning.
+- `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
+- If a machine stops reporting after the upgrade, check `/etc/default/stix` on it. A file that 0.1.5
+  reported with still works. One whose role can't be read, such as with `export` in front, is no longer
+  passed over in silence: the collector says what is wrong, also in the journal, and setup changes
+  nothing.
+- `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
+  the steps to change over.
 
 Watching
 - `stix setup client` run again leaves your `expect=` lines and comments where they are, and
-  changes only `hub=` and `user=`.
+  changes only `hub=`, `user=` and `desktop_user=`.
 - "<15:46" beside a problem means what "before 15:46" did: it was there at 15:46 already, and stix
   can't tell how long.
 - Every server reports which programs on it have a web page, and at which address: Forgejo,

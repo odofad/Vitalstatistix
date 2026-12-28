@@ -1,4 +1,4 @@
-//! The setup commands: `stix setup hub|node|client`, `stix hub add-key` and `stix hub forget`.
+//! The setup commands: `stix setup hub|node|desktop|client`, `stix hub add-key` and `stix hub forget`.
 //!
 //! Each machine is set up where it stands (docs/PLAN.md, "Setup commands").
 //! Every step is safe to repeat. Passwords are only typed into `ssh` and `sudo`
@@ -15,18 +15,46 @@ use crate::config::{self, quoted};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::private::{self, shown};
 
+mod account;
 mod client;
 mod hub;
 mod join;
+mod keys;
+mod login;
 mod node;
 
-pub use hub::{hub_add_key, hub_forget, setup_hub};
+pub use hub::setup_hub;
 pub use join::{join, parse_join_opts, Role};
+pub use keys::{hub_add_key, hub_forget};
 
 const DEFAULT_FILE: &str = "/etc/default/stix";
-const VITALS_USER: &str = "vitals";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
 const NODE_DIR: &str = "/etc/stix";
+
+/// Where setup works: on this machine, or, in the tests, in a folder that stands for it.
+struct Machine {
+    /// In front of every path; empty for this machine.
+    root: String,
+}
+
+impl Machine {
+    fn this() -> Self {
+        Self { root: String::new() }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        PathBuf::from(format!("{}{path}", self.root))
+    }
+
+    /// A tool to run, by its name or its path. In a folder that stands for a machine that is a
+    /// stand-in from its `bin`, never the tool itself.
+    fn tool(&self, tool: &str) -> String {
+        if self.root.is_empty() {
+            return tool.to_string();
+        }
+        format!("{}/bin/{}", self.root, tool.rsplit('/').next().unwrap_or(tool))
+    }
+}
 
 // --- validation ---------------------------------------------------------------
 
@@ -159,7 +187,11 @@ fn current_user() -> Result<String> {
 
 /// This machine's short hostname (`hostname -s`), as the collector names its file.
 pub fn short_hostname() -> Result<String> {
-    let r = cmd::capture("hostname", &["-s"], None, cmd::SHORT)?;
+    hostname_of(&Machine::this())
+}
+
+fn hostname_of(on: &Machine) -> Result<String> {
+    let r = cmd::capture(&on.tool("hostname"), &["-s"], None, cmd::SHORT)?;
     let h = r.stdout.trim().to_string();
     if r.ok() && !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
         Ok(h)
@@ -201,7 +233,7 @@ fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
 
 /// Writes `content` to `path` with `mode`, through a temp file beside it and a rename. The temp name is unlinked
 /// first and then created new, so a file or symlink planted there is never
-/// written through (audit S1).
+/// written through.
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     if path.is_dir() {
         // A folder where the file belongs. An empty one is removed, which is
@@ -211,7 +243,7 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     }
     let (mut f, tmp) = temp_beside(path, mode)?;
     f.write_all(content.as_bytes()).ctx(|| format!("writing {}", shown(&tmp)))?;
-    // On disk before the rename, so a power cut can't leave an empty key list (audit A-S6).
+    // On disk before the rename, so a power cut can't leave an empty key list.
     f.sync_all().ctx(|| format!("syncing {}", shown(&tmp)))?;
     drop(f);
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode)).ctx(|| format!("chmod {}", shown(&tmp)))?;
@@ -266,6 +298,20 @@ fn usage(msg: impl Into<String>) -> Error {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    /// Writes a shell script and makes it one to run. By another process: while this one has it open, a
+    /// tool that another test starts could inherit that, and then it can't be run ("Text file busy").
+    pub(super) fn script(path: &str, does: &str) {
+        let write = ["-c", r#"cat > "$0" && chmod 755 "$0""#, path];
+        let text = format!("#!/bin/sh\n{does}\n");
+        assert!(cmd::capture("sh", &write, Some(&text), cmd::SHORT).unwrap().ok());
+    }
+
+    /// Hands a question to the collector itself, about the machine that `on` stands for.
+    pub(super) fn real_collector(on: &Machine) -> String {
+        let collector = concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/collect_vitals.sh");
+        format!("export STIX_CONFIG='{}'\nexec bash '{collector}' \"$@\"", on.at(DEFAULT_FILE).display())
+    }
 
     pub const FP: &str = "SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM";
 

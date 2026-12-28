@@ -1,16 +1,19 @@
-//! `stix setup node` and `stix setup client`: the steps that both take to join a hub.
+//! `stix setup node`, `stix setup desktop` and `stix setup client`: the steps they take to join a hub.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::client::{client_config, has_own_lines, old_config, render_client_config, test_pull};
-use super::node::{is_hub, not_installed, prove_delivery, render_node_default, say_web_list_faults, COLLECTOR};
+use super::account::{Account, DESKTOPS, SERVERS};
+use super::client::{client_config, has_own_lines, old_config, render_client_config, test_pull, Desktops};
+use super::node::{prove_delivery, render_default, say_web_list_faults, set_up_as, SetUpAs, COLLECTOR};
 use super::{
-    ask, confirm, current_user, ensure_dir, fingerprint_of, home, require, run_ok, say, short_hostname, usage,
-    validate_fingerprint, validate_host, validate_user, write_atomic, RunBy, DEFAULT_FILE, NODE_DIR, SSHD_CONF,
+    ask, confirm, current_user, ensure_dir, fingerprint_of, home, hostname_of, require, run_ok, say, scp_host,
+    short_hostname, usage, validate_fingerprint, validate_host, validate_user, write_atomic, Machine, RunBy,
+    DEFAULT_FILE, NODE_DIR, SSHD_CONF,
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::fetch;
 use crate::private::shown;
 use crate::smart;
 use crate::sshkey::{Label, PublicKey};
@@ -20,6 +23,8 @@ use crate::sshkey::{Label, PublicKey};
 pub enum Role {
     /// A monitored server: root, key in `/etc/stix`, collector scheduled.
     Node,
+    /// A monitored desktop: like a server, but it reports to the desktops' side of the hub.
+    Desktop,
     /// A machine that runs the dashboard: normal user, key in `~/.config/stix`.
     Client,
 }
@@ -27,13 +32,23 @@ pub enum Role {
 impl Role {
     fn as_str(self) -> &'static str {
         match self {
-            Role::Node => "node",
+            Role::Node => SERVERS.role(),
+            Role::Desktop => DESKTOPS.role(),
             Role::Client => "client",
+        }
+    }
+
+    /// Where it reports to; a client doesn't.
+    fn account(self) -> Option<&'static Account> {
+        match self {
+            Role::Node => Some(&SERVERS),
+            Role::Desktop => Some(&DESKTOPS),
+            Role::Client => None,
         }
     }
 }
 
-/// Options for `setup node` and `setup client`.
+/// Options for `setup node`, `setup desktop` and `setup client`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct JoinOpts {
     /// Hub address; asked for when missing.
@@ -56,11 +71,11 @@ struct Paths {
 impl Paths {
     fn for_role(role: Role) -> Result<Self> {
         let dir = match role {
-            Role::Node => PathBuf::from(NODE_DIR),
+            Role::Node | Role::Desktop => PathBuf::from(NODE_DIR),
             Role::Client => home()?.join(".config/stix"),
         };
         let key = dir.join(match role {
-            Role::Node => "node_key",
+            Role::Node | Role::Desktop => "node_key",
             Role::Client => "id_ed25519",
         });
         Ok(Self { known_hosts: dir.join("known_hosts"), key, dir })
@@ -96,21 +111,75 @@ pub fn parse_join_opts(args: &[String]) -> Result<JoinOpts> {
     Ok(opts)
 }
 
-/// `sudo stix setup node` / `stix setup client`: trust the hub, make a key,
-/// register it, write the config, prove it works.
+/// `sudo stix setup node`, `sudo stix setup desktop` and `stix setup client`: trust the hub, make a
+/// key, register it, write the config, prove it works.
 ///
 /// # Errors
 /// Any failed step; a failed registration also prints the command to run on the hub.
 pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
-    let who = match role {
-        Role::Node => RunBy::Root,
-        Role::Client => RunBy::User,
-    };
+    let who = if role == Role::Client { RunBy::User } else { RunBy::Root };
     require(who, &format!("setup {}", role.as_str()))?;
-    if role == Role::Node && !Path::new(COLLECTOR).exists() {
-        return Err(not_installed());
+    // Before anything is asked or changed.
+    match role.account() {
+        Some(account) => may_report(&Machine::this(), account)?,
+        None => _ = old_config(&client_config()?).ctx(|| "nothing was changed".to_string())?,
     }
-    if role == Role::Node && is_hub(Path::new(DEFAULT_FILE), Path::new(SSHD_CONF)) {
+    let hub = match &opts.hub {
+        Some(h) => h.clone(),
+        None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
+    };
+    // A client's label names its user too, so two users on one machine don't replace
+    // each other's key.
+    let label = match role.account() {
+        Some(account) => Label::parse(&format!("{}{}", account.label, short_hostname()?))?,
+        None => Label::parse(&format!("client-{}-{}", short_hostname()?, current_user()?))?,
+    };
+    let paths = Paths::for_role(role)?;
+    // A client's folder is private. /etc/stix stays 755: it also holds the hub's key
+    // lists on a hub, which sshd reads as the account; the key of this machine itself is 600.
+    ensure_dir(&paths.dir, if role == Role::Client { 0o700 } else { 0o755 })?;
+    let new_key = !paths.key.exists();
+    let key = ensure_key(&paths.key, &label)?;
+    trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
+    write_role_config(role, &hub)?;
+    if role != Role::Client {
+        smart::hint().into_iter().for_each(say);
+        say_web_list_faults(&Machine::this());
+    }
+    let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
+    if opts.no_ssh {
+        say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
+        say(&manual_step(&hub_cmd, role));
+        if role != Role::Client {
+            return Ok(());
+        }
+        // A new key can't be on the hub yet; an older one may be.
+        if new_key || !opens(&SERVERS, &hub, &paths)? {
+            say("Once that line has run, run this setup again: only then can it see whether the hub takes desktops.");
+            return Ok(());
+        }
+        return note_desktops(&hub, &paths);
+    }
+    register(role, &hub, opts.admin.as_deref(), &paths.known_hosts, &hub_cmd)?;
+    if role == Role::Client {
+        test_pull()?;
+        note_desktops(&hub, &paths)?;
+    } else {
+        prove_delivery()?;
+    }
+    say(&format!("{label} joined the hub at {hub}."));
+    Ok(())
+}
+
+/// Whether this machine may be set up to report as one of `account`'s.
+///
+/// # Errors
+/// The collector isn't installed, this is the hub, or it reports as the other kind: then it says how
+/// to change over. Nothing was changed.
+fn may_report(on: &Machine, account: &Account) -> Result<()> {
+    let now = set_up_as(on)?;
+    // Its role says so, or the hub's lock-down is here.
+    if now == SetUpAs::Hub || on.at(SSHD_CONF).exists() {
         // Turning the hub into a node would lock every machine out.
         return Err(Error::new(
             ErrorKind::BadInput,
@@ -118,62 +187,27 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
              to watch from here, run `stix setup client` as your normal user",
         ));
     }
-    if role == Role::Client {
-        // Before anything is asked or changed.
-        old_config(&client_config()?).ctx(|| "nothing was changed".to_string())?;
-    }
-    let hub = match &opts.hub {
-        Some(h) => h.clone(),
-        None => validate_host(&ask("Hub address (its WireGuard IP or name)")?)?.to_string(),
-    };
-    // A client's label names its user too, so two users on one machine don't replace
-    // each other's key (audit A-M8).
-    let label = match role {
-        Role::Node => Label::parse(&format!("node-{}", short_hostname()?))?,
-        Role::Client => Label::parse(&format!("client-{}-{}", short_hostname()?, current_user()?))?,
-    };
-    let paths = Paths::for_role(role)?;
-    // A client's folder is private. /etc/stix stays 755: it also holds the hub's key
-    // list on a hub, which sshd reads as `vitals`; the node key itself is 600.
-    ensure_dir(&paths.dir, if role == Role::Node { 0o755 } else { 0o700 })?;
-    let key = ensure_key(&paths.key, &label)?;
-    trust_hub(&hub, &paths.known_hosts, opts.fingerprint.as_deref())?;
-    write_role_config(role, &hub)?;
-    if let Some(hint) = (role == Role::Node).then(smart::hint).flatten() {
-        say(hint);
-    }
-    if role == Role::Node {
-        say_web_list_faults();
-    }
-    let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
-    if opts.no_ssh {
-        say("Skipping registration (--no-ssh). To finish, run this one line on the hub:");
-        say(&manual_step(&hub_cmd, role));
-        return Ok(());
-    }
-    let admin = match &opts.admin {
-        Some(a) => a.clone(),
-        None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
-    };
-    let status = register(&hub, &admin, &paths.known_hosts, &hub_cmd)?;
-    if !status.success() {
-        // Everything else is in place; only the key is missing on the hub, so say how to
-        // finish. Which advice depends on who refused: ssh itself (255) or the command on the hub.
-        say("");
-        let refused = if status.code() == Some(255) { RefusedBy::Login } else { RefusedBy::HubCommand };
-        for line in registration_failure(refused, &admin) {
-            say(line.as_str());
+    match now {
+        SetUpAs::Reporter(now, hub) if now != account => {
+            let name = hostname_of(on)?;
+            change_over(now, account, &hub, &name).iter().for_each(|line| say(line));
+            let msg =
+                format!("this machine is set up as a {}, not a {}; nothing was changed", now.machine, account.machine);
+            Err(Error::new(ErrorKind::BadInput, msg))
         }
-        say(&manual_step(&hub_cmd, role));
-        say("Next time, `--no-ssh` skips the login and prints this line straight away.");
-        return Err(Error::new(ErrorKind::Command, format!("ssh {admin}@{hub} exited with {status}")));
+        _ => Ok(()),
     }
-    match role {
-        Role::Node => prove_delivery()?,
-        Role::Client => test_pull()?,
-    }
-    say(&format!("{} {label} joined the hub at {hub}.", if role == Role::Node { "Node" } else { "Client" }));
-    Ok(())
+}
+
+/// How a machine called `name` that reports to `hub` as one of `now`'s becomes one of `new`'s. The
+/// key stays the same, so the hub has to forget it on the one side before it takes it on the other.
+fn change_over(now: &Account, new: &Account, hub: &str, name: &str) -> [String; 4] {
+    [
+        format!("This machine reports to {hub} as a {}. To make it a {} instead:", now.machine, new.machine),
+        format!("  here:        sudo rm {DEFAULT_FILE}"),
+        format!("  on the hub:  sudo stix hub forget {name} --{}", now.machine),
+        format!("  here:        sudo stix setup {} --hub {hub}", new.role()),
+    ]
 }
 
 fn ensure_key(path: &Path, label: &Label) -> Result<PublicKey> {
@@ -238,14 +272,14 @@ fn trust_hub(hub: &str, known_hosts: &Path, expected: Option<&str>) -> Result<()
 
 fn write_role_config(role: Role, hub: &str) -> Result<()> {
     match role {
-        Role::Node => {
-            write_atomic(Path::new(DEFAULT_FILE), &render_node_default(hub), 0o644)?;
-            say(&format!("{DEFAULT_FILE}: STIX_ROLE=node, STIX_HUB_HOST={hub}"));
+        Role::Node | Role::Desktop => {
+            write_atomic(Path::new(DEFAULT_FILE), &render_default(role.as_str(), hub), 0o644)?;
+            say(&format!("{DEFAULT_FILE}: STIX_ROLE={}, STIX_HUB_HOST={hub}", role.as_str()));
         }
         Role::Client => {
             // Looked at again: the questions in between may have taken a while.
             let (path, old) = old_config(&client_config()?)?;
-            write_atomic(&path, &render_client_config(&old, hub), 0o600)?;
+            write_atomic(&path, &render_client_config(&old, hub, Desktops::AsBefore), 0o600)?;
             say(&format!("{}: hub={hub}", shown(&path)));
             if has_own_lines(&old) {
                 say("kept its comments and expect= lines");
@@ -255,8 +289,28 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
     Ok(())
 }
 
+/// Registers the key on the hub, or says how to finish by hand.
+fn register(role: Role, hub: &str, admin: Option<&str>, known_hosts: &Path, hub_cmd: &str) -> Result<()> {
+    let admin = match admin {
+        Some(a) => a.to_string(),
+        None => validate_user(&ask(&format!("Admin user on {hub} (one who can sudo)"))?)?.to_string(),
+    };
+    let status = run_on_hub(hub, &admin, known_hosts, hub_cmd)?;
+    if status.success() {
+        return Ok(());
+    }
+    // Everything else is in place; only the key is missing on the hub, so say how to
+    // finish. Which advice depends on who refused: ssh itself (255) or the command on the hub.
+    say("");
+    let refused = if status.code() == Some(255) { RefusedBy::Login } else { RefusedBy::HubCommand };
+    registration_failure(refused, role, &admin).iter().for_each(|line| say(line));
+    say(&manual_step(hub_cmd, role));
+    say("Next time, `--no-ssh` skips the login and prints this line straight away.");
+    Err(Error::new(ErrorKind::Command, format!("ssh {admin}@{hub} exited with {status}")))
+}
+
 /// Runs the hub's `add-key` over an interactive SSH session as the admin user.
-fn register(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<std::process::ExitStatus> {
+fn run_on_hub(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<std::process::ExitStatus> {
     say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
     let target = format!("{admin}@{hub}");
     let terminal = if cmd::stdin_is_terminal() { Terminal::Ours } else { Terminal::None };
@@ -275,8 +329,8 @@ enum RefusedBy {
 /// What to say when registering failed. ssh exits 255 when it could not log in at all;
 /// any other failure is the command on the hub (sudo, or `hub add-key`), which has
 /// already printed its own reason.
-fn registration_failure(refused: RefusedBy, admin: &str) -> Vec<String> {
-    match refused {
+fn registration_failure(refused: RefusedBy, role: Role, admin: &str) -> Vec<String> {
+    let mut lines = match refused {
         RefusedBy::Login => vec![
             format!("Could not log in to the hub as {admin} (a hub that accepts only SSH keys does this)."),
             "Everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
@@ -286,14 +340,46 @@ fn registration_failure(refused: RefusedBy, admin: &str) -> Vec<String> {
             "If it says to run `sudo stix setup hub`, do that on the hub first, then run this setup again.".to_string(),
             "Otherwise everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
         ],
+    };
+    if role == Role::Desktop && matches!(refused, RefusedBy::HubCommand) {
+        let older =
+            "If it doesn't take a label that starts with desktop-, the stix on the hub is older: update it there, \
+                     then run `sudo stix setup hub`, then run this setup again.";
+        lines.insert(1, older.to_string());
     }
+    lines
+}
+
+/// Whether this client's key opens that side of the hub.
+fn opens(account: &Account, hub: &str, paths: &Paths) -> Result<bool> {
+    let mut args = fetch::ssh_options(&paths.key, &paths.known_hosts);
+    args.extend(["-b".into(), "-".into(), format!("{}@{}", account.user, scp_host(hub))]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let list = format!("ls {}\n", fetch::REMOTE_DIR);
+    Ok(cmd::capture("sftp", &args, Some(&list), cmd::NETWORK)?.ok())
+}
+
+/// Whether this client's key opens the desktops' side of the hub too: then its config says so. It is
+/// asked and not taken for granted, because an older hub registers the key for the servers only.
+fn note_desktops(hub: &str, paths: &Paths) -> Result<()> {
+    if !opens(&DESKTOPS, hub, paths)? {
+        say("This client sees no desktops on that hub. Once the hub takes them (`sudo stix setup hub` there), run this again.");
+        return Ok(());
+    }
+    let (path, old) = old_config(&client_config()?)?;
+    let new = render_client_config(&old, hub, Desktops::Open);
+    if new != old {
+        write_atomic(&path, &new, 0o600)?;
+        say(&format!("{}: desktop_user={}", shown(&path), DESKTOPS.user));
+    }
+    Ok(())
 }
 
 /// The hub command on a line of its own (no indent, blank lines around, so it copies
 /// cleanly even when the terminal wraps it), then how to check from here.
 fn manual_step(hub_cmd: &str, role: Role) -> String {
     let check = match role {
-        Role::Node => format!("Then check delivery here with: sudo {COLLECTOR}"),
+        Role::Node | Role::Desktop => format!("Then check delivery here with: sudo {COLLECTOR}"),
         Role::Client => "Then run `stix status` here.".to_string(),
     };
     format!("\n{hub_cmd}\n\n{check}")
@@ -301,7 +387,7 @@ fn manual_step(hub_cmd: &str, role: Role) -> String {
 
 /// Whether stix itself runs in a terminal.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Terminal {
+enum Terminal {
     Ours,
     None,
 }
@@ -309,7 +395,7 @@ pub enum Terminal {
 /// The `ssh` arguments for registering a key. `-t` (a terminal on the hub, so
 /// `sudo` can prompt) only when we have a terminal ourselves; without one, `ssh`
 /// would warn and `sudo` could not prompt anyway.
-pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, terminal: Terminal) -> Vec<String> {
+fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, terminal: Terminal) -> Vec<String> {
     let mut args = Vec::new();
     if terminal == Terminal::Ours {
         args.push("-t".to_string());
@@ -328,7 +414,7 @@ pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, termin
 }
 
 /// The `ssh-ed25519` lines of `ssh-keyscan` output, newline-terminated.
-pub fn keyscan_lines(out: &str) -> String {
+fn keyscan_lines(out: &str) -> String {
     out.lines()
         .filter(|l| !l.starts_with('#'))
         .filter(|l| l.split_whitespace().nth(1) == Some("ssh-ed25519"))
@@ -338,7 +424,7 @@ pub fn keyscan_lines(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::FP;
+    use super::super::tests::{real_collector, script, FP};
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {
@@ -372,8 +458,74 @@ mod tests {
 
     #[test]
     fn renders_config_files() {
-        assert_eq!(render_node_default("10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
-        assert_eq!(render_client_config("", "10.77.0.1"), "hub=10.77.0.1\nuser=vitals\n");
+        assert_eq!(render_default("node", "10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
+        assert_eq!(render_client_config("", "10.77.0.1", Desktops::AsBefore), "hub=10.77.0.1\nuser=vitals\n");
+    }
+
+    /// A machine is set up as one kind only, and hears how to change over. Nothing is changed by that.
+    #[test]
+    fn a_machine_reports_as_one_kind() {
+        let on = Machine {
+            root: std::env::temp_dir().join(format!("stix-kind-{}", std::process::id())).display().to_string(),
+        };
+        let _ = fs::remove_dir_all(&on.root);
+        let may = |account| may_report(&on, account).map_err(|e| e.to_string());
+        for dir in ["bin", "etc/default", "etc/ssh/sshd_config.d"] {
+            fs::create_dir_all(Path::new(&on.root).join(dir)).unwrap();
+        }
+        assert!(may(&DESKTOPS).unwrap_err().contains("install the stix package"));
+        script(&on.tool(COLLECTOR), &real_collector(&on));
+        std::os::unix::fs::symlink("/usr/bin/hostname", on.tool("hostname")).unwrap();
+        assert!(may(&SERVERS).is_ok() && may(&DESKTOPS).is_ok(), "nothing set up yet");
+        for (role, same, other) in [("node", &SERVERS, &DESKTOPS), ("desktop", &DESKTOPS, &SERVERS)] {
+            let text = render_default(role, "10.77.0.1");
+            fs::write(on.at(DEFAULT_FILE), &text).unwrap();
+            assert!(may(same).is_ok(), "again is fine");
+            let why = may(other).unwrap_err();
+            assert!(why.contains(&format!("a {}, not a {}", same.machine, other.machine)), "{why}");
+            assert_eq!(fs::read_to_string(on.at(DEFAULT_FILE)).unwrap(), text);
+        }
+        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=hub\n").unwrap();
+        assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"));
+        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_ROLE=desktop\n").unwrap();
+        assert!(may(&DESKTOPS).is_ok() && may(&SERVERS).is_err(), "the last role counts");
+        // A role that can't be read is refused, with its line, and stays as it is.
+        for text in ["STIX_ROLE=Desktop\n", "export STIX_ROLE=node\n", "STIX_ROLE=node\r\n"] {
+            fs::write(on.at(DEFAULT_FILE), text).unwrap();
+            for account in [&SERVERS, &DESKTOPS] {
+                let why = may(account).unwrap_err();
+                assert!(why.contains("/etc/default/stix") && why.ends_with("; nothing was changed"), "{why}");
+                assert!(!why.contains("collect_vitals: "), "{why}");
+                assert_eq!(fs::read_to_string(on.at(DEFAULT_FILE)).unwrap(), text);
+            }
+        }
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        assert!(cmd::capture("mkfifo", &[on.at(DEFAULT_FILE).to_str().unwrap()], None, cmd::SHORT).unwrap().ok());
+        assert!(may(&SERVERS).unwrap_err().contains("no file that can be read"), "a pipe is not waited for");
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        script(&on.tool(COLLECTOR), "exit 0");
+        assert!(may(&SERVERS).unwrap_err().contains("of another version"), "one that doesn't know the question");
+        script(&on.tool(COLLECTOR), &real_collector(&on));
+        fs::write(on.at(DEFAULT_FILE), "").unwrap();
+        fs::write(on.at(SSHD_CONF), "").unwrap();
+        assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"), "by its lock-down");
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn changing_over_names_every_step() {
+        assert_eq!(
+            change_over(&SERVERS, &DESKTOPS, "10.77.0.1", "pc1")[1..],
+            [
+                "  here:        sudo rm /etc/default/stix",
+                "  on the hub:  sudo stix hub forget pc1 --server",
+                "  here:        sudo stix setup desktop --hub 10.77.0.1",
+            ]
+        );
+        assert_eq!(
+            change_over(&DESKTOPS, &SERVERS, "fd00::1", "pc1")[2..],
+            ["  on the hub:  sudo stix hub forget pc1 --desktop", "  here:        sudo stix setup node --hub fd00::1"]
+        );
     }
 
     /// A home folder's name can hold anything; what setup says about it is one clean line.
@@ -410,12 +562,15 @@ mod tests {
     #[test]
     fn registration_failure_says_who_refused() {
         // ssh could not log in: the key-only hint, then the line to run.
-        let login = registration_failure(RefusedBy::Login, "wd").join("\n");
+        let login = registration_failure(RefusedBy::Login, Role::Desktop, "wd").join("\n");
         assert!(login.contains("Could not log in to the hub as wd") && !login.contains("setup hub"));
         // The hub's own command failed: point at its message, and at setup hub first.
-        let hub = registration_failure(RefusedBy::HubCommand, "wd").join("\n");
+        let hub = registration_failure(RefusedBy::HubCommand, Role::Node, "wd").join("\n");
         assert!(!hub.contains("only SSH keys"), "{hub}");
         assert!(hub.find("sudo stix setup hub").unwrap() < hub.find("run this one line").unwrap());
+        // A hub from before there were desktops doesn't know such a label.
+        let older = |role| registration_failure(RefusedBy::HubCommand, role, "wd").join("\n").contains("is older");
+        assert!(older(Role::Desktop) && !older(Role::Node) && !login.contains("is older"));
     }
 
     #[test]

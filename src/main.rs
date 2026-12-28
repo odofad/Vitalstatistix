@@ -41,13 +41,16 @@ usage:
                                          3 could not check)
   sudo stix setup hub                    set up this machine as the hub
   sudo stix setup node   [options]       set up this server to report to the hub
+  sudo stix setup desktop [options]      set up this desktop to report to the hub
   stix setup client      [options]       set up this user to read the hub
-  sudo stix hub add-key '<key>' <label>  on the hub: allow one node or client key
-  sudo stix hub forget <name>            on the hub: remove a retired server's file and key
+  sudo stix hub add-key '<key>' <label>  on the hub: allow one machine's or client's key
+  sudo stix hub forget <name>            on the hub: remove the file and key of a retired server
+                                         or desktop (--server or --desktop when both have
+                                         the name)
   stix about                             version, licence and third-party software
   stix --version | --help
 
-options for setup node / setup client:
+options for setup node / setup desktop / setup client:
   --hub ADDR            the hub's address (asked for if missing)
   --admin USER          an admin user on the hub who can sudo (asked for if missing)
   --fingerprint SHA256:...  the hub host key `setup hub` printed (skips the prompt)
@@ -107,11 +110,15 @@ fn run(args: &[String]) -> Result<()> {
         }
         ["setup", "hub"] => setup::setup_hub(),
         ["setup", "node", ..] => setup::join(setup::Role::Node, &setup::parse_join_opts(&args[2..])?),
+        ["setup", "desktop", ..] => setup::join(setup::Role::Desktop, &setup::parse_join_opts(&args[2..])?),
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
         ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
         ["web", ..] => Err(Error::new(ErrorKind::Usage, "web takes the name of one server, or nothing")),
-        ["setup", ..] => Err(Error::new(ErrorKind::Usage, "setup needs a role: setup hub, setup node or setup client")),
+        ["setup", ..] => Err(Error::new(
+            ErrorKind::Usage,
+            "setup needs a role: setup hub, setup node, setup desktop or setup client",
+        )),
         ["hub", ..] => Err(Error::new(ErrorKind::Usage, "hub needs a command: hub add-key or hub forget")),
         _ => Err(Error::new(ErrorKind::Usage, format!("unknown command: {}", args.join(" ")))),
     }

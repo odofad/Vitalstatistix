@@ -1,0 +1,458 @@
+//! Whether the hub's SSH server lets its two accounts in, and keeps them in their folders, by the
+//! settings that it goes by.
+//!
+//! `sshd -t` says only that the settings can be read. Another line of the admin's can still keep an
+//! account out, or come before stix's own. This asks sshd what holds for each account
+//! (`sshd -T -C user=...`), on each port that it listens on; it changes nothing.
+
+use std::fs;
+use std::time::Duration;
+
+use super::account::{Account, SERVERS};
+use super::hub::{SSHD, SSHD_CONF_TEXT};
+use super::{Machine, SSHD_CONF};
+use crate::cmd;
+
+const SSHD_CONFIG: &str = "/etc/ssh/sshd_config";
+const SSH_PORT: &str = "22";
+/// How long sshd may take to answer.
+const ANSWER: Duration = if cfg!(test) { Duration::from_secs(5) } else { cmd::SHORT };
+/// Those of stix's own lines that lock an account in, but for the ones about forwarding.
+const LOCKS: [&str; 4] = ["AuthorizedKeysFile", "ChrootDirectory", "ForceCommand", "PasswordAuthentication"];
+
+/// What sshd makes of an account, with what to tell the admin when that isn't what stix needs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Login {
+    Works,
+    /// It works, but not all is as stix wrote it.
+    Differs(String),
+    /// sshd gave no answer.
+    Unknown(String),
+    /// It is shut out, or not locked in.
+    Wrong(String),
+}
+
+/// How `account` stands on this hub, which is called `hub`.
+pub(super) fn login_of(on: &Machine, account: &Account, hub: &str) -> Login {
+    asked_on_each_port(on, account, hub).unwrap_or_else(|why| {
+        Login::Unknown(format!(
+            "sshd did not say whether it lets {} log in: {why}; look into that, and run setup again",
+            account.user
+        ))
+    })
+}
+
+/// # Errors
+/// Why sshd or `id` gave no answer.
+fn asked_on_each_port(on: &Machine, account: &Account, hub: &str) -> Result<Login, String> {
+    let ask = |tool: &str, args: &[&str]| match cmd::capture(&on.tool(tool), args, None, ANSWER) {
+        Ok(asked) if asked.ok() => Ok(asked.stdout),
+        Ok(asked) => Err(asked.stderr_line()),
+        // It can't be run, or hangs.
+        Err(e) => Err(e.to_string()),
+    };
+    let addr = own_address(on, hub);
+    // All that a Match line can ask for: sshd stops at one that it can't answer.
+    let on_port = |port: &str| {
+        let who = format!("user={},host={addr},addr={addr},laddr={addr},lport={port}", account.user);
+        ask(SSHD, &["-T", "-C", &who])
+    };
+    let first = on_port(SSH_PORT)?;
+    let groups = ask("id", &["-Gn", account.user])?;
+    let groups: Vec<&str> = groups.split_whitespace().collect();
+    let ports = Settings(&first).ports();
+    let mut found = Vec::new();
+    for port in &ports {
+        let says = if *port == SSH_PORT { first.clone() } else { on_port(port)? };
+        found.push((*port, Settings(&says).against(account, &groups)));
+    }
+    Ok(of_all_ports(account, includes_ours(on), &found))
+}
+
+/// The answer for all ports together, from what is wrong on each. Its machines come in by one of them,
+/// so an account is shut out only when each keeps it out; but it has to be locked in on every one.
+fn of_all_ports(account: &Account, included: bool, found: &[(&str, Option<Why>)]) -> Login {
+    let says = |port: &str, why: &Why| {
+        let place = if found.len() > 1 { format!("on port {port}: ") } else { String::new() };
+        place + &why.says(account, included)
+    };
+    let wrong =
+        |shut: bool| found.iter().find_map(|(p, w)| w.as_ref().filter(|w| w.is_open() != shut).map(|w| (*p, w)));
+    let shut_on = found.iter().filter(|(_, w)| w.as_ref().is_some_and(Why::shuts_out)).count();
+    if let Some((port, why)) = wrong(false) {
+        return Login::Wrong(says(port, why));
+    }
+    match wrong(true) {
+        None => Login::Works,
+        Some((port, why)) if shut_on == found.len() => Login::Wrong(says(port, why)),
+        Some((port, why)) => Login::Differs(says(port, why)),
+    }
+}
+
+/// The address from which a machine would most likely come: one of the hub's own, WireGuard first, as
+/// in its report. Only a Match line that asks for an address makes a difference by it.
+fn own_address(on: &Machine, hub: &str) -> String {
+    let report = fs::read_to_string(on.at(&format!("{}/{hub}.vitals", SERVERS.files))).unwrap_or_default();
+    let ips = report.lines().find_map(|l| l.strip_prefix("ips=")).unwrap_or_default();
+    let first = ips.split_whitespace().next().filter(|ip| ip.parse::<std::net::IpAddr>().is_ok());
+    first.unwrap_or("127.0.0.1").to_string()
+}
+
+/// Whether sshd's main file has the line that reads the folder of stix's own; true when that can't be
+/// told.
+fn includes_ours(on: &Machine) -> bool {
+    let Ok(text) = fs::read_to_string(on.at(SSHD_CONFIG)) else { return true };
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        line.get(..7).is_some_and(|word| word.eq_ignore_ascii_case("include"))
+            && (line.contains("sshd_config.d/") || line.contains(SSHD_CONF))
+    })
+}
+
+/// What is wrong with the settings for an account.
+#[derive(Debug, PartialEq, Eq)]
+enum Why {
+    /// Lines of stix's own that lock the account in don't hold: `NAME is VALUE`.
+    NotLockedIn(String),
+    /// It could forward connections, which needs no command: the settings that allow it.
+    Forwards(String),
+    /// A setting that keeps every key out, such as `PubkeyAuthentication is no`.
+    NoKeys(String),
+    NotAllowed,
+    GroupNotAllowed,
+    /// `DenyUsers` or `DenyGroups`.
+    Denied(&'static str),
+    /// Other lines of stix's own don't hold. The account is locked in all the same.
+    NotOurs(String),
+}
+
+impl Why {
+    fn is_open(&self) -> bool {
+        matches!(self, Why::NotLockedIn(_) | Why::Forwards(_))
+    }
+
+    fn shuts_out(&self) -> bool {
+        !self.is_open() && !matches!(self, Why::NotOurs(_))
+    }
+
+    fn says(&self, account: &Account, included: bool) -> String {
+        let user = account.user;
+        let shut = format!("the hub's ssh settings do not let {user} log in");
+        let before = format!("another ssh setting comes before stix's own for {user}");
+        let again = "reload ssh, and run setup again";
+        match self {
+            Why::NotLockedIn(_) | Why::Forwards(_) if !included => format!(
+                "sshd does not read {SSHD_CONF}, so {user} can't log in as it should: {SSHD_CONFIG} has no line \
+                 `Include /etc/ssh/sshd_config.d/*.conf`; add it at the top, {again}"
+            ),
+            Why::NotLockedIn(what) => format!("{before}: {what}; take {user} out of it, {again}"),
+            Why::Forwards(what) => {
+                format!("the hub's ssh settings let {user} forward connections ({what}); turn that off for it, {again}")
+            }
+            Why::NoKeys(what) => format!("{shut} ({what}); change that for it, {again}"),
+            Why::NotAllowed => format!("{shut} (AllowUsers or a similar line); add the account there, {again}"),
+            Why::GroupNotAllowed => format!("{shut} (AllowGroups); add its group {user} there, {again}"),
+            Why::Denied(name) => format!("{shut} ({name}); take it out there, {again}"),
+            Why::NotOurs(what) => {
+                format!("{before}: {what}. It is locked in all the same; better take {user} out of that setting")
+            }
+        }
+    }
+}
+
+/// What `sshd -T` prints: one setting a line, its name in lower case. One with several values has a
+/// line for each.
+struct Settings<'a>(&'a str);
+
+impl<'a> Settings<'a> {
+    fn lines(&self, name: &str) -> impl Iterator<Item = &'a str> + use<'a, '_> {
+        let name = name.to_ascii_lowercase();
+        self.0.lines().filter_map(move |l| l.split_once(' ').filter(|(n, _)| *n == name).map(|(_, value)| value.trim()))
+    }
+
+    fn words(&self, name: &str) -> Vec<&'a str> {
+        self.lines(name).flat_map(str::split_whitespace).collect()
+    }
+
+    /// The ports that sshd listens on.
+    fn ports(&self) -> Vec<&'a str> {
+        let mut ports: Vec<&str> = self.lines("listenaddress").filter_map(|a| a.rsplit(':').next()).collect();
+        if ports.is_empty() {
+            ports = self.words("port");
+        }
+        ports.retain(|p| p.parse::<u16>().is_ok());
+        ports.sort_unstable();
+        ports.dedup();
+        if ports.is_empty() {
+            ports.push(SSH_PORT);
+        }
+        ports
+    }
+
+    /// What is wrong for `account`, which is in these groups: first what leaves it open, then what is in
+    /// its way, in sshd's own order.
+    fn against(&self, account: &Account, groups: &[&str]) -> Option<Why> {
+        let there = |name: &str| self.lines(name).next().unwrap_or("not set");
+        let is = |names: &[&str]| names.iter().map(|n| format!("{n} is {}", there(n))).collect::<Vec<_>>().join(", ");
+        let (locks, others): (Vec<&str>, Vec<&str>) =
+            ours(account).filter(|(n, value)| there(n) != *value).map(|(n, _)| n).partition(|n| LOCKS.contains(n));
+        if !locks.is_empty() {
+            return Some(Why::NotLockedIn(is(&locks)));
+        }
+        let open = self.forwards();
+        if !open.is_empty() {
+            return Some(Why::Forwards(is(&open)));
+        }
+        self.shuts_out(account, groups).or_else(|| (!others.is_empty()).then(|| Why::NotOurs(is(&others))))
+    }
+
+    /// The settings by which a connection could be forwarded; empty when none can.
+    fn forwards(&self) -> Vec<&'static str> {
+        let off = |name: &str| self.words(name).iter().all(|v| *v == "no");
+        let mut open = Vec::new();
+        // That one is for all of these together, but not for tunnels.
+        if self.words("disableforwarding") != ["yes"] {
+            open.extend(
+                ["AllowTcpForwarding", "AllowStreamLocalForwarding", "GatewayPorts"].iter().filter(|n| !off(n)),
+            );
+            if !open.is_empty() {
+                open.insert(0, "DisableForwarding");
+            }
+        }
+        if !off("PermitTunnel") {
+            open.push("PermitTunnel");
+        }
+        open
+    }
+
+    fn shuts_out(&self, account: &Account, groups: &[&str]) -> Option<Why> {
+        for (name, value) in
+            [("RefuseConnection", "yes"), ("MaxAuthTries", "0"), ("MaxSessions", "0"), ("PubkeyAuthentication", "no")]
+        {
+            if self.words(name) == [value] {
+                return Some(Why::NoKeys(format!("{name} is {value}")));
+            }
+        }
+        // stix's keys are all of this kind.
+        let kinds = self.words("pubkeyacceptedalgorithms");
+        if !kinds.is_empty() && !kinds.iter().flat_map(|k| k.split(',')).any(|k| k == "ssh-ed25519") {
+            return Some(Why::NoKeys("PubkeyAcceptedAlgorithms is without ssh-ed25519".to_string()));
+        }
+        let methods = self.words("authenticationmethods");
+        if !methods.is_empty() && !methods.iter().any(|m| matches!(*m, "any" | "publickey")) {
+            return Some(Why::NoKeys(format!("AuthenticationMethods is {}", methods.join(" "))));
+        }
+        let user = account.user;
+        if self.words("denyusers").iter().any(|p| names_user(p, user, Host::Any)) {
+            return Some(Why::Denied("DenyUsers"));
+        }
+        let allowed = self.words("allowusers");
+        if !allowed.is_empty() && !allowed.iter().any(|p| names_user(p, user, Host::Some)) {
+            return Some(Why::NotAllowed);
+        }
+        if names_group(&self.words("denygroups"), groups) {
+            return Some(Why::Denied("DenyGroups"));
+        }
+        let allowed = self.words("allowgroups");
+        (!allowed.is_empty() && !names_group(&allowed, groups)).then_some(Why::GroupNotAllowed)
+    }
+}
+
+/// The settings of the account's own block in `stix.conf`.
+fn ours(account: &Account) -> impl Iterator<Item = (&'static str, &'static str)> + use<> {
+    let head = format!("Match User {}", account.user);
+    SSHD_CONF_TEXT
+        .lines()
+        .skip_while(move |l| *l != head)
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .filter_map(|l| l.trim().split_once(' '))
+}
+
+/// For which hosts a `USER@HOST` pattern has to hold. A machine's address isn't known here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Host {
+    /// For some: such a line lets the account in.
+    Some,
+    /// For every one: only such a line keeps it out altogether.
+    Any,
+}
+
+fn names_user(pattern: &str, user: &str, hosts: Host) -> bool {
+    let (name, host) = pattern.rsplit_once('@').unwrap_or((pattern, "*"));
+    matches(name, user) && (hosts == Host::Some || host == "*")
+}
+
+/// Whether one of the groups is named. Each word is one pattern, as it stands: commas and `!` mean
+/// something in Match lines only.
+fn names_group(patterns: &[&str], groups: &[&str]) -> bool {
+    groups.iter().any(|group| patterns.iter().any(|p| matches(p, group)))
+}
+
+/// sshd's patterns: `*` for any text, `?` for one character.
+fn matches(pattern: &str, text: &str) -> bool {
+    match (pattern.chars().next(), text.chars().next()) {
+        (None, None) => true,
+        (Some('*'), _) => matches(&pattern[1..], text) || (!text.is_empty() && matches(pattern, after_first(text))),
+        (Some(p), Some(t)) if p == '?' || p == t => matches(after_first(pattern), after_first(text)),
+        _ => false,
+    }
+}
+
+fn after_first(s: &str) -> &str {
+    let mut chars = s.chars();
+    chars.next();
+    chars.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::account::DESKTOPS;
+    use super::*;
+
+    /// What sshd says of the account with stix's own settings, and with these lines.
+    fn sshd_says(account: &Account, more: &str) -> String {
+        let ours: String = ours(account).map(|(n, v)| format!("{} {v}\n", n.to_ascii_lowercase())).collect();
+        format!(
+            "port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\nmaxauthtries 6\nmaxsessions 10\n\
+             refuseconnection no\npubkeyauthentication yes\nauthenticationmethods any\ngatewayports no\n\
+             pubkeyacceptedalgorithms rsa-sha2-512,ssh-ed25519\nallowstreamlocalforwarding yes\n\
+             {ours}{more}"
+        )
+    }
+
+    fn why(more: &str) -> Option<Why> {
+        Settings(&sshd_says(&DESKTOPS, more)).against(&DESKTOPS, &["vitals-desktops"])
+    }
+
+    /// The same with some of the lines changed, each `NAME=VALUE`.
+    fn changed(changes: &str) -> Option<Why> {
+        let mut says = sshd_says(&DESKTOPS, "");
+        for change in changes.split_whitespace() {
+            let (name, value) = change.split_once('=').unwrap();
+            let old = says.lines().find(|l| l.split(' ').next() == Some(name)).unwrap().to_string();
+            says = says.replace(&old, &format!("{name} {value}"));
+        }
+        Settings(&says).against(&DESKTOPS, &["vitals-desktops"])
+    }
+
+    #[test]
+    fn what_lets_an_account_in() {
+        assert_eq!(ours(&SERVERS).count(), 9);
+        for fine in [
+            "",
+            "allowusers admin\nallowusers vitals-desktops\n",
+            "allowusers admin vitals-desktops\n",
+            "allowusers vitals*\n",
+            "allowusers vitals-desktops@10.0.0.*\n",
+            "denyusers vitals\ndenyusers guest\n",
+            // Only some machines are kept out, and which ones isn't known here.
+            "denyusers vitals-desktops@10.0.9.*\n",
+            "allowgroups ssh-users\nallowgroups vitals-*\n",
+            "denygroups guests\n",
+            // One word is one name, with its commas.
+            "denygroups vitals,vitals-desktops\n",
+        ] {
+            assert_eq!(why(fine), None, "{fine}");
+        }
+    }
+
+    #[test]
+    fn what_keeps_an_account_out() {
+        for (line, want) in [
+            ("allowusers admin\nallowusers vitals\n", Why::NotAllowed),
+            ("allowusers vitals-desktop?x\n", Why::NotAllowed),
+            ("allowgroups ssh-users\n", Why::GroupNotAllowed),
+            ("allowgroups ssh-users,vitals,vitals-desktops\n", Why::GroupNotAllowed),
+            ("allowgroups *,!guests\n", Why::GroupNotAllowed),
+            ("denyusers vitals-*\n", Why::Denied("DenyUsers")),
+            ("denyusers vitals-desktops@*\n", Why::Denied("DenyUsers")),
+            ("denygroups vitals-desktops\n", Why::Denied("DenyGroups")),
+        ] {
+            assert_eq!(why(line), Some(want), "{line}");
+        }
+        for (change, want) in [
+            ("pubkeyauthentication=no", "PubkeyAuthentication is no"),
+            ("authenticationmethods=publickey,password", "AuthenticationMethods is publickey,password"),
+            ("refuseconnection=yes", "RefuseConnection is yes"),
+            ("maxauthtries=0", "MaxAuthTries is 0"),
+            ("maxsessions=0", "MaxSessions is 0"),
+            (
+                "pubkeyacceptedalgorithms=ssh-ed25519-cert-v01@openssh.com",
+                "PubkeyAcceptedAlgorithms is without ssh-ed25519",
+            ),
+        ] {
+            assert_eq!(changed(change), Some(Why::NoKeys(want.into())), "{change}");
+        }
+    }
+
+    /// What has to hold of the lock-down, and what is only said.
+    #[test]
+    fn what_leaves_an_account_open() {
+        for (change, want) in [
+            ("chrootdirectory=/srv", Why::NotLockedIn("ChrootDirectory is /srv".into())),
+            ("forcecommand=none", Why::NotLockedIn("ForceCommand is none".into())),
+            (
+                "passwordauthentication=yes authorizedkeysfile=.ssh/authorized_keys",
+                Why::NotLockedIn("AuthorizedKeysFile is .ssh/authorized_keys, PasswordAuthentication is yes".into()),
+            ),
+            (
+                "disableforwarding=no allowtcpforwarding=yes",
+                Why::Forwards(
+                    "DisableForwarding is no, AllowTcpForwarding is yes, AllowStreamLocalForwarding is yes".into(),
+                ),
+            ),
+            (
+                "disableforwarding=no allowtcpforwarding=local allowstreamlocalforwarding=no",
+                Why::Forwards("DisableForwarding is no, AllowTcpForwarding is local".into()),
+            ),
+            (
+                "disableforwarding=no allowstreamlocalforwarding=no gatewayports=clientspecified",
+                Why::Forwards("DisableForwarding is no, GatewayPorts is clientspecified".into()),
+            ),
+            ("permittunnel=point-to-point", Why::Forwards("PermitTunnel is point-to-point".into())),
+            // Nothing can be forwarded.
+            ("disableforwarding=no allowstreamlocalforwarding=no", Why::NotOurs("DisableForwarding is no".into())),
+            ("allowtcpforwarding=yes", Why::NotOurs("AllowTcpForwarding is yes".into())),
+            ("permittty=yes x11forwarding=yes", Why::NotOurs("PermitTTY is yes, X11Forwarding is yes".into())),
+            // The worse one is told.
+            ("permittty=yes maxsessions=0", Why::NoKeys("MaxSessions is 0".into())),
+            ("maxsessions=0 permittunnel=yes", Why::Forwards("PermitTunnel is yes".into())),
+        ] {
+            assert_eq!(changed(change), Some(want), "{change}");
+        }
+    }
+
+    #[test]
+    fn each_port_counts() {
+        let ports = |says: &str| Settings(says).ports().join(" ");
+        assert_eq!(ports("port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\n"), "22");
+        // sshd names the port of `Port` also where `ListenAddress` has another.
+        assert_eq!(ports("port 22\nlistenaddress 10.0.0.1:2222\nlistenaddress [fd00::1]:2200\n"), "2200 2222");
+        assert_eq!(ports("port 2222\n"), "2222");
+        assert_eq!(ports(""), "22");
+
+        let all = |found: &[(&str, Option<Why>)]| of_all_ports(&DESKTOPS, true, found);
+        let open = || Some(Why::Forwards("PermitTunnel is yes".into()));
+        assert_eq!(all(&[("22", None), ("2222", None)]), Login::Works);
+        let some = all(&[("22", None), ("2222", Some(Why::NotAllowed))]);
+        assert!(matches!(&some, Login::Differs(w) if w.starts_with("on port 2222: the hub's ssh")), "{some:?}");
+        let each = all(&[("22", Some(Why::NotAllowed)), ("2222", Some(Why::GroupNotAllowed))]);
+        assert!(matches!(&each, Login::Wrong(w) if w.starts_with("on port 22: ")), "{each:?}");
+        let one = all(&[("22", Some(Why::NotAllowed)), ("2222", open())]);
+        assert!(matches!(&one, Login::Wrong(w) if w.starts_with("on port 2222: ")), "{one:?}");
+        assert!(matches!(all(&[("22", Some(Why::NotOurs("x".into())))]), Login::Differs(_)));
+        assert!(matches!(all(&[("22", Some(Why::NotAllowed))]), Login::Wrong(w) if w.starts_with("the hub's")));
+    }
+
+    #[test]
+    fn what_the_admin_reads() {
+        assert_eq!(
+            Why::NotAllowed.says(&DESKTOPS, true),
+            "the hub's ssh settings do not let vitals-desktops log in (AllowUsers or a similar line); \
+             add the account there, reload ssh, and run setup again"
+        );
+        let not_read = Why::NotLockedIn("ChrootDirectory is none".into()).says(&SERVERS, false);
+        assert!(not_read.contains("has no line `Include /etc/ssh/sshd_config.d/*.conf`"), "{not_read}");
+    }
+}

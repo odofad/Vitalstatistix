@@ -6,7 +6,7 @@ use std::fmt;
 pub(super) const APP_SUBJECT_SEP: char = '|';
 
 /// Declares [`ProblemKind`] and its names in one list, so a new kind can never be
-/// left out of reading the log back (audit A-M12).
+/// left out of reading the log back.
 macro_rules! problem_kinds {
     ($($kind:ident => $name:literal),+ $(,)?) => {
         /// Kinds of problem. A list has the serious ones first, each group in this order (see

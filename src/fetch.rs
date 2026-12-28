@@ -36,7 +36,7 @@ pub const REMOTE_DIR: &str = "/files";
 const INCOMING: &str = ".incoming";
 const BAD: &str = ".bad";
 /// A server's bad-fetch counter in `.bad/`: `<name>.count`, beside its bad copy
-/// `<name>.vitals`, so no name's counter is another name's copy (audit A-S4).
+/// `<name>.vitals`, so no name's counter is another name's copy.
 const COUNT: &str = ".count";
 /// Per server: when its `machine_id` changed, to spot two machines writing one file.
 const IDS: &str = ".ids";
@@ -45,7 +45,7 @@ const DUPLICATE_WINDOW: i64 = 24 * 3600;
 /// Changes kept per server.
 const IDS_KEPT: usize = 10;
 pub const SUFFIX: &str = ".vitals";
-/// The most servers one fetch takes in; a warning says how many were left out (audit A-S3).
+/// The most servers one fetch takes in; a warning says how many were left out.
 pub const MAX_SERVERS: usize = 500;
 /// Bad fetches in a row before a server is UNREADABLE.
 pub const UNREADABLE_AFTER: u32 = 2;
@@ -61,6 +61,8 @@ pub struct Config {
 
 /// The config key of a server that should be there.
 pub const EXPECT: &str = "expect";
+/// And of a desktop.
+const EXPECT_DESKTOP: &str = "expect_desktop";
 
 /// Where a client keeps its files.
 #[derive(Debug, Clone)]
@@ -212,7 +214,8 @@ pub struct Fetched {
     pub warnings: Vec<Warning>,
 }
 
-/// Parses `~/.config/stix/config` (`hub=`, optional `user=`).
+/// Parses `~/.config/stix/config` (`hub=`, optional `user=` and `expect=`). The lines about desktops
+/// are checked too, but nothing here shows desktops yet.
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] for a missing or invalid hub, a bad user, or a stray line.
@@ -225,7 +228,8 @@ pub fn parse_config(text: &str) -> Result<Config> {
             ConfigLine::Hub(v) => hub = Some(setup::validate_host(v)?.to_string()),
             ConfigLine::User(v) => user = setup::validate_user(v)?.to_string(),
             ConfigLine::Expect(name) => _ = expect.insert(name.to_string()),
-            ConfigLine::Comment => {}
+            ConfigLine::DesktopUser(v) => _ = setup::validate_user(v)?,
+            ConfigLine::ExpectDesktop | ConfigLine::Comment => {}
         }
         Ok(())
     })?;
@@ -238,6 +242,9 @@ pub enum ConfigLine<'a> {
     Hub(&'a str),
     User(&'a str),
     Expect(&'a str),
+    /// The hub's account for the desktops.
+    DesktopUser(&'a str),
+    ExpectDesktop,
     Comment,
 }
 
@@ -252,7 +259,11 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
             _ if line.starts_with('#') => Ok(ConfigLine::Comment),
             Some(("hub", v)) => Ok(ConfigLine::Hub(v)),
             Some(("user", v)) => Ok(ConfigLine::User(v)),
-            Some((key, v)) if key.trim() == EXPECT => expected_server(key, v).map(ConfigLine::Expect),
+            Some(("desktop_user", v)) => Ok(ConfigLine::DesktopUser(v)),
+            Some((key, v)) if key.trim() == EXPECT => expected(EXPECT, key, v).map(ConfigLine::Expect),
+            Some((key, v)) if key.trim() == EXPECT_DESKTOP => {
+                expected(EXPECT_DESKTOP, key, v).map(|_| ConfigLine::ExpectDesktop)
+            }
             _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
         };
         known.and_then(|k| take(line, k)).ctx(|| format!("line {}", n + 1))?;
@@ -260,21 +271,24 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
     Ok(())
 }
 
-/// The name in an `expect=NAME` line, given both sides of the `=`.
+/// The name in an `expect=NAME` or `expect_desktop=NAME` line (`wanted`), given both sides of the `=`.
 ///
 /// # Errors
-/// It can't be a server's name, or there are spaces before the `=`.
-fn expected_server<'a>(key: &str, name: &'a str) -> Result<&'a str> {
+/// It can't be a machine's name, or there are spaces before the `=`.
+fn expected<'a>(wanted: &str, key: &str, name: &'a str) -> Result<&'a str> {
     let bad = |why: String| Err(Error::new(ErrorKind::BadInput, why));
-    if key != EXPECT {
-        return bad(format!("write {EXPECT}=NAME without spaces"));
+    if key != wanted {
+        return bad(format!("write {wanted}=NAME without spaces"));
     }
     match name.strip_suffix(SUFFIX) {
         Some(short) if safe_name(short) => {
-            bad(format!("{} after {EXPECT}=: leave out the ending {SUFFIX}", quoted(name)))
+            bad(format!("{} after {wanted}=: leave out the ending {SUFFIX}", quoted(name)))
         }
         _ if safe_name(name) => Ok(name),
-        _ => bad(format!("{} after {EXPECT}= is not a server name", quoted(name))),
+        _ => {
+            let machine = if wanted == EXPECT { "server" } else { "desktop" };
+            bad(format!("{} after {wanted}= is not a {machine} name", quoted(name)))
+        }
     }
 }
 
@@ -295,7 +309,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 /// Copies the hub's vitals files into the cache and reads them back.
 ///
 /// The caller holds [`lock`] for the whole check, so two checks (the dashboard and a
-/// cron `stix status`) never share the download folder (audit A-M3).
+/// cron `stix status`) never share the download folder.
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
@@ -355,7 +369,7 @@ pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<(Vec<Repo
 fn newest(pulled: Pulled, cache: &Path, incoming: &Path, now: SystemTime) -> Result<(Vec<Report>, Option<HubError>)> {
     let (names, offset, hub_error) = match pulled {
         Pulled::Listed { plan, hub_now, .. } => {
-            (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h) - clock::epoch(now)), None)
+            (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h.0) - clock::epoch(now)), None)
         }
         Pulled::Failed(why) => (cached_names(cache)?.into_iter().collect(), 0, Some(why)),
     };
@@ -398,12 +412,12 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                 warnings.push(Warning::ClockUnknown);
             }
             passed_over = plan;
-            (None, hub_now.map(|h| clock::epoch(h) - clock::epoch(now)))
+            (None, hub_now.map(|h| clock::epoch(h.0) - clock::epoch(now)))
         }
         Pulled::Failed(why) => (Some(why), None),
     };
     let hub_now = HubTime(clock_offset.map_or(now, |off| shift(now, off)));
-    let mut servers = load_cache(&paths.cache, hub_now.0)?;
+    let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     if listed.is_some() {
         // Both are written in silence, and the 30- and 35-minute rules live on them.
@@ -520,7 +534,7 @@ impl Limits {
     }
 }
 
-/// Holds the client's check lock until dropped: one check at a time per user (audit A-M3).
+/// Holds the client's check lock until dropped: one check at a time per user.
 /// `waiting` is told when another stix has it, and when that is over. As long as others take
 /// turns, this one waits for its own; the lock has no queue.
 ///
@@ -734,7 +748,7 @@ fn shift(t: SystemTime, secs: i64) -> SystemTime {
 }
 
 /// The ssh options every connection to the hub uses: our key only, the hub's host key
-/// only from our own file (audit A-S5), no questions.
+/// only from our own file, no questions.
 pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
     [
         "-i".to_string(),
@@ -846,11 +860,12 @@ pub fn known_servers(cache: &Path) -> Result<Known> {
     Ok(known)
 }
 
-/// Every server in the cache, by name; ages against `now`, the hub's clock when known.
+/// Every server in the cache, by name; ages against `hub_now`.
 ///
 /// # Errors
 /// File-system failures only.
-pub fn load_cache(cache: &Path, now: SystemTime) -> Result<Vec<Cached>> {
+pub fn load_cache(cache: &Path, hub_now: HubTime) -> Result<Vec<Cached>> {
+    let now = hub_now.0;
     let bad_dir = cache.join(BAD);
     let mut out = Vec::new();
     for name in cached_names(cache)? {
@@ -1002,13 +1017,13 @@ pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
 fn read_bad(counter: &Path) -> Result<(u32, String)> {
     let text = read_small(counter)?;
     let mut lines = text.lines();
-    // A counter file exists only after a bad fetch, so an unreadable count is 1 (audit L3).
+    // A counter file exists only after a bad fetch, so an unreadable count is 1.
     let n = lines.next().and_then(|l| l.parse().ok()).unwrap_or(if text.is_empty() { 0 } else { 1 });
     Ok((n, lines.next().unwrap_or_default().to_string()))
 }
 
 /// How old a cached file is against `now`; a time in the future reads as 0. A file that
-/// can't be read is an error, never "fresh" (audit A-M11).
+/// can't be read is an error, never "fresh".
 fn age_of(path: &Path, now: SystemTime) -> Result<Duration> {
     Ok(now.duration_since(modified(path)?).unwrap_or_default())
 }
@@ -1154,6 +1169,17 @@ pub mod tests {
         for bad in ["", "../a", "a b", "-a", ".a", "a/b", "a=b", ".vitals", &"x".repeat(65)] {
             let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
             assert!(why.contains("is not a server name"), "{bad}: {why}");
+        }
+        // The desktops' lines are checked alike, and are no servers.
+        assert!(expect("desktop_user=vitals-desktops\nexpect_desktop=pc1\n").unwrap().is_empty());
+        for (bad, says) in [
+            ("desktop_user=-l root", "line 2: "),
+            ("expect_desktop=../x", "line 2: \"../x\" after expect_desktop= is not a desktop name"),
+            ("expect_desktop = pc1", "line 2: write expect_desktop=NAME without spaces"),
+            ("expect_desktops=pc1", "line 2: unexpected line in config"),
+        ] {
+            let why = expect(bad).unwrap_err().to_string();
+            assert!(why.starts_with(says), "{why}");
         }
     }
 
@@ -1659,7 +1685,7 @@ pub mod tests {
         let d = tmp("good");
         drop_file(&d.join(INCOMING), "a", &healthy(), 3 * MIN);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_some() && s[0].unreadable.is_none());
         assert!(s[0].age >= 3 * MIN && s[0].age < 4 * MIN);
@@ -1682,8 +1708,8 @@ pub mod tests {
             let s = take_in(pulled, &paths, &inc, now).unwrap().servers.remove(0);
             (s.age, s.ahead.as_secs().div_ceil(60))
         };
-        assert_eq!(ahead(Some(now)), (Duration::ZERO, 12));
-        assert_eq!(ahead(Some(now + 12 * MIN)).1, 0, "this client is behind, not the file ahead");
+        assert_eq!(ahead(Some(HubTime(now))), (Duration::ZERO, 12));
+        assert_eq!(ahead(Some(HubTime(now + 12 * MIN))).1, 0, "this client is behind, not the file ahead");
         assert_eq!(ahead(None).1, 12, "the hub's clock is unknown: this client's is left to go by");
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
         let s = take_in(away, &paths, &inc, now).unwrap().servers.remove(0);
@@ -1700,23 +1726,23 @@ pub mod tests {
         let truncated = healthy().replace("end=1\n", "");
         drop_file(&inc, "a", &truncated, Duration::ZERO);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert!(s[0].vitals.is_some(), "good copy kept");
         assert!(s[0].unreadable.is_none(), "one bad fetch is not enough");
         assert_eq!(s[0].broken_ago, None);
         let now = SystemTime::now();
         drop_file(&inc, "a", &truncated, 3 * MIN);
         take_all(&d);
-        let s = load_cache(&d, now).unwrap();
+        let s = load_cache(&d, HubTime(now)).unwrap();
         assert!(s[0].vitals.is_some());
         assert!((179..=181).contains(&s[0].broken_ago.unwrap()), "of the broken file: {:?}", s[0].broken_ago);
         assert!(s[0].age < 2 * MIN, "of the good copy: {:?}", s[0].age);
-        let before = load_cache(&d, now - 10 * MIN).unwrap()[0].broken_ago.unwrap();
+        let before = load_cache(&d, HubTime(now - 10 * MIN)).unwrap()[0].broken_ago.unwrap();
         assert!((-421..=-419).contains(&before), "dated ahead of the hub: {before}");
         assert_eq!(s[0].unreadable.as_deref(), Some("last line is not end=1 (incomplete upload)"));
         drop_file(&inc, "a", &healthy(), Duration::ZERO);
         take_all(&d);
-        assert!(load_cache(&d, SystemTime::now()).unwrap()[0].unreadable.is_none(), "a good file clears it");
+        assert!(load_cache(&d, HubTime(SystemTime::now())).unwrap()[0].unreadable.is_none(), "a good file clears it");
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1726,16 +1752,16 @@ pub mod tests {
         let inc = d.join(INCOMING);
         drop_file(&inc, "b", "garbage", MIN);
         take_all(&d);
-        assert!(load_cache(&d, SystemTime::now()).unwrap().is_empty(), "first bad fetch waits");
+        assert!(load_cache(&d, HubTime(SystemTime::now())).unwrap().is_empty(), "first bad fetch waits");
         drop_file(&inc, "b", "garbage", MIN);
         take_all(&d);
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!(s.len(), 1);
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some() && s[0].broken_ago.is_some());
         // Refused before it was copied: stix knows nothing of when it was written.
         let refused = Entry { refused: Some("too large".into()), ..listed("b") };
         integrate(&inc, &d, &Plan { take: vec![refused], ..Plan::default() }, 0).unwrap();
-        let s = load_cache(&d, SystemTime::now()).unwrap();
+        let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!((s[0].unreadable.as_deref(), s[0].broken_ago), (Some("too large"), None));
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1749,7 +1775,7 @@ pub mod tests {
         take_all(&d);
         drop_file(&inc, "a", &healthy(), MIN);
         take_all(&d);
-        let names: Vec<_> = load_cache(&d, SystemTime::now()).unwrap().into_iter().map(|c| c.name).collect();
+        let names: Vec<_> = load_cache(&d, HubTime(SystemTime::now())).unwrap().into_iter().map(|c| c.name).collect();
         assert_eq!(names, vec!["a".to_string()]);
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1796,9 +1822,9 @@ pub mod tests {
         let want = |ages: &[(&str, i64)]| ages.iter().map(|(n, m)| ((*n).to_string(), *m)).collect::<Vec<_>>();
         let whole = |hub_now| Pulled::Listed { plan: listing(), hub_now, unfinished: true };
         let ages = want(&[("bad", 60), ("first", 3), ("late", 60), ("new", 3)]);
-        assert_eq!(minutes(whole(Some(now))), (ages.clone(), false), "a bad or late one from the cache");
+        assert_eq!(minutes(whole(Some(HubTime(now)))), (ages.clone(), false), "a bad or late one from the cache");
         assert_eq!(minutes(whole(None)), (ages, false), "the hub's clock is unknown");
-        let (ahead, _) = minutes(whole(Some(now + 10 * MIN)));
+        let (ahead, _) = minutes(whole(Some(HubTime(now + 10 * MIN))));
         assert_eq!(ahead[1], ("first".to_string(), 13), "by this client's clock");
         fs::remove_dir_all(&inc).unwrap();
         let away = Pulled::Failed(HubError::Unreachable("x".into()));
@@ -1871,7 +1897,7 @@ pub mod tests {
         };
         let unreadable = || {
             integrate(&inc, &d, &plan, 0).unwrap();
-            let s = load_cache(&d, SystemTime::now()).unwrap();
+            let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
             assert!(s.iter().all(|c| c.vitals.is_some()));
             s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
         };
