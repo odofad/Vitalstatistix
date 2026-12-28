@@ -494,6 +494,19 @@ mod tests {
         assert!(may(&DESKTOPS).unwrap_err().contains("this machine is the hub"));
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_ROLE=desktop\n").unwrap();
         assert!(may(&DESKTOPS).is_ok() && may(&SERVERS).is_err(), "the last role counts");
+        // No role, but the key of a server or a desktop: a damaged file, which nobody may guess at.
+        fs::create_dir_all(on.at("/etc/stix")).unwrap();
+        fs::write(on.at("/etc/stix/node_key"), "").unwrap();
+        for text in super::super::hub::tests::NO_ROLE {
+            fs::write(on.at(DEFAULT_FILE), text).unwrap();
+            for account in [&SERVERS, &DESKTOPS] {
+                assert!(may(account).unwrap_err().contains("names no role"), "{text:?}");
+                assert_eq!(fs::read_to_string(on.at(DEFAULT_FILE)).unwrap(), text);
+            }
+        }
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        assert!(may(&SERVERS).is_ok(), "the settings are gone: they can be made again");
+        fs::remove_file(on.at("/etc/stix/node_key")).unwrap();
         // A role that can't be read is refused, with its line, and stays as it is.
         for text in ["STIX_ROLE=Desktop\n", "export STIX_ROLE=node\n", "STIX_ROLE=node\r\n"] {
             fs::write(on.at(DEFAULT_FILE), text).unwrap();

@@ -214,6 +214,15 @@ pub(super) mod tests {
     use std::env;
     use std::os::unix::fs::PermissionsExt;
 
+    /// Settings that were a server's and name no role any more, as the collector reads them.
+    pub(in super::super) const NO_ROLE: [&str; 5] = [
+        "\0STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n",
+        "readonly STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n",
+        "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\nSTIX_ROLE=\n",
+        "STIX_HUB_HOST=10.77.0.1\n",
+        "",
+    ];
+
     /// A folder that stands for a hub. Its tools are stand-ins, which note how they were called in
     /// `calls`. `install` makes the folders with their mode; their owner is only noted.
     pub(in super::super) fn scratch(name: &str) -> Machine {
@@ -519,6 +528,7 @@ id -Gn vitals-desktops
         fs::write(on.at("/var/desktop-status/mine"), "x").unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
         assert!(why.contains("unexpected file") && on.at("/var/desktop-status/mine").exists(), "{why}");
+        fs::remove_file(on.at("/var/desktop-status/mine")).unwrap();
 
         calls(&on);
         fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
@@ -537,6 +547,19 @@ id -Gn vitals-desktops
             assert_eq!(calls(&on), "collect_vitals.sh --settings\n");
             assert_eq!(text(&on, DEFAULT_FILE), text_there);
         }
+        // With a server's key here, a file without a role is a damaged one.
+        fs::create_dir_all(on.at(NODE_DIR)).unwrap();
+        fs::write(on.at("/etc/stix/node_key"), "").unwrap();
+        for text_there in NO_ROLE {
+            fs::write(on.at(DEFAULT_FILE), text_there).unwrap();
+            let why = make_hub(&on).unwrap_err().to_string();
+            assert!(why.contains("names no role") && why.ends_with("; nothing was changed"), "{why}");
+            assert_eq!(calls(&on), "collect_vitals.sh --settings\n");
+            assert_eq!(text(&on, DEFAULT_FILE), text_there);
+        }
+        // Removed, as setup says, it can be made anew.
+        fs::remove_file(on.at(DEFAULT_FILE)).unwrap();
+        make_hub(&on).unwrap();
         fs::remove_dir_all(&on.root).unwrap();
     }
 

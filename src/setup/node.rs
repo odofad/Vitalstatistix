@@ -1,11 +1,13 @@
 //! A machine that reports, which the hub does too: its role, the collector, its list of web pages.
 
+use std::fs::File;
+use std::io::Read;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
 use super::{say, Machine, DEFAULT_FILE};
 use crate::cmd;
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Ctx, Error, ErrorKind, Result};
 
 /// Where the collector is installed (by the package, or `scripts/install-from-git.sh`).
 pub const COLLECTOR: &str = "/usr/lib/stix/collect_vitals.sh";
@@ -23,6 +25,13 @@ pub(super) struct OwnList {
 pub(super) const WEB_LIST: OwnList = OwnList { file: "/etc/stix/web_addresses", check: "--check-web-list" };
 /// A desktop's list of units whose failure is no problem (`UNIT_LIST` in the collector).
 pub(super) const IGNORED_UNITS: OwnList = OwnList { file: "/etc/stix/ignored_units", check: "--check-ignored-units" };
+
+/// The key of a server or a desktop.
+const NODE_KEY: &str = "/etc/stix/node_key";
+/// How much of a damaged settings file is shown.
+const SHOWN_BYTES: u64 = 4096;
+const SHOWN_LINES: usize = 20;
+const SHOWN_WIDTH: usize = 100;
 
 /// What this machine is set up as.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,7 +66,7 @@ pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
     let of = |key: &str| r.stdout.lines().find_map(|l| l.strip_prefix(key));
     let hub = of("hub=").filter(|h| !h.is_empty()).unwrap_or("its hub").to_string();
     match of("role=") {
-        Some("") => Ok(SetUpAs::Nothing),
+        Some("") => no_role(on).map(|()| SetUpAs::Nothing),
         Some("hub") => Ok(SetUpAs::Hub),
         Some("node") => Ok(SetUpAs::Reporter(&SERVERS, hub)),
         Some("desktop") => Ok(SetUpAs::Reporter(&DESKTOPS, hub)),
@@ -66,6 +75,42 @@ pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
             format!("{COLLECTOR} is of another version than stix; install both again. Nothing was changed"),
         )),
     }
+}
+
+/// The settings name no role. That is a machine which isn't set up, or one whose settings are gone and
+/// may be made again. But a file that is there, on a machine with the key of a server or a desktop,
+/// is a damaged one: what it was is not to be guessed.
+///
+/// # Errors
+/// It is such a file. What it holds is shown.
+fn no_role(on: &Machine) -> Result<()> {
+    let there = |path: &str| on.at(path).symlink_metadata().is_ok();
+    if !there(DEFAULT_FILE) || !there(NODE_KEY) {
+        return Ok(());
+    }
+    let mut text = Vec::new();
+    File::open(on.at(DEFAULT_FILE))
+        .and_then(|f| f.take(SHOWN_BYTES).read_to_end(&mut text))
+        .ctx(|| format!("reading {DEFAULT_FILE}"))?;
+    say(&format!("{DEFAULT_FILE} holds:"));
+    lines_to_show(&text).iter().for_each(|line| say(line));
+    Err(Error::new(
+        ErrorKind::BadInput,
+        format!(
+            "{DEFAULT_FILE} names no role, but this machine has {NODE_KEY}, the key of a server or a desktop; put its \
+             STIX_ROLE= line right, or remove the file and run setup again; nothing was changed"
+        ),
+    ))
+}
+
+/// The lines of a damaged file, so that they can be read whatever is in them.
+fn lines_to_show(text: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(text);
+    if text.is_empty() {
+        return vec!["  (nothing)".to_string()];
+    }
+    let line = |l: &str| format!("  {}", l.escape_debug().take(SHOWN_WIDTH).collect::<String>());
+    text.lines().take(SHOWN_LINES).map(line).collect()
 }
 
 /// Says which lines of this machine's own list are skipped, and why, or that it could not be checked.
@@ -140,6 +185,17 @@ pub(super) fn not_installed() -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_file_can_be_read() {
+        assert_eq!(lines_to_show(b""), ["  (nothing)"]);
+        assert_eq!(
+            lines_to_show(b"\0STIX_ROLE=node\n\nA=\x1b[2J\xff\r\n"),
+            ["  \\0STIX_ROLE=node", "  ", "  A=\\u{1b}[2J\u{fffd}"]
+        );
+        assert_eq!(lines_to_show("x".repeat(5000).as_bytes())[0].len(), 2 + SHOWN_WIDTH);
+        assert_eq!(lines_to_show("x\n".repeat(100).as_bytes()).len(), SHOWN_LINES);
+    }
 
     #[test]
     fn faults_of_a_list_name_its_file() {
