@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.5-rc.1, a release candidate; 0.1.4 is the latest release). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5 is the latest release; what is new on `dev2` is for 0.1.6, now 0.1.6-rc.1). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -299,7 +299,7 @@ Options for `setup node`, `setup desktop` and `setup client`: `--hub ADDR`, `--a
 
 ## Packaging and releasing
 
-One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's package server. Its archive has two parts: an experimental component, for the nightly builds, and a stable component, for releases. Neither is a branch of this repository. The released 0.1.4 is on Launchpad, `ppa:odofad/stable`, for Ubuntu 26.04 (resolute); stix is not in the archive's stable component yet. The nightly and the stable build are both for 26.04 and 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's package server. Its archive has two parts: an experimental component, for the nightly builds, and a stable component, for releases. Neither is a branch of this repository. 0.1.5, released on 28 December 2026, is the first version in the archive's stable component, for Ubuntu 26.04 (resolute) and 26.10 (stonking). It also goes to Launchpad, `ppa:odofad/stable`, which has 0.1.4 and stays a valid way to install. The nightly and the stable build are both for 26.04 and 26.10, so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
@@ -327,7 +327,7 @@ Nothing goes into the archive's stable component before the testbed has passed t
 
 **Vendoring** is part of the package server's build: it runs `cargo vendor --locked` when it makes the orig tarball, for the nightly and for a release. Nobody vendors by hand, except for a build by hand (`docs/packaging.md`).
 
-**Launchpad.** 0.1.5 also goes to `ppa:odofad/stable`. That upload is made for the maintainer and isn't one of the steps here. A machine that has 0.1.4 from Launchpad can stay on Launchpad for 0.1.5. Or it moves to the owner's archive, once stix is in its stable component: install the archive's keyring package and remove the Launchpad source. The settings and the history stay, as with any upgrade.
+**Launchpad.** 0.1.5 also goes to `ppa:odofad/stable`. That upload is made for the maintainer and isn't one of the steps here. A machine that has stix from Launchpad can stay there. Or it moves to the owner's archive: remove the Launchpad source (`sudo add-apt-repository --remove ppa:odofad/stable`), add the archive with its key as in the README, then `sudo apt update` and `sudo apt install stix`. The settings and the history stay, as with any upgrade.
 
 **The nightly** (since 27 Dec 2026)
 
@@ -337,11 +337,11 @@ moved since the last nightly that worked.
 
 - What goes into `dev` must build as a package, with every test.
 - A package whose version is there already is not replaced: the build isn't published, and is
-  tried again the next night. A merge into `dev` that should reach the experimental component needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
-  `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
-  of them are lower than `0.1.5-1~resolute1`.
+  tried again the next night. A merge into `dev` that should reach the experimental component needs a higher version in the places of step 1: `0.1.6-rc.1` in `Cargo.toml` and
+  `Cargo.lock`, `0.1.6~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
+  of them are higher than `0.1.5-1~resolute1` and lower than `0.1.6-1~resolute1`.
 
-To install the released 0.1.4 on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. The README and the help keep naming the Launchpad PPA until stix is in the archive's stable component. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
+To install the released version on a new machine: the owner's archive (https://ppa.painteddog.tv, component `main`, which is the stable one and not this repository's `main` branch) or Launchpad, both as in the README, then the matching `stix setup` command. The help still names only Launchpad. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
 ## Build phases
 
@@ -433,7 +433,10 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
 - [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
 - [x] 0.1.5~rc1: the nightly of 28 December 2026 built it from `dev` (`7a336a1`) for 26.04 and 26.10 and published both to the experimental component; both installed cleanly
-- [ ] 0.1.5: the testbed's checks of the build from the experimental component, then the first stable build on the package server ("Each release" above); also on Launchpad
+- [x] 0.1.5: released on 28 December 2026. `dev` at `2ba104e`, the `main` branch at `824e4ae`; `0.1.5-1~resolute1` and `0.1.5-1~stonking1` are in the archive's stable component, the first stable build there
+- [x] 0.1.5 on Launchpad: published in `ppa:odofad/stable` on 28 December 2026, for 26.04 and 26.10
+- [x] 0.1.5: the short check of the stable package (P6-01), with the upgrade from 0.1.4, on 26.04 and 26.10. Passed 2026-12-28 (`Vitalstatistix/2026-12-28_stable_0.1.5/REPORT.md` in the `odofad/test-evidence` repo)
+- [ ] 0.1.5: the tag `debian/0.1.5-1`
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 

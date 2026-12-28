@@ -6,27 +6,12 @@ What changed in each release, for people running stix. The package's own history
 ## Unreleased
 
 Updating
-- Update the clients first, then the servers and the hub. What is new in a report, such as CHECK
-  and the `/home` disk, comes only from updated servers. Machines with the old and the new
-  version work together, but an older client doesn't show what is new in a report. Most of all,
-  it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
-  to show that server as OFFLINE.
-- `sudo apt-get upgrade` holds this version back, because it never adds a new package, and
-  `smartmontools` comes along now (see Package below). `sudo apt upgrade`,
-  `sudo apt-get dist-upgrade` and `sudo apt install stix` install both.
-- MISSING, CHECK and the home disk are new problems, so `stix status` can exit with 1, and cron
-  can send mail, where 0.1.4 was silent.
-- Before you remove a server, see the line about `stix hub forget` under Watching.
-- Nothing has to be set up again.
-- stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below), and
-  then don't start. Update a client before you add such lines, and take them out before you go
-  back to an older version.
-- The same goes for the `desktop_user=` line that `stix setup client` adds for desktops (see
-  "Desktops"), and for `expect_desktop=`: take them out before you go back. A desktop can't go
-  back: 0.1.4 doesn't know that role.
-- Going back to 0.1.4 is safe for the problem log.
-- If a script reads the output of `stix status`: it has a new last line, and the problems have a
-  new order (see "Using it").
+- Nothing has to be set up again. Machines with 0.1.5 and with this version work together; the
+  web pages of a server show once that server is updated too.
+- If a script reads the output of `stix status`: the problems have a new order (see "Using it").
+- stix 0.1.5 and older refuse a client config with the `desktop_user=` line that `stix setup client`
+  adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
+  them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
 
 Desktops (the dashboard doesn't show them yet)
 - `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
@@ -56,23 +41,10 @@ Desktops (the dashboard doesn't show them yet)
   the steps to change over.
 
 Watching
-- New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
-  `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
-  nothing changes. `stix setup client` run again leaves these lines and your comments where they
-  are and changes only `hub=` and `user=`. In the Servers pane such a server has a row of its
-  own after the others, in yellow; it isn't counted.
-- The time beside a problem is when it began, not when stix first looked: it comes from the
-  server's own reports of the last two hours, so a client that was off all night no longer says
-  "since" this morning. "<15:46" means that it was there at 15:46 already, and stix can't
-  tell how long. This goes for ZFS, SMART, DISK, UNIT, LOGINS, CPU, MEM and GPU. In the log, a
-  line can now have an earlier time than the one above it.
-- New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
-  example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
-  makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
-  stopped, for example because of a dead disk, isn't started again until the old one is gone.
-- A failing drive is reported even when another drive in the same server hangs.
-- A run of the collector that is stopped by hand (Ctrl-C) takes the tool it was running with it.
-- An app's health file on a dead network folder can no longer hold up the report either.
+- `stix setup client` run again leaves your `expect=` lines and comments where they are, and
+  changes only `hub=`, `user=` and `desktop_user=`.
+- "<15:46" beside a problem means what "before 15:46" did: it was there at 15:46 already, and stix
+  can't tell how long.
 - Every server reports which programs on it have a web page, and at which address: Forgejo,
   Jellyfin, Syncthing, CUPS and Open WebUI. The page of a server (Enter) shows them, and
   `stix web` prints them for all servers or for one. It is a list to look things up in, never a problem,
@@ -80,39 +52,10 @@ Watching
   `/etc/stix/web_addresses` on the server (F1, Files and places). An address is shown when the
   server has it itself, and Syncthing with the name of its account. Everyone who can read the
   reports sees the names and addresses, but nothing else from the programs' settings.
-- DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
-- LOGINS also counts attempts that only tried a key, and every password tried for a user who
-  doesn't exist, not only the first. The number can be higher than before on the same server.
-  Where sshd logs at `LogLevel VERBOSE` it can also be lower: keys refused before one that fits
-  no longer count.
-- A server removed with `stix hub forget` that still runs its collector adds six failed logins
-  an hour on the hub, so the hub shows LOGINS. It stops when that server's cron job is stopped
-  or the server is set up again.
-- On systems without the `last` command, such as a standard Ubuntu 26.04, the last login also
-  covers logins at the machine itself, not only SSH. The `syncstix` account is left out.
-  When the last login can't be read it is `unknown`, not `none`.
-- A domain name such as `DOM\user` is shown whole as the last login.
-- A server whose report is dated in the future no longer counts as fresh: it is stale, with
-  a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
 - CPU, MEM and GPU no longer say "for 30 min", which was often wrong: they show after 20 minutes.
   The dashboard and the log say since when. `stix status`, and so a mail from cron, no longer
   says how long. A problem that is open during the update stays the same one.
 - A machine with one core has "1 core" in its CPU line, where it said "1 cores".
-- When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
-- On a slow connection a check uses what did arrive, and one HUB line says how many servers
-  were not copied. Those go first next time, and keep the state last shown for up to half an
-  hour. With over 500 files on the hub, servers already known go first.
-- When a folder in the client's cache keeps stix from noting how long it has missed a server, a
-  HUB line says so (`old reports may look new`) and which folder to move away. The same goes for
-  what it keeps about one server (`problems of web01 may not show`); that no longer stops the
-  check for all the others. When its report can't be kept, its problems stay as shown last for
-  half an hour, and then it is UNREADABLE.
-- A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
-  reason for a failed write has the same 20-second limit, so it can't hold up the reports.
-- A disk, memory or GPU percentage that isn't a whole number from 0 to 100 is shown as unknown.
-- A failed unit named `-` is logged once, not at every check.
-- The path of an app's health file can be at most 1,024 characters; with a longer one the app
-  is shown as unknown.
 
 Using it
 - The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
@@ -142,40 +85,12 @@ Using it
 - "updates waiting" is yellow, not red, because it is no problem.
 - The dashboard writes dates as `27 Dec 2026`. The log file, an exported log and `stix status`
   are unchanged.
-- `l` opens the log as well as `L`.
-- Half a key sequence, such as Alt and `[` together, or a key that the dashboard doesn't know no
-  longer stops the clock, the running check and the next checks until another key is pressed.
-- When its terminal is gone, stix ends in every case; before, it could go on and use a whole CPU.
-- When there are problems, `stix status` has a new last line that counts them and the servers,
-  such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
-  server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
-  The exit codes are the same.
 - Serious problems (✖) come before those that need a look (!), on every screen, in `stix status`
   and so in a mail from cron. Before, MISSING and STALE stood above ZFS, for example. The problem
   log is written in the same order as before.
-- A server's details say "not checked" when nothing watches its drives (before: "not present"),
-  and keep long app names apart from their state.
-- `stix setup client` stops at a line in the config that it doesn't know, says which line, and
-  changes nothing. Before, it dropped the line.
-- The client's config can be a link to a file of your own: setup writes that file and keeps the
-  link. `stix status` and the dashboard also take a link to a file of root's, for a config that is
-  managed centrally; setup leaves such a file alone. A link to nothing or to any other user's
-  file is refused, and the message names the target. A pipe, a device, a folder with files in it
-  or a config over 1 MB is refused at once, by `stix status` too.
-- Every check now ends. Before, two things could hold one up without a limit: another stix on the
-  same computer that hangs in its check, and something that the copying had started and that
-  lives on. For the first, `stix status` and the Hub box now say
-  "could not check: another stix hangs" and name the process, after about two minutes.
 - When something is in the way of stix's own lock file, "could not check" says what: "it is a
   folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
   program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
-- While another stix checks, the dashboard says "waiting for another stix".
-- Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
-  could say "could not check: clearing …".
-- If a check stops because of a fault in stix, the Hub box says where and why, and the next
-  check runs as usual. Before, the dashboard could say "refreshing" for ever.
-- The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
-  "+2 more" counts what doesn't fit.
 - Every page has the same top line: where you are, with the number of serious problems and of
   warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
   last checked and checks next. After a check that failed it shows the time of the last good one.
@@ -192,8 +107,111 @@ Using it
   of what you typed until `reset`.
 - `stix status` that is ended by Ctrl-C or `kill` stops its copying too. Before, that could go on
   for up to 90 seconds. Its output and exit codes are the same.
-- The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
-  Family line.
+- The About screen has no logo any more; `stix about` keeps it.
+
+Package
+- `stix setup node` says how to switch off the service that comes with smartmontools, where it is
+  certain that no disk has SMART and that service has failed.
+
+## 0.1.5 — missing servers, tools that hang, and since when (December 2026)
+
+Updating
+- Update the clients first, then the servers and the hub. What is new in a report, such as CHECK
+  and the `/home` disk, comes only from updated servers. Machines with the old and the new
+  version work together, but an older client doesn't show what is new in a report. Most of all,
+  it says nothing about a tool that hangs on an updated server (see CHECK below), where it used
+  to show that server as OFFLINE.
+- `sudo apt-get upgrade` holds this version back, because it never adds a new package, and
+  `smartmontools` comes along now (see Package below). `sudo apt upgrade`,
+  `sudo apt-get dist-upgrade` and `sudo apt install stix` install both.
+- MISSING, CHECK and the home disk are new problems, so `stix status` can exit with 1, and cron
+  can send mail, where 0.1.4 was silent.
+- Before you remove a server, see the line about `stix hub forget` under Watching.
+- Nothing has to be set up again.
+- stix 0.1.4 and older refuse a client config with an `expect=` line (see MISSING below), and
+  then don't start. Update a client before you add such lines, and take them out before you go
+  back to an older version.
+- Going back to 0.1.4 is safe for the problem log.
+- If a script reads the output of `stix status`: it has a new last line (see "Using it").
+
+Watching
+- New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
+  `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
+  nothing changes. `stix setup client` run again keeps these lines and your comments. In the
+  Servers pane such a server has a row of its own after the others, in yellow; it isn't counted.
+- The time beside a problem is when it began, not when stix first looked: it comes from the
+  server's own reports of the last two hours, so a client that was off all night no longer says
+  "since" this morning. "before 15:46" means that it was there at 15:46 already, and stix can't
+  tell how long. This goes for ZFS, SMART, DISK, UNIT, LOGINS, CPU, MEM and GPU. In the log, a
+  line can now have an earlier time than the one above it.
+- New problem CHECK: a tool on a server that didn't answer within 20 seconds is named, for
+  example `zpool did not answer in 20 s`. A hung tool no longer holds up the whole report and
+  makes the server look OFFLINE: only what that tool checks is unknown. A tool that can't be
+  stopped, for example because of a dead disk, isn't started again until the old one is gone.
+- A failing drive is reported even when another drive in the same server hangs.
+- A run of the collector that is stopped by hand (Ctrl-C) takes the tool it was running with it.
+- An app's health file on a dead network folder can no longer hold up the report either.
+- DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
+- LOGINS also counts attempts that only tried a key, and every password tried for a user who
+  doesn't exist, not only the first. The number can be higher than before on the same server.
+  Where sshd logs at `LogLevel VERBOSE` it can also be lower: keys refused before one that fits
+  no longer count.
+- A server removed with `stix hub forget` that still runs its collector adds six failed logins
+  an hour on the hub, so the hub shows LOGINS. It stops when that server's cron job is stopped
+  or the server is set up again.
+- On systems without the `last` command, such as a standard Ubuntu 26.04, the last login also
+  covers logins at the machine itself, not only SSH. The `syncstix` account is left out.
+  When the last login can't be read it is `unknown`, not `none`.
+- A domain name such as `DOM\user` is shown whole as the last login.
+- A server whose report is dated in the future no longer counts as fresh: it is stale, with
+  a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
+- When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
+- On a slow connection a check uses what did arrive, and one HUB line says how many servers
+  were not copied. Those go first next time, and keep the state last shown for up to half an
+  hour. With over 500 files on the hub, servers already known go first.
+- When a folder in the client's cache keeps stix from noting how long it has missed a server, a
+  HUB line says so (`old reports may look new`) and which folder to move away. The same goes for
+  what it keeps about one server (`problems of web01 may not show`); that no longer stops the
+  check for all the others. When its report can't be kept, its problems stay as shown last for
+  half an hour, and then it is UNREADABLE.
+- A reading is `unknown`, never `none`, when the tool's answer didn't arrive whole. Finding the
+  reason for a failed write has the same 20-second limit, so it can't hold up the reports.
+- A disk, memory or GPU percentage that isn't a whole number from 0 to 100 is shown as unknown.
+- A failed unit named `-` is logged once, not at every check.
+- The path of an app's health file can be at most 1,024 characters; with a longer one the app
+  is shown as unknown.
+
+Using it
+- `l` opens the log as well as `L`.
+- Half a key sequence, such as Alt and `[` together, or a key that the dashboard doesn't know no
+  longer stops the clock, the running check and the next checks until another key is pressed.
+- When its terminal is gone, stix ends in every case; before, it could go on and use a whole CPU.
+- When there are problems, `stix status` has a new last line that counts them and the servers,
+  such as `2 problems (3 servers)`. It is left out while the hub can't be reached. With one
+  server it now says `1 server`, also in `no problems (1 server)`, where it said `1 servers`.
+  The exit codes are the same.
+- A server's details say "not checked" when nothing watches its drives (before: "not present"),
+  and keep long app names apart from their state.
+- `stix setup client` stops at a line in the config that it doesn't know, says which line, and
+  changes nothing. Before, it dropped the line.
+- The client's config can be a link to a file of your own: setup writes that file and keeps the
+  link. `stix status` and the dashboard also take a link to a file of root's, for a config that is
+  managed centrally; setup leaves such a file alone. A link to nothing or to any other user's
+  file is refused, and the message names the target. A pipe, a device, a folder with files in it
+  or a config over 1 MB is refused at once, by `stix status` too.
+- Every check now ends. Before, two things could hold one up without a limit: another stix on the
+  same computer that hangs in its check, and something that the copying had started and that
+  lives on. For the first, `stix status` and the Hub box now say
+  "could not check: another stix hangs" and name the process, after about two minutes.
+- While another stix checks, the dashboard says "waiting for another stix", not "refreshing".
+- Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
+  could say "could not check: clearing …".
+- If a check stops because of a fault in stix, the Hub box says where and why, and the next
+  check runs as usual. Before, the dashboard could say "refreshing" for ever.
+- The Hub box also shows what a HUB line says, below the problems of the hub's own machine, and
+  "+2 more" counts what doesn't fit.
+- A message in the dashboard's bottom line goes away at the next key or check.
+- The About screen is centred, and it and `stix about` no longer have a Family line.
 
 Security
 - The client's copies of the reports and its problem log can be read only by the user who runs
@@ -209,10 +227,9 @@ Package
   then say "not checked".
 - It brings a service of its own, which stix doesn't use. On a server with real drives its
   service also runs by itself and can mail root about a failing drive. On a real machine
-  where `smartctl` finds no disk with SMART that service fails, and stix shows it as UNIT. Switch
-  it off there:
+  without SMART disks that service fails, and stix shows it as UNIT. Switch it off there:
   `sudo systemctl disable --now smartmontools`, then
-  `sudo systemctl reset-failed smartmontools`. `stix setup node` says so where it is certain.
+  `sudo systemctl reset-failed smartmontools`.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 
