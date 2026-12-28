@@ -30,7 +30,7 @@ last line end=1              vitals                                       dashbo
 | `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
 | `desktops.rs` | the rest of a check: fetches the desktops after the servers, judges them by their own rules about silence, and records them |
 | `side.rs` | servers or desktops: which of the two a report, a cached copy or a log line is about |
-| `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
+| `fetch.rs` | client config and paths; the locks; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
 | `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming.<pid>`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
 | `future.rs` | how long each file date in the future has been seen (`.future`); the same one for 35 minutes is offline |
@@ -90,16 +90,16 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    client clock more than 5 minutes off gets its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.
-5. Changes against the log's open problems are appended to the log.
+5. Changes against the log's open problems are appended to the log, under the log's own lock.
 6. `stix status` prints the list; the dashboard draws it.
    Then, with a `desktop_user=` line in the config, steps 1 to 5 once more for the desktops, in
-   `~/.cache/stix/desktops/`, with the time that is left and the desktops' rules (docs/PLAN.md,
-   "Desktops"). `stix status --desktops` prints after that; the dashboard shows the
+   `~/.cache/stix/desktops/`, under a lock there, with a shorter time and the desktops' rules
+   (docs/PLAN.md, "Desktops"). The check lock is let go of before that. `stix status --desktops` prints after that; the dashboard shows the
    servers as soon as they are known, and the desktops when they are. In the dashboard the check runs in a
    background thread, and another one reads the keys, so the screen keeps working whatever
    either of them waits for.
 
-`stix web` takes the lock and copies as in steps 0 and 1, prints the web pages of what arrived, and
+`stix web` takes the locks and copies as in steps 0 and 1, prints the web pages of what arrived, and
 of the cached copy for what didn't, and removes `.incoming.<pid>/`. The rest it leaves out: nothing
 is judged, and the cache, its records and the log stay as they are.
 

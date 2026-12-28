@@ -9,13 +9,14 @@
 //! so no second state file can drift out of step with it.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::clock;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::fetch;
 use crate::private;
 use crate::side::Side;
 use crate::since::{Since, Starts};
@@ -25,6 +26,9 @@ use crate::status::{Problem, ProblemKind};
 pub const HEADER: &str = "# stix-problems/1";
 /// The log is shortened when it grows past this, keeping every open problem.
 pub const MAX_LOG: usize = 1024 * 1024;
+/// How long another stix may be busy with the log before this one says that it hangs. It takes a few
+/// milliseconds.
+const BUSY: Duration = Duration::from_secs(10);
 const NO_SUBJECT: &str = "-";
 /// The last field of a line about a desktop.
 const DESKTOP: &str = "desktop";
@@ -162,7 +166,7 @@ fn replay(log: &str) -> (Of<(usize, Entry)>, Of<i64>) {
 /// # Errors
 /// The log can't be read, or isn't a stix log.
 pub fn last_open(path: &Path, side: Side) -> Result<Vec<Problem>> {
-    let open = open_in_order(&read_log(path)?).into_iter().filter(|e| e.side == side);
+    let open = open_in_order(whole_lines(&read_log(path)?)).into_iter().filter(|e| e.side == side);
     Ok(open.map(|e| Problem::new(e.kind, &e.server, e.subject, e.detail)).collect())
 }
 
@@ -171,16 +175,30 @@ pub fn last_open(path: &Path, side: Side) -> Result<Vec<Problem>> {
 /// # Errors
 /// The log can't be read, or isn't a stix log.
 pub fn entries(path: &Path) -> Result<Vec<Entry>> {
-    Ok(read_log(path)?.lines().filter_map(Entry::from_line).collect())
+    Ok(whole_lines(&read_log(path)?).lines().filter_map(Entry::from_line).collect())
+}
+
+/// Whoever changes the log holds this from before reading it until it is written. The servers' part of
+/// one check and the desktops' part of another can end at the same moment, and share the log. Who only
+/// reads needs no lock: the log is replaced in one step, and [`whole_lines`] leaves out a line that is
+/// being written. What it says about one side changes only under that side's check lock.
+fn lock(log: &Path) -> Result<File> {
+    fetch::lock_file(&log.with_file_name(fetch::LOCK), BUSY, &|_| ())
+}
+
+/// The log without a last line that isn't whole: another stix is writing it, or it was cut off.
+fn whole_lines(log: &str) -> &str {
+    log.rfind('\n').map_or("", |end| &log[..=end])
 }
 
 /// Clears the log but keeps the `appeared` line of every problem still open, so the
 /// next check does not log them again as new. Written through a temp file and a rename.
 ///
 /// # Errors
-/// File-system failures.
+/// File-system failures, or another stix that hangs.
 pub fn clear_keep_open(path: &Path) -> Result<usize> {
-    let keep = open_in_order(&read_log(path)?);
+    let _lock = lock(path)?;
+    let keep = open_in_order(whole_lines(&read_log(path)?));
     let mut text = format!("{HEADER}\n");
     for e in &keep {
         text.push_str(&e.to_line());
@@ -194,7 +212,7 @@ pub fn clear_keep_open(path: &Path) -> Result<usize> {
 fn replace(path: &Path, text: &str) -> Result<()> {
     let tmp = path.with_extension("log.stix-tmp");
     // A leftover, or a link: what that leads to is someone's file, and must not be emptied.
-    crate::fetch::remove_if_there(&tmp)?;
+    fetch::remove_if_there(&tmp)?;
     let mut f = private::open(&tmp, OpenOptions::new().write(true).create_new(true))?;
     f.write_all(text.as_bytes()).ctx(|| format!("writing {}", tmp.display()))?;
     drop(f);
@@ -206,7 +224,7 @@ fn replace(path: &Path, text: &str) -> Result<()> {
 /// # Errors
 /// The log can't be read, or isn't a stix log.
 pub fn open_since(path: &Path, side: Side) -> Result<Starts> {
-    Ok(open_problems(&read_log(path)?, side).into_iter().map(|(k, e)| (k, e.at)).collect())
+    Ok(open_problems(whole_lines(&read_log(path)?), side).into_iter().map(|(k, e)| (k, e.at)).collect())
 }
 
 /// The log's text. A missing log is empty; any other failure is an error, and so is a
@@ -239,15 +257,25 @@ fn not_a_log(path: &Path) -> Error {
 }
 
 /// The log, shortened when it has grown past [`MAX_LOG`]: the header, the `appeared`
-/// line of every problem still open, then the newest lines (about half of the limit).
+/// line of every problem still open, then the newest lines (about half of the limit). The desktops get
+/// at most half of those, so that they never push out what the log says about the servers.
 fn compact(log: &str) -> String {
     let mut tail: Vec<&str> = Vec::new();
-    let mut size = 0;
+    let (mut size, mut desktops) = (0, 0);
+    let mark = format!("\t{DESKTOP}");
     for line in log.lines().rev() {
         if line.starts_with('#') {
             continue;
         }
-        size += line.len() + 1;
+        let length = line.len() + 1;
+        if line.ends_with(&mark) {
+            desktops += length;
+            // Nor any older one: one that says "appeared" would be left without its "resolved".
+            if desktops > MAX_LOG / 4 {
+                continue;
+            }
+        }
+        size += length;
         if size > MAX_LOG / 2 {
             break;
         }
@@ -310,19 +338,20 @@ fn entry(at: Since, event: Event, side: Side, p: &Problem) -> Entry {
 /// `starts`, creating the log with its header if needed. Returns what was appended.
 ///
 /// # Errors
-/// File-system failures.
+/// File-system failures, or another stix that hangs.
 pub fn record(path: &Path, side: Side, current: &[Problem], starts: &Starts, now: SystemTime) -> Result<Vec<Entry>> {
     if let Some(dir) = path.parent() {
         private::dir(dir)?;
     }
     private::tighten(path);
+    let _lock = lock(path)?;
     let mut existing = read_log(path)?;
-    let new = changes(&existing, side, current, starts, clock::epoch(now));
+    let new = changes(whole_lines(&existing), side, current, starts, clock::epoch(now));
     if new.is_empty() && !existing.is_empty() {
         return Ok(new);
     }
     if existing.len() > MAX_LOG {
-        existing = compact(&existing);
+        existing = compact(whole_lines(&existing));
         replace(path, &existing)?;
     }
     let mut f = private::open(path, OpenOptions::new().append(true))?;
@@ -623,6 +652,64 @@ mod tests {
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// A desktop's line of which the end is still missing would pass for a server's.
+    #[test]
+    fn a_line_that_is_being_written_doesnt_count() {
+        let path = temp_log("half");
+        let unit = p(ProblemKind::Unit, "pc1", "x.service", "x.service failed");
+        record(&path, Side::Desktops, std::slice::from_ref(&unit), UNIX_EPOCH).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        for cut in ["\tdesktop\n", "\n"] {
+            fs::write(&path, text.strip_suffix(cut).unwrap()).unwrap();
+            for side in [Side::Servers, Side::Desktops] {
+                assert_eq!(last_open(&path, side).unwrap(), [], "{side:?} {cut:?}");
+                assert!(open_since(&path, side).unwrap().is_empty());
+            }
+            assert!(entries(&path).unwrap().is_empty());
+        }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// The servers' part of one check, the desktops' part of another and the log page's Clear at the same
+    /// time. Without a lock a Clear, or a log that is shortened, takes away what another one just wrote.
+    #[test]
+    fn several_write_the_log_at_once_and_nothing_is_lost() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let path = temp_log("at-once");
+        let done = AtomicBool::new(false);
+        let both = [Side::Servers, Side::Desktops];
+        let stays = p(ProblemKind::Zfs, "a", "", "x");
+        let comes = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
+        for side in both {
+            record(&path, side, std::slice::from_ref(&stays), UNIX_EPOCH).unwrap();
+        }
+        std::thread::scope(|s| {
+            let writers: Vec<_> = both
+                .map(|side| {
+                    let (path, stays, comes) = (&path, &stays, &comes);
+                    s.spawn(move || {
+                        for n in 0..150 {
+                            let open =
+                                if n % 2 == 0 { vec![stays.clone(), comes.clone()] } else { vec![stays.clone()] };
+                            assert_eq!(record(path, side, &open, UNIX_EPOCH).unwrap().len(), 1, "{side:?} {n}");
+                            assert_eq!(last_open(path, side).unwrap(), open, "{side:?} {n}");
+                        }
+                    })
+                })
+                .into();
+            let clear = s.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    assert!(clear_keep_open(&path).unwrap() >= 2);
+                }
+            });
+            let ended: Vec<_> = writers.into_iter().map(std::thread::ScopedJoinHandle::join).collect();
+            done.store(true, Ordering::Relaxed);
+            clear.join().unwrap();
+            ended.into_iter().for_each(|e| e.unwrap());
+        });
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     #[test]
     fn a_foreign_or_newer_file_is_refused() {
         let path = temp_log("foreign");
@@ -641,6 +728,37 @@ mod tests {
         assert!(e.contains("newer stix"), "{e}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "# stix-problems/2\n", "left as it was");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Desktops that come and go all the time leave the servers their half of a shortened log.
+    #[test]
+    fn many_desktop_lines_leave_the_servers_theirs() {
+        let line = |n: usize, event: &str, side: Side| {
+            let mark = if side == Side::Desktops { "\tdesktop" } else { "" };
+            format!("2026-12-19T10:00:00Z\t{event}\tUNIT\tb\tu{n}\tflapping service failed{mark}\n")
+        };
+        let events = |n: usize, side: Side| line(n, "appeared", side) + &line(n, "resolved", side);
+        let count = |log: &str, side: Side| log.lines().filter_map(Entry::from_line).filter(|e| e.side == side).count();
+        // An open one of each side, 1000 problems of servers, and then a log full of desktops'.
+        let mut log =
+            format!("{HEADER}\n") + &line(0, "appeared", Side::Servers) + &line(0, "appeared", Side::Desktops);
+        (1..=1000).for_each(|n| log += &events(n, Side::Servers));
+        let mut n = 1;
+        while log.len() <= MAX_LOG {
+            log += &events(n, Side::Desktops);
+            n += 1;
+        }
+        let short = compact(&log);
+        assert_eq!(count(&short, Side::Servers), 2001, "all of the servers'");
+        let desktops: usize = short.lines().filter(|l| l.ends_with("\tdesktop")).map(|l| l.len() + 1).sum();
+        assert!(desktops > MAX_LOG / 5 && desktops < MAX_LOG / 4 + 200, "{desktops}");
+        assert!(short.ends_with(&events(n - 1, Side::Desktops)), "the newest");
+        for side in [Side::Servers, Side::Desktops] {
+            assert_eq!(open_problems(&short, side).len(), 1, "{side:?}: what was open, and nothing else");
+        }
+        // With servers alone they have all of it.
+        let servers = compact(&log.replace("\tdesktop\n", "\n"));
+        assert!(servers.len() > MAX_LOG / 2 - 200, "{}", servers.len());
     }
 
     /// The log is shortened past MAX_LOG and keeps every open problem.

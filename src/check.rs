@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use crate::clock::{self, HubTime};
 use crate::desktops::Rest;
@@ -106,11 +106,12 @@ pub fn run_within<'a>(
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
 ) -> Result<(Check, Rest<'a>)> {
-    // One check at a time: the dashboard and a cron `stix status` share the cache and log.
-    let lock = fetch::lock(paths, limits, waiting)?;
-    let (began, now) = (Instant::now(), SystemTime::now());
-    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(limits.copying), copies_read)?, now)?;
-    let rest = Rest::new(cfg, paths, limits, began, check.fetched.hub_error.clone(), lock);
+    // One check at a time: the dashboard and a cron `stix status` share the cache and log. It ends here,
+    // so that another one never waits for the desktops' part of this one.
+    let _lock = fetch::lock(paths, limits, waiting)?;
+    let now = SystemTime::now();
+    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?, now)?;
+    let rest = Rest::new(cfg, paths, limits, check.fetched.hub_error.clone());
     Ok((check, rest))
 }
 

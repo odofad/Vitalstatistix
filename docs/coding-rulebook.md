@@ -38,7 +38,7 @@ src/
   status.rs        # fresh/stale/offline, judging all servers, the order of problems
   status/          # problem (the kinds), rules (about the values in a server's file)
   config.rs        # what stands where the client's config belongs, and its text
-  fetch.rs         # client config lines and paths, check lock, cache, last good copy
+  fetch.rs         # client config lines and paths, the locks, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
   future.rs        # how long each file date in the future has been seen

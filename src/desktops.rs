@@ -1,13 +1,12 @@
-//! The desktops' part of a check (docs/PLAN.md, "Desktops"): it comes after the servers', within the
-//! same time and under the same lock, and goes by the same rules about what is in a report.
+//! The desktops' part of a check (docs/PLAN.md, "Desktops"): it comes after the servers', within a
+//! shorter time and under a lock of its own, and goes by the same rules about what is in a report.
 //!
 //! What differs is what silence means. People switch a desktop off and carry it about, so one that
 //! doesn't report is no problem. What was wrong with it is not known to be solved either: those
 //! problems are not listed, but they stay open in the log until it reports again.
 
-use std::fs::File;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::check;
 use crate::clock;
@@ -22,16 +21,14 @@ use crate::vitals::{key, Vitals};
 /// Not heard from for this long, a desktop gets a mark: perhaps it is gone for good.
 pub const LONG_AGO: Duration = Duration::from_secs(30 * 24 * 3600);
 
-/// The part of a check that is still to come once the servers are known. It has the check's lock until
-/// it is dropped.
+/// The part of a check that is still to come once the servers are known. Nothing is held for it: the
+/// servers' part of another check never waits for the desktops.
 pub struct Rest<'a> {
     cfg: Option<&'a Config>,
     paths: &'a Paths,
     limits: &'a Limits,
-    began: Instant,
     /// Why the servers' part got nothing from the hub.
     hub_error: Option<HubError>,
-    _lock: File,
 }
 
 /// What this client knows about the desktops after a check.
@@ -72,30 +69,25 @@ pub enum Seen {
 }
 
 impl<'a> Rest<'a> {
-    pub fn new(
-        cfg: &'a Config,
-        paths: &'a Paths,
-        limits: &'a Limits,
-        began: Instant,
-        hub_error: Option<HubError>,
-        lock: File,
-    ) -> Self {
-        Self { cfg: cfg.desktops.as_deref(), paths, limits, began, hub_error, _lock: lock }
+    pub fn new(cfg: &'a Config, paths: &'a Paths, limits: &'a Limits, hub_error: Option<HubError>) -> Self {
+        Self { cfg: cfg.desktops.as_deref(), paths, limits, hub_error }
     }
 
     /// Fetches and judges the desktops, and records their problems; `None` when this client reads none.
     ///
     /// # Errors
-    /// Local file problems; what the hub doesn't give is a HUB problem, not an error.
+    /// Local file problems, or another stix that hangs; what the hub doesn't give is a HUB problem, not
+    /// an error.
     pub fn desktops(self) -> Option<Result<Desktops>> {
         Some(self.check(self.cfg?))
     }
 
     fn check(&self, cfg: &Config) -> Result<Desktops> {
-        let paths = self.paths.of_desktops();
+        let (paths, limits) = (self.paths.of_desktops(), self.limits.of_desktops());
+        // Until it is recorded: two of these must not write what they found in the wrong order.
+        let _lock = fetch::lock(&paths, &limits, &|_| ())?;
         let now = SystemTime::now();
-        let time = self.limits.left(self.began, self.hub_error.as_ref());
-        let fetched = fetch::refresh(cfg, &paths, now, time, &|| ())?;
+        let fetched = fetch::refresh(cfg, &paths, now, limits.after(self.hub_error.as_ref()), &|| ())?;
         // The servers' part has that in the log already.
         let hub_away = matches!(self.hub_error, Some(HubError::Unreachable(_)));
         judged(cfg, &paths.log, fetched, now, !hub_away)
