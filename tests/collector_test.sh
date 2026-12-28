@@ -379,14 +379,11 @@ check "machine id: short" unknown "$(parse_machine_id <<<0123)"
 check "machine id: empty" unknown "$(parse_machine_id </dev/null)"
 
 # --- parse_gpu ---
-check "gpu nvidia max of all" 91 "$(parse_nvidia <<<$'12\n91\n40')"
-check "gpu nvidia idle" 0 "$(parse_nvidia <<<0)"
-check "gpu nvidia, each card" 91 "$(parse_nvidia 3 <<<$'12\n91\n[N/A]')"
-check "gpu nvidia, a card is missing" "" "$(parse_nvidia 3 <<<$'12\n91')"
-check "gpu nvidia, none that tells" none "$(parse_nvidia <<<$'[N/A]\n[Not Supported]')"
-check "gpu nvidia, one that doesn't tell" 12 "$(parse_nvidia <<<$'[N/A]\n12\n[Not Supported]')"
-for text in '' $'[N/A]\nerror 15' $'12\n[Unknown Error]' $'12\nUnable to talk to GPU 1' 'error 15' 101 -1 '1 2' '12 %'; do
-  check "gpu nvidia, not whole: $text" "" "$(parse_nvidia <<<"$text")"
+check "gpu nvidia, each card" $'0000:0a:00.0 12\n0000:0b:00.0 0\n0001:01:00.0 none\n0000:02:00.0 none' \
+  "$(parse_nvidia <<<$'00000000:0A:00.0, 12\n0000:0b:00.0, 0\n00000001:01:00.0, [N/A]\n00000000:02:00.0, [Not Supported]')"
+for text in '' 'No devices were found' '12' '00000000:01:00.0, 12 %' '00000000:01:00.0, 101' '00000000:01:00.0, [Unknown Error]' \
+  '00000000:01:00.0, [GPU requires reset]' 'Unable to determine the device handle for GPU0000:01:00.0: Unknown Error'; do
+  check "gpu nvidia, no use: $text" "" "$(parse_nvidia <<<"$text")"
 done
 check "gpu rocm" 5 "$(parse_gpu <<<'GPU[0]          : GPU use (%): 5')"
 check "gpu nothing" "" "$(parse_gpu </dev/null)"
@@ -407,11 +404,43 @@ done
 check "smart passed" ok "$(parse_smart_health <<<'SMART overall-health self-assessment test result: PASSED')"
 check "smart sas ok" ok "$(parse_smart_health <<<'SMART Health Status: OK')"
 check "smart failed" failed "$(parse_smart_health <<<'SMART overall-health self-assessment test result: FAILED!')"
-for text in 'SMART support is:     Unavailable - device lacks SMART capability.' \
-  '/dev/vda: Unable to detect device type' '/dev/sda: Unknown USB bridge [0x1234:0x5678 (0x100)]'; do
-  check "smart, nothing to ask: $text" none "$(parse_smart_health <<<"$text")"
-done
-check "smart no verdict" "" "$(parse_smart_health <<<'Smartctl open device: /dev/sda failed: Permission denied')"
+# These texts, but for "Permission denied", come from the source of smartctl 7.5 and not from a real machine.
+no_smart=('SMART support is:     Unavailable - device lacks SMART capability.' \
+  '/dev/vda: Unable to detect device type' '/dev/sda: Unknown USB bridge [0x1234:0x5678 (0x100)]' \
+  "SMART Disabled. Use option -s with argument 'on' to enable it." 'SMART support is:     Disabled' \
+  "Smartctl open device: /dev/sda failed: DELL or MegaRaid controller, please try adding '-d megaraid,N'" \
+  "AMCC/3ware controller, please try adding '-d 3ware,N'," \
+  "SMART support is: Unavailable - Packet Interface Devices [this device: CD/DVD] don't support ATA SMART")
+no_verdict=('Smartctl open device: /dev/a failed: Permission denied' \
+  'Read Device Identity failed: scsi error unsupported field in scsi command' 'Read Device Identity failed: empty IDENTIFY data' \
+  'Read NVMe SMART/Health Information (NSID 0xffffffff) failed: Input/output error' \
+  "SMART support is: Ambiguous - ATA IDENTIFY DEVICE words 82-83 don't show if SMART supported." \
+  "SMART support is: Unknown - Try option -s with argument 'on' to enable it." \
+  'SMART overall-health self-assessment test result: UNKNOWN!' \
+  "A mandatory SMART command failed: exiting. To continue, add one or more '-T permissive' options.")
+for text in "${no_smart[@]}"; do check "smart, nothing to ask: $text" none "$(parse_smart_health <<<"$text")"; done
+for text in "${no_verdict[@]}"; do check "smart no verdict: $text" "" "$(parse_smart_health <<<"$text")"; done
+while IFS='|' read -r want text; do
+  check "smart sas: $text" "$want" "$(parse_smart_health <<<"SMART Health Status: $text")"
+done <<'END'
+failed|Failure prediction threshold exceeded [asc=5d, ascq=0]
+failed|Hardware impending failure general hard drive failure [asc=5d, ascq=10]
+unclear|Failure prediction threshold exceeded (false) [asc=5d, ascq=ff]
+unclear|Warning - specified temperature exceeded [asc=b, ascq=1]
+END
+check "smart, a verdict after a remark" ok \
+  "$(parse_smart_health <<<"${no_verdict[4]}"$'\n''SMART overall-health self-assessment test result: PASSED')"
+# Which drive it is, by names that last: the links in /dev/disk/by-id, made up here.
+links=$'ata-A_1 ../../sda\nata-A_1-part1 ../../sda1\nwwn-0x5 ../../sda\nata-B ../../sdaa\nnvme-C ../../nvme0n1\nnvme-C-part1 ../../nvme0n1p1\nnvme-D ../../nvme01n1'
+while IFS='|' read -r what want; do
+  read -ra args <<<"$what"
+  check "drive names: $what" "$want" "$(drive_names "$links" "${args[@]}" | paste -sd' ')"
+done <<'END'
+/dev/sda -d sat|ata-A_1 wwn-0x5
+/dev/sdb -d sat|/dev/sdb -d sat
+/dev/nvme0 -d nvme|nvme-C
+/dev/sda -d megaraid,3|/dev/sda -d megaraid,3
+END
 
 # --- history ring ---
 old=$(printf 'history_%d_load=0.%d\n' 1 1 2 2 11 11 12 12)
@@ -526,6 +555,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
 # shellcheck disable=SC2030,SC2317,SC2329  # is_root is called by the probes
 probe() (
   set -euo pipefail
+  DRIVE_LINKS="$hang/links"
   PATH="$hang:$PATH" PROBE_SECONDS="${LIMIT:-20}" PROBE_GRACE=1 STATE_DIR="$hang" HUNG_FILE="$hang/hung" APT_CHECK="$hang/apt-check"
   APT_HISTORY="$hang/history.log"
   is_root() { true; }
@@ -557,7 +587,7 @@ stub systemctl 'echo a.service failed; sleep 60'
 stub journalctl 'echo "2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x"; sleep 60'
 stub last 'sleep 60'
 stub zpool 'echo "all pools are healthy"; sleep 60'
-stub nvidia-smi 'echo 12; sleep 60'
+stub nvidia-smi 'echo "00000000:01:00.0, 12"; sleep 60'
 stub ip 'echo "2: e    inet 10.0.0.1/24"; sleep 60'
 stub fail2ban-client 'echo "Jail list: sshd"; sleep 60'
 stub apt-check 'echo "0;0" >&2; sleep 60'
@@ -839,40 +869,65 @@ check "a stuck drive counts as the first hang" "unknown, asked b" "$(LIMIT=4 qui
 kill "$(cat "$hang/tool.pid")"; until [ "$(running tool)" = gone ]; do sleep 0.1; done
 drives a=PASSED b=PASSED keep
 check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart), asked $(asked), files $(stuck_files)"
-# A drive that --scan lists and that can't be opened (real text), or whose SMART command fails (made up
-# after smartctl's manual page), isn't one without SMART, and says nothing about the others.
-lost="Smartctl open device: /dev/a failed: No such device or address; exit 2"
-# shellcheck disable=SC2034  # read by name
-broken="A mandatory SMART command failed: exiting.; exit 4"
-# shellcheck disable=SC2034  # read by name
-lacks="SMART support is:     Unavailable - device lacks SMART capability.; exit 4"
-odd_drives() { # OF_A OF_B: what smartctl does for each
-  rm -f "$hang/smart" "$hang"/stuck.*
-  stub smartctl "say() { echo \"\${1%; exit *}\"; exit \"\${1##*exit }\"; }
-case \"\$*\" in --scan) printf '/dev/a -d scsi # x\n/dev/b -d scsi # x\n' ;; *dev/a*) say '$1' ;; *) say '$2' ;; esac"
+# What a drive's error means depends on whether it has ever given a verdict here. The errors are those above,
+# from the source of smartctl and not from a real machine.
+good="SMART Health Status: OK" fails="SMART overall-health self-assessment test result: FAILED!" lost="${no_verdict[0]}"
+# odd_drives OF_A OF_B [ROUND]: what smartctl says of each. A new day, and with `first` a new machine.
+odd_drives() {
+  rm -f "$hang"/stuck.*
+  [ "${3:-}" != first ] || rm -f "$hang/smart" "$hang/answered.smart"
+  [ ! -e "$hang/smart" ] || touch -d '2 days ago' "$hang/smart"
+  printf '%s\n' "$1" > "$hang/of_a"; printf '%s\n' "$2" > "$hang/of_b"
+  stub smartctl "case \"\$*\" in --scan) printf '/dev/sda -d scsi # x\n/dev/sdb -d scsi # x\n' ;; *dev/sda*) cat '$hang/of_a'; exit 4 ;; *) cat '$hang/of_b'; exit 2 ;; esac"
 }
-good="SMART Health Status: OK; exit 0"
-while IFS='|' read -r what a b want; do
-  odd_drives "${!a}" "${!b}"
-  check "smart: $what" "$want" "$(probe smart), kept $(kept)"
-done <<'END'
-one of two can't be opened|good|lost|unknown, kept no
-one of two can't be read|broken|good|unknown, kept no
-none can be opened|lost|lost|unknown, kept no
-one can't be opened, the other has none|lost|lacks|unknown, kept no
-one has none|good|lacks|healthy, kept healthy
-none has any|lacks|lacks|not_present, kept not_present
-END
-fails="SMART overall-health self-assessment test result: FAILED!; exit 8"
-odd_drives "$good" "$fails"
-check "smart: a drive fails" "warning, kept warning" "$(probe smart), kept $(kept)"
-for now in "$lost" "$broken"; do
-  odd_drives "$good" "$now"
-  echo warning > "$hang/smart"; touch -d '2 days ago' "$hang/smart"
-  check "smart: a day later it only gives errors" "unknown" "$(probe smart)"
+noted() { HUNG_FILE="$hang/hung" probes_failed; }
+one_smart() { : > "$hang/hung"; echo "$(probe smart), kept $(kept), noted $(noted)"; }
+for text in "${no_verdict[@]}"; do
+  odd_drives "$good" "$text" first
+  check "smart: one never gave a verdict: $text" "healthy, kept healthy, noted " "$(one_smart)"
+  odd_drives "$good" "$good"; probe smart > /dev/null
+  odd_drives "$good" "$text"
+  check "smart: one gives no verdict any more: $text" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+  odd_drives "$fails" "$text"
+  check "smart: and the other one fails: $text" "warning, kept healthy, noted " "$(one_smart)"
 done
-odd_drives "$lost" "$fails"
-check "smart: a failing one beside a lost one" "warning, kept no" "$(probe smart), kept $(kept)"
+for text in "${no_smart[@]}"; do
+  odd_drives "$good" "$text" first
+  check "smart: one has none: $text" "healthy, kept healthy, noted " "$(one_smart)"
+  odd_drives "$good" "$good"; probe smart > /dev/null
+  odd_drives "$good" "$text"
+  check "smart: one has none any more: $text" "healthy, kept healthy, noted " "$(one_smart)"
+done
+odd_drives "$lost" "${no_smart[0]}" first
+check "smart: no drive has ever told" "not_present, kept not_present, noted " "$(one_smart)"
+odd_drives "$good" "$fails" first
+check "smart: a drive fails" "warning, kept warning, noted " "$(one_smart)"
+odd_drives "$good" "$lost"
+check "smart: a day later it only gives errors" "unknown, kept warning, noted smart:smartctl" "$(one_smart)"
+odd_drives "$good" "SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]" first
+check "smart: a warning is no failure, and not well" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
+# The result of an older stix, which didn't note the drives, doesn't keep them from being asked.
+odd_drives "$good" "$good" first; echo healthy > "$hang/smart"; stub smartctl 'exit 1'
+check "smart: after an upgrade the drives are asked at once" "unknown" "$(probe smart)"
+# After a reboot sda is the drive that never told, and sdb the one that did.
+mkdir "$hang/links"
+odd_drives "$good" "$lost" first; ln -s ../../sda "$hang/links/ata-ONE"; ln -s ../../sdb "$hang/links/ata-TWO"
+probe smart > /dev/null
+check "smart: noted by its lasting name" "ata-ONE" "$(cat "$hang/answered.smart")"
+ln -sfn ../../sdb "$hang/links/ata-ONE"; ln -sfn ../../sda "$hang/links/ata-TWO"
+odd_drives "$lost" "$good"
+check "smart: they have changed names" "healthy, kept healthy, noted " "$(one_smart)"
+odd_drives "$good" "$lost"
+check "smart: and the one that told is lost" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+# Taken out: its error is no matter any more, and its mark goes.
+stub smartctl "case \"\$*\" in --scan) echo '/dev/sda -d scsi' ;; *) echo '$good' ;; esac"
+check "smart: the lost one is taken out" "healthy, kept healthy, noted " "$(one_smart)"
+check "smart: only the other is noted now" "ata-TWO" "$(cat "$hang/answered.smart")"
+rm -r "$hang/links"
+# Two that hang end the round; what is known of the one after them stays.
+drives a=PASSED b=PASSED c=PASSED; probe smart > /dev/null
+drives a=hang b=hang c=PASSED; LIMIT=1 probe smart > /dev/null
+check "smart: a round that ended early forgets no drive" "/dev/a -d sat /dev/b -d sat /dev/c -d sat" "$(paste -sd' ' "$hang/answered.smart")"
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
 check "tool in time" healthy "$(probe zfs)"
@@ -910,9 +965,9 @@ stub nvidia-smi 'echo "Failed to initialize NVML: error 15"; exit 15'
 check "gpu: nvidia-smi fails" unknown "$(probe gpu)"
 stub nvidia-smi 'echo "Failed to initialize NVML: error 15"'
 check "gpu: nvidia-smi fails and ends well" unknown "$(probe gpu)"
-stub nvidia-smi 'echo 12; echo 34; echo "a warning" >&2; exit 14'
+stub nvidia-smi 'echo "00000000:01:00.0, 12"; echo "00000000:02:00.0, 34"; echo "a warning" >&2; exit 14'
 check "gpu: nvidia-smi answers and ends with an error" 34 "$(probe gpu)"
-stub nvidia-smi 'echo 12'
+stub nvidia-smi 'echo "00000000:01:00.0, 12"'
 check "gpu: nvidia-smi answers" 12 "$(probe gpu)"
 stub fail2ban-client 'echo "Failed to access socket path"; exit 255'
 check "fail2ban: the server doesn't answer" unknown "$(probe fail2ban)"
@@ -926,37 +981,58 @@ stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" 
 check "fail2ban: a jail without its count" unknown "$(probe fail2ban)"
 stub fail2ban-client 'printf "Status\n|- Number of jail:\t0\n\`- Jail list:\t\n"'
 check "fail2ban: no jails" "banned 0" "$(probe fail2ban)"
-# Two cards, as the driver has them, and a made-up nvidia-smi that can ask only one of them.
-mkdir -p "$hang/cards/0000:01:00.0" "$hang/cards/0000:02:00.0"
-stub nvidia-smi 'echo 34; echo "Unable to determine the device handle for GPU0000:02:00.0: Unknown Error" >&2; exit 15'
-check "gpu: one of two cards gives no answer" unknown "$(NVIDIA_CARDS="$hang/cards" probe gpu)"
-stub nvidia-smi 'echo 34; echo 56; echo "WARNING: infoROM is corrupted at gpu 0000:02:00.0" >&2; exit 14'
-check "gpu: both answer, and it ends with an error" 56 "$(NVIDIA_CARDS="$hang/cards" probe gpu)"
-stub nvidia-smi 'echo 12'
+# Two cards, as the driver has them, and a made-up nvidia-smi that can ask only one of them. The other one
+# counts when it has told before; one that never did can be left out on purpose.
+mkdir -p "$hang/cards/0000:01:00.0" "$hang/cards/0000:0a:00.0"
+two() { NVIDIA_CARDS="$hang/cards" probe gpu; }
+one_of_two='echo "00000000:01:00.0, 34"; echo "Unable to determine the device handle for GPU0000:0A:00.0: Unknown Error" >&2; exit 15'
+rm -f "$hang/answered.gpu_util"; stub nvidia-smi "$one_of_two"
+check "gpu: one of two cards has never told" 34 "$(two)"
+check "gpu: nor the next time" 34 "$(two)"
+stub nvidia-smi 'echo "00000000:01:00.0, 34"; echo "00000000:0A:00.0, 56"; echo "WARNING: infoROM is corrupted at gpu 0000:0A:00.0" >&2; exit 14'
+check "gpu: both answer, and it ends with an error" 56 "$(two)"
+stub nvidia-smi "$one_of_two"
+check "gpu: one of two cards gives no answer any more" unknown "$(two)"
+check "gpu: nor the next time, and it still counts" unknown "$(two)"
+stub nvidia-smi 'echo "00000000:01:00.0, 34"; echo "00000000:0A:00.0, [GPU requires reset]"'
+check "gpu: one of two cards has an error for its use" unknown "$(two)"
+stub nvidia-smi 'echo "00000000:01:00.0, 34"; echo "00000000:0A:00.0, [N/A]"'
+check "gpu: one of two cards has no use to tell" 34 "$(two)"
+stub nvidia-smi "$one_of_two"; rm -r "$hang/cards/0000:0a:00.0"
+check "gpu: the driver doesn't have the lost one any more" 34 "$(two)"
+check "gpu: its mark is gone" "0000:01:00.0" "$(cat "$hang/answered.gpu_util")"
+rm -f "$hang/answered.gpu_util"
+stub nvidia-smi 'echo "00000000:01:00.0, 12"'
 # journalctl leaves out a file that is cut off or damaged (real texts) and ends well. That matters only
 # when the file is newer than what was found, or than the hour that is asked about.
 damaged() { # WRITTEN TEXT READING: with such a file, last written then
   : > "$hang/hung"; : > "$hang/a b.journal"; touch -d "$1" "$hang/a b.journal"
   stub last 'exit 0'
-  stub journalctl "echo \"Journal file $hang/a b.journal $2, ignoring file.\" >&2
+  stub journalctl "echo \"${2//FILE/$hang/a b.journal}\" >&2
 case \"\$*\" in *'-t sudo'*) echo '2026-12-17T22:19:58+02:00 h sudo[1]: a : COMMAND=/bin/x' ;;
   *'-t sshd-session _UID'*) echo '2026-12-17T22:19:58+02:00 h sshd[1]: x' ;; *MESSAGE*) cat '$hang/accepted' ;; esac
 case \"\$*\" in *'-n 1 '*) echo booted ;; esac"
   probe "$3"
 }
-for how in "is truncated" corrupted; do
-  check "a file that $how is newer: logins" unknown "$(damaged '10 minutes ago' "$how" failed_logins)"
+# The last two texts come from the source of systemd 259 and not from a real machine.
+for how in "Journal file FILE is truncated, ignoring file." "Journal file FILE corrupted, ignoring file." \
+  "Journal file FILE uses an unsupported feature, ignoring file." \
+  "An error was encountered while opening journal file or directory FILE, ignoring file: Input/output error"; do
+  check "newer, $how: logins" unknown "$(damaged '10 minutes ago' "$how" failed_logins)"
   check "it is noted" "failed_logins:journalctl" "$(HUNG_FILE="$hang/hung" probes_failed)"
-  check "a file that $how is newer: sudo" unknown "$(damaged 2026-12-17T20:30:00Z "$how" sudo)"
-  check "a file that $how is newer: last login" unknown "$(damaged 2026-12-17T20:30:00Z "$how" last_login)"
-  check "a file that $how is older: logins" 0 "$(damaged '2 hours ago' "$how" failed_logins)"
-  check "a file that $how is older: sudo" "a 2026-12-17T20:19:58Z" "$(damaged 2026-12-17T20:00:00Z "$how" sudo)"
-  check "a file that $how is older: last login" "admin 2026-12-17T20:19:58Z" \
+  check "newer, $how: sudo" unknown "$(damaged 2026-12-17T20:30:00Z "$how" sudo)"
+  check "newer, $how: last login" unknown "$(damaged 2026-12-17T20:30:00Z "$how" last_login)"
+  check "older, $how: logins" 0 "$(damaged '2 hours ago' "$how" failed_logins)"
+  check "older, $how: sudo" "a 2026-12-17T20:19:58Z" "$(damaged 2026-12-17T20:00:00Z "$how" sudo)"
+  check "older, $how: last login" "admin 2026-12-17T20:19:58Z" \
     "$(damaged 2026-12-17T20:00:00Z "$how" last_login)"
   check "and is not noted" "" "$(HUNG_FILE="$hang/hung" probes_failed)"
 done
 : > "$hang/accepted"
-check "no login found, and an old damaged file" unknown "$(damaged 2020-01-01T00:00:00Z corrupted last_login)"
+check "no login found, and an old damaged file" unknown "$(damaged 2020-01-01T00:00:00Z "Journal file FILE corrupted, ignoring file." last_login)"
+mkdir "$hang/folder"; touch -d 2020-01-01 "$hang/folder"
+check "a folder of the journal can't be opened, however old" unknown \
+  "$(damaged '2 hours ago' "An error was encountered while opening journal file or directory $hang/folder, ignoring file: Permission denied" failed_logins)"
 rm "$hang/hung"
 stub ip 'exit 1'
 check "ips: ip fails" unknown "$(probe ips)"
@@ -1024,7 +1100,7 @@ silent() (
 rm -f "$hang"/stuck.* "$hang/last" "$hang"/answered.*
 mkdir -p "$hang/there" "$hang/pci/a" "$hang/pci/b"; : > "$hang/pci/empty"
 here_is="$hang/there" gone="$hang/not_there"
-stub zpool 'echo "all pools are healthy"'; stub systemctl 'exit 0'; stub ip 'exit 0'; stub nvidia-smi 'echo 12'
+stub zpool 'echo "all pools are healthy"'; stub systemctl 'exit 0'; stub ip 'exit 0'; stub nvidia-smi 'echo "00000000:01:00.0, 12"'
 check "all answered: nothing is noted" "" "$(silent zfs failed_units ips gpu root_pct)"
 for tool in zpool systemctl ip df; do stub "$tool" 'exit 1'; done
 check "each reading with its tool, once" "zfs:zpool failed_units:systemctl root_pct:df ips:ip" \
@@ -1056,13 +1132,13 @@ check "nvidia-smi, the driver isn't loaded" "" "$(card "$gone" never)"
 stub nvidia-smi 'echo "No devices were found"; exit 6'
 check "nvidia-smi finds no device" "" "$(card "$here_is" never)"
 for text in '[N/A]' '[Not Supported]'; do
-  stub nvidia-smi "echo '$text'"
+  stub nvidia-smi "echo '00000000:01:00.0, $text'"
   check "a card that doesn't tell its use: $text" "" "$(card "$here_is" never)"
 done
-stub nvidia-smi 'echo 12'
+stub nvidia-smi 'echo "00000000:01:00.0, 12"'
 check "a card that does" "" "$(card "$here_is" never)"
 for text in '[N/A]' '[Not Supported]'; do
-  stub nvidia-smi "echo '$text'"
+  stub nvidia-smi "echo '00000000:01:00.0, $text'"
   check "and then no more: $text" "" "$(card "$here_is")"
 done
 for text in 'No devices were found' 'NVIDIA-SMI has failed'; do
@@ -1104,6 +1180,21 @@ no samples||history
 EOF
 printf 'history_1_zfs=healthy\n' > "$hang/history"; STATE_DIR="$hang" answered_before
 check "a mark that was removed stays away" "history" "$(marks)"
+# Something else in the place of the samples is left alone.
+for odd in link pipe large folder; do
+  rm -rf "$hang"/answered.* "$hang/history"
+  printf 'history_1_zfs=healthy\n' > "$hang/samples"
+  case "$odd" in
+    link) ln -s samples "$hang/history" ;;
+    pipe) mkfifo "$hang/history" ;;
+    large) { cat "$hang/samples"; head -c 1000000 /dev/zero; } > "$hang/history" ;;
+    folder) mkdir "$hang/history" ;;
+  esac
+  # shellcheck disable=SC2016  # the inner bash's own arguments
+  timeout 20 bash -c '. "$1"; STATE_DIR="$2"; answered_before' x "$here/../scripts/collect_vitals.sh" "$hang"
+  check "after an upgrade: the samples are a $odd" "history" "$(marks)"
+done
+rm -rf "$hang/history" "$hang/samples"
 rm -f "$hang"/answered.* "$hang/history"
 # The journal: one that isn't there is no failure; one that can't be asked is.
 stub last 'exit 0'

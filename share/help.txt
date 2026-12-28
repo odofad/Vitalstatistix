@@ -340,7 +340,9 @@ SMART - a drive says it is failing
   On the server: `sudo smartctl -H /dev/sdX` for each drive. Plan to replace the failing
   one soon. SMART is checked once a day, and only where `smartctl` is installed. If a
   server's details say "not checked" and it has real drives, run
-  `sudo apt install smartmontools` there.
+  `sudo apt install smartmontools` there. If it is installed, smartctl can't read those drives: the
+  same `sudo smartctl -H /dev/sdX` says why. A drive that it has never been able to read is left
+  out, and the others are still checked.
 
 DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),
@@ -361,7 +363,8 @@ CHECK - a check on the server hung, or keeps failing (one line per tool)
   names it. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
   When something is no longer in use here on purpose, such as a graphics card that a virtual machine
   has now, or ZFS, remove the tool, or tell stix to forget that it ever worked, with
-  `sudo rm /var/lib/stix/answered.gpu_util` (for ZFS answered.zfs, for fail2ban answered.fail2ban).
+  `sudo rm /var/lib/stix/answered.gpu_util` (for ZFS answered.zfs, for fail2ban answered.fail2ban,
+  for a drive answered.smart).
   With a program's name in place of a tool, the file with its health can't be read; the server's
   page says why.
 

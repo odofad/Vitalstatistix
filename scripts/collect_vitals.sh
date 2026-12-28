@@ -70,6 +70,7 @@ WEB_MAX=20
 WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
+HISTORY_FILE_MAX=1000000
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
 # if it ignores that. The client's text names the seconds: PROBE_SECONDS in
 # src/status/rules.rs, to be changed together. A tool that hangs would otherwise hold up this run and every later one.
@@ -95,6 +96,7 @@ AMD_NODE=/dev/kfd
 FAIL2BAN_SOCKET=/run/fail2ban/fail2ban.sock
 PCI_DEVICES=/sys/bus/pci/devices
 NVIDIA_CARDS=/proc/driver/nvidia/gpus
+DRIVE_LINKS=/dev/disk/by-id
 UPTIME=/proc/uptime
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
@@ -412,15 +414,34 @@ no_answer() {
 }
 
 # Whether the tool of READING has ever given a value here: then there is something to check on this machine,
-# and an error from the tool is a failure, whatever else speaks for "there is nothing".
+# and an error from the tool is a failure, whatever else speaks for "there is nothing". The file can hold more:
+# a line for each drive or graphics card that has given one.
 has_answered() { [ -e "$STATE_DIR/answered.$1" ]; }
 answered() { has_answered "$1" || { : > "$STATE_DIR/answered.$1"; } 2>/dev/null || true; }
+# one_answered READING ID...: whether one of these is among those lines. By the names alone: it never leaves
+# this machine.
+one_answered() {
+  local file="$STATE_DIR/answered.$1" id
+  shift
+  for id in "$@"; do ! grep -qxF -e "$id" "$file" 2>/dev/null || return 0; done
+  return 1
+}
+# those_answered READING LINES: these lines and no others from now on. Written only when that changes something.
+those_answered() {
+  local file="$STATE_DIR/answered.$1" lines
+  lines=$(sort -u <<<"$2" | sed '/^$/d')
+  if [ -e "$file" ] && [ "$(cat "$file" 2>/dev/null)" = "$lines" ]; then return 0; fi
+  { printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+}
 
 # Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
-# because an admin can remove a mark.
+# because an admin can remove a mark. Only stix writes that file, so whatever else is there is left alone.
 answered_before() {
-  local reading
+  local reading samples="$STATE_DIR/history"
   ! has_answered history || return 0
+  if [ -L "$samples" ] || [ ! -f "$samples" ] || [ "$(stat -c %s "$samples" 2>/dev/null || echo 0)" -gt "$HISTORY_FILE_MAX" ]; then
+    samples=/dev/null
+  fi
   while read -r reading; do
     answered "$reading"
   done < <(awk '
@@ -432,7 +453,7 @@ answered_before() {
         at[key] = n; newest[key] = value
       }
       END { for (key in newest) if (newest[key] ~ /^([0-9]+|healthy|not_healthy|banned [0-9]+)$/) print key }
-    ' "$STATE_DIR/history" 2>/dev/null)
+    ' "$samples" 2>/dev/null)
   answered history
 }
 
@@ -604,18 +625,17 @@ parse_sudo() {
   printf '%s\n' "$out"
 }
 
-# `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits`: the highest GPU use in %, or
-# nothing when any line is something else, such as an error text, or when there are fewer lines than
-# CARDS. A GPU that doesn't tell its use has "[N/A]" there, or "[Not Supported]"; `none` when that is all
-# of them.
-parse_nvidia() { # [CARDS]
-  awk -v cards="${1:-0}" '
-       /^[ \t]*$/ { next }
-       { told++ }
-       /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { mute = 1; next }
-       /^[ \t]*[0-9]+[ \t]*$/ && $1 + 0 <= 100 { if (best == "" || $1 + 0 > best) best = $1 + 0; next }
-       { bad = 1 }
-       END { if (!bad && told >= cards + 0) print (best != "" ? best : mute ? "none" : "") }'
+# `nvidia-smi --query-gpu=pci.bus_id,utilization.gpu --format=csv,noheader,nounits`: a line `<card> <use in %>`
+# for each card that tells its use, `<card> none` for one that has none to tell ("[N/A]" or "[Not
+# Supported]"). Nothing for the others, nor for an error text. A card's name is that of its folder in
+# NVIDIA_CARDS: 00000000:0A:00.0 is 0000:0a:00.0 there.
+parse_nvidia() {
+  awk -F', *' '
+       { card = tolower($1); gsub(/[ \t]/, "", card); use = $2; gsub(/^[ \t]+|[ \t]+$/, "", use) }
+       NF != 2 || card !~ /^[0-9a-f]+:[0-9a-f]+:[0-9a-f]+\.[0-9a-f]+$/ { next }
+       { sub(/^0000/, "", card); if (card ~ /^:/) card = "0000" card }
+       use ~ /^[0-9]+$/ && use + 0 <= 100 { print card, use + 0 }
+       use == "[N/A]" || use == "[Not Supported]" { print card, "none" }'
 }
 
 # `rocm-smi --showuse`: the highest GPU use in %, or nothing.
@@ -637,13 +657,31 @@ parse_banned() {
              END { exit !found }'
 }
 
-# `smartctl -H`: ok, failed, `none` for a drive without SMART or that smartctl has no way to ask, or
-# nothing when it gave no verdict.
+# `smartctl -H`: ok, failed, `none` for a drive without SMART, with SMART switched off, or that smartctl has
+# no way to ask, `unclear` for a warning of a SAS drive that doesn't say that it will fail (such as its
+# temperature), or nothing when it gave no verdict. A SAS drive that will fail says asc=5d; "(false)" is a test.
 parse_smart_health() {
-  awk '/FAILED/ { v = "failed"; exit }
+  awk '/FAILED/ || /SMART Health Status: .*\[asc=5d,/ && !/\(false\)/ { v = "failed"; exit }
        /PASSED|SMART Health Status: OK/ { v = "ok" }
-       v == "" && /lacks SMART capability|Unable to detect device type|Unknown USB bridge/ { v = "none" }
+       v == "" && /SMART Health Status: ./ { v = "unclear" }
+       v == "" && /SMART support is: +(Unavailable|Disabled)|SMART Disabled|Unable to detect device type|Unknown USB bridge|please try adding .-d / { v = "none" }
        END { if (v != "") print v }'
+}
+
+# The lasting names of the drive that these arguments of `smartctl` stand for, one a line. LINKS: what links to
+# what in DRIVE_LINKS. sda can be another drive after a reboot, so its own name counts only when it has no
+# other. So do the arguments when they pick one drive behind a controller (`-d megaraid,3`). An NVMe drive is
+# nvme0 for smartctl, and the links lead to nvme0n1.
+drive_names() { # LINKS ARGUMENT...
+  local links="$1" names=""
+  shift
+  case " $* " in
+    *,*) ;;
+    *) names=$(awk -v drive="${1##*/}" '
+         { to = $2; sub(/.*\//, "", to) }
+         to == drive || (drive ~ /^nvme[0-9]+$/ && to ~ ("^" drive "n[0-9]+$")) { print $1 }' <<<"$links") ;;
+  esac
+  printf '%s\n' "${names:-$*}"
 }
 
 # Old history block on stdin -> the same samples one step older, at most
@@ -692,16 +730,20 @@ journal_there() {
 }
 
 # journal_whole SINCE: whether journalctl could read every journal file that was written to after SINCE, in
-# epoch seconds. It leaves out one that is cut off or damaged, says so (see `journal`), and ends well. An
-# older one is no matter: what is asked for isn't in it.
+# epoch seconds. It leaves out one that is cut off or damaged, that a newer systemd wrote or that it can't open,
+# says so (see `journal`), and ends well. An older one is no matter: what is asked for isn't in it. A folder that
+# it can't open always is, because its time says nothing about the files in it.
 journal_whole() {
   local line path written
   while IFS= read -r line; do
-    path="${line#Journal file }"; path="${path%, ignoring file.}"
-    path="${path% is truncated}"; path="${path% corrupted}"
+    path="${line#Journal file }"; path="${path#An error was encountered while opening journal file or directory }"
+    path="${path%, ignoring file[.:]*}"
+    path="${path% is truncated}"; path="${path% corrupted}"; path="${path% uses an unsupported feature}"
+    [ ! -d "$path" ] || return 1
     written=$(stat -c %Y -- "$path" 2>/dev/null) || continue
     [ "$written" -lt "$1" ] || return 1
-  done < <(grep '^Journal file .*, ignoring file\.$' "$HUNG_FILE" 2>/dev/null)
+  done < <(grep -E '^(Journal file .*, ignoring file\.$|An error was encountered while opening journal file or directory .*, ignoring file: )' \
+    "$HUNG_FILE" 2>/dev/null)
 }
 
 # _UID=0: any user can log as "sshd", but sshd writes these lines from a process of root's.
@@ -827,17 +869,41 @@ has_card() {
   done
 }
 
+# The highest use among these lines of `parse_nvidia`, `none` when no card has one to tell, or nothing: also
+# when a card that the driver has gave none, and has told its use before. One that never did can be left out
+# on purpose. What a card told is kept for as long as the driver has it.
+nvidia_use() { # LINES
+  local card use best="" mute="" lost="" known="" there=""
+  while read -r card use; do
+    case "$use" in
+      '') ;;
+      none) mute=none ;;
+      *) known+="$card"$'\n'; [ "$use" -le "${best:--1}" ] || best=$use ;;
+    esac
+  done <<<"$1"
+  for card in "$NVIDIA_CARDS"/*; do
+    [ -e "$card" ] || continue
+    there=yes card="${card##*/}"
+    one_answered gpu_util "${card,,}" || continue
+    known+="${card,,}"$'\n'
+    grep -q "^${card,,} " <<<"$1" || lost=yes
+  done
+  if [ -n "$best" ] || has_answered gpu_util; then
+    [ -n "$there" ] || known+=$(cat "$STATE_DIR/answered.gpu_util" 2>/dev/null || true)
+    those_answered gpu_util "$known"
+  fi
+  [ -n "$lost" ] || echo "${best:-$mute}"
+}
+
 # A card can be there without anything to ask: it doesn't tell its use, or its driver isn't loaded, as with
 # another driver or in a container. The driver's device tells that, and whether there was ever a number.
 probe_gpu() {
-  local out="" said tool vendor node there="" card cards=0
+  local out="" said tool vendor node there=""
   if command -v nvidia-smi >/dev/null 2>&1; then
-    # It can end with an error and still have told all: its lines decide, not its exit status. A card that
-    # it can't ask may have none, so there must be one for each card that the driver has.
+    # It can end with an error and still have told all: its lines decide, not its exit status.
     tool=nvidia-smi vendor=0x10de node="$NVIDIA_NODE"
-    for card in "$NVIDIA_CARDS"/*; do [ ! -e "$card" ] || cards=$((cards + 1)); done
-    said=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits) || said=""
-    out=$(parse_nvidia "$cards" <<<"$said")
+    said=$(run nvidia-smi --query-gpu=pci.bus_id,utilization.gpu --format=csv,noheader,nounits) || said=""
+    out=$(nvidia_use "$(parse_nvidia <<<"$said")")
     case "$said" in *"No devices were found"*) node="" ;; esac
   elif command -v rocm-smi >/dev/null 2>&1; then
     tool=rocm-smi vendor=0x1002 node="$AMD_NODE"
@@ -994,32 +1060,41 @@ judged_failed() {
 # hangs is passed over, but the second one ends the round, so a hung controller costs two
 # limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
 # `unknown`, unless a drive that answered has failed, and that result is not kept: the next
-# run asks again.
+# run asks again. So does an error from a drive that has given a verdict before. One that never did may have
+# none to give, whatever the error says, and the others decide. `answered.smart` holds the drives that did, for
+# as long as --scan lists them. Without it, as after an upgrade, the kept result doesn't count.
 probe_smart() {
-  local result="$STATE_DIR/smart" line drives verdict checked=0 failed=0 hung=0 silent=0
-  local -a args
+  local result="$STATE_DIR/smart" line drives verdict links before known="" checked=0 failed=0 hung=0 silent=0
+  local -a args names
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  if [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
+  if has_answered smart && [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
     cat "$result"; return
   fi
   drives=$(MUST_SUCCEED=1 run smartctl --scan) || { no_answer smart smartctl; echo unknown; return; }
+  links=$(find "$DRIVE_LINKS" -type l -printf '%f %l\n' 2>/dev/null || true)
   while read -r line; do
     line="${line%%#*}"
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
+    mapfile -t names < <(drive_names "$links" "${args[@]}")
+    before=""
+    if one_answered smart "${names[@]}"; then before=yes; known+=$(printf '%s\n' "${names[@]}")$'\n'; fi
+    [ "$hung" -lt 2 ] || continue
     verdict=$(TOOL_SUBJECT="${args[*]}" run smartctl -H "${args[@]}" | parse_smart_health) || {
       hung=$((hung + 1))
-      [ "$hung" -lt 2 ] || break
       continue
     }
     case "$verdict" in
       ok) checked=$((checked + 1)) ;;
       failed) checked=$((checked + 1)); failed=1 ;;
-      none) ;;
-      *) silent=1 ;; # It is there, and can't be opened or read.
+      unclear) silent=1 ;;
+      none) continue ;;
+      *) [ -z "$before" ] || silent=1; continue ;;
     esac
+    known+=$(printf '%s\n' "${names[@]}")$'\n'
   done <<<"$drives"
+  those_answered smart "$known"
   if [ "$failed" -eq 1 ]; then verdict=warning
   elif [ "$((hung + silent))" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
   elif [ "$checked" -gt 0 ]; then verdict=healthy

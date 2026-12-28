@@ -27,8 +27,11 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
-- `answered.<reading>`: empty; `zfs`, `gpu_util` or `fail2ban` has had a value on this machine, so an
-  error from its tool is a failure. The one for `zfs` goes when there are no pools any more. An admin
+- `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
+  error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
+  use, its place on the PCI bus; `answered.smart` the names of each drive that has given a verdict, those in
+  `/dev/disk/by-id` where there are any, and is there, perhaps empty, once the drives were asked. The others
+  are empty. The one for `zfs` goes when there are no pools any more. An admin
   can delete one, for what is no longer in use. `answered.history`: they have been filled once from
   the samples of an older version.
 - `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
