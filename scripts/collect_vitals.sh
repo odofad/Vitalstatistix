@@ -437,11 +437,15 @@ parse_zfs() {
 
 # `last -w --time-format iso`: "user <time as printed>" for the newest real
 # login, or nothing. The time is the first ISO field, wherever host sits.
+# With the argument `ssh` a login over SSH has " ssh" after it: on a pseudo terminal, from a machine.
+# A window on the screen has ":0" there, and tmux and screen names with other signs in them.
 parse_last_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " 'NF == 0 { next }
+  awk -v service=" $SERVICE_ACCOUNTS " -v mark="${1:-}" 'NF == 0 { next }
        index(service, " " $1 " ") || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
-       { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
+       { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) {
+           over = mark == "ssh" && i > 3 && $2 ~ /^(pts\/|ssh)/ && $3 ~ /^[0-9A-Za-z][0-9A-Za-z.:%_-]*$/
+           print $1, $i (over ? " ssh" : ""); exit } }'
 }
 
 # What says that someone logged in, for journalctl: logind's record of a new session, whatever
@@ -461,8 +465,9 @@ LOGIN_RECORDS=(_SYSTEMD_UNIT=systemd-logind.service MESSAGE_ID=8d45620c1a4348dbb
 # process that logged the user in; over SSH, sshd's "Accepted" line has that number as its _PID.
 # With the argument `graphical` only a session on a graphical screen counts, which logind calls x11,
 # wayland or mir: that is what a display manager opens for a person.
+# With `ssh` a login over SSH has " ssh" after it: one of which sshd's line is there, just before it.
 parse_session_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " -v graphical="${1:-}" '
+  awk -v service=" $SERVICE_ACCOUNTS " -v graphical="$([ "${1:-}" != graphical ] || echo yes)" -v mark="$([ "${1:-}" != ssh ] || echo yes)" '
        function field(name) {
          if (!match($0, "\"" name "\" ?: ?\"([^\"\\\\]|\\\\\\\\)*\"")) return ""
          name = substr($0, RSTART, RLENGTH - 1); sub(/^"[^"]*" ?: ?"/, "", name)
@@ -470,10 +475,21 @@ parse_session_login() {
        }
        { user = field("USER_ID"); class = field("CLASS"); at = substr(field("__REALTIME_TIMESTAMP"), 1, 10)
          if (graphical && field("TYPE") !~ /^(x11|wayland|mir)$/) next
-         if (user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
-             word[2] ~ /^(publickey|password|keyboard-interactive.*)$/) { user = word[4]; class = "user" }
-         if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) { print user, "@" at; exit }
-       }'
+         by_sshd = user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
+             word[2] ~ /^(publickey|password|keyboard-interactive.*)$/
+         if (by_sshd) { user = word[4]; class = "user" }
+         if (found != "") {
+           if (at != "" && at < since - 120) exit
+           if (by_sshd && field("_PID") == leader) { found = found " ssh"; exit }
+           next
+         }
+         if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) {
+           found = user " @" at; since = at; leader = field("LEADER")
+           if (mark && by_sshd) found = found " ssh"
+           if (!mark || by_sshd || leader == "") exit
+         }
+       }
+       END { if (found != "") print found }'
 }
 
 # apt history log(s), oldest first: local "YYYY-MM-DD HH:MM:SS" of the newest
@@ -613,15 +629,16 @@ probe_sudo() {
 journal_login() {
   local how="$1" fields=MESSAGE,USER_ID,CLASS
   shift
-  [ -z "$how" ] || fields+=,TYPE
+  case "$how" in graphical) fields+=,TYPE ;; ssh) fields+=,LEADER,_PID ;; esac
   IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
     --output-fields="$fields" "$@" | parse_session_login "$how") || wait "$!"
 }
 
 # On a desktop: the last person at the login screen, whoever came over SSH since. Only when there was
-# none, whoever a server would name.
+# none, whoever a server would name, and then with " ssh" after it when that was over SSH.
 probe_last_login() {
-  local line="" user when
+  local line="" user when how="" over=""
+  [ "${STIX_ROLE:-}" != desktop ] || how=ssh
   if [ "${STIX_ROLE:-}" = desktop ] && command -v journalctl >/dev/null 2>&1; then
     journal_login graphical "${LOGIN_RECORDS[@]:0:2}" || { echo unknown; return; }
   fi
@@ -629,19 +646,20 @@ probe_last_login() {
   elif command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
     # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
-    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login) \
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login "$how") \
       || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    journal_login "" "${LOGIN_RECORDS[@]}" || { echo unknown; return; }
+    journal_login "$how" "${LOGIN_RECORDS[@]}" || { echo unknown; return; }
     [ -n "$line" ] || [ -n "$(run journalctl -q -n 1 --no-pager -o cat)" ] || { echo unknown; return; }
   elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
     echo unknown; return
   fi
   [ -n "$line" ] || { echo none; return; }
+  [ "$line" = "${line% ssh}" ] || { line="${line% ssh}"; over=" ssh"; }
   user="${line%% *}"
   when=$(utc_iso "${line#* }")
-  echo "$user ${when:-unknown}"
+  echo "$user ${when:-unknown}$over"
 }
 
 # The older log only when the newer one has no upgrade.
@@ -1954,7 +1972,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local uptime_h ips hung current history_old history_count ring
+  local uptime_h ips hung login current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
@@ -2026,7 +2044,9 @@ main() {
     printf '%s\n' "$current"
     kv uptime "$uptime_h"
     kv ips "$ips"
-    kv last_login "$(probe_last_login)"
+    login=$(probe_last_login)
+    kv last_login "${login% ssh}"
+    [ "$login" = "${login% ssh}" ] || kv last_login_via ssh
     kv sudo_recent "$(probe_sudo)"
     kv last_upgrade "$(probe_last_upgrade)"
     kv updates_available "$(probe_updates)"

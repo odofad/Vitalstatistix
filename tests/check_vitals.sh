@@ -62,6 +62,8 @@ check_file() {
         split(val["last_login"], ll, " ")
         if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])
       }
+      # last_login_via: optional; says how that login came.
+      if ("last_login_via" in val && (val["last_login_via"] != "ssh" || val["last_login"] ~ /^(none|unknown)?$/)) bad("last_login_via: " val["last_login_via"])
       if ("failed_logins" in val && !int_ok(val["failed_logins"]) && val["failed_logins"] != "unknown") bad("failed_logins: " val["failed_logins"])
       if ("last_upgrade" in val && !iso_ok(val["last_upgrade"]) && val["last_upgrade"] != "unknown") bad("last_upgrade: " val["last_upgrade"])
       if ("updates_available" in val && !oneof(val["updates_available"], "yes no unknown")) bad("updates_available: " val["updates_available"])
