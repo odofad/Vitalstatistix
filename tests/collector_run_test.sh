@@ -356,7 +356,20 @@ stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; echo 'cups.service loa
 stand_in dd "case \"\$*\" in *ignored_units*) sleep 30 ;; esac; exec $(type -P dd) \"\$@\""
 check "desktop, a list that hangs: says nothing" "" "$(report)"
 check "desktop, a list that hangs" "failed_units=cups.service" "$(units)"
-rm "$T/web/dd"; mv "$list" "$T/list_before"
+rm "$T/web/dd"
+# As many names as fit, and the last one counts.
+seq -f 'u%g' 9000 > "$list"; echo cups >> "$list"; check "a list of 9001 names fits" yes "$([ "$(stat -c %s "$list")" -lt 65536 ] && echo yes)"
+report; check "desktop, a very long list" $'failed_units=none\nfailed_units_ignored=cups.service' "$(units)"
+# A helper that gets no turn: every unit counts, and the journal hears of it once.
+stand_in tr "case \"\$*\" in *000) kill -STOP \$\$ ;; esac; exec $(type -P tr) \"\$@\""
+: > "$T/journal"
+# shellcheck disable=SC2016  # expanded by the inner shell
+stalled() { STIX_NODE_KEY="$T/node_key" STIX_IGNORED_UNITS="$list" said bash -c '. "$1"; WEB_ENDING_SECONDS=1; main' _ "$here/../scripts/collect_vitals.sh"; }
+check "desktop, a stalled list: says nothing" "" "$(stalled; stalled)"
+check "desktop, a stalled list: every unit counts" "failed_units=cups.service" "$(units)"
+check "desktop, a stalled list: told once" "$list: ignored: could not be read; every failed unit counts" \
+  "$(grep -F ignored_units "$T/journal" | sed 's/.*%s\\n //')"
+rm "$T/web/tr"; mv "$list" "$T/list_before"
 
 # A desktop that can't reach its hub is quiet, a server isn't, and nor is a desktop with another failure.
 fails() { stand_in scp "printf '%s\r\n' $(printf '%q ' "$@") 'scp: Connection closed' >&2; exit 255"; }

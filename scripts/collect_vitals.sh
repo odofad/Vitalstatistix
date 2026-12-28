@@ -1729,12 +1729,17 @@ parse_unit_list() {
 unit_list() { own_list "$UNIT_LIST" parse_unit_list; }
 unit_list_faults() { list_faults "every failed unit counts"; }
 
-# What `in_time` runs: the list, and a word to the journal.
+# unit_search END UNITS: what `in_time` runs. Of those units the ones that the list names, a "unit|NAME"
+# each, then a word to the journal. Only those go out, since the caller takes a line at a time and the
+# list can have thousands. After "end|homes" the answer is whole.
 unit_search() {
   local list
   WEB_END="$1"
   list=$(unit_list) || list=""
-  [ -z "$list" ] || printf '%s\n' "$list"
+  printf '%s\n' "$2" "$list" | awk '
+    NR == 1 { n = split($0, unit, " "); for (i = 1; i <= n; i++) failed[unit[i]]; next }
+    sub(/^unit\|/, "") && ($0 in failed) { print "unit|" $0; delete failed[$0] }'
+  echo "end|homes"
   note_list "$UNIT_LIST" ignored_units unit_list_faults "$list"
 }
 
@@ -1747,7 +1752,13 @@ split_failed() {
   FAILED="$1" FAILED_IGNORED=""
   case "$1" in none|unknown) ;; *) FAILED="" ;; esac
   uptime_now
-  in_time unit_search "$((NOW + WEB_SECONDS))"
+  in_time unit_search "$((NOW + WEB_SECONDS))" "$1"
+  if [ -z "$done_homes" ]; then
+    # Ended before it had an answer, so before it could tell.
+    found=""
+    uptime_now; WEB_END=$((NOW + 3))
+    note_list "$UNIT_LIST" ignored_units unit_list_faults "bad|0|$NOT_READ"
+  fi
   [ -z "$FAILED" ] || return 0
   read -ra units <<<"$1"
   for unit in "${units[@]}"; do
