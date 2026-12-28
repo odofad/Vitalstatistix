@@ -28,13 +28,10 @@ first file, and a retired one is removed with one command on the hub.
        | sudo tee /usr/share/keyrings/painteddog-archive-keyring.gpg > /dev/null
      sudo chmod 644 /usr/share/keyrings/painteddog-archive-keyring.gpg
 
-     sudo tee /etc/apt/sources.list.d/painteddog.sources > /dev/null <<EOF
-     Types: deb
-     URIs: https://ppa.painteddog.tv
-     Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
-     Components: main
-     Signed-By: /usr/share/keyrings/painteddog-archive-keyring.gpg
-     EOF
+     printf '%s\n' "Types: deb" "URIs: https://ppa.painteddog.tv" \
+       "Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")" "Components: main" \
+       "Signed-By: /usr/share/keyrings/painteddog-archive-keyring.gpg" \
+       | sudo tee /etc/apt/sources.list.d/painteddog.sources > /dev/null
 
      sudo apt update
      sudo apt install stix
