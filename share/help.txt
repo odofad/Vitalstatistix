@@ -241,9 +241,10 @@ STALE - no report for 15 to 35 minutes
   OFFLINE if it lasts.
 
 UNREADABLE - the server's file arrived broken twice in a row
-  stix keeps showing the last good copy. A full disk or an interrupted copy are the usual
-  causes. Run the collector by hand on the server to see. "file larger than 65536 bytes" is
-  not a stix report: something else wrote that file on the hub.
+  stix keeps showing the last good copy; the server's page says when the newest file arrived.
+  A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
+  server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
+  that file on the hub.
 
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give

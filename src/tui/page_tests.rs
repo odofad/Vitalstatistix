@@ -210,6 +210,33 @@ fn a_server_that_says_little() {
     }
 }
 
+/// Its files arrive, and none can be read: that is its state, and never a good one.
+#[test]
+fn the_state_of_an_unreadable_server() {
+    let of = |age, broken_ago| {
+        let unreadable = Some("last line is not end=1".into());
+        page_of(
+            Cached { unreadable, broken_ago, ..cached("web01", vitals("healthy-resolute.vitals", &[]), age) },
+            Vec::new(),
+        )
+    };
+    for (age, broken_ago, state) in [
+        (1, Some(0), "✖ unreadable   file arrived 17:32 "),
+        (20, Some(60), "✖ unreadable   file arrived 17:31 "),
+        (20, Some(86_400), "✖ unreadable   file arrived 16 Dec 17:32 "),
+        (1, None, "✖ unreadable   "),
+        // As its problems say, which leave out everything else.
+        (900, Some(0), "✖ offline   "),
+    ] {
+        for (w, h) in SIZES {
+            let s = screen(&of(age, broken_ago), w, h);
+            assert!(s.contains(&format!("│ State           {state}")), "{state}: {s}");
+            assert!(!s.contains("✓ fresh") && !s.contains("! stale"), "{s}");
+            assert!(s.contains("│ Unreadable      ✖ last line is not end=1 "), "{s}");
+        }
+    }
+}
+
 /// Readings from before never look as if they were so now: one line says when they were taken,
 /// and none of them stands out, marks included. The words and marks are the same.
 #[test]

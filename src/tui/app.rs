@@ -74,6 +74,8 @@ pub struct ServerRow {
     pub left_out: bool,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
+    /// When the newest of those was written, where stix has it.
+    pub broken: Option<i64>,
     /// No good copy at all.
     pub no_vitals: bool,
     pub ips: Vec<String>,
@@ -346,6 +348,7 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
         held: (c.left_out || in_future).then(last_state),
         left_out: c.left_out,
         unreadable: c.unreadable.clone(),
+        broken: c.broken_ago.map(|ago| at - ago),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),
         uptime: get(key::UPTIME),

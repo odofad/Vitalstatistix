@@ -261,6 +261,7 @@ mod tests {
             ahead: std::time::Duration::ZERO,
             future: None,
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: false,
         };
@@ -442,6 +443,7 @@ mod tests {
             ahead: std::time::Duration::ZERO,
             future: None,
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: true,
         };
@@ -480,6 +482,7 @@ mod tests {
                 ahead: std::time::Duration::ZERO,
                 future: None,
                 unreadable: None,
+                broken_ago: None,
                 duplicate: None,
                 left_out: true,
             }],
@@ -520,6 +523,7 @@ mod tests {
                 seen_for: std::time::Duration::ZERO,
             }),
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: false,
         };
@@ -556,6 +560,7 @@ mod tests {
             ahead: std::time::Duration::ZERO,
             future: None,
             unreadable: None,
+            broken_ago: None,
             duplicate: None,
             left_out: false,
         };

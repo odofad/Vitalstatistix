@@ -167,14 +167,30 @@ fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
     lines
 }
 
+/// The server's state in a word. Files that arrive but can't be read are no good news, however new
+/// they are; a server that is offline is that first, as in its problems.
+fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
+    let state = app.state(s);
+    if s.unreadable.is_none() || state == State::Offline {
+        let (mark, word) = words::state(state);
+        return vec![vec![mark.with(word)]];
+    }
+    let day = |t| app.local.day(t);
+    let arrived = s.broken.map(|t| match day(t) == day(app.now) {
+        true => app.local.time(t),
+        false => app.local.day_time_near(t, app.now),
+    });
+    let arrived = arrived.map(|when| vec![quiet(&format!("file arrived {when}"))]);
+    [vec![words::kind(ProblemKind::Unreadable).with("unreadable")]].into_iter().chain(arrived).collect()
+}
+
 /// How the server is, and since when; its readings come after this.
 fn state(app: &App, row_of: Option<&ServerRow>, w: usize) -> Vec<Line<'static>> {
     let Some(s) = row_of else {
         return vec![Line::from(vec![Span::raw(" "), Mark::Look.with("no file on the hub")])];
     };
-    let (mark, word) = words::state(app.state(s));
     let age = clock::ago(app.now - s.seen);
-    let mut l = row("State", vec![vec![mark.with(word)]], w);
+    let mut l = row("State", condition(app, s), w);
     l.extend(row("Last report", vec![vec![plain(&app.local.day_time(s.seen))], vec![quiet(&age)]], w));
     if let Some(why) = &s.unreadable {
         l.extend(row("Unreadable", vec![vec![words::kind(ProblemKind::Unreadable).with(why)]], w));
