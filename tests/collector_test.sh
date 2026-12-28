@@ -347,7 +347,12 @@ check "machine id: short" unknown "$(parse_machine_id <<<0123)"
 check "machine id: empty" unknown "$(parse_machine_id </dev/null)"
 
 # --- parse_gpu ---
-check "gpu nvidia max of all" 91 "$(parse_gpu <<<$'12\n91\n40')"
+check "gpu nvidia max of all" 91 "$(parse_nvidia <<<$'12\n91\n40')"
+check "gpu nvidia idle" 0 "$(parse_nvidia <<<0)"
+check "gpu nvidia, one that doesn't tell" 12 "$(parse_nvidia <<<$'[N/A]\n12\n[Not Supported]')"
+for text in '' '[N/A]' $'12\n[Unknown Error]' $'12\nUnable to talk to GPU 1' 'error 15' 101 -1 '1 2' '12 %'; do
+  check "gpu nvidia, not whole: $text" "" "$(parse_nvidia <<<"$text")"
+done
 check "gpu rocm" 5 "$(parse_gpu <<<'GPU[0]          : GPU use (%): 5')"
 check "gpu nothing" "" "$(parse_gpu </dev/null)"
 
@@ -814,12 +819,21 @@ check "sudo: there is no journal" unknown "$(probe sudo)"
 stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
 check "failed logins: none in the journal" 0 "$(probe failed_logins)"
 check "sudo: none in the journal" none "$(probe sudo)"
+# The newest entry can be one without a text, which any user can write: the journal is there all the same.
+stub journalctl 'case "$*" in *"-n 1"*"-o cat"*) echo ;; *"-n 1"*"-o json"*) echo "{\"MESSAGE\":\"\"}" ;; *"-n 1"*) exit 1 ;; esac'
+check "failed logins: the newest entry has no text" 0 "$(probe failed_logins)"
+check "sudo: the newest entry has no text" none "$(probe sudo)"
+check "last login: the newest entry has no text" none "$(rm -f "$hang/last"; probe last_login)"
 stub apt-get 'echo "E: The package lists could not be parsed" >&2; exit 100'
 check "updates: apt-get fails" unknown "$(probe updates)"
 stub apt-get 'echo done'
 check "no updates from apt-get" no "$(probe updates)"
-stub nvidia-smi 'echo "Unable to determine the device handle for GPU0: 0000:01:00.0: Unknown Error"; exit 15'
+stub nvidia-smi 'echo "Failed to initialize NVML: error 15"; exit 15'
 check "gpu: nvidia-smi fails" unknown "$(probe gpu)"
+stub nvidia-smi 'echo "Failed to initialize NVML: error 15"'
+check "gpu: nvidia-smi fails and ends well" unknown "$(probe gpu)"
+stub nvidia-smi 'echo 12; echo 34; echo "a warning" >&2; exit 14'
+check "gpu: nvidia-smi answers and ends with an error" 34 "$(probe gpu)"
 stub nvidia-smi 'echo 12'
 check "gpu: nvidia-smi answers" 12 "$(probe gpu)"
 stub fail2ban-client 'echo "Failed to access socket path"; exit 255'

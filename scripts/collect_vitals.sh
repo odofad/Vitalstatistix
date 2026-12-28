@@ -536,7 +536,16 @@ parse_sudo() {
   printf '%s\n' "$out"
 }
 
-# `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits` or
+# `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits`: the highest GPU use in %, or
+# nothing when any line is something else, such as an error text. A GPU that doesn't tell its use has
+# "[N/A]" there, or "[Not Supported]".
+parse_nvidia() {
+  awk '/^[ \t]*$/ || /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { next }
+       /^[ \t]*[0-9]+[ \t]*$/ && $1 + 0 <= 100 { if (best == "" || $1 + 0 > best) best = $1 + 0; next }
+       { bad = 1 }
+       END { if (!bad && best != "") print best }'
+}
+
 # `rocm-smi --showuse`: the highest GPU use in %, or nothing.
 parse_gpu() {
   awk '{ v = $NF; gsub(/[^0-9]/, "", v); if (v != "" && (best == "" || v + 0 > best + 0)) best = v }
@@ -585,8 +594,9 @@ probe_failed_units() {
 }
 
 # Whether the journal has anything at all to show. journalctl also ends well when there is no
-# journal, so that it found nothing is an answer only when this is so.
-journal_there() { [ -n "$(run journalctl -q -n 1 --no-pager -o cat)" ]; }
+# journal, so that it found nothing is an answer only when this is so. As JSON, because the newest entry
+# can be one without a text.
+journal_there() { [ -n "$(run journalctl -q -n 1 --no-pager -o json)" ]; }
 
 # _UID=0: any user can log as "sshd", but sshd writes these lines from a process of root's.
 probe_failed_logins() {
@@ -691,8 +701,8 @@ probe_updates() {
 probe_gpu() {
   local out=""
   if command -v nvidia-smi >/dev/null 2>&1; then
-    # An error text can hold numbers too.
-    out=$(MUST_SUCCEED=1 run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu) || out=""
+    # It can end with an error and still have told all: its lines decide, not its exit status.
+    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_nvidia) || out=""
   elif command -v rocm-smi >/dev/null 2>&1; then
     out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
   else
