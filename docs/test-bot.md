@@ -1527,7 +1527,9 @@ The run as root on the test hub (W.1 to W.10) did not cover these. Nor has anybo
 |---|---|
 | A server that isn't the hub | W.15 |
 | Ubuntu 26.10 | W.16 |
-| Real settings of CUPS and Syncthing | W.17 |
+| Real settings of CUPS | W.17 |
+| Real settings of Syncthing 1.x, from Ubuntu's own package | W.17a |
+| Real settings of Syncthing 2.x, from Syncthing's own package source | W.17b |
 | Real settings of Forgejo, Jellyfin and Open WebUI | none yet, see below |
 | A real network file system (NFS) | W.18 |
 
@@ -1543,45 +1545,81 @@ The set-up block and W.1 to W.10 again. A stand-in for `scp` keeps the report on
 
 As W.15; OWN is `10.77.0.5`. This VM has no clean backup, so do each "Put back" straight after its step, and don't leave before "After W.10" has six times `OK`. In W.9, `124` or `137` are both right; report which.
 
-#### W.17 · WP-17 · Real settings of CUPS and Syncthing (`silly_server1`, then `silly_2610`)
+#### W.17 · WP-17 · Real settings of CUPS (`silly_server1`, then `silly_2610`)
 
-With Ubuntu's own packages. Syncthing only makes its settings here and is never started. Do it in one session; `silly_server1` keeps that session for W.18.
+With Ubuntu's own package.
 
 ```bash
-ls -d ~/.config/syncthing ~/.local/state/syncthing /etc/stix/web_addresses     # must find none; stop if it does
-dpkg -s cups-daemon syncthing | grep Status                                    # neither installed; stop if one is
+ls -l /etc/stix/web_addresses; dpkg -s cups-daemon | grep Status           # must find neither; stop if one is there
 dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages
-sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends cups syncthing
-syncthing generate > /dev/null 2>&1; echo "rc=$?"
-X=$(ls ~/.config/syncthing/config.xml ~/.local/state/syncthing/config.xml 2>/dev/null | head -1); echo "$X"
-grep -o '<address>[0-9.]*:[0-9]*</address>' "$X"; ss -Hltn 'sport = :631'
+sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends cups; ss -Hltn 'sport = :631'
 deliver                                                                   # 1: as installed
-sed -i -E 's|<address>127\.0\.0\.1:([0-9]+)</address>|<address>0.0.0.0:\1</address>|' "$X"; deliver     # 2: Syncthing on all addresses
-echo 'CUPS = hide' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver   # 3: CUPS hidden
-sudo mv /etc/stix/web_addresses ~/stixtest-list; deliver                  # 4: and shown again
+echo 'CUPS = hide' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver   # 2: hidden
+sudo mv /etc/stix/web_addresses ~/stixtest-list; deliver                  # 3: and shown again
+```
+
+After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`). Pass when each `deliver` prints only `rc=0`, and the client shows `CUPS  http://localhost:631` with `this machine only`; then no CUPS; then the first again.
+
+**Put back:** `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`. When the list has only `cups` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*; deliver`. List any account or folder that the package left.
+
+#### Which Syncthing is there (before W.17a and W.17b)
+
+On `silly_server1` and `silly_2610`, before anything is installed; quote it in the report:
+
+```bash
+command -v syncthing && syncthing --version; apt-cache policy syncthing
+```
+
+- **1.x from Ubuntu's archive:** use it as it is for W.17a.
+- **2.x:** use it as it is for W.17b, and report where it is from.
+- **None:** install Ubuntu's own with `sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends syncthing`, after `dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages`. It is for W.17a, or for W.17b if it is a 2.x.
+- The other version comes from another package source, or takes the place of the one that is there. Add it only where the owner's rules for that VM allow it, and never on your own judgement. Otherwise that case is **not run**, not failed: say so, with the reason.
+
+Never start or stop a Syncthing, and leave the settings of other accounts alone. The steps use an account of their own, `stixsync`. Syncthing only makes its settings there.
+
+#### W.17a · WP-17a · Syncthing 1.x from Ubuntu's own package (`silly_server1`)
+
+Ubuntu 26.04 has 1.29. The collector knows two places for the settings and takes the first that has them: `~/.config/syncthing/config.xml`, then `~/.local/state/syncthing/config.xml`. The steps use the place that this version takes itself, then the other one, then both. Do it in one session.
+
+```bash
+syncthing --version
+getent passwd stixsync; ls -d /home/stixsync                              # must find neither; stop if one is there
+sudo useradd -U -m -s /usr/sbin/nologin stixsync; SH=/home/stixsync
+as() { sudo -u stixsync env HOME=$SH "$@"; }
+address() { as sed -i -E "s#<address>[0-9.]+:[0-9]+</address>#<address>$2</address>#" "$SH/$1/syncthing/config.xml"; }
+as syncthing generate > /dev/null 2>&1; echo "rc=$?"; as find $SH -name config.xml
+if as test -e $SH/.config/syncthing/config.xml; then OWN=.config OTHER=.local/state; else OWN=.local/state OTHER=.config; fi; echo "its own place: $OWN"
+address $OWN 127.0.0.1:8391; deliver                                      # 1: only this machine
+address $OWN 0.0.0.0:8391; deliver                                        # 2: all addresses
+as mkdir -p $SH/$OTHER; as mv $SH/$OWN/syncthing $SH/$OTHER/; deliver     # 3: in the other place
+as cp -a $SH/$OTHER/syncthing $SH/$OWN/
+address .config 0.0.0.0:8392; address .local/state 0.0.0.0:8393; deliver  # 4: in both
 ```
 
 After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`).
 
-Pass when each `deliver` prints only `rc=0`, and the client shows, with PORT the one in the `<address>` line:
+Pass when `rc=0` and one `config.xml` after `generate`, each `deliver` prints only `rc=0`, and the client shows one line for `Syncthing (stixsync)`:
 
-1. `CUPS  http://localhost:631` and `Syncthing (ubuntu)  http://127.0.0.1:PORT`, both `this machine only`;
-2. `Syncthing (ubuntu)  http://10.77.0.2:PORT` without a note (`10.77.0.5` on `silly_2610`), and CUPS as before;
-3. only Syncthing;
-4. both again.
+1. `http://127.0.0.1:8391`, `this machine only`;
+2. `http://10.77.0.2:8391` without a note (`10.77.0.5` on `silly_2610`);
+3. the same as 2;
+4. port 8392, the one in `.config`; never 8393.
 
-**Put back**, on `silly_server1` only after W.18, which uses this Syncthing:
+A Syncthing of another account on that VM may be listed too. Report the version and its own place.
 
-```bash
-rm ~/stixtest-list; mkdir ~/stixtest-old; mv "${X%/*}" ~/stixtest-old/
-dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added
-```
+**Put back**, on `silly_server1` only after W.17b and W.18, which use this account: `sudo userdel -r stixsync; deliver`. If the steps installed Syncthing: `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`, and when the list has only `syncthing` and what it brought, `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
 
-The list must have only `cups`, `syncthing` and what they brought. Then `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm -r ~/stixtest-*; deliver`. List any account or folder that the packages left.
+#### W.17b · WP-17b · Syncthing 2.x from Syncthing's own package source (`silly_server1`, `silly_2610`)
+
+As on the real installs that were checked by hand. Only with a 2.x that is there already, or where the owner's rules for that VM allow this package source; otherwise report it as **not run**. If `silly_2610` has a 2.x from Ubuntu's archive, run it with that one and say so: the version is covered then, the package source isn't.
+
+If the account `stixsync` is left from W.17a, `sudo userdel -r stixsync` first, so that this version makes its own settings. Then the block of W.17a. Pass as there, and `syncthing --version` says `v2.`
+
+**Put back:** as in W.17a. If you added the package source, remove it and its key too, run `sudo apt-get update`, and put back the Syncthing that was there before, in its version.
 
 #### W.18 · WP-18 · A home on real NFS (`silly_server2` serves, `silly_server1` mounts)
 
-After W.17 on `silly_server1`, with its Syncthing still there. On `silly_server2`:
+After W.17a or W.17b on `silly_server1`, with that Syncthing and the account `stixsync` still there. On `silly_server2`:
 
 ```bash
 dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages
@@ -1613,7 +1651,7 @@ time deliver
 
 On `silly_client`: `stix web sillyserver1; st`.
 
-Pass when, both times, `deliver` prints only `rc=0`, and the client lists `Syncthing (ubuntu)` and never `Syncthing (stixtest)`; the second `deliver` takes no longer than the first, give or take 1 second; and `st` has no CHECK line. The dead one must be `124` or `137`; if it lists the folder instead, wait a minute and do that block again. A CHECK line would come from another part of the collector: a finding of its own, please report it.
+Pass when, both times, `deliver` prints only `rc=0`, and the client lists `Syncthing (stixsync)` and never `Syncthing (stixtest)`; the second `deliver` takes no longer than the first, give or take 1 second; and `st` has no CHECK line. The dead one must be `124` or `137`; if it lists the folder instead, wait a minute and do that block again. A CHECK line would come from another part of the collector: a finding of its own, please report it.
 
 An account whose home is there is added by hand, so also, still with the dead server: `echo 'Syncthing (stixtest) = http://10.77.0.2:8385' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver`, and the client lists it as `added by hand`.
 
@@ -1624,7 +1662,7 @@ sudo rm /etc/stix/web_addresses; sudo umount /mnt/stixtest && sudo rmdir /mnt/st
 dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages18 - > ~/stixtest-added; cat ~/stixtest-added
 ```
 
-When the list has only `nfs-common` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added`. Then "Put back" of W.17 there. On `silly_server2`, once the other side has unmounted it:
+When the list has only `nfs-common` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added`. Then "Put back" of W.17a there. On `silly_server2`, once the other side has unmounted it:
 
 ```bash
 sudo rm /etc/exports.d/stixtest.exports; sudo exportfs -ra; sudo rm -r /srv/stixtest-nfs
@@ -1633,7 +1671,7 @@ dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - >
 
 When the list has only `nfs-kernel-server` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
 
-Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the machines: no `fake-web.vitals`, no `/etc/stix/web_addresses`, no `*stixtest*` file, no account or group `webt*` or `stixtest`, and nothing under `/srv/webtest` should remain.
+Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the machines: no `fake-web.vitals`, no `/etc/stix/web_addresses`, no `*stixtest*` file, no account or group `webt*`, `stixsync` or `stixtest`, and nothing under `/srv/webtest` should remain.
 
 ## Report
 
