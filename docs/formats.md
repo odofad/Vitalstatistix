@@ -30,7 +30,8 @@ version line can only change by changing that line, together with its readers an
 - `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
   error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
   use, its place on the PCI bus; `answered.smart` the names of each drive that has given a verdict, those in
-  `/dev/disk/by-id` where there are any, and is there, perhaps empty, once the drives were asked. The others
+  `/dev/disk/by-id` where there are any, and is there, perhaps empty, once the drives were asked. A drive that is gone has the time when it was first
+  missed after its name (a tab, then seconds since 1970), and is dropped after 30 days. The others
   are empty. The one for `zfs` goes when there are no pools any more. An admin
   can delete one, for what is no longer in use. `answered.history`: they have been filled once from
   the samples of an older version.

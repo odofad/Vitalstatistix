@@ -71,6 +71,7 @@ WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 HISTORY_FILE_MAX=1000000
+DRIVE_GONE_MAX=$((30 * 24 * 3600))
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
 # if it ignores that. The client's text names the seconds: PROBE_SECONDS in
 # src/status/rules.rs, to be changed together. A tool that hangs would otherwise hold up this run and every later one.
@@ -418,12 +419,12 @@ no_answer() {
 # a line for each drive or graphics card that has given one.
 has_answered() { [ -e "$STATE_DIR/answered.$1" ]; }
 answered() { has_answered "$1" || { : > "$STATE_DIR/answered.$1"; } 2>/dev/null || true; }
-# one_answered READING ID...: whether one of these is among those lines. By the names alone: it never leaves
-# this machine.
+# one_answered READING ID...: whether one of these is among those lines, before the tab if there is one (see
+# gone_drives). By the names alone: it never leaves this machine.
 one_answered() {
   local file="$STATE_DIR/answered.$1" id
   shift
-  for id in "$@"; do ! grep -qxF -e "$id" "$file" 2>/dev/null || return 0; done
+  for id in "$@"; do ! grep -qxF -e "$id" <<<"$(cut -f1 "$file" 2>/dev/null)" || return 0; done
   return 1
 }
 # those_answered READING LINES: these lines and no others from now on. Written only when that changes something.
@@ -432,6 +433,18 @@ those_answered() {
   lines=$(sort -u <<<"$2" | sed '/^$/d')
   if [ -e "$file" ] && [ "$(cat "$file" 2>/dev/null)" = "$lines" ]; then return 0; fi
   { printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
+}
+
+# gone_drives NAMES: the lines of answered.smart about drives that aren't among NAMES, each with the time when it
+# was first missed, after a tab. A dying drive often goes and comes back unreadable, so it is remembered for
+# DRIVE_GONE_MAX seconds.
+gone_drives() {
+  awk -F'\t' -v now="$EPOCHSECONDS" -v max="$DRIVE_GONE_MAX" '
+    NR == FNR { here[$1]; next }
+    $1 == "" || $1 in here { next }
+    { since = ($2 ~ /^[0-9]+$/ && $2 + 0 <= now + 0) ? $2 : now }
+    now - since <= max { print $1 "\t" since }
+  ' <(printf '%s\n' "$1") "$STATE_DIR/answered.smart" 2>/dev/null || true
 }
 
 # Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
@@ -1061,8 +1074,8 @@ judged_failed() {
 # limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
 # `unknown`, unless a drive that answered has failed, and that result is not kept: the next
 # run asks again. So does an error from a drive that has given a verdict before. One that never did may have
-# none to give, whatever the error says, and the others decide. `answered.smart` holds the drives that did, for
-# as long as --scan lists them. Without it, as after an upgrade, the kept result doesn't count.
+# none to give, whatever the error says, and the others decide. `answered.smart` holds the drives that did, also
+# those that --scan doesn't list now, which say nothing until they are back. Without it, as after an upgrade, the kept result doesn't count.
 probe_smart() {
   local result="$STATE_DIR/smart" line drives verdict links before known="" checked=0 failed=0 hung=0 silent=0
   local -a args names
@@ -1094,7 +1107,7 @@ probe_smart() {
     esac
     known+=$(printf '%s\n' "${names[@]}")$'\n'
   done <<<"$drives"
-  those_answered smart "$known"
+  those_answered smart "$known$(gone_drives "$known")"
   if [ "$failed" -eq 1 ]; then verdict=warning
   elif [ "$((hung + silent))" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
   elif [ "$checked" -gt 0 ]; then verdict=healthy

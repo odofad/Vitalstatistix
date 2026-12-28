@@ -919,13 +919,33 @@ odd_drives "$lost" "$good"
 check "smart: they have changed names" "healthy, kept healthy, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
 check "smart: and the one that told is lost" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
-# Taken out: its error is no matter any more, and its mark goes.
+# Gone: its error is no matter any more, but it is remembered for 30 days, in case it comes back.
 stub smartctl "case \"\$*\" in --scan) echo '/dev/sda -d scsi' ;; *) echo '$good' ;; esac"
-check "smart: the lost one is taken out" "healthy, kept healthy, noted " "$(one_smart)"
-check "smart: only the other is noted now" "ata-TWO" "$(cat "$hang/answered.smart")"
+gone() { sed -n 's/^ata-ONE\t//p' "$hang/answered.smart"; }
+gone_since() { printf 'ata-ONE\t%s\nata-TWO\n' "$(($(date +%s) - $1))" > "$hang/answered.smart"; }
+again() { touch -d '2 days ago' "$hang/smart"; one_smart; }
+cp -P "$hang/links/ata-ONE" "$hang/link"; rm "$hang/links/ata-ONE"
+check "smart: the lost one is gone" "healthy, kept healthy, noted " "$(again)"
+check "smart: since now, and the other is there" "yes, ata-TWO" "$([ $(($(date +%s) - $(gone))) -lt 60 ] && echo yes), $(grep -v ata-ONE "$hang/answered.smart")"
+gone_since $((29 * 86400)); was=$(gone)
+check "smart: gone for 29 days" "healthy, kept healthy, noted " "$(again)"
+check "smart: with the time it was first missed" "$was" "$(gone)"
+cp "$hang/smartctl" "$hang/one_drive"; mv "$hang/link" "$hang/links/ata-ONE"
+odd_drives "$good" "$lost"
+check "smart: it comes back unreadable" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+check "smart: and is there again" "ata-ONE ata-TWO" "$(paste -sd' ' "$hang/answered.smart")"
+check "smart: it still counts the next time" "unknown, kept healthy, noted smart:smartctl" "$(again)"
+gone_since -86400; mv "$hang/links/ata-ONE" "$hang/link"; cp "$hang/one_drive" "$hang/smartctl"
+check "smart: gone since tomorrow, by a wrong clock" "healthy, kept healthy, noted " "$(again)"
+check "smart: is gone since now" yes "$([ "$(gone)" -le "$(date +%s)" ] && echo yes)"
+gone_since $((31 * 86400))
+check "smart: gone for 31 days" "healthy, kept healthy, noted " "$(again)"
+check "smart: is forgotten" "ata-TWO" "$(cat "$hang/answered.smart")"
+mv "$hang/link" "$hang/links/ata-ONE"; odd_drives "$good" "$lost"
+check "smart: and then it is a drive that never told" "healthy, kept healthy, noted " "$(one_smart)"
 rm -r "$hang/links"
 # Two that hang end the round; what is known of the one after them stays.
-drives a=PASSED b=PASSED c=PASSED; probe smart > /dev/null
+rm "$hang/answered.smart"; drives a=PASSED b=PASSED c=PASSED; probe smart > /dev/null
 drives a=hang b=hang c=PASSED; LIMIT=1 probe smart > /dev/null
 check "smart: a round that ended early forgets no drive" "/dev/a -d sat /dev/b -d sat /dev/c -d sat" "$(paste -sd' ' "$hang/answered.smart")"
 # Tools that answer, or fail, are read as before.
