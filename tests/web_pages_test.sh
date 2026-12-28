@@ -40,6 +40,10 @@ check "forgejo: the last one counts, not a comment" "http|0.0.0.0|2|" "$(forgejo
 for p in http+unix unix fcgi fcgi+unix HTTP gopher; do check "forgejo: PROTOCOL $p" unknown "$(forgejo "PROTOCOL = $p" | parse_forgejo)"; done
 check "forgejo: a reference to another value" unknown "$(forgejo 'HTTP_ADDR = %(DOMAIN)s' | parse_forgejo)"
 check "forgejo: a quote that never ends" unknown "$(forgejo "HTTP_ADDR = \`x" | parse_forgejo)"
+for v in '"""10.0.0.5"""' '"10.0.0.5" x' '"' "\`x\` y"; do check "forgejo: an odd value: $v" unknown "$(forgejo "HTTP_ADDR = $v" | parse_forgejo)"; done
+check "forgejo: a comment after a quoted value" "http|10.0.0.5|3000|" "$(forgejo 'HTTP_ADDR = "10.0.0.5" ; why' | parse_forgejo)"
+# shellcheck disable=SC1003  # a backslash, not a quote
+for v in 'LANDING = """' 'LANDING = a \' 'LANDING = `a'; do check "forgejo: a value of several lines: $v" unknown "$(forgejo "$v" 'HTTP_PORT = 1' | parse_forgejo)"; done
 check "forgejo: no section" "http|0.0.0.0|3000|" "$(echo 'APP_NAME = x' | parse_forgejo)"
 
 jellyfin() { printf '%s\n' '<?xml version="1.0" encoding="utf-8"?>' '<NetworkConfiguration xmlns:xsi="x">' "  <CertificatePassword>$SECRET</CertificatePassword>" \
@@ -58,7 +62,7 @@ check "jellyfin: the first that others can reach" "http|10.0.0.5|8096|" "$(jelly
 check "jellyfin: only this machine" "http|127.0.0.1|8096|" "$(jellyfin "$(at 127.0.0.1)" | parse_jellyfin)"
 check "jellyfin: an empty address is all" "http|*|8096|" "$(jellyfin "$(at '')" | parse_jellyfin)"
 check "jellyfin: an interface's name" "http|eth0|8096|" "$(jellyfin "$(at eth0)" | parse_jellyfin)"
-for p in 'a//b' '../x' 'a b' 'a?b' "$(printf 'x%.0s' $(seq 65))"; do check "jellyfin: no path from '$p'" "http|*|8096|" "$(jellyfin "<BaseUrl>$p</BaseUrl>" | parse_jellyfin)"; done
+for p in 'a//b' '../x' 'a b' 'a?b' "$(printf 'x%.0s' $(seq 65))"; do check "jellyfin: an odd path '$p'" unknown "$(jellyfin "<BaseUrl>$p</BaseUrl>" | parse_jellyfin)"; done
 check "jellyfin: cut off" unknown "$(jellyfin | head -n 4 | parse_jellyfin)"
 check "jellyfin: no IPv4" unknown "$(jellyfin '<EnableIPv4>false</EnableIPv4>' | parse_jellyfin)"
 
@@ -95,15 +99,34 @@ done
 
 # --- web_address --------------------------------------------------------------
 
-addr() { web_address "$1" "$2" "$3" "$4" 10.8.0.12; }
+full() { if read_address "$1"; then echo "$ADDRESS"; else echo no; fi; }
+for a in 10.8.0.12 0.0.0.0 255.255.255.255; do check "one form: $a" "$a" "$(full "$a")"; done
+check "one form: IPv4 in IPv6" 10.8.0.12 "$(full ::ffff:10.8.0.12)"
+for a in fd00::5 FD00:0::0005 fd00:0:0:0:0:0:0:5; do check "one form: $a" fd00:0:0:0:0:0:0:5 "$(full "$a")"; done
+check "one form: ::" 0:0:0:0:0:0:0:0 "$(full ::)"
+check "one form: fd00::" fd00:0:0:0:0:0:0:0 "$(full fd00::)"
+for a in '' : ::: 1::2::3 1:2:3:4:5:6:7 1:2:3:4:5:6:7:8:9 1:2:3:4:5:6:7:8:: 12345::1 g::1 :1::2 1::2: ::1.2.3.4 ::ffff:fd00::1 \
+  999.999.999.999 256.1.1.1 1.2.3 1.2.3.4.5 01.2.3.4 1.2.3.4x abcd '1.2.3.4 '; do check "no address: '$a'" no "$(full "$a")"; done
+
+# This machine's addresses. `mine` sets them, the first is the one that others use.
+mine() { local a; WEB_OWN="$1" WEB_MINE=(); for a in "$@"; do read_address "$a" && WEB_MINE[$ADDRESS]=yes; done; }
+addr() { web_address "$1" "$2" "$3" "$4"; }
+mine 10.8.0.12 192.168.1.5 fd00::5
 for h in '' '*' 0.0.0.0 :: '[::]' 0:0:0:0:0:0:0:0; do check "address: all ($h)" "http://10.8.0.12:3000|" "$(addr http "$h" 3000 '')"; done
 for h in 127.0.0.1 127.1.2.3 localhost; do check "address: $h" "http://$h:80|local" "$(addr http "$h" 80 '')"; done
 check "address: ::1" "https://[::1]:8443/x|local" "$(addr https '[::1]' 08443 /x)"
 check "address: IPv6" "http://[fd00::5]:80|" "$(addr http fd00::5 80 '')"
-check "address: own is IPv6" "http://[fd00::9]:80|" "$(web_address http '*' 80 '' fd00::9)"
-check "address: own not known" "|unknown" "$(web_address http '*' 80 '' '')"
+check "address: IPv6, written otherwise" "http://[FD00:0::0005]:80|" "$(addr http '[FD00:0::0005]' 80 '')"
+check "address: another one of this machine" "http://192.168.1.5:80|" "$(addr http ::ffff:192.168.1.5 80 '')"
+for h in 10.8.0.1 192.0.2.7 fd00::6 '[2001:db8::1]' ::ffff:192.0.2.7 999.999.999.999 010.8.0.12; do check "address: not of this machine: $h" "|unknown" "$(addr http "$h" 80 '')"; done
+for p in x '/a b' '/a|hand' '/a?b'; do check "address: path '$p'" "|unknown" "$(addr http 10.8.0.12 80 "$p")"; done
+check "address: another scheme" "|unknown" "$(addr ftp 10.8.0.12 80 '')"
+mine fd00::9; check "address: own is IPv6" "http://[fd00::9]:80|" "$(addr http '*' 80 '')"
+WEB_MINE=(); check "address: own addresses not known" "|unknown |unknown http://127.0.0.1:80|local http://[::1]:80|local" \
+  "$(addr http '*' 80 '') $(addr http fd00::9 80 '') $(addr http 127.0.0.1 80 '') $(addr http ::1 80 '')"
+mine 10.8.0.12; WEB_OWN=""; check "address: no way to the hub" "|unknown" "$(addr http '*' 80 '')"
 for h in git.example.org eth0 1.2.3 'a b' '10.0.0.1/x' "fe80::1%eth0" 'x@10.0.0.1'; do check "address: no address: $h" "|unknown" "$(addr http "$h" 80 '')"; done
-for p in '' 0 65536 99999999999 x '80 81' -1; do check "address: port '$p'" "|unknown" "$(addr http 10.0.0.1 "$p" '')"; done
+for p in '' 0 65536 99999999999 x '80 81' -1; do check "address: port '$p'" "|unknown" "$(addr http 10.8.0.12 "$p" '')"; done
 
 # --- the machine's own list ---------------------------------------------------
 
@@ -117,6 +140,9 @@ bad "not NAME = ADDRESS or NAME = hide" "x http://a"
 bad "no name" "= http://a"
 bad "name longer than 32 characters" "$(printf 'x%.0s' $(seq 33)) = http://a"
 for n in 'a|b' é $'a\e[31m' $'a\tb'; do bad "name with a character other than plain letters, digits and signs" "$n = http://a"; done
+for n in "http://ann:$SECRET@10.0.0.1/?a" ann@web https://photos.example.org; do bad "name that looks like an address" "$n = http://a"; done
+for a in http://999.1.1.1 http://1.2.3 http://010.0.0.1 'http://[1::2::3]' 'http://[1:2]' 'http://[::12345]' 'http://[::1.2.3.4]'; do bad "no such host or port" "x = $a"; done
+for a in 'http://[::]' 'http://[1:2:3:4:5:6:7:8]:80/x' http://10.0.0.1:1 http://1a.example.org; do check "list: $a" "add|x|$a" "$(list "x = $a")"; done
 for a in ftp://a a:80 //a Hide ''; do bad "address doesn't start with http:// or https://" "x = $a"; done
 bad "address with a user name or password" "x = http://ann:$SECRET@a"
 for a in "http://a/?token=$SECRET" 'http://a#b'; do bad "address with a part after ? or #" "x = $a"; done
@@ -132,14 +158,39 @@ stub() { printf '#!/bin/bash\n%s\n' "$2" > "$B/$1"; chmod +x "$B/$1"; }
 unit() { printf 'Id=%s\nLoadState=loaded\nUser=%s\nGroup=\nExecStart={ path=/usr/bin/x ; argv[]=/usr/bin/x %s ; ignore_errors=no }\n\n' "$1" "$2" "$3" >> "$T/units"; }
 no_units() { printf 'Id=x.service\nLoadState=not-found\nUser=\nGroup=\n\n' > "$T/units"; }
 stub systemctl "cat '$T/units'"
-stub ip 'case "$*" in "-o route get 10.8.0.1") echo "10.8.0.1 dev wg0 src 10.8.0.12 uid 0 \    cache" ;; *) exit 2 ;; esac'
-stub getent "case \$1 in passwd) cat '$T/passwd' ;; ahosts) [ \"\$2\" != hub.example.org ] || echo '10.8.0.1 STREAM x' ;; esac"
+# answers: the usual stand-ins for `ip` and `getent`. What the system knows of accounts is this
+# machine's own list, and two accounts for services.
+answers() {
+  stub ip 'case "$*" in
+    "-o addr") printf "%s\n" "1: lo    inet 127.0.0.1/8 scope host lo" "2: eth0    inet 192.168.1.5/24 brd 192.168.1.255 scope global eth0" \
+      "3: wg0    inet 10.8.0.12/24 scope global wg0" "3: wg0    inet 10.8.0.1/24 scope global wg0" "3: wg0    inet6 fd00::5/64 scope global" ;;
+    "-o route get 10.8.0.1") echo "10.8.0.1 dev wg0 src 10.8.0.12 uid 0 \    cache" ;;
+    *) exit 2 ;;
+  esac'
+  # Found by name or number, as getent does; 2 when one isn't there.
+  stub getent "nss='$T/nss' passwd='$passwd' groups='$T/groups'
+$(cat <<'EOS'
+case "$1 $2" in
+  "passwd --") files=("$nss" "$passwd") ;;
+  "group --") files=("$groups") ;;
+  "ahosts hub.example.org") echo "10.8.0.1 STREAM x"; exit ;;
+  *) exit 1 ;;
+esac
+shift 2; rc=0
+for n in "$@"; do cat "${files[@]}" | awk -F: -v n="$n" '$1 == n || $3 == n { print; found = 1; exit } END { exit !found }' || rc=2; done
+exit "$rc"
+EOS
+)"
+}
+passwd="$R/etc/passwd"
+printf '%s\n' 'git:x:990:991::/:/bin/sh' 'jellyfin:x:992:992::/:/bin/sh' 'toor:x:0:995::/:/bin/sh' > "$T/nss"
+printf '%s\n' 'web:x:993:' 'wheel:x:0:' > "$T/groups"
+answers
 stub systemd-cat "printf '%s\n' \"\$*\" >> '$T/journal'"
 stub snap 'exit 1'
-# The accounts of the services are this user, who owns all files here; root is root.
-as_user() { stub id 'case "$*" in "-u -- root") echo 0 ;; -u|"-u -- git"|"-u -- jellyfin") exec /usr/bin/id -u ;; "-g -- "*) exec /usr/bin/id -g ;; *) exit 1 ;; esac'; }
-as_user
-cat > "$T/passwd" <<'EOF'
+printf '%s\n' '/dev/sda1 / ext4 rw 0 0' > "$T/mounts"
+WEB_MOUNTS="$T/mounts"
+cat > "$passwd" <<'EOF'
 root:x:0:0::/root:/bin/sh
 cron:x:999:999::/home/ann:/bin/sh
 ann:x:1000:1000::/home/ann:/bin/bash
@@ -179,7 +230,7 @@ web_3_addr=http://localhost:631
 web_3_note=local
 web_4_name=Open WebUI
 web_4_addr=http://10.8.0.12:8080
-web_5_name=Syncthing
+web_5_name=Syncthing (ann)
 web_5_addr=http://127.0.0.1:8384
 web_5_note=local' "$all"
 check "the hub's address as a name" "$all" "$(web hub.example.org)"
@@ -191,6 +242,34 @@ check "on the hub without an address" web_1_note=unknown "$(web '' unknown | gre
 check "cups: root's own" "http://localhost:631 local" "$(entry CUPS)"
 chmod g+w "$R/etc/cups"; check "cups: a folder that others can write" " unknown" "$(entry CUPS)"; chmod g-w "$R/etc/cups"
 chmod o+w "$R/etc/cups/cupsd.conf"; check "cups: a file that others can write" " unknown" "$(entry CUPS)"; chmod o-w "$R/etc/cups/cupsd.conf"
+
+# An address that this machine doesn't have, in the settings of each program: unknown. One that it
+# has, and one of its own that others can't reach, stay.
+cp -r "$R/etc" "$T/etc.good"; cp -r "$R/home" "$T/home.good"; cp "$B/snap" "$T/snap.good"
+# listen ADDRESS: all five programs do so there.
+listen() {
+  forgejo "HTTP_ADDR = $1" > "$R/etc/forgejo/app.ini"
+  jellyfin "$(at "$1")" > "$R/etc/jellyfin/network.xml"
+  cups "Listen $([[ $1 != *:* ]] && echo "$1" || echo "[$1]"):631" > "$R/etc/cups/cupsd.conf"
+  stub snap "printf 'Key   Value\nhost  $1\nport  8080\n'"
+  syncthing "$(gui 'enabled="true"' "$([[ $1 != *:* ]] && echo "$1" || echo "[$1]"):8384")" > "$R/home/ann/.local/state/syncthing/config.xml"
+}
+values() { web | awk -F= '/_addr=/ { print $2 } /_note=/ { print $2 }' | paste -sd ' '; }
+for a in 192.0.2.7 2001:db8::7 10.8.0.13 999.999.999.999; do
+  listen "$a"; check "all five: $a isn't this machine's" " unknown  unknown  unknown  unknown  unknown" "$(values)"
+done
+listen 192.168.1.5; check "all five: an own address" \
+  "http://192.168.1.5:3000 http://192.168.1.5:8096 http://192.168.1.5:631 http://192.168.1.5:8080 http://192.168.1.5:8384" "$(values)"
+stub ip 'case "$*" in "-o route get 10.8.0.1") echo "10.8.0.1 dev wg0 src 10.8.0.12" ;; *) exit 1 ;; esac'
+check "all five: own addresses can't be read" " unknown  unknown  unknown  unknown  unknown" "$(values)"
+listen 127.0.0.1; check "all five: loopback needs no list" "$(for p in 3000 8096 631 8080 8384; do echo "http://127.0.0.1:$p local"; done | paste -sd ' ')" "$(values)"
+listen 0.0.0.0; check "all five: all addresses, and none can be read" " unknown  unknown  unknown  unknown  unknown" "$(values)"
+answers
+stub snap 'printf "Key   Value\nhost  0.0.0.0\nport  8080|/|hand\n"'; check "open webui: a port with more behind it" " unknown" "$(entry 'Open WebUI')"
+stub snap 'printf "Key   Value\nhost  0.0.0.0\nport  70000\n"'; check "open webui: no such port" " unknown" "$(entry 'Open WebUI')"
+check "only the notes that there are" "web_1_note=unknown web_2_note=local web_3_note=unknown" \
+  "$(printf '%s\n' 'is|a|http://a|odd' 'is|b|http://b|local' 'is|c|http://c d|local' | web_table | grep note | paste -sd ' ')"
+away "$R/etc"; cp -r "$T/etc.good" "$R/etc"; away "$R/home"; cp -r "$T/home.good" "$R/home"; cp "$T/snap.good" "$B/snap"
 
 # The files themselves: a link, a fifo, a folder, no right to read, too large, an unknown account.
 ini="$R/etc/forgejo/app.ini"; cp "$ini" "$T/app.ini"
@@ -213,22 +292,44 @@ cp "$T/units.good" "$T/units"
 # As root: with the account's rights, never root's. The stand-in only notes how it is called.
 # shellcheck disable=SC2016  # expanded by the stand-in
 stub setpriv 'printf "%s\n" "$(tr "\n" " " <<<"$*")" >> '"'$T/setpriv'"'; while [ "$1" != -- ]; do shift; done; shift; exec "$@"'
-stub id 'case "$*" in "-u -- git") echo 990 ;; "-g -- git") echo 991 ;; "-u -- root") echo 0 ;; *) exit 1 ;; esac'
-# shellcheck disable=SC2329  # called by the collector's functions
-( is_root() { true; }; web_services 10.8.0.1 x; web_homes 10.8.0.12 ) > "$T/as_root" 2>> "$T/stderr"
-check "as root: forgejo with its account's rights" 1 "$(grep -c '^--reuid=git --regid=991 --init-groups --inh-caps=-all --no-new-privs -- dd ' "$T/setpriv")"
-check "as root: a home with its owner's rights" "--reuid=ann --regid=1000 --reuid=bob --regid=1001" "$(awk '/ -- sh -c / { print $1, $2 }' "$T/setpriv" | paste -sd ' ')"
-check "as root: an unknown account is no reason to read as root" "is|Jellyfin||unknown" "$(grep '^is|Jellyfin' "$T/as_root")"
-# `file_facts` says the files are this user's, not root's.
-check "as root: a service of root's own, a file of another" "is|CUPS||unknown" "$(grep '^is|CUPS' "$T/as_root")"
-as_user
+# `id` doesn't answer, so the files are a stranger's to `trusted`, and not root's.
+stub id 'exit 1'
+as_root() {
+  : > "$T/setpriv"
+  # shellcheck disable=SC2329  # called by the collector's functions
+  ( is_root() { true; }; WEB_END=$((SECONDS + 10)); web_addresses 10.8.0.1 x; web_services; web_homes ) 2>> "$T/stderr" | tee -a "$T/as_root"
+}
+# rights PATTERN: the first two words of the calls that match.
+rights() { awk -v p="$1" '$0 ~ p { print $1, $2 }' "$T/setpriv" | paste -sd ' '; }
+sed -i 's/^User=jellyfin/User=stranger/' "$T/units"
+out=$(as_root)
+check "as root: forgejo with its account's rights, by number" 1 "$(grep -c '^--reuid=+990 --regid=+991 --clear-groups --inh-caps=-all --no-new-privs -- dd ' "$T/setpriv")"
+check "as root: a home with its owner's rights, by number" "--reuid=+1000 --regid=+1000 --reuid=+1001 --regid=+1001" "$(rights ' -- sh -c ')"
+check "as root: every reader leaves root's groups" "" "$(grep -v -- ' --clear-groups --inh-caps=-all --no-new-privs -- ' "$T/setpriv")"
+check "as root: an unknown account is no reason to read as root" "is|Jellyfin||unknown" "$(grep '^is|Jellyfin' <<<"$out")"
+check "as root: a service of root's own, a file of another" "is|CUPS||unknown" "$(grep '^is|CUPS' <<<"$out")"
+cp "$T/units.good" "$T/units"
+for who in root toor 0; do
+  sed "s/^User=git/User=$who/" "$T/units.good" > "$T/units"
+  check "as root: a unit that names $who" "is|Forgejo||unknown, " "$(as_root | grep '^is|Forgejo'), $(rights app.ini)"
+done
+sed 's/^User=git/User=990/' "$T/units.good" > "$T/units"; as_root > /dev/null; check "as root: an account by its number" "--reuid=+990 --regid=+991" "$(rights app.ini)"
+awk '/^User=/ { git = /git/ } /^Group=/ && git { $0 = "Group=web" } { print }' "$T/units.good" > "$T/units"
+as_root > /dev/null; check "as root: the unit's group" "--reuid=+990 --regid=+993" "$(rights app.ini)"
+for g in wheel nogroup; do
+  sed "s/^Group=web/Group=$g/" "$T/units" > "$T/units.group"; cp "$T/units" "$T/units.web"; cp "$T/units.group" "$T/units"
+  check "as root: group $g" "is|Forgejo||unknown, " "$(as_root | grep '^is|Forgejo'), $(rights app.ini)"; cp "$T/units.web" "$T/units"
+done
+cp "$T/units.good" "$T/units"
+away "$B/id"; hash -r
 
 # Syncthing: whose settings, and which.
 # cfg ACCOUNT FOLDER ADDRESS
 cfg() { mkdir -p "$R/home/$1/$2/syncthing"; syncthing "$(gui 'enabled="true"' "$3")" > "$R/home/$1/$2/syncthing/config.xml"; }
 cfg ann .config 127.0.0.1:1111
-check "syncthing: ~/.config comes first" "http://127.0.0.1:1111 local" "$(entry Syncthing)"
+check "syncthing: ~/.config comes first" "http://127.0.0.1:1111 local" "$(entry 'Syncthing (ann)')"
 cfg bob .local/state :2222
+check "syncthing: an entry at the machine's own address shows whose it is" 1 "$(web | grep -B 1 -F 'http://10.8.0.12:2222' | grep -cF 'name=Syncthing (bob)')"
 check "syncthing: two accounts" "http://127.0.0.1:1111 local, http://10.8.0.12:2222" "$(entry 'Syncthing (ann)'), $(entry 'Syncthing (bob)')"
 for part in .local .local/state .local/state/syncthing .local/state/syncthing/config.xml; do
   mv "$R/home/bob/$part" "$R/home/bob/real"; ln -s "$R/home/bob/real" "$R/home/bob/$part"
@@ -241,10 +342,52 @@ away "$R/home/bob/.local"
 syncthing "$(gui 'enabled="false"' 127.0.0.1:1)" > "$R/home/ann/.config/syncthing/config.xml"
 check "syncthing: switched off" "" "$(web | grep Syncthing)"
 cfg ann .config 127.0.0.1:1111
-cp "$T/passwd" "$T/passwd.few"
-for i in $(seq 30); do echo "user$i:x:$((2000 + i)):1::/home/user$i:/bin/sh"; cfg "user$i" .config ":$i"; done >> "$T/passwd"
+cp "$passwd" "$T/passwd.few"
+for i in $(seq 30); do echo "user$i:x:$((2000 + i)):1::/home/user$i:/bin/sh"; cfg "user$i" .config ":$i"; done >> "$passwd"
 check "20 entries at most" "20 web_20_name" "$(web | grep _name= | awk -F= '{ last = $1 } END { print NR, last }')"
-cp "$T/passwd.few" "$T/passwd"
+: > "$T/setpriv"; stub id 'exit 1'; as_root > /dev/null; away "$B/id"; hash -r
+check "20 accounts with an entry are the last looked at" 21 "$(grep -c -- ' -- sh -c ' "$T/setpriv")"
+cp "$T/passwd.few" "$passwd"
+
+# Whose name: the first line for it in this machine's list, and only when the system has the same number.
+names() { web | sed -n 's/^web_[0-9]*_name=\(Syncthing.*\)/\1/p' | paste -sd ' '; }
+cfg eve .config 127.0.0.1:6666; cfg cyd .config 127.0.0.1:3333
+echo 'ann:x:1005:1005::/home/eve:/bin/sh' >> "$passwd"
+check "a doubled name: only the first counts" "Syncthing (ann), " "$(names), $(web | grep 6666)"
+cp "$T/passwd.few" "$passwd"; echo 'cyd:x:1006:1006::/home/cyd:/bin/sh' >> "$passwd"; cp "$T/nss" "$T/nss.good"
+check "another account" "Syncthing (ann) Syncthing (cyd)" "$(names)"
+echo 'cyd:x:1007:1007::/home/cyd:/bin/sh' >> "$T/nss"; check "the system has another number for the name" "Syncthing (ann)" "$(names)"
+cp "$T/nss.good" "$T/nss"
+stub getent 'sleep 60'; check "the system doesn't say" " unknown,  unknown" "$(entry 'Syncthing (ann)'), $(entry 'Syncthing (cyd)')"; answers
+{ cat "$T/passwd.few"; echo 'a.very.long.account.name1:x:1011:1::/home/cyd:/bin/sh'; echo 'a.very.long.account.name2:x:1012:1::/home/cyd:/bin/sh'
+  echo 'Ann:x:1013:1::/home/cyd:/bin/sh'; echo 'a|b (x):x:1014:1::/home/cyd:/bin/sh'; } > "$passwd"
+check "long, odd and alike names stay apart" "Syncthing (ann) Syncthing (a.very.long.ac~1011) Syncthing (a.very.long.ac~1012) Syncthing (Ann~1013) Syncthing (a?b??x?~1014)" "$(names)"
+check "and are short enough" "" "$(web | sed -n 's/^web_[0-9]*_name=//p' | grep -E '.{33}')"
+
+# Homes on a network or automount file system. A link where such a place is mounted shows whether
+# it was touched: it leads to a home that would be found.
+echo 'cyd:x:1006:1006::/home/cyd:/bin/sh' > "$passwd"
+for type in nfs nfs4 cifs smb3 autofs fuse.sshfs ceph 9p; do
+  { cat "$T/mounts"; echo "x /home $type rw 0 0"; } > "$T/mounts.far"; WEB_MOUNTS="$T/mounts.far"
+  check "a home on $type" "" "$(names)"
+done
+{ cat "$T/mounts"; echo 'x /home autofs rw 0 0'; echo '/dev/sdb1 /home ext4 rw 0 0'; } > "$T/mounts.far"; check "a local disk on top" "Syncthing (cyd)" "$(names)"
+mkdir -p "$R/net dir"; ln -s ../home/cyd "$R/net dir/cyd"; ln -s "../net dir/cyd" "$R/home/dee"; ln -s /home "$R/people"; ln -s loop "$R/loop"
+{ cat "$T/mounts"; printf '%s\n' 'x /net\040dir/cyd nfs4 rw 0 0'; } > "$T/mounts.far"
+far() { if far_away "$1"; then echo far; else echo near; fi; }
+web_mounts
+check "far away: the folder itself, never touched" far "$(far "/net dir/cyd")"
+check "far away: through a link" far "$(far /home/dee)"
+check "far away: a link with .." far "$(far '/people/../net dir/cyd/x')"
+check "near: a link to a folder here" near "$(far /people/cyd)"
+check "near: beside it" near "$(far '/net dir')"
+check "far away: a link in circles" far "$(far /loop/x)"
+WEB_MOUNTS="$T/none"; check "no list of mounts: unknown" " unknown" "$(entry Syncthing)"; WEB_MOUNTS="$T/mounts"
+cp "$T/passwd.few" "$passwd"
+away "$B/syncthing"; hash -r
+: > "$T/setpriv"; if type -P syncthing > /dev/null; then echo "skipped: without Syncthing"
+else as_root > /dev/null; check "without Syncthing no home is looked at" "" "$(rights ' -- sh -c ')"; fi
+stub syncthing ''
 
 # Open WebUI.
 # shellcheck disable=SC2016  # expanded by the stand-in
@@ -261,7 +404,7 @@ web_1_addr=https://git.example.org
 web_1_note=hand
 web_2_name=Jellyfin
 web_2_addr=https://10.8.0.12:8920/tv
-web_3_name=Syncthing
+web_3_name=Syncthing (ann)
 web_3_addr=http://127.0.0.1:1111
 web_3_note=local
 web_4_name=Stage
@@ -290,6 +433,7 @@ check "a list that others can write is ignored" "" "$(web | grep Good)"
 check "and that is told" "$STIX_WEB_LIST: $(faults)" "$(tail -n 1 "$T/journal" | sed 's/.*%s\\n //')"
 check "with the reason" yes "$(case "$(faults)" in "ignored: "*writ*) echo yes ;; *) faults ;; esac)"
 chmod g-w "$STIX_WEB_LIST"; check "a change of the rights counts" "http://10.0.0.7 hand" "$(entry Good)"
+chmod g+w "$R/etc/stix"; check "a folder that others can write" ", ignored: in a folder that others than root can change" "$(web | grep Good), $(faults)"; chmod g-w "$R/etc/stix"
 cp "$STIX_WEB_LIST" "$T/list"; away "$STIX_WEB_LIST"; ln -s "$T/list" "$STIX_WEB_LIST"; check "a link is ignored" "" "$(web | grep Good)"
 away "$STIX_WEB_LIST"; mkfifo "$STIX_WEB_LIST"; check "a fifo is ignored" "" "$(web | grep Good)"
 away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; big; } > "$STIX_WEB_LIST"; check "one that is too large" "ignored: larger than 65536 bytes" "$(faults)"
@@ -299,17 +443,60 @@ own Bad; chmod 500 "$S"; lines=$(wc -l < "$T/journal"); web > /dev/null
 check "nothing is told where that can't be noted" "$lines" "$(wc -l < "$T/journal")"
 chmod 700 "$S"; away "$STIX_WEB_LIST"
 
-# Time: one limit for all of it; what is known stays, the rest is unknown, and it is no CHECK.
+# Time: each step has its limit, and all of it has one; what is known stays, the rest is unknown,
+# and it is no CHECK.
 HUNG_FILE="$T/hung"; : > "$HUNG_FILE"
+own 'Good = http://10.0.0.7'
+{ cat "$T/passwd.few"; echo 'cyd:x:1006:1006::/home/cyd:/bin/sh'; } > "$passwd"
+cfg bob .config 127.0.0.1:2222
+# A reader that is stopped. $1 is a pattern for its folder or arguments.
+# shellcheck disable=SC2016  # expanded by the stand-in
+stopped() { stub dd 'case "$PWD $*" in '"$1"') kill -STOP $$ ;; esac; exec /usr/bin/dd "$@"'; }
+# shellcheck disable=SC2009  # to count, and by a whole path
+left_over() { ps -eo args | grep -cF "$B/" | awk '{ print $1 - 1 }'; }
+stopped '*/home/bob\ *'
+took=()
+for i in 1 2 3; do
+  from=$SECONDS
+  check "a stopped reader, run $i: only that one is unknown" "http://127.0.0.1:1111 local |  unknown | http://127.0.0.1:3333 local | http://10.0.0.7 hand" \
+    "$(web > "$T/out"; for n in ann bob cyd; do awk -F= -v name="Syncthing ($n)" '/_name=/ { on = ($2 == name) } on && !/_name=/ { print $2 }' "$T/out" | paste -sd ' '; done | paste -sd '|' | sed 's/|/ | /g') | $(sed -n '/=Good/,$p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
+  took+=("$((SECONDS - from))")
+done
+# About 1.7 of its own seconds each. The first run may meet a busy machine, not all of them.
+check "a stopped reader: only its own limit" yes "$(printf '%s\n' "${took[@]}" | sort -n | awk 'NR == 1 { print $1 <= 4 ? "yes" : $1 }')"
+[ "$(printf '%s\n' "${took[@]}" | sort -n | tail -n 1)" -le 6 ] || echo "note: slow runs, in seconds: ${took[*]}"
+check "a stopped reader: none is left" 0 "$(left_over)"
+stopped '*'; from=$SECONDS; web > "$T/out"
+check "all readers stopped: within the limit" yes "$([ $((SECONDS - from)) -le 13 ] && echo yes || echo $((SECONDS - from)))"
+check "all readers stopped: none is left" 0 "$(left_over)"
+check "all readers stopped: all are unknown" "Forgejo Jellyfin CUPS" "$(awk -F= '/_name=/ { n = $2 } /note=unknown/ { print n }' "$T/out" | head -n 3 | paste -sd ' ')"
+stopped '*/etc/*'
+# shellcheck disable=SC2030  # only here
+( WEB_SECONDS=5; web ) > "$T/out"; check "slow services: Syncthing has its turn" "http://127.0.0.1:1111 local" "$(sed -n '/=Syncthing (ann)/,+2p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
+stopped '*web_addresses*'; check "the own list can't be read: the rest goes on" "ignored: could not be read, , http://127.0.0.1:1111 local" "$(faults), $(web | grep Good), $(entry 'Syncthing (ann)')"
+
+# What a reader gets from the run: nothing to read, one pipe to write to.
+stub dd 'ls -l "/proc/$$/fd" > "'"$T/fds"'"; exec /usr/bin/dd "$@"'
+{ web > /dev/null; } 3> "$T/three" 9> "$T/nine" 12> "$T/twelve"
+check "a reader's open files" "0 /dev/null 1 pipe 2 /dev/null" "$(awk '$(NF - 1) == "->" && $(NF - 2) != 255 { sub(/:.*/, "", $NF); print $(NF - 2), $NF }' "$T/fds" | paste -sd ' ')"
+away "$B/dd"; hash -r
+
+stub systemctl 'sleep 60'
+mkdir -p "$R/etc/systemd/system" "$R/usr/lib/systemd/system"
+touch "$R/usr/lib/systemd/system/forgejo.service" "$R/usr/lib/systemd/system/cups.service" "$R/etc/systemd/system/open-webui.service"
+ln -s /dev/null "$R/etc/systemd/system/cups.service"
+from=$SECONDS; web > "$T/out"
+check "a hung service search: what is installed is unknown, the rest goes on" \
+  "Forgejo unknown Open WebUI unknown Syncthing (ann) local Syncthing (bob) local Syncthing (cyd) local Good hand" "$(awk -F= '/_name/ || /_note/ { print $2 }' "$T/out" | paste -sd ' ')"
+check "a hung service search: not longer than its limit" yes "$([ $((SECONDS - from)) -le 6 ] && echo yes || echo no)"
+stub ip 'sleep 60'; stub getent 'sleep 60'; from=$SECONDS; web hub.example.org > "$T/out"
+check "everything hangs: the own list stays" "Forgejo unknown Open WebUI unknown Syncthing (ann) unknown" "$(awk -F= '/_name/ || /_note/ { print $2 }' "$T/out" | head -n 6 | paste -sd ' ')"
+check "everything hangs: by hand" hand "$(tail -n 1 "$T/out" | sed 's/.*=//')"
+check "everything hangs: within the limit" yes "$([ $((SECONDS - from)) -le 13 ] && echo yes || echo no)"
 # shellcheck disable=SC2034  # used by the collector's functions
-WEB_SECONDS=2
-stub getent 'sleep 60'; from=$SECONDS
-check "homes that hang" "http://10.8.0.12:3000 |  unknown" "$(entry Forgejo) | $(entry Syncthing)"
-stub ip 'sleep 60'
-check "a hung service search" "Forgejo unknown Jellyfin unknown CUPS unknown Open WebUI unknown Syncthing unknown" \
-  "$(web | awk -F= '/_name/ || /_note/ { print $2 }' | paste -sd ' ')"
-check "within the limit" yes "$([ $((SECONDS - from)) -lt 30 ] && echo yes || echo no)"
+( WEB_SECONDS=0; web ) > "$T/out"; check "no time at all: Syncthing is unknown" 1 "$(grep -c '^web_[0-9]*_name=Syncthing$' "$T/out")"
 check "no tool is named as hung" "" "$(cat "$HUNG_FILE")"
+check "nothing is left of all that" 0 "$(left_over)"
 
 # Nothing of the secrets went anywhere, and nothing to stderr in any of the above.
 printf '%s' "$all" > "$T/all"

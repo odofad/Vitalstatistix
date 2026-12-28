@@ -489,7 +489,9 @@ copy in /usr/share/doc/stix/examples/.
     /etc/stix/web_addresses        optional, written by you: web pages to add, correct or hide in
                                    what this server reports, such as `Router = http://10.0.0.1`,
                                    or `CUPS = hide`. `sudo stix setup node` names a line that
-                                   is wrong, and so does `journalctl -t stix`
+                                   is wrong, and so does `journalctl -t stix`. Everyone who can
+                                   read the hub sees the name and the address: write nothing
+                                   secret on either side of the `=`
 
   On the hub
     /var/server-status/files/      one NAME.vitals file per server

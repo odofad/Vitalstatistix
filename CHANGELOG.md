@@ -47,8 +47,9 @@ Watching
   Jellyfin, Syncthing, CUPS and Open WebUI. The page of a server (Enter) shows them, and
   `stix web` prints them for all servers or for one. It is a list to look things up in, never a problem,
   and stix never opens an address. An admin can add, correct and hide entries in
-  `/etc/stix/web_addresses` on the server (F1, Files and places). Everyone who can read the
-  reports sees the addresses, but nothing else from the programs' settings.
+  `/etc/stix/web_addresses` on the server (F1, Files and places). An address is shown when the
+  server has it itself, and Syncthing with the name of its account. Everyone who can read the
+  reports sees the names and addresses, but nothing else from the programs' settings.
 - DISK also watches `/home` where it is a local disk of its own (`home disk 93% full`).
 - LOGINS also counts attempts that only tried a key, and every password tried for a user who
   doesn't exist, not only the first. The number can be higher than before on the same server.

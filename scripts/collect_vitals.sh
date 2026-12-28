@@ -47,8 +47,10 @@ APPS_MAX=16
 WEB_LIST="${STIX_WEB_LIST:-/etc/stix/web_addresses}"
 # In front of every path of the programs whose web pages are looked for; for the tests.
 WEB_ROOT="${STIX_WEB_ROOT:-}"
-# For all of that search together; the most entries; and the most bytes of one settings file.
+# For all of that search together, and what is kept of it for the accounts' own programs; the most
+# entries; and the most bytes of one settings file.
 WEB_SECONDS=10
+WEB_HOMES_SECONDS=3
 WEB_MAX=20
 WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
@@ -906,23 +908,98 @@ probe_apps() {
 
 # --- web pages (a directory: never a problem, a CHECK, or a line on stderr) ------
 
-# web_address SCHEME HOST PORT PATH OWN -> "ADDRESS|NOTE" for a program that listens there. OWN is
-# this machine's own address, for one that listens on all. Anything unclear gives "|unknown".
-web_address() {
-  local scheme="$1" host="$2" port="$3" path="$4" own="$5" note=""
-  if ! [[ "$port" =~ ^0*[0-9]{1,5}$ ]] || [ $((10#$port)) -lt 1 ] || [ $((10#$port)) -gt 65535 ]; then
-    echo "|unknown"; return
+# The search is over when SECONDS reaches this.
+WEB_END=0
+
+# web_run SUBJECT SECONDS TOOL...: `guarded` for this search: for that long at most, and never past
+# WEB_END. Not `run`: a tool that hangs here is no CHECK. One that has to be stopped takes half
+# a second more. The tool gets nothing to read.
+web_run() {
+  local subject="$1" most="$2" left=$((WEB_END - SECONDS)) PROBE_GRACE=0.5
+  shift 2
+  [ "$left" -ge 1 ] || return 124
+  [ "$most" -le "$left" ] || most="$left"
+  guarded web "$subject" "$most" "$@" < /dev/null
+}
+
+# read_address TEXT: sets ADDRESS to that IPv4 or IPv6 address in its one full form, to compare.
+# Fails when it is none.
+ADDRESS=""
+read_address() {
+  local text="${1#::[fF][fF][fF][fF]:}" part head=() tail=() zeros=() i
+  ADDRESS=""
+  if [[ "$text" =~ ^[0-9]+(\.[0-9]+){3}$ ]]; then
+    IFS=. read -ra head <<<"$text"
+    for part in "${head[@]}"; do
+      if ! [[ "$part" =~ ^(0|[1-9][0-9]{0,2})$ ]] || [ "$part" -gt 255 ]; then return 1; fi
+    done
+    ADDRESS="$text"
+    return 0
   fi
-  host="${host#\[}"; host="${host%\]}"; host="${host#::ffff:}"
-  case "$host" in ''|'*'|0.0.0.0) host="$own" ;; esac
-  if [[ "$host" =~ ^[0:]*::[0:]*$ || "$host" =~ ^0+(:0+){7}$ ]]; then host="$own"; fi
+  [ "$text" = "$1" ] || return 1
+  case "$text" in *[!0-9A-Fa-f:]*|*:::*|*::*::*|:[!:]*|*[!:]:) return 1 ;; esac
+  IFS=: read -ra head <<<"${text%%::*}"
+  case "$text" in
+    *::*)
+      IFS=: read -ra tail <<<"${text#*::}"
+      for ((i = ${#head[@]} + ${#tail[@]}; i < 8; i++)); do zeros+=(0); done
+      [ "${#zeros[@]}" -ge 1 ] || return 1 ;;
+  esac
+  head+=("${zeros[@]}" "${tail[@]}")
+  [ "${#head[@]}" -eq 8 ] || return 1
+  for part in "${head[@]}"; do
+    [[ "$part" =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+    printf -v part %x "0x$part"
+    ADDRESS+="${ADDRESS:+:}$part"
+  done
+}
+
+# This machine's own addresses, in their full form; none when they can't be read. And the one
+# that others reach it at.
+declare -A WEB_MINE=()
+WEB_OWN=""
+
+# web_addresses HUB FIRST: sets both. HUB is empty on the hub, whose own address is FIRST.
+web_addresses() {
+  local to="$1" text line
+  WEB_MINE=() WEB_OWN="$2"
+  text=$(web_run addresses 1 ip -o addr | awk '$3 ~ /^inet6?$/ { sub(/\/.*/, "", $4); print $4 }') || text=""
+  while IFS= read -r line; do
+    if read_address "$line"; then WEB_MINE[$ADDRESS]=yes; fi
+  done <<<"$text"
+  [ -n "$to" ] || return 0
+  WEB_OWN=""
+  case "$to" in
+    *:*) ;;
+    *[!0-9.]*) to=$(web_run hub 2 getent ahosts "$to" | awk 'NR == 1 { print $1 }') || return 0 ;;
+  esac
+  [ -n "$to" ] || return 0
+  WEB_OWN=$(web_run route 1 ip -o route get "$to" \
+    | awk '{ for (i = 1; i < NF; i++) if ($i == "src" && !n++) print $(i + 1) }') || WEB_OWN=""
+}
+
+# web_address SCHEME HOST PORT PATH -> "ADDRESS|NOTE" for a program that listens there. The
+# settings are the program's word only, so an address counts when this machine has it. Anything
+# else, and anything unclear, gives "|unknown".
+web_address() {
+  local scheme="$1" host="$2" port="$3" path="$4" note=""
+  if ! [[ "$scheme" =~ ^https?$ && "$port" =~ ^0*[0-9]{1,5}$ && "$path" =~ ^(/[A-Za-z0-9/._-]*)?$ ]] \
+    || [ $((10#$port)) -lt 1 ] || [ $((10#$port)) -gt 65535 ]; then echo "|unknown"; return; fi
+  case "$host" in '['*']') host="${host#\[}"; host="${host%\]}" ;; esac
   if [ "$host" = localhost ]; then note=local
-  elif [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
-    case "$host" in 127.*) note=local ;; esac
-  elif [[ "$host" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*$ ]]; then
-    if [[ "$host" =~ ^[0:]*:0*1$ ]]; then note=local; fi
-    host="[$host]"
-  else echo "|unknown"; return
+  else
+    case "$host" in ''|'*') host=0.0.0.0 ;; esac
+    if ! read_address "$host"; then echo "|unknown"; return; fi
+    case "$ADDRESS" in
+      0.0.0.0|0:0:0:0:0:0:0:0)
+        host="$WEB_OWN"
+        if ! read_address "$host"; then echo "|unknown"; return; fi ;;
+    esac
+    case "$ADDRESS" in
+      127.*|0:0:0:0:0:0:0:1) note=local ;;
+      *) [ -n "${WEB_MINE[$ADDRESS]:-}" ] || { echo "|unknown"; return; } ;;
+    esac
+    case "$ADDRESS" in *:*) host="[$host]" ;; *) host="$ADDRESS" ;; esac
   fi
   echo "$scheme://$host:$((10#$port))$path|$note"
 }
@@ -938,12 +1015,14 @@ parse_forgejo() {
     { size += length($0) + 1; sub(/\r$/, "") }
     NR == 1 { sub(/^\357\273\277/, "") }
     /^[ \t]*[#;]/ { next }
+    # A value of several lines, in any section: what follows may not be what it looks like.
+    /"""|\\[ \t]*$/ || (/^[^=:`]*[=:][ \t]*`/ && !/`.*`/) { bad = 1 }
     /^[ \t]*\[/ { s = $0; sub(/^[ \t]*\[[ \t]*/, "", s); sub(/[ \t]*\].*/, "", s); on = (s == "server"); next }
     on && /^[ \t]*(PROTOCOL|HTTP_ADDR|HTTP_PORT)[ \t]*[=:]/ {
       k = $0; sub(/[ \t]*[=:].*/, "", k); sub(/^[ \t]*/, "", k)
       v = $0; sub(/^[^=:]*[=:][ \t]*/, "", v)
       q = substr(v, 1, 1)
-      if (q == "`" || q == "\"" || q == "\047") { v = substr(v, 2); if (!index(v, q)) bad = 1; v = substr(v, 1, index(v, q) - 1) }
+      if (q == "`" || q == "\"" || q == "\047") { v = substr(v, 2); if (substr(v, index(v, q) + 1) !~ /^[ \t]*([#;].*)?$/ || !index(v, q)) bad = 1; v = substr(v, 1, index(v, q) - 1) }
       else sub(/[ \t]*([#;].*)?$/, "", v)
       # "%(NAME)s" stands for another setting.
       if (v ~ /[%|]/) bad = 1
@@ -988,7 +1067,7 @@ parse_jellyfin() {
       path = text("BaseUrl", ""); gsub(/^[ \t]+|[ \t]+$/, "", path)
       if (path != "" && path !~ /^\//) path = "/" path
       sub(/\/$/, "", path)
-      if (length(path) > 64 || path !~ /^[A-Za-z0-9\/._-]*$/ || index(path, "..") || index(path, "//")) path = ""
+      if (length(path) > 64 || path !~ /^[A-Za-z0-9\/._-]*$/ || index(path, "..") || index(path, "//")) { print "unknown"; exit }
       gsub(/[|]/, "?", host)
       print (tls ? "https" : "http") "|" host "|" (tls ? https : http) "|" path
     }'
@@ -1061,125 +1140,170 @@ parse_cups() {
 root_only() {
   local path="$1" want=regular
   while trusted "$(file_facts "${path:-/}")" "$want"; do
-    [ "$path" != "$WEB_ROOT" ] || return 0
+    if [ -z "$path" ] || [ "$path" = "$WEB_ROOT" ]; then return 0; fi
     path="${path%/*}"; want=directory
   done
   return 1
-}
-
-# as_account ACCOUNT GROUP TOOL...: runs the tool with that account's rights, and none of root's.
-# Not with `runuser`, which writes two lines into the journal each time.
-as_account() {
-  local account="$1" group="$2"
-  shift 2
-  if ! is_root; then "$@"; return; fi
-  setpriv --reuid="$account" --regid="$group" --init-groups --inh-caps=-all --no-new-privs -- "$@"
 }
 
 # To read a file with: never through a link in the last step, never waiting for a fifo, and one
 # byte more than WEB_FILE_MAX at most.
 WEB_DD="iflag=nofollow,nonblock,count_bytes bs=65536 count=$((WEB_FILE_MAX + 1)) status=none"
 
-# read_settings ACCOUNT GROUP FILE: a service's settings, read as the account that it runs as, so
-# that this account can't lead root to a file that it can't read itself. Fails when the account is
-# unknown. A service of root's own must have them where only root can write.
+# web_read_as UID GID SUBJECT TOOL...: `web_run` with the rights of that account and that group, and
+# with none of root's. Both are numbers that were looked up and checked; the "+" keeps setpriv
+# from taking one for a name. Not with `runuser`, which writes two lines into the journal each time.
+web_read_as() {
+  local uid="$1" gid="$2" subject="$3"
+  shift 3
+  if ! [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[1-9][0-9]*$ ]]; then return 1; fi
+  if ! is_root; then web_run "$subject" 1 "$@"; return; fi
+  web_run "$subject" 1 setpriv --reuid="+$uid" --regid="+$gid" --clear-groups --inh-caps=-all --no-new-privs -- "$@"
+}
+
+# read_settings ACCOUNT GROUP FILE: a service's settings, read as the account that its unit names,
+# so that this account can't lead root to a file that it can't read itself. Fails when there is no
+# such account, and when it is root under another name. Without an account the service is root's
+# own, and then nobody else may be able to change the file.
 read_settings() {
-  local account="$1" group="$2" file="$WEB_ROOT$3" uid
+  local account="$1" group="$2" file="$WEB_ROOT$3" line name uid gid own
   case "$3" in /*) ;; *) return 1 ;; esac
-  uid=$(id -u -- "${account:-root}") || return 1
-  # shellcheck disable=SC2086  # words of our own
-  if [ "$uid" -eq 0 ]; then
+  if [ -z "$account" ]; then
     root_only "$file" || return 1
-    dd if="$file" $WEB_DD
-  else
-    [ -n "$group" ] || group=$(id -g -- "$account") || return 1
-    as_account "$account" "$group" dd if="$file" $WEB_DD
+    # shellcheck disable=SC2086  # words of our own
+    web_run "$file" 1 dd if="$file" $WEB_DD
+    return
   fi
+  line=$(web_run "account $account" 1 getent passwd -- "$account") || return 1
+  IFS=: read -r name _ uid own _ <<<"$line"
+  [ "$name" = "$account" ] || [ "$uid" = "$account" ] || return 1
+  if [ -n "$group" ]; then
+    line=$(web_run "group $group" 1 getent group -- "$group") || return 1
+    IFS=: read -r name _ gid _ <<<"$line"
+    [ "$name" = "$group" ] || [ "$gid" = "$group" ] || return 1
+  else gid="$own"
+  fi
+  # shellcheck disable=SC2086  # words of our own
+  web_read_as "$uid" "$gid" "$file" dd if="$file" $WEB_DD
 }
 
-# This machine's address on the way to the hub $1; nothing when there is none.
-address_to() {
-  local to="$1"
-  case "$to" in
-    *:*) ;;
-    *[!0-9.]*) to=$(getent ahosts "$to" | awk '{ print $1; exit }') || return 0 ;;
+# web_found NAME RESULT: the line for what a parser found, "is|NAME|ADDRESS|NOTE"; none for a page
+# that is switched off.
+web_found() {
+  local scheme host port path
+  case "$2" in
+    none) ;;
+    *'|'*) IFS='|' read -r scheme host port path <<<"$2"; echo "is|$1|$(web_address "$scheme" "$host" "$port" "$path")" ;;
+    *) echo "is|$1||unknown" ;;
   esac
-  [ -n "$to" ] || return 0
-  ip -o route get "$to" | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true
 }
 
-# The searches run as this script again, `--web-services` and `--web-homes`, so that `guarded` can
-# stop a whole one. They print a line for each thing they know, at once: what was printed counts
-# also when the rest hung.
-
-# web_services HUB FIRST: "seen|NAME" for each program that is installed, then "is|NAME|ADDRESS|NOTE"
-# for each; "own|ADDRESS"; and "homes|" when Syncthing is installed. HUB is empty on the hub,
-# whose own address is FIRST. A service that is masked can't run and has no page.
-web_services() {
-  local hub="$1" own="$2" k v id="" state="" as="" in="" run="" name file found snap=""
-  local -A account=() group=() exec=()
-  while IFS='=' read -r k v; do
-    case "$k" in
-      Id) id="$v" ;;
-      LoadState) state="$v" ;;
-      User) as="$v" ;;
-      Group) in="$v" ;;
-      ExecStart) run="${run:-$v}" ;;
-      '')
-        if [ "$state" = loaded ]; then account[$id]="$as"; group[$id]="$in"; exec[$id]="$run"; fi
-        id="" state="" as="" in="" run="" ;;
-    esac
-  done < <(systemctl show -p Id,LoadState,User,Group,ExecStart -- forgejo.service jellyfin.service cups.service open-webui.service; echo)
-  if [ -d "$WEB_ROOT/snap/open-webui" ]; then snap=yes; account[open-webui.service]=""; fi
-  if command -v syncthing > /dev/null; then echo "homes|"; elif [ "${#account[@]}" -eq 0 ]; then return 0; fi
-  for name in Forgejo Jellyfin CUPS "Open WebUI"; do
-    k="${name,,}"; [ -z "${account["${k/ /-}.service"]+is}" ] || echo "seen|$name"
+# Whether the unit $1 is installed, from its file: for when systemd doesn't say.
+unit_file() {
+  local dir
+  for dir in /etc/systemd/system /usr/lib/systemd/system; do
+    dir="$WEB_ROOT$dir/$1"
+    if [ -L "$dir" ] && [ "$(readlink -- "$dir")" = /dev/null ]; then return 1; fi
+    [ ! -e "$dir" ] || return 0
   done
-  [ -z "$hub" ] || own=$(address_to "$hub")
-  echo "own|$own"
+  return 1
+}
+
+# The lines of the services that are installed. One that is masked can't run and has no page.
+# What hangs is unknown, and the others go on.
+web_services() {
+  local text k v id="" state="" as="" in="" run="" name file found
+  local -A account=() group=() exec=()
+  if text=$(web_run services 2 systemctl show -p Id,LoadState,User,Group,ExecStart -- \
+    forgejo.service jellyfin.service cups.service open-webui.service); then
+    while IFS='=' read -r k v; do
+      case "$k" in
+        Id) id="$v" ;;
+        LoadState) state="$v" ;;
+        User) as="$v" ;;
+        Group) in="$v" ;;
+        ExecStart) run="${run:-$v}" ;;
+        '')
+          if [ "$state" = loaded ]; then account[$id]="$as"; group[$id]="$in"; exec[$id]="$run"; fi
+          id="" state="" as="" in="" run="" ;;
+      esac
+    done <<<"$text"$'\n'
+  else
+    for name in Forgejo Jellyfin CUPS; do
+      if unit_file "${name,,}.service"; then web_found "$name" unknown; fi
+    done
+    if [ ! -d "$WEB_ROOT/snap/open-webui" ] && unit_file open-webui.service; then web_found "Open WebUI" unknown; fi
+  fi
 
   id=forgejo.service
   if [ -n "${account[$id]+is}" ]; then
     file=/etc/forgejo/app.ini
     if [[ "${exec[$id]}" =~ argv\[\]=[^\;]*[[:space:]](--config|-c)[=[:space:]]([^[:space:]]+) ]]; then file="${BASH_REMATCH[2]}"; fi
     found=$(read_settings "${account[$id]}" "${group[$id]}" "$file" | parse_forgejo) || found=unknown
-    web_found Forgejo "$found" "$own"
+    web_found Forgejo "$found"
   fi
   id=jellyfin.service
   if [ -n "${account[$id]+is}" ]; then
     found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/jellyfin/network.xml | parse_jellyfin) || found=unknown
-    web_found Jellyfin "$found" "$own"
+    web_found Jellyfin "$found"
   fi
   id=cups.service
   if [ -n "${account[$id]+is}" ]; then
     found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/cups/cupsd.conf | parse_cups) || found=unknown
-    web_found CUPS "$found" "$own"
+    web_found CUPS "$found"
   fi
-  if [ -n "$snap" ]; then
+  if [ -d "$WEB_ROOT/snap/open-webui" ]; then
     # With an unset name `snap get` gives nothing at all.
-    found=$(snap get open-webui host port | awk '$1 == "host" { h = $2 } $1 == "port" { p = $2 } END { print "http|" h "|" p "|" }') \
-      || found=$(snap get open-webui port | awk 'NR == 1 { print "http|127.0.0.1|" $1 "|" }') || found=unknown
-    web_found "Open WebUI" "$found" "$own"
+    found=$(web_run snap 2 snap get open-webui host port | awk '$1 == "host" { h = $2 } $1 == "port" { p = $2 } END { print "http|" h "|" p "|" }') \
+      || found=$(web_run snap 2 snap get open-webui port | awk 'NR == 1 { print "http|127.0.0.1|" $1 "|" }') || found=unknown
+    web_found "Open WebUI" "$found"
   elif [ -n "${account[open-webui.service]+is}" ]; then
-    web_found "Open WebUI" unknown "$own"
+    web_found "Open WebUI" unknown
   fi
 }
 
-# web_found NAME RESULT OWN: the line for what a parser found.
-web_found() {
-  local scheme host port path
-  case "$2" in
-    none) echo "none|$1" ;;
-    *'|'*) IFS='|' read -r scheme host port path <<<"$2"; echo "is|$1|$(web_address "$scheme" "$host" "$port" "$path" "$3")" ;;
-    *) echo "is|$1||unknown" ;;
-  esac
+# The kernel's list of what is mounted, and from it the type for each place; the last line for a
+# place is the one on top.
+WEB_MOUNTS=/proc/self/mounts
+declare -A WEB_MOUNTED=()
+web_mounts() {
+  local place type
+  WEB_MOUNTED=()
+  # The kernel writes a space in a name as \040.
+  while read -r _ place type _; do printf -v place %b "$place"; WEB_MOUNTED[$place]="$type"; done < "$WEB_MOUNTS"
 }
 
-# web_homes OWN: "home|ACCOUNT|ADDRESS|NOTE" for each ordinary account with settings of Syncthing,
-# read with that account's rights, and "end|" after the last one. Syncthing takes ~/.config first,
-# and ~/.local/state only when no settings are there.
+# far_away FOLDER: whether it lies on a network, FUSE or automount file system. Asked of the
+# kernel's list, a step at a time, so that such a place is never touched to find out. More than
+# 8 links on the way count as far away.
+far_away() {
+  local rest="$1/" at="" part links=0 target
+  while :; do
+    case "${WEB_MOUNTED[${at:-/}]:-}" in
+      nfs*|cifs|smb*|afs|9p|ceph|glusterfs|lustre|beegfs|gfs2|ocfs2|gpfs|orangefs|pvfs2|coda|ncpfs|fuse|fuse.*|autofs) return 0 ;;
+    esac
+    if [ -n "$at" ] && [ -L "$WEB_ROOT$at" ]; then
+      links=$((links + 1)); [ "$links" -le 8 ] || return 0
+      target=$(readlink -- "$WEB_ROOT$at") || return 0
+      rest="$target/$rest"
+      case "$target" in /*) at="" ;; *) at="${at%/*}" ;; esac
+    fi
+    while :; do
+      [ -n "$rest" ] || return 1
+      part="${rest%%/*}"; rest="${rest#*/}"
+      case "$part" in ''|.) ;; ..) at="${at%/*}" ;; *) at="$at/$part"; break ;; esac
+    done
+  done
+}
+
+# The lines of the ordinary accounts with settings of Syncthing, read with that account's rights.
+# Only accounts of this machine's own list, and the first of each name, as the system does it; 20
+# entries at most. Syncthing takes ~/.config first, and ~/.local/state only when no settings are
+# there. An account's name is always shown: it is that account's word where its page is.
 web_homes() {
-  local own="$1" account uid gid home found rc
+  local account uid gid home found rc all=yes known text i
+  local -A had=() shown=() number=()
+  local accounts=() results=()
   # shellcheck disable=SC2016  # expanded by the inner sh
   local script='cd -- "$1" || exit 3
     for d in .config .local/state; do
@@ -1190,19 +1314,45 @@ web_homes() {
       exec dd if="$f" "$@"
     done
     exit 3'
+  type -P syncthing > /dev/null || return 0
+  web_mounts 2>/dev/null || true
+  if [ "${#WEB_MOUNTED[@]}" -eq 0 ]; then web_found Syncthing unknown; return 0; fi
   while IFS=: read -r account _ uid gid _ home _; do
-    [[ "$uid" =~ ^[0-9]{4,5}$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || continue
+    [ -n "$account" ] && [ -z "${had[$account]:-}" ] || continue
+    had[$account]=yes
+    [[ "$uid" =~ ^[1-9][0-9]{3,4}$ ]] && [ "$uid" -lt 60000 ] || continue
     case "$home" in /?*) ;; *) continue ;; esac
+    [ "${#accounts[@]}" -lt "$WEB_MAX" ] || break
+    [ "$SECONDS" -lt "$WEB_END" ] || { all=""; break; }
+    if far_away "$home"; then continue; fi
     rc=0
     # shellcheck disable=SC2086  # words of our own
-    found=$(as_account "$account" "$gid" sh -c "$script" sh "$WEB_ROOT$home" $WEB_DD | parse_syncthing) || rc=$?
+    found=$(web_read_as "$uid" "$gid" "home $uid" sh -c "$script" sh "$WEB_ROOT$home" $WEB_DD | parse_syncthing) || rc=$?
     # 3: this account has none.
     case "$rc" in 0) ;; 3) continue ;; *) found=unknown ;; esac
-    # `none`: its web page is switched off.
-    found=$(web_found "$account" "$found" "$own")
-    case "$found" in "is|"*) echo "home|${found#*|}" ;; esac
-  done < <(getent passwd)
-  echo "end|"
+    accounts+=("$account:$uid"); results+=("$found")
+  done < "$WEB_ROOT/etc/passwd"
+
+  # The system must know the name by the same number.
+  if [ "${#accounts[@]}" -gt 0 ]; then
+    known=yes; text=$(web_run accounts 1 getent passwd -- "${accounts[@]%:*}") || [ "$?" -eq 2 ] || known=""
+    while IFS=: read -r account _ uid _; do [ -z "$account" ] || number[$account]="$uid"; done <<<"$text"
+  fi
+  for i in "${!accounts[@]}"; do
+    account="${accounts[$i]%:*}"; uid="${accounts[$i]##*:}"; found="${results[$i]}"
+    if [ -z "$known" ]; then [ "$found" = none ] || found=unknown
+    elif [ "${number[$account]:-}" != "$uid" ]; then continue
+    fi
+    # A name that is long or has other characters is cut and gets its number, so that two never
+    # look the same.
+    if ! [[ "$account" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || [ -n "${shown[${account,,}]:-}" ]; then
+      account="${account//[!A-Za-z0-9._-]/?}"; account="${account:0:14}~$uid"
+    fi
+    shown[${account,,}]=yes
+    web_found "Syncthing ($account)" "$found"
+  done
+  # Not every account was looked at.
+  [ -n "$all" ] || web_found Syncthing unknown
 }
 
 # The machine's own list on stdin (docs/formats.md) -> "add|NAME|ADDRESS", "hide|NAME" and
@@ -1210,6 +1360,18 @@ web_homes() {
 parse_web_list() {
   awk -v max="$WEB_MAX" '
     function bad(why) { print "bad|" NR "|" why }
+    function ipv4(h,    p, i) {
+      if (split(h, p, ".") != 4) return 0
+      for (i = 1; i <= 4; i++) if (p[i] !~ /^(0|[1-9][0-9]?[0-9]?)$/ || p[i] + 0 > 255) return 0
+      return 1
+    }
+    function ipv6(h,    p, i, n, short) {
+      if (h ~ /:::|::.*::|^:[^:]|[^:]:$/) return 0
+      short = sub(/::/, ":", h); gsub(/^:|:$/, "", h)
+      n = h == "" ? 0 : split(h, p, ":")
+      for (i = 1; i <= n; i++) if (p[i] !~ /^[0-9A-Fa-f][0-9A-Fa-f]?[0-9A-Fa-f]?[0-9A-Fa-f]?$/) return 0
+      return short ? n < 8 : n == 8
+    }
     { sub(/\r$/, ""); sub(/^[ \t]*#.*/, ""); sub(/[ \t]+#.*/, ""); gsub(/^[ \t]+|[ \t]+$/, "") }
     $0 == "" { next }
     !index($0, "=") { bad("not NAME = ADDRESS or NAME = hide"); next }
@@ -1217,6 +1379,7 @@ parse_web_list() {
       name = substr($0, 1, index($0, "=") - 1); sub(/[ \t]+$/, "", name)
       a = substr($0, index($0, "=") + 1); sub(/^[ \t]+/, "", a)
       if (name == "") { bad("no name"); next }
+      if (name ~ /:\/\/|@/) { bad("name that looks like an address"); next }
       if (length(name) > 32) { bad("name longer than 32 characters"); next }
       if (name ~ /[^ -~]|[|]/) { bad("name with a character other than plain letters, digits and signs"); next }
       if (tolower(name) in had) { bad("name is there already"); next }
@@ -1228,8 +1391,8 @@ parse_web_list() {
       host = a; sub(/^https?:\/\//, "", host); path = host
       sub(/\/.*/, "", host); path = substr(path, length(host) + 1)
       port = host
-      if (host ~ /^\[/) { sub(/^\[[^\]]*\]/, "", port); sub(/\].*/, "]", host); ok = host ~ /^\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\]$/ }
-      else { sub(/^[^:]*/, "", port); sub(/:.*/, "", host); ok = host ~ /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9.])?$/ }
+      if (host ~ /^\[/) { sub(/^\[[^\]]*\]/, "", port); sub(/\].*/, "]", host); ok = host ~ /^\[.*\]$/ && ipv6(substr(host, 2, length(host) - 2)) }
+      else { sub(/^[^:]*/, "", port); sub(/:.*/, "", host); ok = host ~ /[^0-9.]/ ? host ~ /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9.])?$/ : ipv4(host) }
       if (port != "" && (port !~ /^:[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/ || substr(port, 2) + 0 < 1 || substr(port, 2) + 0 > 65535)) ok = 0
       if (!ok) { bad("no such host or port"); next }
       if (path !~ /^[A-Za-z0-9\/._~-]*$/) { bad("path with a character other than letters, digits and / . _ ~ -"); next }
@@ -1241,12 +1404,16 @@ parse_web_list() {
 
 # The machine's own list, parsed; "bad|0|REASON" when the whole file is ignored.
 web_list() {
-  local facts
+  local facts text read=(dd if="$WEB_LIST")
+  # shellcheck disable=SC2206  # words of our own
+  read+=($WEB_DD)
   facts=$(file_facts "$WEB_LIST") || return 0
   if ! trusted "$facts" regular; then
     facts=$(untrusted_reason "$facts"); echo "bad|0|${facts#registration }"
+  elif ! root_only "$WEB_LIST"; then echo "bad|0|in a folder that others than root can change"
   elif [ "$(stat -c %s -- "$WEB_LIST")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
-  else parse_web_list < "$WEB_LIST"
+  elif text=$(web_run list 1 "${read[@]}" | tr -d '\000'); then parse_web_list <<<"$text"
+  else echo "bad|0|could not be read"
   fi
 }
 
@@ -1266,32 +1433,24 @@ note_web_list() {
   tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
   if ! printf '%s\n' "$now" > "$tmp" || ! mv -fT "$tmp" "$file"; then rm -f "$tmp"; return 0; fi
   faults=$(web_list_faults <<<"$1" | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
-  [ -z "$faults" ] || limited 5 systemd-cat -t stix -p warning printf '%s\n' "$WEB_LIST: $faults" > /dev/null || true
+  [ -z "$faults" ] || web_run journal 2 systemd-cat -t stix -p warning printf '%s\n' "$WEB_LIST: $faults" > /dev/null || true
 }
 
 # web_table: the search's lines and those of the machine's own list on stdin -> the web_N_* keys.
-# A program without a result is one that the search hung at: unknown.
+# Whatever stands in an address or a note that doesn't belong there makes it unknown.
 web_table() {
   awk -F'|' -v max="$WEB_MAX" '
     function set(name, address, note,    k) {
-      if (address != "" && (length(address) > 200 || address !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/)) { address = ""; note = "unknown" }
+      if (length(address) > 200 || (address != "" && address !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/) \
+        || note !~ /^(local|hand)?$/) { address = ""; note = "unknown" }
       k = tolower(name)
       if (!(k in at)) { at[k] = ++n; names[n] = name }
       addresses[at[k]] = address; notes[at[k]] = note
     }
-    $1 == "seen" { set($2, "", "unknown") }
-    $1 == "none" { gone[tolower($2)] = 1 }
     $1 == "is" { set($2, $3, $4) }
-    $1 == "home" { home[++homes] = $2; ha[homes] = $3; hn[homes] = $4 }
-    $1 == "unfinished" { unfinished = 1 }
     $1 == "add" { add[++adds] = $2; aa[adds] = $3 }
     $1 == "hide" { gone[tolower($2)] = 1 }
     END {
-      for (i = 1; i <= homes; i++) {
-        who = home[i]; gsub(/[^A-Za-z0-9._-]/, "?", who)
-        set(homes == 1 && !unfinished ? "Syncthing" : "Syncthing (" substr(who, 1, 20) ")", ha[i], hn[i])
-      }
-      if (unfinished) set("Syncthing", "", "unknown")
       for (i = 1; i <= adds; i++) { by_hand[tolower(add[i])] = 1; set(add[i], aa[i], "hand") }
       for (i = 1; i <= n; i++) {
         k = tolower(names[i])
@@ -1305,21 +1464,20 @@ web_table() {
     }'
 }
 
-# probe_web HUB IPS: the web_N_* lines, after WEB_SECONDS at most.
+# probe_web HUB IPS: the web_N_* lines, after WEB_SECONDS or little more at most: a tool that can't
+# even be killed takes two seconds longer. Each step has its own limit, so that one that hangs
+# doesn't cost the others their turn, and the last three seconds are kept for the homes.
 probe_web() {
-  local hub="$1" first="${2%% *}" start=$SECONDS left self="${BASH_SOURCE[0]}" found="" homes="" own list
+  local hub="$1" first="${2%% *}" end=$((SECONDS + WEB_SECONDS)) found homes list
   [ "$first" != unknown ] || first=""
+  WEB_END="$end"
   list=$(web_list) || list=""
   note_web_list "$list"
-  # `guarded`, not `run`: a search that hangs is no CHECK.
-  found=$(guarded web services "$WEB_SECONDS" bash "$self" --web-services "$hub" "$first") || true
-  case $'\n'"$found" in
-    *$'\nhomes|'*)
-      own=$(awk -F'|' '$1 == "own" { print $2; exit }' <<<"$found")
-      left=$((WEB_SECONDS - (SECONDS - start))); [ "$left" -ge 1 ] || left=1
-      homes=$(guarded web homes "$left" bash "$self" --web-homes "$own") || true
-      case $'\n'"$homes" in *$'\nend|'*) ;; *) homes+=$'\n''unfinished|' ;; esac ;;
-  esac
+  WEB_END=$((end - WEB_HOMES_SECONDS))
+  web_addresses "$hub" "$first"
+  found=$(web_services) || true
+  WEB_END="$end"
+  homes=$(web_homes) || true
   printf '%s\n' "$found" "$homes" "$list" | web_table
 }
 
@@ -1480,11 +1638,8 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    # For probe_web.
-    --web-services) web_services "$2" "$3" ;;
-    --web-homes) web_homes "$2" ;;
     # For `stix setup node`: what is wrong in the machine's own list of web pages, if anything.
-    --check-web-list) web_list | web_list_faults ;;
+    --check-web-list) WEB_END=$((SECONDS + WEB_SECONDS)); web_list | web_list_faults ;;
     *) main "$@" ;;
   esac
 fi
