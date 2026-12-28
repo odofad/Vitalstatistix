@@ -16,6 +16,7 @@ mod private;
 mod problemlog;
 mod pull;
 mod setup;
+mod signals;
 mod since;
 mod smart;
 mod sshkey;
@@ -105,11 +106,16 @@ fn run(args: &[String]) -> Result<()> {
 }
 
 /// `stix status`: fetch, judge, record changes in the problem log, print.
-/// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
+/// Exit 0 with no problems, 1 with problems (an unreachable hub is one). A signal ends it as ever,
+/// but stops its copying first.
 fn status() -> Result<ExitCode> {
     let paths = check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
-    let check::Check { fetched, problems, .. } = check::run(&cfg, &paths)?;
+    // Without it the check is as good, only an end from outside isn't.
+    let signals = signals::Signals::stop_the_tools().ok();
+    let checked = check::run(&cfg, &paths);
+    signals.iter().for_each(signals::Signals::follow);
+    let check::Check { fetched, problems, .. } = checked?;
     cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
     Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
@@ -134,6 +140,82 @@ mod tests {
             assert_eq!(e.kind(), ErrorKind::Usage, "{a:?}");
             assert!(e.to_string().contains(want), "{a:?}: {e}");
         }
+    }
+
+    /// Not a test of its own: `stix status`, for the one below.
+    #[test]
+    fn status_itself() {
+        if std::env::var_os(ROLE).is_some() {
+            let says = match status() {
+                Ok(code) => format!("{code:?}"),
+                Err(e) => e.to_string(),
+            };
+            std::fs::write(check::paths_from_env().unwrap().config.with_file_name("said"), says).unwrap();
+        }
+    }
+
+    const ROLE: &str = "STIX_STATUS_TEST";
+
+    /// Its copying stops with it, whichever signal it is, and it ends by that signal, without a word
+    /// about the copying. Until now sftp went on for up to 90 seconds.
+    #[test]
+    fn a_signal_ends_status_and_its_copying() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::{Command, Stdio};
+        use std::time::Duration;
+        let ignores = std::fs::read_to_string("/proc/self/status").unwrap();
+        let sit = |(name, number): (&str, i32)| {
+            let home = std::env::temp_dir().join(format!("stix-status-{name}-{}", std::process::id()));
+            let conf = home.join(".config/stix");
+            std::fs::create_dir_all(&conf).unwrap();
+            std::fs::write(conf.join("config"), "hub=10.77.0.1\nuser=vitals\n").unwrap();
+            // It starts one more, as sftp starts ssh.
+            let sftp = "#!/bin/sh\nsleep 60 &\necho $$ $! > \"$HOME/new\"; mv \"$HOME/new\" \"$HOME/ids\"; wait\n";
+            std::fs::write(home.join("sftp"), sftp).unwrap();
+            assert!(Command::new("chmod").arg("755").arg(home.join("sftp")).status().unwrap().success());
+            // Without a core file for QUIT.
+            let mut stix = Command::new("sh")
+                .args(["-c", "ulimit -c 0; exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::status_itself", "--nocapture"])
+                .env("PATH", format!("{}:{}", home.display(), std::env::var("PATH").unwrap()))
+                .envs([("HOME", home.as_os_str()), (ROLE, "1".as_ref())])
+                .env_remove("XDG_CACHE_HOME")
+                .env_remove("XDG_STATE_HOME")
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut tries = 0;
+            let ids = loop {
+                if let Ok(ids) = std::fs::read_to_string(home.join("ids")) {
+                    break ids;
+                }
+                tries += 1;
+                assert!(tries < 3000, "{name}: no copying");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+            if !signals::ignored(&ignores, number) {
+                let id = stix.id().to_string();
+                assert!(Command::new("kill").args([&format!("-{name}"), &id]).status().unwrap().success());
+                assert_eq!(stix.wait().unwrap().signal(), Some(number), "{name}");
+                let left =
+                    |id: &&str| std::fs::read_to_string(format!("/proc/{id}/stat")).is_ok_and(|s| !s.contains(") Z "));
+                assert_eq!(ids.split_whitespace().find(left), None, "{name}: the copying goes on");
+                assert!(!conf.join("said").exists(), "{name}: it said something");
+                let mut err = String::new();
+                std::io::Read::read_to_string(&mut stix.stderr.take().unwrap(), &mut err).unwrap();
+                assert_eq!(err, "", "{name}");
+            }
+            let _ = stix.kill();
+            let _ = stix.wait();
+            std::fs::remove_dir_all(&home).unwrap();
+        };
+        std::thread::scope(|s| {
+            for one in [("TERM", 15), ("HUP", 1), ("INT", 2), ("QUIT", 3)] {
+                s.spawn(move || sit(one));
+            }
+        });
     }
 
     #[test]

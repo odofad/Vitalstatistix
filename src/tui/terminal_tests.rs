@@ -12,12 +12,12 @@ use std::{fs, thread};
 
 use super::app::{App, Screen};
 use super::pulse::Art;
+use super::run;
 use super::splash::Marker;
 use super::tests::screen;
-use super::{run, signals};
 use crate::clock::Local;
 use crate::fetch::{self, Config, Paths};
-use crate::setup;
+use crate::{setup, signals};
 
 const ROLE: &str = "STIX_TERMINAL_TEST";
 /// In place of the 10 minutes between two checks.

@@ -1,5 +1,5 @@
-//! The signals that end stix from outside. Left alone they end it on the spot: the terminal stays
-//! as the dashboard set it, without an echo of what one types, and the tools of a check go on.
+//! The signals that end stix from outside. Left alone they end it on the spot: the tools of a check
+//! go on, and the terminal stays as the dashboard set it, without an echo of what one types.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{mpsc, Arc};
@@ -14,7 +14,7 @@ use signal_hook::{iterator, low_level};
 use crate::cmd;
 use crate::error::{Ctx, Result};
 
-/// Ctrl-C and Ctrl-\ are keys in the dashboard, so these two only come from elsewhere (`kill`).
+/// Ctrl-C and Ctrl-\ are keys in the dashboard: there the last two only come from elsewhere (`kill`).
 const ENDING: [i32; 4] = [SIGTERM, SIGHUP, SIGINT, SIGQUIT];
 /// How long stix may take to end by itself. It can't where its terminal takes no more output.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -26,26 +26,17 @@ const SAME_END: Duration = Duration::from_secs(1);
 const LAST_TRY: Duration = Duration::from_millis(500);
 
 /// Notes the first of the [`ENDING`] signals that comes.
-pub(super) struct Signals(Arc<AtomicI32>);
+pub struct Signals(Arc<AtomicI32>);
 
 impl Signals {
-    /// The first signal stops the tools and is noted, for the dashboard to end. Should that not
+    /// For the dashboard. The first signal stops the tools and is noted, for the dashboard to end. Should that not
     /// work, the next one after [`SAME_END`] ends stix at once, and so does [`PATIENCE`].
-    ///
-    /// A signal that this process was started to ignore (`nohup`) stays ignored.
     ///
     /// # Errors
     /// The system refusing it.
-    pub(super) fn listen() -> Result<Self> {
-        let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
-        let ending: Vec<i32> = ENDING.into_iter().filter(|s| !ignored(&status, *s)).collect();
-        let mut signals = iterator::Signals::new(ending).ctx(|| "listening for signals".to_string())?;
-        let came = Arc::new(AtomicI32::new(0));
-        let note = came.clone();
-        thread::spawn(move || {
-            let Some(first) = signals.forever().next() else { return };
+    pub fn listen() -> Result<Self> {
+        Self::on_the_first(|first, mut signals| {
             let from = Instant::now();
-            note.store(first, Ordering::SeqCst);
             cmd::stop_all();
             let mut last = first;
             while from.elapsed() < PATIENCE {
@@ -58,18 +49,46 @@ impl Signals {
             }
             give_the_terminal_back();
             end_by(last);
+        })
+    }
+
+    /// For a command that copies: a signal stops its tools and then ends it, as it does without
+    /// this. A tool that was stopped is an error in the command, so it calls [`Signals::follow`]
+    /// before it says anything about that.
+    ///
+    /// # Errors
+    /// The system refusing it.
+    pub fn stop_the_tools() -> Result<Self> {
+        Self::on_the_first(|first, _| {
+            cmd::stop_all();
+            end_by(first);
+        })
+    }
+
+    /// Notes the first signal and then does `then`, in a thread of its own. A signal that this
+    /// process was started to ignore (`nohup`) stays ignored.
+    fn on_the_first(then: impl FnOnce(i32, iterator::Signals) + Send + 'static) -> Result<Self> {
+        let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let ending: Vec<i32> = ENDING.into_iter().filter(|s| !ignored(&status, *s)).collect();
+        let mut signals = iterator::Signals::new(ending).ctx(|| "listening for signals".to_string())?;
+        let came = Arc::new(AtomicI32::new(0));
+        let note = came.clone();
+        thread::spawn(move || {
+            let Some(first) = signals.forever().next() else { return };
+            note.store(first, Ordering::SeqCst);
+            then(first, signals);
         });
         Ok(Self(came))
     }
 
     /// The signal that came, if one did.
-    pub(super) fn came(&self) -> Option<i32> {
+    pub fn came(&self) -> Option<i32> {
         Some(self.0.load(Ordering::SeqCst)).filter(|signal| *signal != 0)
     }
 
     /// Ends stix the way the signal would have, so that whoever started it sees that. Does nothing
     /// when none came.
-    pub(super) fn follow(&self) {
+    pub fn follow(&self) {
         if let Some(signal) = self.came() {
             end_by(signal);
         }
@@ -95,7 +114,7 @@ fn end_by(signal: i32) {
 
 /// Whether the process with this `/proc/PID/status` ignores `signal`. `SigIgn` is a hexadecimal
 /// number, whose lowest bit stands for signal 1.
-pub(super) fn ignored(status: &str, signal: i32) -> bool {
+pub fn ignored(status: &str, signal: i32) -> bool {
     let mask = status.lines().find_map(|l| l.strip_prefix("SigIgn:"));
     let mask = mask.and_then(|m| u64::from_str_radix(m.trim(), 16).ok()).unwrap_or(0);
     mask >> (signal - 1) & 1 == 1

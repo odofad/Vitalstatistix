@@ -679,7 +679,11 @@ fn prove_delivery() -> Result<()> {
 fn test_pull() -> Result<()> {
     let paths = crate::check::paths_from_env()?;
     let cfg = fetch::load_config(&paths)?;
-    let c = crate::check::run(&cfg, &paths)?;
+    // All files are written and the key is on the hub, so nothing is lost by ending here.
+    let signals = crate::signals::Signals::stop_the_tools().ok();
+    let checked = crate::check::run(&cfg, &paths);
+    signals.iter().for_each(crate::signals::Signals::follow);
+    let c = checked?;
     if let Some(e) = &c.fetched.hub_error {
         return Err(Error::new(ErrorKind::Command, format!("test fetch failed: {}", e.detail())));
     }
