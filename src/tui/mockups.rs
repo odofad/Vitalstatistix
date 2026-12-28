@@ -387,6 +387,16 @@ pub(super) fn screens() -> Vec<Drawing> {
     let mut a = sample_app();
     checked(&mut a, &c);
     out.push(("Hub unreachable, 120x36".into(), a.clone(), 120, 36));
+    out.extend(desktops_screens());
+    let mut a = sample_app();
+    a.depth = Depth::NoColour;
+    out.push(("Dashboard in a terminal without colours, 120x36".into(), a.clone(), 120, 36));
+    out.push(("Terminal too small".into(), a.clone(), 100, 12));
+    out
+}
+
+fn desktops_screens() -> Vec<Drawing> {
+    let mut out: Vec<Drawing> = Vec::new();
     for (w, h) in [(150, 42), (120, 36)] {
         let mut a = sample_with_desktops();
         out.push((format!("Desktops page (2), {w}x{h}"), a.clone(), w, h));
@@ -403,6 +413,16 @@ pub(super) fn screens() -> Vec<Drawing> {
         a.on_key(key(KeyCode::Enter));
         out.push((format!("Detail of a desktop that reports, {w}x{h}"), a, w, h));
     }
+    let mut found = sample_desktops();
+    found.problems.clear();
+    let mut a = sample_with_desktops();
+    a.set_desktops(&Desktops { silent: Vec::new(), ..found.clone() });
+    out.push(("Desktops page without problems, 120x36".into(), a, 120, 36));
+    found.rows.retain(|d| !matches!(d.seen, Seen::Reporting(_)));
+    found.fetched.servers.retain(|c| found.rows.iter().any(|d| d.name == c.name));
+    let mut a = sample_with_desktops();
+    a.set_desktops(&found);
+    out.push(("Desktops page while none is reporting, 120x36".into(), a, 120, 36));
     let mut a = sample_with_desktops();
     a.on_key(key(KeyCode::Char('1')));
     out.push(("Dashboard of a client that reads desktops too, 120x36".into(), a, 120, 36));
@@ -413,10 +433,6 @@ pub(super) fn screens() -> Vec<Drawing> {
     a.set_desktops(&Desktops { rows: Vec::new(), problems: none(), silent: none(), since, fetched: nobody, at });
     a.on_key(key(KeyCode::Char('2')));
     out.push(("Desktops page before any desktop has reported, 120x36".into(), a, 120, 36));
-    let mut a = sample_app();
-    a.depth = Depth::NoColour;
-    out.push(("Dashboard in a terminal without colours, 120x36".into(), a.clone(), 120, 36));
-    out.push(("Terminal too small".into(), a.clone(), 100, 12));
     out
 }
 
@@ -462,7 +478,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   are reporting, with two lines at the bottom about the others, and every desktop with a file, the last
   heard from first, then the expected ones that never reported. Silence is no problem: \"reporting\" is
   blue and \"last seen\" grey. In yellow at the end of that line: how many problems it had then, and the
-  days once they are 30. The header has both pages with their counts, the open one bold; each keeps its
+  days once they are 30. A green tick only while one is
+  reporting; else \"— none yet\" or \"— none reporting\" in the header and a grey line in Problems. The
+  readings of a silent one are grey, without that line. The header has both pages with their counts, the open one bold; each keeps its
   selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an

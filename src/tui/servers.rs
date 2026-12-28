@@ -10,10 +10,11 @@ use super::app::{App, Login, Pane, ServerRow};
 use super::desktops::{DesktopRow, DesktopsPage};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::view::{failure, no_answer_yet, plain, quiet, NO_DESKTOP_YET};
+use super::view::{failure, no_answer_yet, plain, quiet};
 use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, InUse};
 use super::words;
 use crate::clock;
+use crate::desktops::Quiet;
 use crate::fetch::HubError;
 use crate::status::{self, ProblemKind, State};
 use crate::vitals::key;
@@ -73,7 +74,7 @@ fn draw_desktops(f: &mut Frame, app: &App, d: &DesktopsPage, area: Rect) {
     } else if let Some(first) = app.waiting_for_desktops() {
         above.push(no_answer_yet(first));
     } else if d.row_count() == 0 {
-        let lines = [NO_DESKTOP_YET, "On a desktop: sudo stix setup desktop --hub ADDR"];
+        let lines = [Quiet::NoneYet.says(), "On a desktop: sudo stix setup desktop --hub ADDR"];
         above.extend(lines.map(|text| Line::from(quiet(&format!(" {text}")))));
     }
     let widths = widths(app, d.rows.iter().map(|r| &r.report), DESKTOP_STATE_W, inner);

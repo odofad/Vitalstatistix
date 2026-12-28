@@ -117,12 +117,50 @@ fn judged(cfg: &Config, log: &Path, fetched: Fetched, now: SystemTime, record: b
     Ok(Desktops { rows, problems: listed, silent, since, fetched, at: now })
 }
 
+/// Why no desktop tells anything now. That none has a problem is then not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quiet {
+    /// None has ever reported.
+    NoneYet,
+    NoneNow,
+}
+
+impl Quiet {
+    /// `None` when one of them is reporting. `known` have a file on the hub.
+    pub fn of(known: usize, reporting: usize) -> Option<Self> {
+        match (known, reporting) {
+            (0, _) => Some(Self::NoneYet),
+            (_, 0) => Some(Self::NoneNow),
+            _ => None,
+        }
+    }
+
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::NoneYet => "No desktop has reported yet.",
+            Self::NoneNow => "No desktop is reporting now.",
+        }
+    }
+}
+
 impl Desktops {
+    /// What `stix status --desktops` prints.
+    pub fn report(&self, local: clock::Local) -> String {
+        let quiet = self.fetched.listed.as_ref().and_then(|files| Quiet::of(files.len(), self.reporting()));
+        match (quiet, self.counted()) {
+            (Some(quiet), Some(counted)) if self.problems.is_empty() => format!("{} ({counted})\n", quiet.says()),
+            (_, counted) => status::report(&self.problems, counted.as_deref(), local, clock::epoch(self.at)),
+        }
+    }
+
     /// "3 desktops, 1 reporting"; `None` when the hub's folder could not be read.
-    pub fn counted(&self) -> Option<String> {
-        let reporting = self.rows.iter().filter(|d| matches!(d.seen, Seen::Reporting(_))).count();
+    fn counted(&self) -> Option<String> {
         let files = self.fetched.listed.as_ref()?.len();
-        Some(format!("{}, {reporting} reporting", status::count(files, Side::Desktops.machine())))
+        Some(format!("{}, {} reporting", status::count(files, Side::Desktops.machine()), self.reporting()))
+    }
+
+    fn reporting(&self) -> usize {
+        self.rows.iter().filter(|d| matches!(d.seen, Seen::Reporting(_))).count()
     }
 }
 
@@ -237,6 +275,7 @@ mod tests {
     use std::path::PathBuf;
 
     const DAY: i64 = 24 * 60;
+    const UTC: clock::Local = clock::Local { offset: 0 };
     const HEALTHY: &str = include_str!("../tests/fixtures/healthy-resolute.vitals");
 
     fn at(minute: i64) -> SystemTime {
@@ -332,6 +371,18 @@ mod tests {
         Seen::Last(clock::epoch(at(minute)))
     }
 
+    /// "no problems" is only said of desktops that report.
+    #[test]
+    fn what_status_says_when_nobody_reports() {
+        let mut hub = Hub::new("quiet", "expect_desktop=pc2\n");
+        assert_eq!(hub.check(0).report(UTC), "No desktop has reported yet. (0 desktops, 0 reporting)\n");
+        hub.put("pc1", report(0, &[]), 0);
+        assert_eq!(hub.check(1).report(UTC), "no problems (1 desktop, 1 reporting)\n");
+        assert_eq!(hub.check(20).report(UTC), "No desktop is reporting now. (1 desktop, 0 reporting)\n");
+        let away = hub.fails(21, HubError::FolderUnreadable("gone".into()), true);
+        assert!(away.report(UTC).ends_with("desktops could not be read: gone\n"), "{away:?}");
+    }
+
     /// Switched off with a problem: it is no longer listed, but nothing says that it is solved, until the
     /// desktop is back and reports without it.
     #[test]
@@ -346,7 +397,7 @@ mod tests {
             let found = hub.check(minute);
             assert_eq!(lines(&found), [""; 0], "never STALE or OFFLINE either");
             assert_eq!(found.rows, [row("pc1", last(0), 2, long_ago)]);
-            assert_eq!(found.counted().unwrap(), "1 desktop, 0 reporting");
+            assert_eq!(found.report(UTC), "No desktop is reporting now. (1 desktop, 0 reporting)\n");
             assert_eq!(hub.log().len(), 2, "nothing new in the log");
         }
         let back = 31 * DAY;

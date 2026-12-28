@@ -39,7 +39,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   are reporting, with two lines at the bottom about the others, and every desktop with a file, the last
   heard from first, then the expected ones that never reported. Silence is no problem: "reporting" is
   blue and "last seen" grey. In yellow at the end of that line: how many problems it had then, and the
-  days once they are 30. The header has both pages with their counts, the open one bold; each keeps its
+  days once they are 30. A green tick only while one is
+  reporting; else "— none yet" or "— none reporting" in the header and a grey line in Problems. The
+  readings of a silent one are grey, without that line. The header has both pages with their counts, the open one bold; each keeps its
   selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
@@ -809,15 +811,14 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
 │ State           ○ last seen 14 Dec 18:05                 ││ Last login      user2   14 Dec 2026 08:15                │
 │ Last report     14 Dec 2026 18:05   2 days ago           ││ Failed logins   0 in the last hour                       │
-│ as of its last report, 14 Dec 2026 18:05                 ││ fail2ban        — not installed                          │
-│ Hostname        grade01                                  │╰──────────────────────────────────────────────────────────╯
-│ Uptime          0d 8h                                    │╭─ Recent sudo ────────────────────────────────────────────╮
-│ Addresses       10.8.0.110                               ││ none                                                     │
-╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-╭─ Resources ──────────────────────────────────────────────╮╭─ Problems when last seen 14 Dec 2026 18:05 ──────────────╮
-│ Load            0.76   1 core                            ││   KIND  PROBLEM                                    SINCE │
-│ Load %          76 %                                     ││ ✖ ZFS   a ZFS pool is not healthy      14 Dec 2026 11:30 │
-│ Memory used     22 %                                     ││                                                          │
+│ Hostname        grade01                                  ││ fail2ban        — not installed                          │
+│ Uptime          0d 8h                                    │╰──────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.110                               │╭─ Recent sudo ────────────────────────────────────────────╮
+╰──────────────────────────────────────────────────────────╯│ none                                                     │
+╭─ Resources ──────────────────────────────────────────────╮╰──────────────────────────────────────────────────────────╯
+│ Load            0.76   1 core                            │╭─ Problems when last seen 14 Dec 2026 18:05 ──────────────╮
+│ Load %          76 %                                     ││   KIND  PROBLEM                                    SINCE │
+│ Memory used     22 %                                     ││ ✖ ZFS   a ZFS pool is not healthy      14 Dec 2026 11:30 │
 │ Root disk       26 %                                     ││                                                          │
 │ GPU             — none fitted                            ││                                                          │
 ╰──────────────────────────────────────────────────────────╯│                                                          │
@@ -827,6 +828,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ SMART           — not checked: no smartctl or no disk    ││                                                          │
 │ Updates         last 2 Dec 2026   none waiting           ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
 
 
 
@@ -883,6 +885,88 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  Esc back   p ping   r check now   F1 all keys
 ```
 
+## Desktops page without problems, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✓ no problems             laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 0 ─────────────────────────────────────────────────╮╭─ Desktops 6 ─────────────────────────────────────────╮
+│ ✓ Nothing needs attention                                    ││ ▶ edit01       ● reporting  17:31   1 min ago        │
+│                                                              ││   Address      10.8.0.101                            │
+│   3 of 6 desktops reported in the last 15 minutes.           ││   Up           0d 8h     Login  user1  17 Dec 09:02  │
+│   Resolved problems are in the log.                          ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   edit02       ● reporting  17:30   2 min ago        │
+│                                                              ││   Address      10.8.0.102                            │
+│                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   sound01      ● reporting  17:26   6 min ago        │
+│                                                              ││   Address      10.8.0.105  192.168.1.71              │
+│                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   grade01      ○ last seen 14 Dec 18:05              │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│                                                              ││                                                      │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
+## Desktops page while none is reporting, 120x36
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops — none reporting          laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 0 ─────────────────────────────────────────────────╮╭─ Desktops 3 ─────────────────────────────────────────╮
+│ No desktop is reporting now.                                 ││ ▶ grade01      ○ last seen 14 Dec 18:05  ! 1 problem │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+│ 1 other had a problem when last seen: grade01                ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
 ## Dashboard of a client that reads desktops too, 120x36
 
 ```text
@@ -927,13 +1011,11 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ## Desktops page before any desktop has reported, 120x36
 
 ```text
- stix   Servers ✖ 5 ! 10   Desktops ✓ no problems             laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+ stix   Servers ✖ 5 ! 10   Desktops — none yet                laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
 
 ╭─ Problems 0 ─────────────────────────────────────────────────╮╭─ Desktops 0 ─────────────────────────────────────────╮
-│ ✓ Nothing needs attention                                    ││ No desktop has reported yet.                         │
+│ No desktop has reported yet.                                 ││ No desktop has reported yet.                         │
 │                                                              ││ On a desktop: sudo stix setup desktop --hub ADDR     │
-│   No desktop has reported yet.                               ││                                                      │
-│   Resolved problems are in the log.                          ││                                                      │
 │                                                              ││                                                      │
 │                                                              ││                                                      │
 │                                                              ││                                                      │
@@ -960,7 +1042,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                              ││                                                      │
 │                                                              ││                                                      │
 │                                                              ││                                                      │
-│ Only desktops that are reporting are listed here.            ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Tab desktops   1 servers   l log   r check now   F1 all keys
 ```

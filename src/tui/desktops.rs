@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::app::{keep_selection, problem_rows, server_row, vitals_by_name, Pane, ProblemRow, ServerRow};
 use crate::clock;
-use crate::desktops::{Desktops, Seen, LONG_AGO};
+use crate::desktops::{Desktops, Quiet, Seen, LONG_AGO};
 use crate::fetch::HubError;
 use crate::status::{ProblemKind, FRESH_UNDER};
 use crate::vitals::Vitals;
@@ -116,6 +116,16 @@ impl DesktopsPage {
             self.silent.extend::<Vec<_>>(went);
             self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
         }
+    }
+
+    /// How many are reporting.
+    pub fn reporting(&self, now: i64) -> usize {
+        self.rows.iter().filter(|r| r.is_reporting(now)).count()
+    }
+
+    /// Whether, and why, none of them is.
+    pub fn quiet(&self, now: i64) -> Option<Quiet> {
+        Quiet::of(self.rows.len(), self.reporting(now))
     }
 
     pub fn row(&self, name: &str) -> Option<&DesktopRow> {

@@ -150,7 +150,7 @@ fn status(side: Side) -> Result<ExitCode> {
             return Ok(check.problems.is_empty());
         }
         let Some(found) = rest.desktops().transpose()? else { return Ok(true) };
-        cmd::out(&status::report(&found.problems, found.counted().as_deref(), local, now))?;
+        cmd::out(&found.report(local))?;
         Ok(found.problems.is_empty())
     })?;
     Ok(if clean { ExitCode::SUCCESS } else { ExitCode::from(1) })
