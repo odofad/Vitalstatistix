@@ -18,7 +18,6 @@ use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
 use super::pulse::Art;
-use super::signals::Signals;
 use super::splash::{self, Marker, Splash};
 use super::view::{draw, fits};
 use super::REFRESH;
@@ -26,6 +25,7 @@ use crate::check::{self, Check};
 use crate::clock::{self, Local};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
+use crate::signals::Signals;
 use crate::{cmd, problemlog, setup, vitals};
 
 /// `stix`: the dashboard, until `q` or Ctrl-C.
