@@ -975,6 +975,82 @@ Pass when `st` has `DISK  fake-disk  root disk 93% full` above `MISSING  ghost1 
 
 **Put back:** on `silly_hub`, `sudo rm /var/server-status/files/fake-disk.vitals`; on `silly_client`, `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`: neither problem is left.
 
+#### D.16 · AD-16 · A signal ends the dashboard (`silly_client`)
+
+The hub gets an address that never answers, so that a check is still running, with its `sftp`, when the signal comes. This and the next three steps use the same functions; run them in one session.
+
+```bash
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
+sed -i 's/^hub=.*/hub=192.0.2.1/' ~/.config/stix/config
+M=$XDG_RUNTIME_DIR/stix-splash-shown; touch "$M"
+shell() { tmux kill-session -t stix 2>/dev/null; tmux new-session -d -s stix -x 150 -y 42; sleep 1; }
+type() { tmux send-keys -t stix "$1" Enter; sleep "${2:-1}"; }
+copies() { echo "copies: $(pgrep -c -f '^(/usr/bin/)?(sftp|ssh) .*192\.0\.2\.1')"; }
+after() { sleep 1; type 'echo "rc=$?"'; show; tmux display -p -t stix 'own screen: #{alternate_on}, cursor: #{cursor_flag}'; copies; }
+for s in TERM HUP INT QUIT; do
+  echo "== $s"; shell; type 'clear; stix' 3; copies; kill -$s $(pgrep -x stix); after
+done
+echo "== splash"; rm -f "$M"; shell; type 'clear; stix' 1; show; kill -TERM $(pgrep -x stix); after
+```
+
+Pass when `copies` is not 0 before each signal and 0 after it; each `show` after a signal is the plain shell with the typed `echo` and `rc=143`, `129`, `130`, `131` and for the splash `143`; and the last line is `own screen: 0, cursor: 1`. The shell may add a line of its own, such as `Terminated` or `Quit (core dumped)`.
+
+#### D.17 · AD-17 · Two signals close together (`silly_client`)
+
+A closing terminal can send two. Only one that comes more than a second after the first counts as a second.
+
+```bash
+shell; type 'clear; stix' 3; P=$(pgrep -x stix)
+kill -HUP $P; sleep 0.1; kill -TERM $P; after
+```
+
+Pass when it ends as in D.16, with `rc=129`. If the second `kill` says `No such process`, stix had ended already: try once more and say so.
+
+#### D.18 · AD-18 · A stix that is stuck (`silly_client`)
+
+The goal is a stix that can't end by itself because its terminal takes no more output. Here `script` stands between stix and tmux: once it is stopped, and stix has drawn enough for the changing window size, stix waits for it.
+
+```bash
+cat > /tmp/stixtest-stuck.sh <<'EOF'
+stty -g > /tmp/stixtest-before
+stix; echo $? > /tmp/stixtest-code
+stty -g > /tmp/stixtest-after
+EOF
+stuck() {
+  rm -f /tmp/stixtest-code /tmp/stixtest-after
+  shell; type 'clear; script -qfc "bash /tmp/stixtest-stuck.sh" /dev/null' 3
+  P=$(pgrep -x stix); TTY=$(readlink /proc/$P/fd/0); SCRIPT=$(pgrep -x script); kill -STOP $SCRIPT
+  python3 - "$TTY" <<'EOF'
+import fcntl, os, struct, sys, termios, time
+tty = os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY)
+for i in range(200):
+    fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack('4H', 36 + i % 6, 130 + i % 20, 0, 0))
+    time.sleep(0.02)
+EOF
+}
+ended() { while kill -0 $P 2>/dev/null; do sleep 0.05; done; echo "ended after $(( ($(date +%s%N) - T0) / 1000000 )) ms"
+  copies; kill -CONT $SCRIPT; sleep 1; cat /tmp/stixtest-code; cmp /tmp/stixtest-before /tmp/stixtest-after && echo same; }
+echo "== one"; stuck; T0=$(date +%s%N); kill -TERM $P; ended
+echo "== two"; stuck; T0=$(date +%s%N); kill -TERM $P; sleep 1.5; kill -0 $P && echo "still there"; kill -HUP $P; ended
+rm /tmp/stixtest-*
+```
+
+Pass when both say `copies: 0` and `same`; the first ends after about 5500 ms with `143`; the second is `still there` and ends within a second of the HUP (about 2100 ms in all) with `129`. The window may still show the old picture without a cursor: a known limit, which `reset` puts right. A stix that ends within a second of the first TERM wasn't stuck, and the step says nothing: report it as SKIP.
+
+#### D.19 · AD-19 · An ignored HUP stays ignored (`silly_client`)
+
+`nohup` starts a program with HUP ignored, but it also takes the terminal's input away, and the dashboard then refuses to start. So the shell ignores HUP here instead.
+
+```bash
+shell; type "trap '' HUP; clear; stix" 3; P=$(pgrep -x stix)
+kill -HUP $P; sleep 7; kill -0 $P && echo "still there"; show
+kill -TERM $P; after
+```
+
+Pass when stix is `still there` 7 seconds after HUP, with the dashboard on the screen, and TERM ends it as in D.16 with `rc=143`.
+
+**Put back:** `tmux kill-session -t stix; mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`.
+
 Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
 
 ## Report
