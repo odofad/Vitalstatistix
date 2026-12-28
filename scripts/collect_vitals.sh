@@ -89,6 +89,10 @@ readonly CLOCK_MOVED=300
 # Only there when these are in use.
 SYSTEMD_RUN=/run/systemd/system
 ZFS_MODULE=/sys/module/zfs
+ZFS_NODE=/dev/zfs
+NVIDIA_NODE=/dev/nvidiactl
+AMD_NODE=/dev/kfd
+FAIL2BAN_SOCKET=/run/fail2ban/fail2ban.sock
 PCI_DEVICES=/sys/bus/pci/devices
 NVIDIA_CARDS=/proc/driver/nvidia/gpus
 UPTIME=/proc/uptime
@@ -407,6 +411,11 @@ no_answer() {
   printf '%s:%s\n' "$1" "$2" >> "$HUNG_FILE" || true
 }
 
+# Whether the tool of READING has ever given a value here: then there is something to check on this machine,
+# and an error from the tool is a failure, whatever else speaks for "there is nothing".
+has_answered() { [ -e "$STATE_DIR/answered.$1" ]; }
+answered() { has_answered "$1" || { : > "$STATE_DIR/answered.$1"; } 2>/dev/null || true; }
+
 # Print key=value with the value made safe for the format.
 kv() {
   local key="$1" val="$2"
@@ -577,15 +586,16 @@ parse_sudo() {
 
 # `nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits`: the highest GPU use in %, or
 # nothing when any line is something else, such as an error text, or when there are fewer lines than
-# CARDS. A GPU that doesn't tell its use has "[N/A]" there, or "[Not Supported]".
+# CARDS. A GPU that doesn't tell its use has "[N/A]" there, or "[Not Supported]"; `none` when that is all
+# of them.
 parse_nvidia() { # [CARDS]
   awk -v cards="${1:-0}" '
        /^[ \t]*$/ { next }
        { told++ }
-       /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { next }
+       /^[ \t]*\[(N\/A|Not Supported)\][ \t]*$/ { mute = 1; next }
        /^[ \t]*[0-9]+[ \t]*$/ && $1 + 0 <= 100 { if (best == "" || $1 + 0 > best) best = $1 + 0; next }
        { bad = 1 }
-       END { if (!bad && told >= cards + 0 && best != "") print best }'
+       END { if (!bad && told >= cards + 0) print (best != "" ? best : mute ? "none" : "") }'
 }
 
 # `rocm-smi --showuse`: the highest GPU use in %, or nothing.
@@ -797,28 +807,47 @@ has_card() {
   done
 }
 
+# A card can be there without anything to ask: it doesn't tell its use, or its driver isn't loaded, as with
+# another driver or in a container. The driver's device tells that, and whether there was ever a number.
 probe_gpu() {
-  local out="" tool vendor card cards=0
+  local out="" said tool vendor node there="" card cards=0
   if command -v nvidia-smi >/dev/null 2>&1; then
     # It can end with an error and still have told all: its lines decide, not its exit status. A card that
     # it can't ask may have none, so there must be one for each card that the driver has.
-    tool=nvidia-smi vendor=0x10de
+    tool=nvidia-smi vendor=0x10de node="$NVIDIA_NODE"
     for card in "$NVIDIA_CARDS"/*; do [ ! -e "$card" ] || cards=$((cards + 1)); done
-    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_nvidia "$cards") || out=""
+    said=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits) || said=""
+    out=$(parse_nvidia "$cards" <<<"$said")
+    case "$said" in *"No devices were found"*) node="" ;; esac
   elif command -v rocm-smi >/dev/null 2>&1; then
-    tool=rocm-smi vendor=0x1002
+    tool=rocm-smi vendor=0x1002 node="$AMD_NODE"
     out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
+    # Without a number it is asked again, for how it ends.
+    if [ -z "$out" ] && MUST_SUCCEED=1 run rocm-smi --showuse >/dev/null; then out=none; fi
   else
     echo not_present; return
   fi
-  [ -n "$out" ] || no_answer gpu_util "$tool" "$(has_card "$vendor")"
-  echo "${out:-unknown}"
+  case "$out" in
+    none) echo unknown; return ;;
+    '')
+      if has_answered gpu_util || { [ -n "$node" ] && [ -e "$node" ]; }; then there=$(has_card "$vendor"); fi
+      no_answer gpu_util "$tool" "$there"
+      echo unknown; return ;;
+  esac
+  answered gpu_util
+  echo "$out"
 }
 
 # After fail2ban-client gave no answer: what there is to say about that. A service that is switched off, or
-# that isn't there, has none to give. One that should run and doesn't is "stopped".
+# that isn't there, has none to give. One that should run and doesn't is "stopped". Without systemd it is in
+# use when it has answered before, or its server has left its socket: a clean stop removes that.
 fail2ban_silent() {
-  local says
+  local says there=""
+  if [ ! -d "$SYSTEMD_RUN" ]; then
+    if has_answered fail2ban || [ -e "$FAIL2BAN_SOCKET" ]; then there=yes; fi
+    no_answer fail2ban fail2ban-client "$there"
+    return 0
+  fi
   if ! grep -qxF fail2ban-client "$HUNG_FILE" 2>/dev/null; then
     says=$(MUST_SUCCEED=1 run systemctl show -p ActiveState -p UnitFileState fail2ban.service) || says=""
     case "$says" in
@@ -845,14 +874,22 @@ probe_fail2ban() {
     n=$(MUST_SUCCEED=1 run fail2ban-client status "$jail" | parse_banned) || { fail2ban_silent; echo unknown; return; }
     banned=$((banned + n))
   done <<<"$jails"
+  answered fail2ban
   echo "banned $banned"
 }
 
+# In a container the host's module shows, but its pools can't be reached: there is no device.
 probe_zfs() {
-  local out
+  local out there=""
   command -v zpool >/dev/null 2>&1 || { echo not_present; return; }
   out=$(run zpool status -x | parse_zfs) || out=unknown
-  [ "$out" != unknown ] || no_answer zfs zpool "$([ ! -e "$ZFS_MODULE" ] || echo yes)"
+  case "$out" in
+    unknown)
+      if has_answered zfs || { [ -e "$ZFS_MODULE" ] && [ -e "$ZFS_NODE" ]; }; then there=yes; fi
+      no_answer zfs zpool "$there" ;;
+    not_present) rm -f "$STATE_DIR/answered.zfs" 2>/dev/null || true ;;
+    *) answered zfs ;;
+  esac
   echo "$out"
 }
 
@@ -2247,8 +2284,8 @@ main() {
 
   # This sample becomes history_1 for the next run, whatever happens to delivery.
   current+=$'\n'$(kv fail2ban "$bans")
-  failed=$(judged_failed "$failed")
-  [ -z "$failed" ] || current+=$'\n'$(kv probes_failed "$failed")
+  # With `none` in it a sample tells that what is unknown there had nothing to check.
+  if [ -e "$HUNG_FILE" ]; then failed=$(judged_failed "$failed"); current+=$'\n'$(kv probes_failed "${failed:-none}"); fi
   ring=$(printf '%s\n' "$current" | sed 's/^/history_1_/'; printf '%s\n' "$history_old" | shift_history)
   WRITING="$STATE_DIR/history"
   rm -f "$STATE_DIR/history.tmp" 2>/dev/null || true

@@ -48,10 +48,10 @@ done
 for v in '' zfs 'none zfs:zpool' zfs:zpool:slow 'Zfs:zpool' root_pct:df; do
   grep -q probes_failed <<<"$(failed probes_failed "$v" "${silent[@]}")" || { echo "FAIL probes_failed=$v accepted"; fail=1; }
 done
-for kv in 'probes_failed zfs:zpool' 'fail2ban banned 2' 'fail2ban not_present' 'fail2ban unknown'; do
+for kv in 'probes_failed zfs:zpool' 'probes_failed none' 'fail2ban banned 2' 'fail2ban not_present' 'fail2ban unknown'; do
   out=$(failed "history_1_${kv%% *}" "${kv#* }" -e '/^history_1_fail2ban=/d') || { echo "FAIL history_1 $kv rejected: $out"; fail=1; }
 done
-for kv in 'probes_failed none' 'probes_failed ' 'fail2ban banned' 'fail2ban 2'; do
+for kv in 'probes_failed ' 'fail2ban banned' 'fail2ban 2'; do
   grep -q "history_1_${kv%% *}" <<<"$(failed "history_1_${kv%% *}" "${kv#* }" -e '/^history_1_fail2ban=/d')" || { echo "FAIL history_1 $kv accepted"; fail=1; }
 done
 # home_pct: optional; a number or unknown, in history too.
