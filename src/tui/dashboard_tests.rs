@@ -128,6 +128,17 @@ fn a_server_that_cant_be_read_has_one_state() {
         assert!(s.contains(row), "{row}: {s}");
     }
     assert!(s.contains("web2         ✖ offline  02:32   15 h ago "), "{s}");
+    // The Hub box, when it is the hub's own.
+    for (i, says) in [(0, "✖ unreadable   1 min ago"), (1, "✖ unreadable   20 min ago"), (2, "✖ offline   15 h ago")]
+    {
+        a.hub = format!("web{i}");
+        let s = pane(&a, "Hub", 150, 42).concat();
+        assert!(s.contains(says) && !s.contains("fresh"), "{says}: {s}");
+    }
+    // And it is none of those that reported.
+    a.problems.clear();
+    let s = pane(&a, "Problems", 150, 42).concat();
+    assert!(s.contains("0 of 3 servers reported"), "{s}");
 }
 
 /// Names get what they need up to a limit, and end with a sign past it; the columns line up.

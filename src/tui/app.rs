@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::look::Depth;
 use super::marks::Mark;
-use super::REFRESH;
+use super::{words, REFRESH};
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::fetch::{Cached, HubError};
@@ -319,6 +319,15 @@ impl App {
     /// good one, however new they are. A server that is offline is that first, as in its problems.
     pub fn is_unreadable(&self, s: &ServerRow) -> bool {
         s.unreadable.is_some() && self.state(s) != State::Offline
+    }
+
+    /// The mark and the word for how a server is, on every screen.
+    pub fn condition(&self, s: &ServerRow) -> (Mark, &'static str) {
+        if self.is_unreadable(s) {
+            (words::kind(ProblemKind::Unreadable), "unreadable")
+        } else {
+            words::state(self.state(s))
+        }
     }
 }
 

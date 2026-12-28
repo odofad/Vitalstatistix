@@ -107,11 +107,11 @@ fn server_lines(
     user_w: usize,
 ) -> Vec<Line<'static>> {
     let state = app.state(s);
+    let (mark, word) = app.condition(s);
     if app.is_unreadable(s) {
         // It needs the room of the clock time, which the age repeats.
-        first.extend(filled(words::kind(ProblemKind::Unreadable).with("unreadable"), STATE_W + TIME_W));
+        first.extend(filled(mark.with(word), STATE_W + TIME_W));
     } else {
-        let (mark, word) = words::state(state);
         first.extend(filled(mark.with(word), STATE_W));
         first.extend(filled(quiet(&app.local.time(s.seen)), TIME_W));
     }
