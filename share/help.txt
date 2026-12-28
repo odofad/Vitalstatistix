@@ -83,6 +83,8 @@ first file, and a retired one is removed with one command on the hub.
    A desktop (a computer that people work at) is set up the same way, with another word:
      sudo stix setup desktop --hub 10.77.0.1
    It reports to a place of its own on the hub: its key can't read or write a server's file.
+   While it can't reach the hub it says nothing and tries again every 10 minutes. Its last login
+   is the last person at the login screen, whoever came over SSH since.
    The dashboard doesn't show desktops yet.
 
 4. Set up each machine you watch from, as your normal user (not root):
@@ -427,7 +429,7 @@ A server is missing from the list
 A server stays OFFLINE although it is running
   Same as above: run the collector by hand on it. "Permission denied (publickey)" means its
   key is not on the hub (run setup node again). "No route to host" or "timed out" means it
-  can't reach the hub.
+  can't reach the hub. A desktop says the latter only when you run the collector by hand.
 
 A server stopped reporting after stix was removed and installed again
   `apt purge` removes the server's settings (/etc/default/stix) but keeps its key. Run
@@ -546,6 +548,11 @@ copy in /usr/share/doc/stix/examples/.
                                    is wrong, and so does `journalctl -t stix`. Everyone who can
                                    read the hub sees the name and the address: write nothing
                                    secret on either side of the `=`
+    /etc/stix/ignored_units        optional, written by you, only on a desktop: one failed service a
+                                   line that is no problem there, such as `cups`. The whole name, no
+                                   patterns; `#` starts a comment. `sudo stix setup desktop` names a
+                                   line that is wrong. A server doesn't read this file: there every
+                                   failed service counts
 
   On the hub
     /var/server-status/files/      one NAME.vitals file per server

@@ -47,10 +47,17 @@ check_file() {
         if (pk == "load_pct" && k != pk && !int_ok(val[k])) bad(k ": " val[k])
         if ((pk in also) && !pct_ok(val[k]) && !oneof(val[k], also[pk])) bad(k ": " val[k])
       }
-      if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
+      if ("uptime" in val && val["uptime"] != "unknown" && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
       if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
+      # failed_units_ignored: optional; names, none of them in failed_units too.
+      if ("failed_units_ignored" in val) {
+        if (val["failed_units_ignored"] !~ /^[^ ]+( [^ ]+)*$/ || val["failed_units_ignored"] ~ /^(none|unknown)$/) bad("failed_units_ignored: " val["failed_units_ignored"])
+        if (val["failed_units"] == "unknown") bad("failed_units_ignored without failed_units")
+        nu = split(val["failed_units_ignored"], ig, " ")
+        for (i = 1; i <= nu; i++) if (index(" " val["failed_units"] " ", " " ig[i] " ")) bad("failed and ignored: " ig[i])
+      }
       if ("last_login" in val && val["last_login"] != "none" && val["last_login"] != "unknown") {
         split(val["last_login"], ll, " ")
         if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])

@@ -13,7 +13,7 @@ Updating
   adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
   them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
 
-Desktops (the hub's part; the dashboard doesn't show them yet)
+Desktops (the dashboard doesn't show them yet)
 - `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
   server, but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read
   or write a server's file, nor a server's key a desktop's.
@@ -22,6 +22,11 @@ Desktops (the hub's part; the dashboard doesn't show them yet)
   then `stix setup client` again on each client that is to see them.
 - `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
   asks for `--server` or `--desktop`.
+- A desktop that can't reach the hub sends no mail and tries again 10 minutes later. Any other
+  failure, such as a refused key, is still told.
+- A desktop's last login is the last person at its login screen. An SSH login doesn't replace it.
+- `/etc/stix/ignored_units` on a desktop names failed services that are no problem there, one a line
+  (F1, Files and places). The report still names them.
 - A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
   another kind, and gives the command that takes it out there.
 - `sudo stix setup hub` ends with an error, with everything in place, when the hub's own ssh settings

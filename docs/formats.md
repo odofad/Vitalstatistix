@@ -36,6 +36,8 @@ version line can only change by changing that line, together with its readers an
   before a reboot or damaged are dropped, and the file with the last one.
 - `web_list`: one line of `stat` (device, inode, owner, mode, size, times): the state of
   `/etc/stix/web_addresses` whose faults the journal was told. Gone when that file is.
+- `web_list.unread`: there while that file can't be read, which the journal was told once.
+- `ignored_units`, `ignored_units.unread`: the same for `/etc/stix/ignored_units`, on a desktop.
 - `settings`: one such line for `/etc/default/stix`, while that is refused and the journal was told, or
   `none` where there is no file. Gone with the next good run.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
@@ -91,6 +93,29 @@ version line can only change by changing that line, together with its readers an
 - A line that doesn't fit is skipped. `stix setup node` names it, and so does the journal
   (`journalctl -t stix`), once for each change of the file: the line's number and the reason, never
   its text, which could be a password in the wrong place.
+
+## A desktop's list of ignored units — `/etc/stix/ignored_units`
+
+- **Writer:** an admin, by hand; stix never makes it. **Reader:** the collector on a desktop. A server
+  or the hub doesn't read it: there every failed unit counts.
+- Optional. The same rules as for `/etc/stix/web_addresses`: root's, a regular file, not writable by
+  group or others, in such folders, at most 64 KB. Otherwise all of it is ignored, so every failed unit
+  counts, and the journal says so.
+- One unit per line; blank lines, and `#` comments on a line of their own or after a space:
+
+  ```
+  # no printer here
+  cups
+  fstrim.timer
+  user@1000.service
+  ```
+
+- The exact name with its ending; without one it is a service (`cups` is `cups.service`, and doesn't
+  cover `cups.socket`). No patterns, and no templates (`user@.service`). Letters, digits and
+  `: _ . \ @ -`, at most 255.
+- A line that doesn't fit is skipped. `stix setup desktop` names it, and so does the journal
+  (`journalctl -t stix`), once for each change of the file: the line's number and the reason.
+- What the list ignores is in the report all the same, as `failed_units_ignored`.
 
 ## Client config — `~/.config/stix/config`
 

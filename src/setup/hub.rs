@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
 use super::login::{login_of, Login};
-use super::node::{run_collector_once, say_web_list_faults, set_up_as, SetUpAs};
+use super::node::{run_collector_once, say_list_faults, set_up_as, SetUpAs, WEB_LIST};
 use super::{
     fingerprint_of, hostname_of, read_if_there, require, run_ok, say, write_atomic, Machine, RunBy, DEFAULT_FILE,
     NODE_DIR, SSHD_CONF,
@@ -58,7 +58,7 @@ pub(super) fn make_hub(on: &Machine) -> Result<()> {
     write_atomic(&on.at(DEFAULT_FILE), "STIX_ROLE=hub\n", 0o644)?;
     say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
     run_collector_once(on)?;
-    say_web_list_faults(on);
+    say_list_faults(on, &WEB_LIST);
     let host = hostname_of(on)?;
     let own = format!("{}/{host}.vitals", SERVERS.files);
     if on.at(&own).exists() {

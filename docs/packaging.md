@@ -92,7 +92,7 @@ Some tools the collector uses are not in the list:
   `/var/lib/stix`, `/run/stix.lock`. Leave alone, because they belong to the hub or to the
   admin's setup, not to the package:
   - `/etc/stix/` (a node's key and the hub's host key, the hub's key lists, `apps.d`
-    registrations made by other packages, a server's own list `web_addresses`)
+    registrations made by other packages, a machine's own lists `web_addresses` and `ignored_units`)
   - `/var/server-status/` and `/var/desktop-status/` (every machine's file on the hub)
   - the `vitals` and `vitals-desktops` users and `/etc/ssh/sshd_config.d/stix.conf` (the hub's lock-down; removing
     it without the users would be the wrong half to remove)
