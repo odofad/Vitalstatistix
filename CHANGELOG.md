@@ -153,6 +153,8 @@ Using it
 - When something else ends the dashboard, such as `kill` or closing the terminal's window, it now
   gives the terminal back as it was and stops the copying first. Before, the shell showed nothing
   of what you typed until `reset`.
+- `stix status` that is ended by Ctrl-C or `kill` stops its copying too. Before, that could go on
+  for up to 90 seconds. Its output and exit codes are the same.
 - The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
   Family line.
 
