@@ -21,6 +21,8 @@ Desktops
   is reporting it says so, and not that there are no problems. Nor is there a green tick while a desktop
   that is off had a problem when it was last seen: "○ 1 silent with a problem". A client that reads no
   desktops looks as before.
+- What was wrong with a desktop that is off comes from its last report, so a computer that never saw it
+  report shows that too.
 - `stix status --desktops` prints the desktops' problems, with exit codes like those of `stix status`,
   which stays about the servers. A desktop that is off or away is no problem. What was wrong with it
   stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't
@@ -144,6 +146,8 @@ Using it
 - When something is in the way of stix's own lock file, "could not check" says what: "it is a
   folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
   program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
+- A problem log that can't be read or written no longer hides the problems. They are shown, and then
+  "could not read the problem log: ..." or "could not write the problem log: ...".
 - Every page has the same top line: where you are, with the number of serious problems and of
   warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
   last checked and checks next. After a check that failed it shows the time of the last good one.

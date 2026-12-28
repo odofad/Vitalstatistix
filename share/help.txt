@@ -506,6 +506,11 @@ The whole list is stale or offline at once
   check for longer than any check can take, also on a slow connection. Nothing was judged. End
   the process with the number in that line; the next check then works.
 
+`stix status` or the Hub box says "could not read the problem log", or "could not write" it
+  What was found is shown all the same. Only the log, and with it when older problems began, is
+  missing. The rest of the line says why, such as a folder or another file in the place of
+  ~/.local/state/stix/problems.log: move that away, and stix starts a new log.
+
 The Hub box says "the check stopped"
   A fault in stix itself; the line says where, and what went wrong. The next check starts as
   usual (r starts one now). If it comes back, please report that line. A line that is cut off
@@ -527,7 +532,7 @@ be reached. Then it exits with:
   0   no problems
   1   one or more problems (an unreachable hub counts as one)
   3   could not check (the machine is not set up as a client, its files can't be read, or another
-      stix hangs)
+      stix hangs), or could not read or write the problem log; then the problems are printed too
 
 `stix status --desktops` does the same for the desktops. A desktop that is switched off or away is no
 problem: the last line says how many report, such as `no problems (4 desktops, 2 reporting)`, or

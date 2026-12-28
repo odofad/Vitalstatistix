@@ -3,8 +3,8 @@
 //! a report.
 //!
 //! What differs is what silence means. People switch a desktop off and carry it about, so one that
-//! doesn't report is no problem. What was wrong with it is not known to be solved either: those
-//! problems are not listed, but they stay open in the log until it reports again.
+//! doesn't report is no problem. What was wrong with it, by its last report, is not known to be solved
+//! either: those problems are not listed, but they stay open until it reports again.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -43,7 +43,7 @@ pub struct Desktops {
     pub rows: Vec<Desktop>,
     /// Those of the desktops that report, and why the desktops could not be read, if so.
     pub problems: Vec<Problem>,
-    /// Those that are open but not listed, because their desktop doesn't report.
+    /// Those of the desktops that don't report, by their last reports: open, but not listed.
     pub silent: Vec<Problem>,
     /// When each open problem appeared, from the problem log.
     pub since: Starts,
@@ -103,18 +103,17 @@ impl<'a> Rest<'a> {
 
 /// Judges what a fetch gave, and records it unless there is nothing new to know.
 fn judged(cfg: &Config, log: &Path, fetched: Fetched, now: SystemTime, record: bool) -> Result<Desktops> {
-    let last = problemlog::last_open(log, Side::Desktops)?;
+    let (last, mut log_error) = check::last_open(log, Side::Desktops);
     let Judged { rows, mut listed, silent } = judge(cfg, &fetched, &last, now);
     listed.extend(folder(cfg, &fetched));
     status::sort_stable(&mut listed);
-    let mut log_error = None;
-    if record {
-        let open: Vec<Problem> = listed.iter().chain(&silent).cloned().collect();
-        let starts = check::starts(&fetched, &listed);
+    let open: Vec<Problem> = listed.iter().chain(&silent).cloned().collect();
+    let starts = check::starts(&fetched, &open);
+    if record && log_error.is_none() {
         log_error = check::recorded(problemlog::record(log, Side::Desktops, &open, &starts, now));
     }
     status::serious_first(&mut listed);
-    let since = problemlog::open_since(log, Side::Desktops)?;
+    let since = check::since(log, Side::Desktops, starts);
     Ok(Desktops { rows, problems: listed, silent, since, fetched, at: now, log_error })
 }
 
@@ -204,7 +203,7 @@ fn judge(cfg: &Config, fetched: &Fetched, all: &[Problem], now: SystemTime) -> J
         let (mut seen, mut open) = (Seen::Reporting(then), 0);
         if ago >= status::FRESH_UNDER {
             seen = Seen::Last(then);
-            let still = last(&c.name);
+            let still = problems(c, fetched, &last(&c.name), false);
             open = still.len();
             silent.extend(still);
         } else if c.left_out || fetched.hub_error.is_some() {
@@ -212,7 +211,7 @@ fn judge(cfg: &Config, fetched: &Fetched, all: &[Problem], now: SystemTime) -> J
             status::mark_unknown(&mut shown, |_| c.vitals.as_ref());
             listed.extend(shown);
         } else {
-            listed.extend(problems(c, fetched, &last(&c.name)));
+            listed.extend(problems(c, fetched, &last(&c.name), true));
         }
         rows.push(Desktop { name: c.name.clone(), seen, open, long_ago: ago >= LONG_AGO });
     }
@@ -242,13 +241,15 @@ fn heard(c: &Cached) -> Duration {
     broken.map_or(copy, |ago| copy.min(Duration::from_secs(u64::try_from(ago).unwrap_or(0))))
 }
 
-/// The problems of a desktop that reports, by the servers' rules, with those `open` in the log that a
+/// The problems of a desktop by its last report and the servers' rules, with those `open` in the log that a
 /// reading without an answer keeps. How busy it is and who gets in is its user's own affair, and it is
-/// never late.
-fn problems(c: &Cached, fetched: &Fetched, open: &[Problem]) -> Vec<Problem> {
+/// never late. While it isn't `reporting`, a date ahead of the hub's clock is no matter either.
+fn problems(c: &Cached, fetched: &Fetched, open: &[Problem], reporting: bool) -> Vec<Problem> {
     let view = check::view(c, fetched.hub_now);
-    let future = view.future.map(|f| status::Future { seen_for: Duration::ZERO, ..f });
-    let view = [ServerView { age: Duration::ZERO, future, ..view }];
+    let future = view.future.filter(|_| reporting).map(|f| status::Future { seen_for: Duration::ZERO, ..f });
+    // With such a date nobody knows when the file came, so it doesn't tell how the clocks differ.
+    let skew = view.skew.filter(|_| view.future.is_none());
+    let view = [ServerView { age: Duration::ZERO, future, skew, ..view }];
     let mut found = status::judge(HubView { address: "", error: None }, &view);
     let still = status::still_open(&view, &found, open);
     found.extend(still.listed);
@@ -274,7 +275,7 @@ fn idle_check(p: &Problem, v: Option<&Vitals>) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::clock::HubTime;
     use crate::fetch::parse_config;
@@ -359,6 +360,13 @@ mod tests {
         }
     }
 
+    /// What a client with an empty log finds of a desktop whose last report is an hour old.
+    pub fn seen_by_a_new_client(name: &'static str, values: &[(&str, &str)]) -> Desktops {
+        let mut hub = Hub::new("new-client", "");
+        hub.put(name, report(0, values), 0);
+        hub.check(60)
+    }
+
     impl Drop for Hub {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.dir);
@@ -421,7 +429,7 @@ mod tests {
         assert_eq!(check.problems[0].kind, ProblemKind::Hub);
         let why = check.log_error.unwrap().to_string();
         assert!(
-            why.starts_with("the problem log can't be written: locking ") && why.contains("it is a folder"),
+            why.starts_with("could not write the problem log: locking ") && why.contains("it is a folder"),
             "{why}"
         );
         fs::remove_dir_all(&dir).unwrap();
@@ -452,6 +460,72 @@ mod tests {
         // With a problem of one that reports it is the list, as ever.
         hub.put("on", report(62, &[("root_pct", "95")]), 62);
         assert_eq!(hub.check(63).report(UTC), "DISK  on  root disk 95% full\n1 problem (8 desktops, 1 reporting)\n");
+    }
+
+    /// This client never saw it report, or saw something else then: its last file says how it was.
+    #[test]
+    fn a_silent_desktop_is_judged_by_its_last_report() {
+        let mut hub = Hub::new("fresh", "");
+        let times = [clock::utc_iso(clock::epoch(at(-10))), clock::utc_iso(clock::epoch(at(-20)))];
+        let mut full = vec![("root_pct", "95"), ("failed_logins", "99")];
+        full.extend([("history_1_timestamp", times[0].as_str()), ("history_1_root_pct", "93")]);
+        full.extend([("history_2_timestamp", times[1].as_str()), ("history_2_root_pct", "80")]);
+        hub.put("pc1", report(0, &full), 0);
+        hub.put("on", report(600, &[]), 600);
+        let found = hub.check(601);
+        assert_eq!(lines(&found), [""; 0], "not listed");
+        assert_eq!(found.rows, [row("on", reporting(600), 0, false), row("pc1", last(0), 1, false)]);
+        let disk = Problem::new(ProblemKind::Disk, "pc1", "", "root disk 95% full");
+        assert_eq!(found.silent, std::slice::from_ref(&disk), "by the desktops' rules");
+        let says = "no problems on reporting desktops; 1 silent with an open problem: pc1 (2 desktops, 1 reporting)\n";
+        assert_eq!(found.report(UTC), says);
+        // It is in the log once, from its first sample on.
+        let began = crate::since::Since::exactly(clock::epoch(at(-10)));
+        assert_eq!(found.since.values().copied().collect::<Vec<_>>(), [began]);
+        hub.check(610);
+        assert_eq!(hub.log(), [(Event::Appeared, ProblemKind::Disk, "pc1 (desktop)".to_string())]);
+        // The same with the hub away.
+        assert_eq!(hub.fails(620, HubError::Unreachable("no route".into()), false).silent, [disk]);
+        // It reported once more while this client was off, and all was well. What the log had is solved.
+        hub.put("pc1", report(700, &[]), 700);
+        let found = hub.check(1000);
+        assert_eq!((found.silent.len(), hub.log().len()), (0, 2));
+        // A reading that is unknown there keeps what the log has, and brings up nothing by itself.
+        hub.put("pc1", report(1100, &[("zfs", "not_healthy")]), 1100);
+        hub.check(1101);
+        let unknown = [("zfs", "unknown"), ("probes_failed", "zfs:zpool")];
+        // Its earlier samples don't say anything about it either.
+        let text: String =
+            report(1110, &unknown).lines().filter(|l| !l.contains("_zfs=")).map(|l| format!("{l}\n")).collect();
+        hub.put("pc1", text.clone(), 1110);
+        hub.put("pc2", text, 1110);
+        let silent = hub.check(2000).silent;
+        assert_eq!(silent.iter().map(|p| (p.kind, p.server.as_str())).collect::<Vec<_>>(), [(ProblemKind::Zfs, "pc1")]);
+        // Nor does the time since then: its date was ahead of the hub's clock.
+        let mut hub = Hub::new("fresh-ahead", "");
+        hub.put("pc1", report(1000, &[]), 1000);
+        hub.check(0);
+        assert_eq!(hub.check(20).silent, []);
+    }
+
+    /// A log that can't be used hides nothing.
+    #[test]
+    fn desktops_without_a_log() {
+        for odd in ["folder", "text"] {
+            let mut hub = Hub::new(&format!("no-log-{odd}"), "");
+            fs::create_dir_all(hub.paths.log.parent().unwrap()).unwrap();
+            match odd {
+                "folder" => fs::create_dir(&hub.paths.log).unwrap(),
+                _ => fs::write(&hub.paths.log, "my notes\n").unwrap(),
+            }
+            hub.put("on", report(30, &[("root_pct", "95")]), 30);
+            hub.put("pc1", report(0, &[("root_pct", "95")]), 0);
+            let found = hub.check(31);
+            assert_eq!(lines(&found), ["DISK  on  root disk 95% full"], "{odd}");
+            assert_eq!((found.silent.len(), found.since.len()), (1, 2), "{odd}");
+            let why = found.log_error.unwrap().to_string();
+            assert!(why.starts_with("could not read the problem log: ") && why.contains("move it away"), "{why}");
+        }
     }
 
     /// Switched off with a problem: it is no longer listed, but nothing says that it is solved, until the
