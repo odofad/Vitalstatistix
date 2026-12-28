@@ -1075,6 +1075,604 @@ Pass when `copies` is not 0 before each signal and 0 after it; each `show` has n
 
 Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
 
+## Web pages
+
+Run only when asked, on the state phase 3 leaves, with all four VMs, and `silly_2610` for the steps that name it, built from the target commit with `scripts/install-from-git.sh`.
+
+- **W.1 to W.10** run as root on `silly_hub`, on made-up settings. The installed stix stays as it is: they run a copy of its collector, with every path of its settings, state and report under `/srv/webtest`. They make only accounts and groups whose names start with `webt`, files under `/srv/webtest`, two units named `srv-webtest-…`, one file `/etc/cron.d/webtest`, and for W.9 the package `bindfs`. They read and change no real settings of Syncthing, Forgejo or CUPS: the collector looks for all of them under `/srv/webtest/root`. Do them in **one** root shell (`sudo -i`, then `bash`), in this order, and keep a second root shell open during W.6. Never on a real server.
+- **W.11 to W.14** are what an admin sees: a server's own list, `stix web` and the pane.
+- **W.15 to W.18** are what no run has covered yet. Mark them so in the report.
+
+#### Set up for W.1 to W.10
+
+`silly_hub` runs them. W.15 and W.16 repeat them on a node; the block sees by itself which of the two it is on.
+
+```bash
+T=/srv/webtest
+umask 022
+ls -d "$T" /etc/cron.d/webtest; getent passwd | grep ^webt; getent group | grep ^webt    # must find nothing; stop if it does
+cmp /usr/lib/stix/collect_vitals.sh ~ubuntu/vitalstatistix/scripts/collect_vitals.sh && echo same
+
+install -d -m 755 "$T" "$T/bin" "$T/spy" "$T/root" "$T/root/etc" "$T/root/etc/stix" "$T/root/etc/cups" \
+  "$T/root/etc/forgejo" "$T/root/home" "$T/hub" "$T/hub/files" "$T/apps" "$T/net" "$T/off"
+install -d -m 1777 "$T/out"
+install -m 755 /usr/lib/stix/collect_vitals.sh "$T/collect_vitals.sh"
+sha256sum /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/subuid /etc/subgid > "$T/off/before"
+if grep -q '^STIX_ROLE=hub' /etc/default/stix; then echo STIX_ROLE=hub > "$T/stix"
+else printf 'STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n' > "$T/stix"; fi
+: > "$T/node_key"
+: > "$T/units"
+: > "$T/root/etc/passwd"
+
+# Stand-ins: which services there are, that Syncthing is installed (it is never started), an scp
+# that keeps a node's report here instead of sending it to the hub, and a dd that writes down what
+# the reader may do before it becomes the real one.
+printf '%s\n' '#!/bin/bash' \
+  'case "$*" in "show -p Id,LoadState,User,Group,ExecStart -- "*) cat /srv/webtest/units ;; *) exec /usr/bin/systemctl "$@" ;; esac' > "$T/bin/systemctl"
+printf '%s\n' '#!/bin/bash' 'exit 1' > "$T/bin/syncthing"
+printf '%s\n' '#!/bin/bash' 'cp -- "${@: -2:1}" /srv/webtest/hub/files/webtest.vitals' > "$T/bin/scp"
+printf '%s\n' '#!/bin/bash' \
+  '{ echo "$PWD $*"; id; grep -E "^(Uid|Gid|Groups|CapPrm|CapEff|NoNewPrivs):" "/proc/$$/status"; } > "/srv/webtest/out/$(id -un).$$"' \
+  'if [ -e /srv/webtest/stop ] && [ "$(id -un)" = webt02 ]; then kill -STOP $$; fi' \
+  'exec /usr/bin/dd "$@"' > "$T/spy/dd"
+chmod 755 "$T"/bin/* "$T"/spy/*
+
+CLEAN=$T/bin:/usr/sbin:/usr/bin:/sbin:/bin
+SETTINGS=(STIX_CONFIG=$T/stix STIX_STATE_DIR=$T/state STIX_HUB_DIR=$T/hub/files STIX_LOCK=$T/lock STIX_APPS_DIR=$T/apps
+  STIX_NODE_KEY=$T/node_key
+  STIX_WEB_ROOT=$T/root STIX_WEB_LIST=$T/root/etc/stix/web_addresses STIX_HOSTNAME=webtest)
+run() { env -i PATH="$CLEAN" "${SETTINGS[@]}" bash "$T/collect_vitals.sh"; echo "exit $?"; }
+spy() { mkdir -p "$T/off/out"; mv "$T"/out/* "$T/off/out/" 2>/dev/null; env -i PATH="$T/spy:$CLEAN" "${SETTINGS[@]}" bash "$T/collect_vitals.sh"; echo "exit $?"; }
+# The web pages in the report, one a line: name | address | note
+show() { awk -F= 'function out() { if (n != "") print n " | " a " | " t } /^web_[0-9]+_name=/ { out(); n = $2; a = t = "" }
+  /^web_[0-9]+_addr=/ { a = $2 } /^web_[0-9]+_note=/ { t = $2 } END { out() }' "$T/hub/files/webtest.vitals"; }
+# account NAME: a real account without a login, and its made-up home
+account() {
+  useradd -U -M -d /nonexistent -s /usr/sbin/nologin "$1"
+  install -d -o "$1" -g "$1" -m 700 "$T/root/home/$1"
+  getent passwd "$1" | awk -F: -v OFS=: '{ $6 = "/home/" $1; print }' >> "$T/root/etc/passwd"
+}
+# settings NAME PORT: made-up settings of Syncthing in that home, which only that account can read
+settings() {
+  local d="$T/root/home/$1/.config"
+  install -d -o "$1" -g "$(id -g "$1")" -m 700 "$d" "$d/syncthing"
+  printf '<configuration><gui enabled="true" tls="false">\n<address>0.0.0.0:%s</address></gui></configuration>\n' "$2" > "$d/syncthing/config.xml"
+  chown "$1:$(id -g "$1")" "$d/syncthing/config.xml"; chmod 600 "$d/syncthing/config.xml"
+}
+# unit NAME ACCOUNT ARGUMENTS
+unit() { printf 'Id=%s\nLoadState=loaded\nUser=%s\nGroup=\nExecStart={ path=/usr/bin/x ; argv[]=/usr/bin/x %s ; }\n\n' "$1" "$2" "$3" >> "$T/units"; }
+for n in 01 02 03; do account "webt$n"; settings "webt$n" "84$n"; done
+run
+if grep -q hub "$T/stix"; then OWN=$(awk -F'[= ]' '/^ips=/ { print $2 }' "$T/hub/files/webtest.vitals")
+else OWN=$(ip -o route get 10.77.0.1 | grep -o 'src [^ ]*' | cut -d' ' -f2); fi
+echo "this machine: $OWN"; show
+```
+
+Go on when it says `same`, then `exit 0` and nothing else from the run, then `Syncthing (webt01) | http://OWN:8401 | ` and the same for 02 and 03. OWN is the address after `this machine:`: on the hub the first one of the report's `ips=` line, on a node the one with which it reaches the hub. In every step up to W.10, a run that prints anything but `exit 0` fails.
+
+#### W.1 · WP-01 · What the reader may do
+
+```bash
+groupadd webt_extra; usermod -aG webt_extra webt01
+id webt01
+spy; tail -n +1 "$T"/out/webt*
+```
+
+Pass when: three files. Each has the `uid` and `gid` of its own account, and after `groups=` only its own group: not `webt_extra`, which `id webt01` does show. `Uid` and `Gid` have that number four times, `Groups` is empty, `CapPrm` and `CapEff` are only zeros, `NoNewPrivs` is 1.
+
+**Put back:** `gpasswd -d webt01 webt_extra` (the group stays for W.3).
+
+#### W.2 · WP-02 · Settings that belong to somebody else
+
+```bash
+C=$T/root/home/webt01/.config/syncthing/config.xml; O=$T/root/home/webt02/.config/syncthing/config.xml
+mv "$C" "$T/off/config01"
+ln "$O" "$C";          ls -l "$C"; run; show; mv "$C" "$T/off/hard"
+ln -s "$O" "$C";       ls -l "$C"; run; show; mv "$C" "$T/off/soft"
+ln -s /etc/shadow "$C"; ls -l "$C"; run; show; mv "$C" "$T/off/shadow"
+```
+
+Pass when, all three times: `Syncthing (webt01) |  | unknown`, never port 8402; webt02 and webt03 as before.
+
+**Put back:** `mv "$T/off/config01" "$C"; run; show` gives port 8401 again.
+
+#### W.3 · WP-03 · Only the main group of a service's account
+
+```bash
+useradd -r -U -M -d /nonexistent -s /usr/sbin/nologin webt_git
+printf '[server]\nHTTP_PORT = 3999\n' > "$T/root/etc/forgejo/app.ini"
+unit forgejo.service webt_git "web --config /etc/forgejo/app.ini"
+group() { chgrp "$1" "$T/root/etc/forgejo" "$T/root/etc/forgejo/app.ini"; chmod 750 "$T/root/etc/forgejo"; chmod 640 "$T/root/etc/forgejo/app.ini"; ls -ld "$T/root/etc/forgejo" "$T/root/etc/forgejo/app.ini"; }
+group webt_git; spy; show | grep Forgejo; grep -l app.ini "$T"/out/*
+usermod -aG webt_extra webt_git
+group webt_extra; run; show | grep Forgejo
+group root; run; show | grep Forgejo
+```
+
+Pass when: first `Forgejo | http://OWN:3999 | `, and the only file with `app.ini` in it is that of `webt_git`. Then twice `Forgejo |  | unknown`: another group of the account doesn't count, and root doesn't read it in its place.
+
+**Put back:** `group webt_git; gpasswd -d webt_git webt_extra; groupdel webt_extra`. The account stays for W.6.
+
+#### W.4 · WP-04 · A service that runs as root, with a loose folder
+
+```bash
+echo 'Listen localhost:631' > "$T/root/etc/cups/cupsd.conf"
+unit cups.service "" -l
+run; show | grep CUPS
+chmod g+w "$T/root/etc/cups"; run; show | grep CUPS; chmod g-w "$T/root/etc/cups"
+chmod o+w "$T/root/etc"; run; show | grep CUPS; chmod o-w "$T/root/etc"
+run; show | grep CUPS
+```
+
+Pass when: `CUPS | http://localhost:631 | local`, twice `CUPS |  | unknown`, then the first again.
+
+**Put back:** nothing; the steps undo it themselves.
+
+#### W.5 · WP-05 · The list by hand, and the journal
+
+```bash
+L=$T/root/etc/stix/web_addresses; sleep 1; FROM=$(date '+%F %T')
+told() { journalctl --sync; journalctl -q -t stix --since "$FROM" -o cat | grep -F "$L"; }
+twice() { run; run; show | grep 'Webt page'; echo "in the journal: $(told | wc -l)"; }
+echo 'Webt page = http://10.0.0.7' > "$L"; cp "$L" "$T/off/good"; twice
+echo 'Webt bad = http://ann:webtpass@10.0.0.7' >> "$L"; twice
+chmod g+w "$L"; twice
+mv "$L" "$T/off/list"; chmod g-w "$T/off/list"; ln -s "$T/off/list" "$L"; twice
+mv "$L" "$T/off/link"; cp "$T/off/good" "$L"; chmod g+w "$T/root/etc/stix"; twice
+chmod g-w "$T/root/etc/stix"; twice
+told; told | grep -c webtpass
+```
+
+Pass when, for the six in turn:
+
+| List | `Webt page \| http://10.0.0.7 \| hand` | In the journal |
+| --- | --- | --- |
+| good | shown | 0 |
+| with a bad second line | shown | 1 |
+| writable by the group | not shown | 2 |
+| a link | not shown | 3 |
+| in a loose folder | not shown | 4 |
+| folder put right | shown | 4 |
+
+The first line in the journal ends in `line 2: address with a user name or password`, the other three have `ignored:` and a reason. The last command prints 0: the text of a line is never told.
+
+Then `hide`, and an entry that takes the place of one that stix found:
+
+```bash
+printf 'cups = hide\nSyncthing (webt01) = http://10.0.0.7/sync\n' > "$L"; run; show; told | wc -l
+```
+
+Pass when: no line for CUPS, `Syncthing (webt01) | http://10.0.0.7/sync | hand`, everything else as before, and still 4 lines in the journal.
+
+**Put back:** `mv "$L" "$T/off/list_last"`. The four journal lines stay.
+
+#### W.6 · WP-06 · A second name for a number
+
+Two accounts with `useradd -o`; the second one has root's number for as long as this step takes. Neither has a password or a login. `-l` keeps root's last login as it is. Have the second root shell open.
+
+```bash
+useradd -o -l -u "$(id -u webt01)" -g "$(id -g webt01)" -M -d /nonexistent -s /usr/sbin/nologin webt_twin
+install -d -o webt01 -g webt01 -m 700 "$T/root/home/webt_twin"
+cp "$T/root/etc/passwd" "$T/off/passwd6"
+echo "webt_twin:x:$(id -u webt01):$(id -g webt01)::/home/webt_twin:/usr/sbin/nologin" >> "$T/root/etc/passwd"
+settings webt_twin 8499
+run; show | grep -E 'webt01|twin'
+
+cp "$T/units" "$T/off/units6"
+useradd -o -l -u 0 -g "$(id -g webt01)" -M -d /nonexistent -s /usr/sbin/nologin webt_zero
+sed -i 's/^User=webt_git/User=webt_zero/' "$T/units"
+chown root:root "$T/root/etc/forgejo/app.ini"; chmod 600 "$T/root/etc/forgejo/app.ini"
+echo 'webt_zero:x:0:0::/home/webt01:/usr/sbin/nologin' >> "$T/root/etc/passwd"
+spy; show | grep -E 'Forgejo|zero'; grep -l app.ini "$T"/out/*
+userdel -f webt_zero
+```
+
+Pass when: `Syncthing (webt01)` with port 8401 and `Syncthing (webt_twin)` with 8499. Then `Forgejo |  | unknown`, no line with `zero`, and no file with `app.ini` in it: root could have read it, and nobody did.
+
+**Put back, at once:**
+
+```bash
+userdel webt_twin
+awk -F: '$3 == 0' /etc/passwd; getent passwd webt_zero webt_twin     # only root's line
+cp "$T/off/passwd6" "$T/root/etc/passwd"; cp "$T/off/units6" "$T/units"
+chown root:webt_git "$T/root/etc/forgejo/app.ini"; chmod 640 "$T/root/etc/forgejo/app.ini"
+```
+
+If `webt_zero` is still there, `userdel -f webt_zero` again (never with `-r`), and `vipw` as the last way.
+
+#### W.7 · WP-07 · A reader that is stopped from its own account
+
+```bash
+time spy
+touch "$T/stop"; time spy; show; pgrep -a -u webt02; mv "$T/stop" "$T/off/stop"
+```
+
+Pass when: `Syncthing (webt02) |  | unknown`; webt01 and webt03 with their ports, Forgejo and CUPS as before; the second run takes at most 3 seconds more than the first; `pgrep` finds nothing.
+
+**Put back:** nothing; the last command does it. If `pgrep` did find something: `pkill -KILL -u webt02`.
+
+#### W.8 · WP-08 · More than 20 accounts, and the time
+
+```bash
+cp "$T/root/etc/passwd" "$T/off/passwd8"; mv "$T/units" "$T/off/units8"; : > "$T/units"
+for n in $(seq -w 04 25); do account "webt$n"; settings "webt$n" "84$n"; done
+wc -l < "$T/root/etc/passwd"
+time run; show; show | wc -l
+cp "$T/root/etc/passwd" "$T/off/passwd25"; : > "$T/root/etc/passwd"; time run; show | wc -l
+```
+
+Pass when: 25 accounts, 20 lines, `webt01` to `webt20`, all with their ports; without accounts 0 lines. The first run takes at most 3 seconds more than the second. Please report both times.
+
+**Put back:**
+
+```bash
+for n in $(seq -w 04 25); do userdel "webt$n"; mv "$T/root/home/webt$n" "$T/off/"; done
+cp "$T/off/passwd8" "$T/root/etc/passwd"; cp "$T/off/units8" "$T/units"
+```
+
+#### W.9 · WP-09 · A dead network home, and an automount
+
+A FUSE file system whose program is stopped stands in for a dead server: everything that touches it hangs. The homes of webt02 and webt03 become links to such places.
+
+```bash
+mkdir "$T/net/auto" "$T/net/dead" "$T/net/src"
+mv "$T/root/home/webt02" "$T/off/home02"; ln -s "$T/net/auto" "$T/root/home/webt02"
+mv "$T/root/home/webt03" "$T/off/home03"; ln -s "$T/net/dead" "$T/root/home/webt03"
+cp -a "$T/off/home03/.config" "$T/net/src/"; chown webt03:webt03 "$T/net/src"
+
+U=/run/systemd/system/srv-webtest-net-auto
+printf '[Mount]\nWhat=tmpfs\nWhere=%s\nType=tmpfs\n' "$T/net/auto" > "$U.mount"
+printf '[Automount]\nWhere=%s\n' "$T/net/auto" > "$U.automount"
+systemctl daemon-reload; systemctl start srv-webtest-net-auto.automount
+
+dpkg-query -W -f='${binary:Package}\n' | sort > "$T/off/packages"
+type bindfs || NEEDRESTART_MODE=l apt-get install -y --no-install-recommends bindfs
+bindfs -f "$T/net/src" "$T/net/dead" & FUSE=$!
+sleep 2; ls -A "$T/net/dead"; kill -STOP "$FUSE"
+grep " $T/net/" /proc/self/mounts
+
+time run; show
+grep " $T/net/" /proc/self/mounts; systemctl is-active srv-webtest-net-auto.mount
+grep probes_hung "$T/hub/files/webtest.vitals"
+
+timeout -s KILL 3 ls "$T/net/dead"; echo "the dead one: $?"
+ls "$T/net/auto"; systemctl is-active srv-webtest-net-auto.mount
+```
+
+Pass when: the same two lines of mounts before and after the run, one `autofs` and one whose type starts with `fuse`, and `inactive`: the run mounted nothing. `show` has webt01, Forgejo and CUPS, and no webt02 or webt03. The run takes no longer than the first one in W.7, give or take 1 second. The last two lines show that the traps were real: `124` for the dead one (Ubuntu 26.04's `timeout` gives that after a KILL too; another one gives 137), and `active` once `ls` has touched the automount. If there is a `probes_hung` line, it comes from another part of the collector: a finding of its own, please report it.
+
+**Put back:**
+
+```bash
+kill -CONT "$FUSE"; umount "$T/net/dead"; wait "$FUSE"
+systemctl stop srv-webtest-net-auto.automount srv-webtest-net-auto.mount
+mv "$U.mount" "$U.automount" "$T/off/"; systemctl daemon-reload
+grep " $T/" /proc/self/mounts       # nothing
+dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 "$T/off/packages" - > "$T/off/added"; cat "$T/off/added"
+[ ! -s "$T/off/added" ] || xargs apt-get purge -y < "$T/off/added"
+mv "$T/root/home/webt02" "$T/off/link02"; mv "$T/off/home02" "$T/root/home/webt02"
+mv "$T/root/home/webt03" "$T/off/link03"; mv "$T/off/home03" "$T/root/home/webt03"
+```
+
+`added` must have only `bindfs` and libraries that it brought; check that before the purge.
+
+#### W.10 · WP-10 · From cron
+
+```bash
+run; show > "$T/off/by_hand"; mv "$T/hub/files/webtest.vitals" "$T/off/report"
+ls -l /var/mail/webt01; sleep 1; FROM=$(date '+%F %T')
+{ echo MAILTO=webt01; echo "PATH=$CLEAN"; printf '%s\n' "${SETTINGS[@]}"; echo "* * * * * root bash $T/collect_vitals.sh"; } > "$T/off/cron"
+install -m 644 "$T/off/cron" /etc/cron.d/webtest
+sleep 150; mv /etc/cron.d/webtest "$T/off/cron_used"
+show | diff - "$T/off/by_hand" && echo same
+ls -l /var/mail/webt01
+journalctl --sync; journalctl -q --since "$FROM" | grep -c 'CMD (bash /srv/webtest/collect_vitals.sh)'
+journalctl -q --since "$FROM" -t setpriv -t runuser; journalctl -q --since "$FROM" _COMM=setpriv
+journalctl -q --since "$FROM" | grep -E 'No MTA|srv/webtest' | grep -v 'CMD (bash'
+```
+
+Pass when: `same`; 2 or 3 runs; no file `/var/mail/webt01` before or after; the last two lines of commands print nothing.
+
+**Put back:** `ls /etc/cron.d/webtest` finds nothing, the fifth line moved it away.
+
+#### After W.10
+
+```bash
+pgrep -a -f /srv/webtest; grep ' /srv/webtest' /proc/self/mounts     # nothing
+for u in webt01 webt02 webt03 webt_git; do userdel "$u"; done
+getent passwd | grep ^webt; getent group | grep ^webt                # nothing
+sha256sum -c "$T/off/before"
+```
+
+Pass when: six times `OK`: the lists of accounts and groups are as they were. If one isn't, look at the difference before going on. Then, and only when the second command found no mounts: `rm -r --one-file-system /srv/webtest`.
+
+#### W.11 · WP-11 · A server's own list (`silly_server1`, `silly_client`)
+
+`deliver` is the one from "Additions after 0.1.4", `FP` the hub's fingerprint from 3.3.
+
+```bash
+L=/etc/stix/web_addresses; ls -l "$L"      # must not be there; stop if it is
+FROM=$(date '+%F %T')
+told() { sudo journalctl --sync; sudo journalctl -q -t stix --since "$FROM" -o cat | grep -F "$L"; }
+printf '%s\n' '# stixtest' 'Router = http://10.0.0.1/login' 'Wrong = http://ann:webtpass@10.0.0.1' | sudo tee "$L" > /dev/null
+sudo chmod 644 "$L"; deliver; deliver; told
+sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP" > /tmp/stixtest-setup 2>&1; echo "rc=$?"
+grep -F "$L" /tmp/stixtest-setup; told | wc -l; { told; cat /tmp/stixtest-setup; } | grep -c webtpass
+```
+
+On `silly_client`: `stix web sillyserver1; echo "rc=$?"`.
+
+Pass when:
+
+- each `deliver` prints only `rc=0`: nothing that cron would mail;
+- `told` is one line, ending in `/etc/stix/web_addresses: line 3: address with a user name or password`, and there is still only one after both deliveries and the setup;
+- the setup ends with `rc=0` and has the line `/etc/stix/web_addresses: line 3: address with a user name or password (line skipped)`;
+- the last count is 0: the text of the line is never told;
+- on the client one line, `rc=0`: `sillyserver1  Router  http://10.0.0.1/login  reported DATE TIME  added by hand`.
+
+**Put back:** `sudo rm /etc/stix/web_addresses /tmp/stixtest-setup; deliver`; on the client `stix web sillyserver1` says `no web pages reported by sillyserver1`. The journal line stays.
+
+#### W.12 · WP-12 · What `stix web` prints (`silly_hub`, `silly_client`)
+
+A report with every kind of entry. On `silly_hub`, after a fresh `deliver` on `silly_server2`:
+
+```bash
+D=/var/server-status/files
+long=https://photos.example.org/$(printf 'albums/%.0s' $(seq 20))
+{ sudo sed '/^end=1$/d; /^web_/d' $D/sillyserver2.vitals
+  printf '%s\n' web_1_name=Forgejo web_1_addr=http://10.77.0.3:3000 \
+    web_2_name=CUPS web_2_addr=http://localhost:631 web_2_note=local \
+    'web_3_name=Syncthing (ann)' web_3_addr=http://10.77.0.3:8384 \
+    'web_4_name=Open WebUI' web_4_addr= web_4_note=unknown \
+    web_5_name=Photos "web_5_addr=$long" web_5_note=hand
+  for n in $(seq 6 21); do printf '%s\n' "web_${n}_name=Page $n" "web_${n}_addr=http://10.77.0.3:$((9000 + n))"; done
+  echo end=1
+} > /tmp/stixtest-web.vitals
+sudo install -o vitals -g vitals -m 640 /tmp/stixtest-web.vitals $D/fake-web.vitals; rm /tmp/stixtest-web.vitals
+```
+
+On `silly_client`:
+
+```bash
+w() { stix web "$@"; echo "rc=$?"; }
+w; w fake-web; w sillyserver2
+```
+
+Pass when `w fake-web` prints 20 lines and `rc=0`: first these five, each with the date and time of the copy in place of DATE TIME, and the columns aligned (compare the words, not the spacing):
+
+```
+fake-web  Forgejo  http://10.77.0.3:3000  reported DATE TIME
+fake-web  CUPS  http://localhost:631  reported DATE TIME  this machine only
+fake-web  Syncthing (ann)  http://10.77.0.3:8384  reported DATE TIME
+fake-web  Open WebUI  port unknown  reported DATE TIME
+fake-web  Photos  https://photos.example.org/albums/…  reported DATE TIME  added by hand
+```
+
+Then `Page 6` to `Page 20`, with ports 9006 to 9020. There is no `Page 21`: 20 is the most. The address of `Photos` is there whole, all 20 times `albums/`. `w` alone has the same lines, and those of any other server that reports pages. `w sillyserver2` says `no web pages reported by sillyserver2`, `rc=0`.
+
+#### W.13 · WP-13 · Its exit codes, and that it leaves no trace (`silly_client`)
+
+`fake-web` from W.12 is still there. On `silly_hub`, a problem that no check has seen yet:
+
+```bash
+sudo sed 's/^root_pct=.*/root_pct=93/' $D/fake-web.vitals > /tmp/stixtest-web.vitals
+sudo install -o vitals -g vitals -m 640 /tmp/stixtest-web.vitals $D/fake-web.vitals; rm /tmp/stixtest-web.vitals
+```
+
+On `silly_client`, in one session:
+
+```bash
+C=~/.config/stix/config; cp -p "$C" ~/stix-config.bak-stixtest
+sums() { (cd ~; find .cache/stix .local/state/stix -type f ! -name .lock -exec md5sum {} + | sort -k 2); }
+sums > /tmp/stixtest-sums
+echo "== a problem"; w fake-web
+echo "== no such server"; w nosuch
+echo "== wrong use"; w one two 2>&1 | sed -n '1p;$p'; w -x 2>&1 | sed -n '1p;$p'
+sums | diff /tmp/stixtest-sums - && echo same
+st > /dev/null; sums > /tmp/stixtest-sums         # now a check has it in the cache
+sed -i 's/^hub=.*/hub=10.77.0.250/' "$C"; echo "== hub away"; w fake-web
+mv "$C" ~/stix-config.away; echo "== not set up"; w
+mv ~/stix-config.bak-stixtest "$C"; rm ~/stix-config.away
+sums | diff /tmp/stixtest-sums - && echo same
+st; rm /tmp/stixtest-sums
+```
+
+Pass when:
+
+- a problem: the list, `rc=0`, and nothing about the disk;
+- no such server: `stix: no readable report from a server named nosuch`, `rc=1`;
+- wrong use, both times: `stix: web takes the name of one server, or nothing`, `rc=2`;
+- hub away: a line that starts with `stix: hub unreachable:` and ends in `; the web pages are those of the last reports`, then the list, `rc=1`;
+- not set up: `could not check`, `rc=3`;
+- `same` both times: no line in the problem log, and nothing in the cache changed;
+- the last `st` has `DISK  fake-web  root disk 93% full`, `rc=1`: only a check says so.
+
+#### W.14 · WP-14 · The pane "Web pages" (`silly_client`)
+
+`fake-web` is still there. `start`, `k` and `show` are from phase 5. Select it in the Servers pane with `k Down` until the `▶` stands on it.
+
+```bash
+start 120 60; k Tab; k Down; show        # more Down as needed
+k Enter; show
+start 120 36; k Tab; k Down; k Enter; show; k PageDown; show
+```
+
+Then `k Escape`, select `sillyserver2`, `k Enter`, `show`, `k q`.
+
+Pass when, on the page of `fake-web`, below all the readings and as wide as the screen, there is a pane `Web pages` with `reported DATE TIME` at the right end of its title's line, the same time as `Last report`, and in it:
+
+- `Forgejo` with its address and nothing after it, and `Syncthing (ann)` the same;
+- `CUPS`, `http://localhost:631`, `this machine only`;
+- `Open WebUI`, `— port unknown`;
+- `Photos` on one line: `https://photos.example.org/albums/…` cut at the end with a `…`, and no note, because there is no room for it;
+- `Page 6` to `Page 20`.
+
+At 120x36 the page is higher than the screen: the last row counts the lines that don't show, and `PageDown` brings the end of the pane. The page of `sillyserver2`, which reports no web pages, has no such pane.
+
+Then the same page of a server that is offline. On `silly_hub`: `sudo touch -d '-40 min' $D/fake-web.vitals`; at once on `silly_client`, where it now stands after the servers that are fresh:
+
+```bash
+start 120 60; k Tab; k Down; k Enter; show; tmux capture-pane -e -p -t stix; k q     # more Down as needed
+```
+
+Pass when the pane is still there with the older time, and its text has the same grey as the readings above it.
+
+**Put back:** on `silly_hub`, `sudo rm /var/server-status/files/fake-web.vitals`; on `silly_client`, `st`: nothing about `fake-web`.
+
+### Still to be tested
+
+The run as root on the test hub (W.1 to W.10) did not cover these. Nor has anybody run W.11 to W.14 on the testbed yet.
+
+| What | Step |
+|---|---|
+| A server that isn't the hub | W.15 |
+| Ubuntu 26.10 | W.16 |
+| Real settings of CUPS | W.17 |
+| Real settings of Syncthing 1.x, from Ubuntu's own package | W.17a |
+| Real settings of Syncthing 2.x, from Syncthing's own package source | W.17b |
+| Real settings of Forgejo, Jellyfin and Open WebUI | none yet, see below |
+| A real network file system (NFS) | W.18 |
+
+**Forgejo, Jellyfin and Open WebUI:** stix looks for the services `forgejo.service` and `jellyfin.service` and for the snap `open-webui`. Ubuntu's apt has none of the three, and the snap is too much for these small VMs. Don't install them from elsewhere. Report the three as SKIP. They were checked once by hand on real installs on 27 December 2026, read-only: see `Vitalstatistix/2026-12-27_web_pages_real_installs/REPORT.md` in the `odofad/test-evidence` repo.
+
+**Other install forms:** stix recognises Forgejo, Jellyfin, Syncthing and CUPS as Ubuntu (`.deb`) packages, and Open WebUI as a snap. Any other form (a Forgejo snap, a container, a manual install) that is not listed, or shows `port unknown`, is not a failure: the admin adds it to the server's own list, as in W.11.
+
+#### W.15 · WP-15 · As root on a server that isn't the hub (`silly_server1`)
+
+The set-up block and W.1 to W.10 again. A stand-in for `scp` keeps the report on the machine, so nothing reaches the hub. Pass as there; OWN is `10.77.0.2`. Then "After W.10".
+
+#### W.16 · WP-16 · As root on Ubuntu 26.10 (`silly_2610`)
+
+As W.15; OWN is `10.77.0.5`. This VM has no clean backup, so do each "Put back" straight after its step, and don't leave before "After W.10" has six times `OK`. In W.9, `124` or `137` are both right; report which.
+
+#### W.17 · WP-17 · Real settings of CUPS (`silly_server1`, then `silly_2610`)
+
+With Ubuntu's own package.
+
+```bash
+ls -l /etc/stix/web_addresses; dpkg -s cups-daemon | grep Status           # must find neither; stop if one is there
+dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages
+sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends cups; ss -Hltn 'sport = :631'
+deliver                                                                   # 1: as installed
+echo 'CUPS = hide' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver   # 2: hidden
+sudo mv /etc/stix/web_addresses ~/stixtest-list; deliver                  # 3: and shown again
+```
+
+After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`). Pass when each `deliver` prints only `rc=0`, and the client shows `CUPS  http://localhost:631` with `this machine only`; then no CUPS; then the first again.
+
+**Put back:** `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`. When the list has only `cups` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*; deliver`. List any account or folder that the package left.
+
+#### Which Syncthing is there (before W.17a and W.17b)
+
+On `silly_server1` and `silly_2610`, before anything is installed; quote it in the report:
+
+```bash
+command -v syncthing && syncthing --version; apt-cache policy syncthing
+```
+
+- **1.x from Ubuntu's archive:** use it as it is for W.17a.
+- **2.x:** use it as it is for W.17b, and report where it is from.
+- **None:** install Ubuntu's own with `sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends syncthing`, after `dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages`. It is for W.17a, or for W.17b if it is a 2.x.
+- The other version comes from another package source, or takes the place of the one that is there. Add it only where the owner's rules for that VM allow it, and never on your own judgement. Otherwise that case is **not run**, not failed: say so, with the reason.
+
+Never start or stop a Syncthing, and leave the settings of other accounts alone. The steps use an account of their own, `stixsync`. Syncthing only makes its settings there.
+
+#### W.17a · WP-17a · Syncthing 1.x from Ubuntu's own package (`silly_server1`)
+
+Ubuntu 26.04 has 1.29. The collector knows two places for the settings and takes the first that has them: `~/.config/syncthing/config.xml`, then `~/.local/state/syncthing/config.xml`. The steps use the place that this version takes itself, then the other one, then both. Do it in one session.
+
+```bash
+syncthing --version
+getent passwd stixsync; ls -d /home/stixsync                              # must find neither; stop if one is there
+sudo useradd -U -m -s /usr/sbin/nologin stixsync; SH=/home/stixsync
+as() { sudo -u stixsync env HOME=$SH "$@"; }
+address() { as sed -i -E "s#<address>[0-9.]+:[0-9]+</address>#<address>$2</address>#" "$SH/$1/syncthing/config.xml"; }
+as syncthing generate > /dev/null 2>&1; echo "rc=$?"; as find $SH -name config.xml
+if as test -e $SH/.config/syncthing/config.xml; then OWN=.config OTHER=.local/state; else OWN=.local/state OTHER=.config; fi; echo "its own place: $OWN"
+address $OWN 127.0.0.1:8391; deliver                                      # 1: only this machine
+address $OWN 0.0.0.0:8391; deliver                                        # 2: all addresses
+as mkdir -p $SH/$OTHER; as mv $SH/$OWN/syncthing $SH/$OTHER/; deliver     # 3: in the other place
+as cp -a $SH/$OTHER/syncthing $SH/$OWN/
+address .config 0.0.0.0:8392; address .local/state 0.0.0.0:8393; deliver  # 4: in both
+```
+
+After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`).
+
+Pass when `rc=0` and one `config.xml` after `generate`, each `deliver` prints only `rc=0`, and the client shows one line for `Syncthing (stixsync)`:
+
+1. `http://127.0.0.1:8391`, `this machine only`;
+2. `http://10.77.0.2:8391` without a note (`10.77.0.5` on `silly_2610`);
+3. the same as 2;
+4. port 8392, the one in `.config`; never 8393.
+
+A Syncthing of another account on that VM may be listed too. Report the version and its own place.
+
+**Put back**, on `silly_server1` only after W.17b and W.18, which use this account: `sudo userdel -r stixsync; deliver`. If the steps installed Syncthing: `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`, and when the list has only `syncthing` and what it brought, `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
+
+#### W.17b · WP-17b · Syncthing 2.x from Syncthing's own package source (`silly_server1`, `silly_2610`)
+
+As on the real installs that were checked by hand. Only with a 2.x that is there already, or where the owner's rules for that VM allow this package source; otherwise report it as **not run**. If `silly_2610` has a 2.x from Ubuntu's archive, run it with that one and say so: the version is covered then, the package source isn't.
+
+If the account `stixsync` is left from W.17a, `sudo userdel -r stixsync` first, so that this version makes its own settings. Then the block of W.17a. Pass as there, and `syncthing --version` says `v2.`
+
+**Put back:** as in W.17a. If you added the package source, remove it and its key too, run `sudo apt-get update`, and put back the Syncthing that was there before, in its version.
+
+#### W.18 · WP-18 · A home on real NFS (`silly_server2` serves, `silly_server1` mounts)
+
+After W.17a or W.17b on `silly_server1`, with that Syncthing and the account `stixsync` still there. On `silly_server2`:
+
+```bash
+dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages
+sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends nfs-kernel-server
+sudo install -d /srv/stixtest-nfs; sudo mkdir -p /etc/exports.d
+echo '/srv/stixtest-nfs 10.77.0.2(rw,no_subtree_check,no_root_squash)' | sudo tee /etc/exports.d/stixtest.exports
+sudo exportfs -ra; sudo exportfs -v
+```
+
+On `silly_server1`:
+
+```bash
+dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages18
+sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends nfs-common
+sudo mkdir /mnt/stixtest; sudo mount -t nfs 10.77.0.3:/srv/stixtest-nfs /mnt/stixtest; findmnt /mnt/stixtest
+sudo useradd -U -M -d /mnt/stixtest/home -s /usr/sbin/nologin stixtest
+sudo install -d -o stixtest -g stixtest -m 700 /mnt/stixtest/home
+sudo -u stixtest env HOME=/mnt/stixtest/home syncthing generate > /dev/null 2>&1; echo "rc=$?"
+sudo find /mnt/stixtest/home -name config.xml
+time deliver
+```
+
+On `silly_client`, `stix web sillyserver1`. Then on `silly_server2`: `sudo systemctl stop nfs-server`. On `silly_server1`:
+
+```bash
+sudo timeout -s KILL 5 ls /mnt/stixtest/home; echo "the dead one: $?"
+time deliver
+```
+
+On `silly_client`: `stix web sillyserver1; st`.
+
+Pass when, both times, `deliver` prints only `rc=0`, and the client lists `Syncthing (stixsync)` and never `Syncthing (stixtest)`; the second `deliver` takes no longer than the first, give or take 1 second; and `st` has no CHECK line. The dead one must be `124` or `137`; if it lists the folder instead, wait a minute and do that block again. A CHECK line would come from another part of the collector: a finding of its own, please report it.
+
+An account whose home is there is added by hand, so also, still with the dead server: `echo 'Syncthing (stixtest) = http://10.77.0.2:8385' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver`, and the client lists it as `added by hand`.
+
+**Put back:** on `silly_server2`, `sudo systemctl start nfs-server`. On `silly_server1`:
+
+```bash
+sudo rm /etc/stix/web_addresses; sudo umount /mnt/stixtest && sudo rmdir /mnt/stixtest; sudo userdel stixtest
+dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages18 - > ~/stixtest-added; cat ~/stixtest-added
+```
+
+When the list has only `nfs-common` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added`. Then "Put back" of W.17a there. On `silly_server2`, once the other side has unmounted it:
+
+```bash
+sudo rm /etc/exports.d/stixtest.exports; sudo exportfs -ra; sudo rm -r /srv/stixtest-nfs
+dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added
+```
+
+When the list has only `nfs-kernel-server` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
+
+Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the machines: no `fake-web.vitals`, no `/etc/stix/web_addresses`, no `*stixtest*` file, no account or group `webt*`, `stixsync` or `stixtest`, and nothing under `/srv/webtest` should remain.
+
 ## Report
 
 Write one Markdown file per run, `<YYYY-MM-DD>_phase<N>_<commit>/REPORT.md`, with any captures or logs beside it. The folder goes under `Vitalstatistix/` in the `odofad/test-evidence` repo, never into this repo. Use this layout:

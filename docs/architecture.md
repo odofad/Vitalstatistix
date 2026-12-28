@@ -20,7 +20,7 @@ last line end=1              vitals                                       dashbo
   programs with a web page as the account that runs them.
 - **Hub**: a folder and a locked-down account. It judges nothing.
 - **Client** (Rust, the user): fetches, judges, logs and shows. `stix` and `stix status` run the
-  same check, so they always agree.
+  same check, so they always agree. `stix web` only copies and lists; it is no check.
 
 ## Rust modules
 
@@ -47,7 +47,7 @@ last line end=1              vitals                                       dashbo
 | `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
-| `signals.rs` | TERM, HUP, INT and QUIT end the dashboard, `stix status` and setup’s test fetch properly: their tools are stopped, the terminal is as before |
+| `signals.rs` | TERM, HUP, INT and QUIT end the dashboard, `stix status`, `stix web` and setup’s test fetch properly: their tools are stopped, the terminal is as before |
 | `error.rs` | error kinds and context |
 | `about.rs` | the About page and `stix about` |
 | `tui/` | the dashboard: `app` (state), `splash` (the first screen) and `pulse` (its drawing), `keys`, `frame` (header and foot line), `view` (dashboard) and `servers` (its Servers pane), `server_page` (one server), `pages` (log, help, About, overlays), `run` (terminal loop, background check and ping), `look` (colours), `marks`, `words` (what screens say for stored values), `widgets`, `mockups` and the tests |
@@ -93,6 +93,10 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    background thread, and another one reads the keys, so the screen keeps working whatever
    either of them waits for.
 
+`stix web` takes the lock and copies as in steps 0 and 1, prints the web pages of what arrived, and
+of the cached copy for what didn't, and removes `.incoming.<pid>/`. The rest it leaves out: nothing
+is judged, and the cache, its records and the log stay as they are.
+
 ## Where things live
 
 | Where | What | Owner |
@@ -120,4 +124,6 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 - Root never writes through a path the `vitals` account can change (security audits S1 and
   A-S1: the hub's own file is written in the root-owned folder above `files/`, then moved in).
 - App health files are read as `nobody`, so they show nothing a normal user could not read.
+- The settings of a program with a web page are read with the rights of the account that runs it,
+  and only the address leaves the reading (`docs/PLAN.md`, "Web pages").
 - What a stolen node or client key can still do: `docs/PLAN.md`, "Accepted risks".

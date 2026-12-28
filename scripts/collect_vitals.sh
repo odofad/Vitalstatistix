@@ -971,7 +971,7 @@ web_addresses() {
   WEB_OWN=""
   case "$to" in
     *:*) ;;
-    *[!0-9.]*) to=$(web_run hub 2 getent ahosts "$to" | awk '!/^fe[89ab]/ && !n++ { print $1 }') || return 0 ;;
+    *[!0-9.]*) to=$(web_run hub 2 getent ahosts "$to" | awk '!/^(fe[89ab]|169\.254\.)/ && !n++ { print $1 }') || return 0 ;;
   esac
   [ -n "$to" ] || return 0
   WEB_OWN=$(web_run route 1 ip -o route get "$to" \
@@ -997,8 +997,8 @@ web_address() {
     esac
     case "$ADDRESS" in
       127.*|0:0:0:0:0:0:0:1) note=local ;;
-      # A link-local one can't be opened without the name of the reader's own interface.
-      fe[89ab]?:*) echo "|unknown"; return ;;
+      # A link-local one can be opened on that link only.
+      fe[89ab]?:*|169.254.*) echo "|unknown"; return ;;
       *) [ -n "${WEB_MINE[$ADDRESS]:-}" ] || { echo "|unknown"; return; } ;;
     esac
     case "$ADDRESS" in *:*) host="[$host]" ;; *) host="$ADDRESS" ;; esac
@@ -1049,7 +1049,7 @@ parse_jellyfin() {
       return j ? substr(xml, i, j - 1) : ""
     }
     # Whether others can reach it (3), maybe (2), or only this machine (1).
-    function rank(a) { return a ~ /^(127\.|::1$)/ ? 1 : a ~ /^[Ff][Ee][89ABab][0-9A-Fa-f]:/ ? 2 : 3 }
+    function rank(a) { return a ~ /^(127\.|::1$)/ ? 1 : a ~ /^([Ff][Ee][89ABab][0-9A-Fa-f]:|169\.254\.)/ ? 2 : 3 }
     function yes(name, other,    v) { v = text(name, other); return v == "true" || v == "1" }
     { size += length($0) + 1; if (size <= most) xml = xml $0 " " }
     END {
@@ -1129,7 +1129,7 @@ parse_cups() {
       # A name that is no address hides whether others can reach it, and a link-local address has
       # no form that opens everywhere, so these come before "local" and after the others.
       if (host == "localhost" || host ~ /^(127\.|\[?::1\]?$)/) rank = 1
-      else if (host ~ /^\[?[Ff][Ee][89ABab][0-9A-Fa-f]:/) rank = 2
+      else if (host ~ /^(\[?[Ff][Ee][89ABab][0-9A-Fa-f]:|169\.254\.)/) rank = 2
       else rank = (host ~ /^[0-9.]+$|^\[?[0-9A-Fa-f:]*:|^\*$/) ? 3 : 2
       if (rank > best) { best = rank; found = (k ~ /^ssl/ ? "https" : "http") "|" host "|" port "|" }
     }
@@ -1477,8 +1477,10 @@ web_table() {
 # even be killed takes two seconds longer. Each step has its own limit, so that one that hangs
 # doesn't cost the others their turn, and the last three seconds are kept for the homes.
 probe_web() {
-  local hub="$1" first="${2%% *}" end=$((SECONDS + WEB_SECONDS)) found homes list
-  [ "$first" != unknown ] || first=""
+  local hub="$1" first="" ip end=$((SECONDS + WEB_SECONDS)) found homes list
+  for ip in $2; do
+    case "$ip" in unknown|169.254.*) ;; *) first="$ip"; break ;; esac
+  done
   WEB_END="$end"
   list=$(web_list) || list=""
   note_web_list "$list"

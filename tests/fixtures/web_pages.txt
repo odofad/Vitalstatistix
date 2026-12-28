@@ -15,6 +15,8 @@ address good https://[fd00::5]:8443/x
 address good http://[FD00:0::0005]
 address good http://[1:2:3:4:5:6:7:8]:80/x
 address good http://a//b
+address good http://169.254.10.20:3000
+address good http://[fe80::1]:3000
 address good http://a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 address bad ftp://a
 address bad //a
