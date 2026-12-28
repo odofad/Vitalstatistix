@@ -149,18 +149,17 @@ impl Desktops {
     pub fn report(&self, local: clock::Local) -> String {
         let quiet = self.fetched.listed.as_ref().and_then(|files| Quiet::of(files.len(), self.reporting()));
         let silent: BTreeSet<&str> = self.silent.iter().map(|p| p.server.as_str()).collect();
-        match (quiet, self.counted()) {
-            (Some(quiet), Some(counted)) if self.problems.is_empty() => format!("{} ({counted})\n", quiet.says()),
-            (None, Some(counted)) if self.problems.is_empty() && !silent.is_empty() => {
+        let says = quiet.map_or("no problems on reporting desktops", Quiet::says);
+        match self.counted() {
+            Some(counted) if self.problems.is_empty() && !silent.is_empty() => {
                 let names: Vec<&str> = silent.iter().copied().take(NAMES).collect();
                 let more = silent.len() - names.len();
                 let more = if more > 0 { format!("  +{more} more") } else { String::new() };
-                let (n, names) = (silent.len(), names.join(", "));
-                format!(
-                    "no problems on reporting desktops; {n} silent with an open problem: {names}{more} ({counted})\n"
-                )
+                let (says, n, names) = (says.trim_end_matches('.'), silent.len(), names.join(", "));
+                format!("{says}; {n} silent with an open problem: {names}{more} ({counted})\n")
             }
-            (_, counted) => status::report(&self.problems, counted.as_deref(), local, clock::epoch(self.at)),
+            Some(counted) if self.problems.is_empty() && quiet.is_some() => format!("{says} ({counted})\n"),
+            counted => status::report(&self.problems, counted.as_deref(), local, clock::epoch(self.at)),
         }
     }
 
@@ -448,9 +447,11 @@ mod tests {
             .check(31)
             .report(UTC)
             .contains("7 silent with an open problem: pc1, pc2, pc3, pc4, pc5  +2 more ("));
+        let away = hub.check(60).report(UTC);
+        assert!(away.starts_with("No desktop is reporting now; 7 silent with an open problem: pc1, pc2, "), "{away}");
         // With a problem of one that reports it is the list, as ever.
-        hub.put("on", report(32, &[("root_pct", "95")]), 32);
-        assert_eq!(hub.check(33).report(UTC), "DISK  on  root disk 95% full\n1 problem (8 desktops, 1 reporting)\n");
+        hub.put("on", report(62, &[("root_pct", "95")]), 62);
+        assert_eq!(hub.check(63).report(UTC), "DISK  on  root disk 95% full\n1 problem (8 desktops, 1 reporting)\n");
     }
 
     /// Switched off with a problem: it is no longer listed, but nothing says that it is solved, until the
@@ -467,7 +468,8 @@ mod tests {
             let found = hub.check(minute);
             assert_eq!(lines(&found), [""; 0], "never STALE or OFFLINE either");
             assert_eq!(found.rows, [row("pc1", last(0), 2, long_ago)]);
-            assert_eq!(found.report(UTC), "No desktop is reporting now. (1 desktop, 0 reporting)\n");
+            let says = "No desktop is reporting now; 1 silent with an open problem: pc1 (1 desktop, 0 reporting)\n";
+            assert_eq!(found.report(UTC), says);
             assert_eq!(hub.log().len(), 2, "nothing new in the log");
         }
         let back = 31 * DAY;
