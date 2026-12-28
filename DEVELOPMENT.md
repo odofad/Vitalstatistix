@@ -22,10 +22,12 @@ To publish a release, once `dev2` is merged into `dev`, on a clean checkout with
     git log --stat -1 main        # check what changed
     git push origin main dev
 
-Publishing `main` builds no package: the maintainer starts the stable build by hand. A merge into
-`dev` is picked up by the nightly, which publishes to the experimental repository only, and only
-if the version in `debian/changelog` is higher than the one there (`docs/PLAN.md`, "Packaging and
-releasing").
+Do this only when the testbed has passed the build from the experimental component of the owner's
+archive. Publishing the `main` branch builds no package: the maintainer starts the stable build by
+hand, and that one publishes to the archive's stable component. That package gets a short check on
+two test VMs before real machines upgrade. A merge into `dev` is picked up by
+the nightly, which publishes to the experimental component only, and only if the version in
+`debian/changelog` is higher than the one there (`docs/PLAN.md`, "Packaging and releasing").
 
 `tests/fixtures/` and `docs/mockups/stix.md` stay on `main`: the package build runs
 `cargo test`, and the unit tests read them.

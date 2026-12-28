@@ -109,10 +109,10 @@ mod tests {
     fn faults_of_the_web_list_name_the_file() {
         assert!(web_list_faults("").is_empty());
         assert_eq!(
-            web_list_faults("line 2: no name\nignored: not owned by root\n"),
+            web_list_faults("line 2: no name\nignored: not owned by root; entries that it hides may show\n"),
             [
                 "/etc/stix/web_addresses: line 2: no name (line skipped)",
-                "/etc/stix/web_addresses: ignored: not owned by root"
+                "/etc/stix/web_addresses: ignored: not owned by root; entries that it hides may show"
             ]
         );
     }

@@ -150,7 +150,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 - One of those is named in `Cargo.toml` only when stix needs it itself and the standard library can't do it: `signal-hook`, to give the terminal back when a signal ends the dashboard. Its version is the one ratatui brings, so `Cargo.lock` and the vendored crates gain no package.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
-- Crates are vendored for the package build (§23).
+- Crates are vendored for the package build, by the package server (§23).
 
 ## 12. Data Integrity
 
@@ -182,6 +182,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
 - What a client keeps about the servers is for its user only: the cache folder and the log's folder are mode 700, the problem log and an exported log 600, from the moment they are created (`private.rs`).
+- A time limit in the collector counts the time since boot (`uptime_now`), never bash’s `SECONDS`, which jumps when the clock is set. What a limit is around must be all of it: a helper such as `awk` can stall as well as the tool it reads from.
 - The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats
@@ -265,8 +266,8 @@ Keyboard first, the same keys as Magvault where they overlap:
 ## 23. Packaging & Releases (Stix-only)
 
 - `debian/changelog` is committed before every package build, so git always matches the published package.
-- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. Whether they are still vendored by hand is not settled yet.
-- Every release follows "Each release" in `docs/PLAN.md`: built from `main` on the owner's package server, started by hand by the maintainer. The testbed installs it and passes its checks before any real machine upgrades. Which repository the testbed installs from is not settled yet.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. The package server vendors them (`cargo vendor --locked`) when it makes the orig tarball; nobody does it by hand for a release.
+- Every release follows "Each release" in `docs/PLAN.md`: the testbed passes its checks on the nightly's build of `dev`, installed from the archive's experimental component; only then does the maintainer start the stable build, by hand, on the owner's package server. It builds the `main` branch for 26.04 and 26.10 and publishes to the archive's stable component only if both succeed. Real machines upgrade after the short check of that exact package.
 - Each release is tagged (`debian/<version>`).
 
 ---
