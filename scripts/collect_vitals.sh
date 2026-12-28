@@ -1887,6 +1887,7 @@ deliver_hub() {
   # between install's chown and chmod, and root would chmod the link's target.
   # The rename into $HUB_DIR replaces a link, never follows one.
   tmp="${HUB_DIR%/*}/.${host}.tmp"
+  [ ! -d "$HUB_DIR/$host.vitals" ] || [ -L "$HUB_DIR/$host.vitals" ] || die "$HUB_DIR/$host.vitals is a folder, not a file; remove it"
   if is_root; then
     install -o vitals -g vitals -m 640 "$file" "$tmp" 2>/dev/null \
       || die "can't write $tmp: $(write_reason "${tmp%/*}")"
@@ -1894,7 +1895,8 @@ deliver_hub() {
     # Test runs as a normal user (see docs/test-bot.md): no owner change.
     install -m 640 "$file" "$tmp" 2>/dev/null || die "can't write $tmp: $(write_reason "${tmp%/*}")"
   fi
-  mv -f "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
+  # -T: never into a folder of that name, where the report would be lost.
+  mv -fT "$tmp" "$HUB_DIR/${host}.vitals" || die "cannot move $tmp into $HUB_DIR"
 }
 
 # --- main ----------------------------------------------------------------------

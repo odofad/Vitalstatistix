@@ -40,6 +40,8 @@ Desktops (the dashboard doesn't show them yet)
   nothing. Nor does it when the file names no role at all on a machine that has the key of a server
   or a desktop: it shows the file. A folder or something else in the place of that file, and one that
   can't be read, each have a message of their own.
+- A folder with the name of the hub's own report is an error on the hub. The report went into it, and
+  nothing said so.
 - `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
   the steps to change over.
 

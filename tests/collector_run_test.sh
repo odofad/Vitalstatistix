@@ -178,6 +178,16 @@ touch "$T/state/out.abc123"
 bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1
 check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
 
+# A folder with the name of the hub's own report: an error, not a report that lies in it unseen.
+mv "$file" "$T/kept"; mkdir "$file"
+output=$(said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+check "a folder in the place of the report" "1 collect_vitals: $file is a folder, not a file; remove it" "$rc $output"
+check "nothing went into it" "" "$(ls -A "$file"; find "$T" -maxdepth 1 -name '.*.tmp')"
+rmdir "$file"; ln -s "$T/web" "$file"
+said bash "$here/../scripts/collect_vitals.sh"
+check "a link to a folder is replaced" yes "$([ -f "$file" ] && [ ! -L "$file" ] && echo yes || echo no)"
+rm "$T/kept"
+
 # A server and a desktop report alike, each to its own account on the hub.
 stand_in scp "printf '%s\n' \"\${@: -1}\" >> '$T/sent'"
 touch "$T/node_key"
