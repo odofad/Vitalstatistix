@@ -20,6 +20,7 @@ use super::words;
 use crate::clock;
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
+use crate::web::{self, WebPage};
 
 /// How wide the labels are.
 const LABEL_W: usize = 16;
@@ -32,6 +33,8 @@ const TIME_W: usize = 17;
 struct Placed {
     at: Rect,
     title: String,
+    /// At the right end of the title's line.
+    beside: Option<String>,
     lines: Vec<Line<'static>>,
 }
 
@@ -59,7 +62,12 @@ pub fn draw(f: &mut Frame, app: &App, body: Rect) {
     for p in panes {
         let inner = usize::from(p.at.width.saturating_sub(2));
         // Nothing can be selected here, so no pane is the one in use.
-        Paragraph::new(cut_lines(p.lines, inner)).block(pane(&p.title, false, app.depth)).render(p.at, &mut all);
+        let mut block = pane(&p.title, false, app.depth);
+        if let Some(text) = p.beside {
+            let end = Span::styled("─", look::line());
+            block = block.title_top(Line::from(vec![quiet(&format!(" {text} ")), end]).right_aligned());
+        }
+        Paragraph::new(cut_lines(p.lines, inner)).block(block).render(p.at, &mut all);
     }
     let buf = f.buffer_mut();
     for (y, row) in (body.y..).zip(top..height.min(top + rows)) {
@@ -114,11 +122,20 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
             // Both columns end on the same row.
             let h = if i == last { all - y } else { lines.len() + 2 };
             let at = Rect::new(x, u16::try_from(y).unwrap_or(u16::MAX), w, u16::try_from(h).unwrap_or(u16::MAX));
-            placed.push(Placed { at, title, lines });
+            placed.push(Placed { at, title, beside: None, lines });
             y += h;
         }
     }
-    (placed, all)
+    let pages = vitals.map(web::pages).unwrap_or_default();
+    if pages.is_empty() {
+        return (placed, all);
+    }
+    let lines = shown(web_pages(&pages, room(w)));
+    let h = lines.len() + 2;
+    let at = Rect::new(0, u16::try_from(all).unwrap_or(u16::MAX), w, u16::try_from(h).unwrap_or(u16::MAX));
+    let beside = server.map(|s| format!("reported {}", app.local.day_time(s.seen)));
+    placed.push(Placed { at, title: "Web pages".into(), beside, lines });
+    (placed, all + h)
 }
 
 /// A label and its value, in as many lines as it needs.
@@ -318,6 +335,46 @@ fn sudo(app: &App, v: &Vitals, w: usize) -> Vec<Line<'static>> {
         l.extend(columns(vec![(vec![quiet(&right(&when, TIME_W))], TIME_W), (who, who_w)]));
     }
     l
+}
+
+/// In place of an address whose host doesn't fit.
+const TOO_LONG: &str = "address too long to show";
+
+/// An address in `w` columns, in one line. Scheme, host and port are there whole, or nothing of it
+/// is: a part of a host could be read as another one. A path that is cut ends in `…`.
+fn address(a: &str, w: usize) -> Vec<Span<'static>> {
+    if width(a) <= w {
+        return vec![plain(a)];
+    }
+    // At least the path's first sign, so that nobody takes the host for the part that is cut.
+    if web::path_start(a) + 2 > w {
+        return vec![quiet(TOO_LONG)];
+    }
+    vec![plain(&a[..w - 1]), quiet("…")]
+}
+
+/// The programs with a web page, and where: one line for each. Where it is too narrow for all, the
+/// note goes first, then the end of the path.
+fn web_pages(pages: &[WebPage], w: usize) -> Vec<Line<'static>> {
+    let widest = |cell: fn(&WebPage) -> &str| pages.iter().map(|p| width(cell(p))).max().unwrap_or(0);
+    let (name_w, note_w) = (widest(|p| &p.name), widest(|p| p.note.unwrap_or_default()));
+    let unknown = Mark::NoValue.with(web::NO_ADDRESS);
+    let room = w.saturating_sub(1 + name_w + GAP.len() + 1);
+    // The notes stand under each other, but for one after an address that is longer than this.
+    let address_w = widest(|p| p.address.as_deref().unwrap_or_default()).max(unknown.width());
+    let address_w = address_w.min(room.saturating_sub(GAP.len() + note_w));
+    let line = |p: &WebPage| {
+        let address = p.address.as_ref().map_or_else(|| vec![unknown.clone()], |a| address(a, room));
+        let used = p.address.as_ref().map_or(unknown.width(), |a| width(a));
+        let mut spans = vec![Span::raw(" "), plain(&fit(&p.name, name_w)), Span::raw(GAP)];
+        spans.extend(address);
+        let at = used.max(address_w) + GAP.len();
+        if let Some(note) = p.note.filter(|note| at + width(note) <= room) {
+            spans.extend([Span::raw(" ".repeat(at - used)), quiet(note)]);
+        }
+        Line::from(spans)
+    };
+    pages.iter().map(line).collect()
 }
 
 /// This server's problems, each with all of its text.

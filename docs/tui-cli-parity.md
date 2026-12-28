@@ -10,6 +10,7 @@ the list.
 | Hub reachable or not | `stix status` (a HUB line, exit 1) | same |
 | Servers pane | `ls -l ~/.cache/stix/` after `stix status`; each file is plain text | partial |
 | `d` / Enter, a server's details | `cat ~/.cache/stix/<server>.vitals` | partial (raw values) |
+| The web pages on a server's page | `stix web <server>`; `stix web` for all servers | same |
 | `p` ping | `ping <address>` | same tool |
 | `l` / `L` the log | `cat ~/.local/state/stix/problems.log` (UTC, tab-separated) | partial (no local time) |
 | `e` export the log | `cp ~/.local/state/stix/problems.log <file>` | partial (raw form) |

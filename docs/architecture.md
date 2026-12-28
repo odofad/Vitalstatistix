@@ -39,6 +39,7 @@ last line end=1              vitals                                       dashbo
 | `private.rs` | reads a file that something else could stand in for; creates the cache folder, the log's folder (both 700) and the log (600) for this user only, and closes ones an older stix left open |
 | `problemlog.rs` | the appeared/resolved log: append changes, replay open problems, clear keeping open ones |
 | `clock.rs` | UTC parsing and local-time display without a date library |
+| `web.rs` | the web pages in a server's file, checked again, and what `stix web` prints |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
 | `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
 | `smart.rs` | what `setup node` says about the service that comes with smartmontools |

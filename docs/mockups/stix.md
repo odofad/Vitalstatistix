@@ -33,7 +33,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,
   can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
-  text. When it is higher than the screen, the last row counts the lines that don't show.
+  text. The programs on it with a web
+  page have a pane below that, when there are any. When the page is higher than the screen, the last row counts the lines that don't show.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or "before" one. c clears but keeps open
@@ -400,12 +401,12 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ magvault        ! problem                                ││                                                          │
 │                 zmag-02 drive EXAMPLE0001 failing        ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
-
-
-
-
-
-
+╭─ Web pages ───────────────────────────────────────────────────────────────────────────── reported 17 Dec 2026 17:30 ─╮
+│ Forgejo     http://10.8.0.12:3000                                                                                    │
+│ CUPS        http://localhost:631              this machine only                                                      │
+│ Open WebUI  — port unknown                                                                                           │
+│ Router      https://router.example.org/login  added by hand                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 

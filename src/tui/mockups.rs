@@ -37,6 +37,21 @@ fn server(name: &str, age_min: u64, ips: &str, login: &str, edits: &[(&str, &str
     cached(name, vitals("healthy-resolute.vitals", &e), age_min)
 }
 
+/// What one of them reports about its web pages: every kind of note.
+const WEB_PAGES: [(&str, &str); 11] = [
+    ("web_1_name", "Forgejo"),
+    ("web_1_addr", "http://10.8.0.12:3000"),
+    ("web_2_name", "CUPS"),
+    ("web_2_addr", "http://localhost:631"),
+    ("web_2_note", "local"),
+    ("web_3_name", "Open WebUI"),
+    ("web_3_addr", ""),
+    ("web_3_note", "unknown"),
+    ("web_4_name", "Router"),
+    ("web_4_addr", "https://router.example.org/login"),
+    ("web_4_note", "hand"),
+];
+
 /// Nine placeholder servers with most kinds of problem.
 pub(super) fn sample() -> Check {
     let servers = vec![
@@ -47,13 +62,17 @@ pub(super) fn sample() -> Check {
             "10.8.0.12 192.168.1.50",
             "admin 2026-12-17T12:22:00Z",
             &[
-                ("zfs", "not_healthy"),
-                ("smart", "warning"),
-                ("updates_available", "yes"),
-                ("uptime", "14d 3h"),
-                ("app_magvault", "problem"),
-                ("app_magvault_problems", "zmag-02 drive EXAMPLE0001 failing"),
-            ],
+                &[
+                    ("zfs", "not_healthy"),
+                    ("smart", "warning"),
+                    ("updates_available", "yes"),
+                    ("uptime", "14d 3h"),
+                    ("app_magvault", "problem"),
+                    ("app_magvault_problems", "zmag-02 drive EXAMPLE0001 failing"),
+                ][..],
+                &WEB_PAGES,
+            ]
+            .concat(),
         ),
         server(
             "gw02",
@@ -311,7 +330,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,
   can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
-  text. When it is higher than the screen, the last row counts the lines that don't show.
+  text. The programs on it with a web
+  page have a pane below that, when there are any. When the page is higher than the screen, the last row counts the lines that don't show.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
