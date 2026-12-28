@@ -54,6 +54,15 @@ done
 for kv in 'probes_failed ' 'fail2ban banned' 'fail2ban 2'; do
   grep -q "history_1_${kv%% *}" <<<"$(failed "history_1_${kv%% *}" "${kv#* }" -e '/^history_1_fail2ban=/d')" || { echo "FAIL history_1 $kv accepted"; fail=1; }
 done
+# smart_warning: optional, beside smart=warning only; a drive's words or empty, in history too.
+for v in '' 'specified temperature exceeded'; do
+  out=$(failed smart_warning "$v" -e 's/^smart=.*/smart=warning/') || { echo "FAIL smart_warning=$v rejected: $out"; fail=1; }
+  out=$(failed history_1_smart_warning "$v" -e 's/^history_1_smart=.*/history_1_smart=warning/') || { echo "FAIL history_1_smart_warning=$v rejected: $out"; fail=1; }
+done
+grep -q smart_warning <<<"$(failed smart_warning hot -e 's/^smart=.*/smart=healthy/')" || { echo "FAIL smart_warning beside healthy accepted"; fail=1; }
+for v in 'a|b' '12345678901234567890123456789012345678901'; do
+  grep -q smart_warning <<<"$(failed smart_warning "$v" -e 's/^smart=.*/smart=warning/')" || { echo "FAIL smart_warning=$v accepted"; fail=1; }
+done
 # home_pct: optional; a number or unknown, in history too.
 for k in home_pct history_1_home_pct; do for v in 7 unknown x; do sed "s/^root_pct=.*/&\n$k=$v/" "$base" > "$tmp/$k-$v.vitals"; done; done
 for f in "$tmp"/*home_pct-{7,unknown}.vitals; do

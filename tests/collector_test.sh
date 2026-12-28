@@ -426,8 +426,20 @@ done <<'END'
 failed|Failure prediction threshold exceeded [asc=5d, ascq=0]
 failed|Hardware impending failure general hard drive failure [asc=5d, ascq=10]
 unclear|Failure prediction threshold exceeded (false) [asc=5d, ascq=ff]
-unclear|Warning - specified temperature exceeded [asc=b, ascq=1]
+warns specified temperature exceeded|Warning - specified temperature exceeded [asc=b, ascq=1]
+warns high critical temperature limit exceeded|Warning - high critical temperature limit exceeded [asc=b, ascq=a]
+warns|Warning [asc=b, ascq=0]
+unclear|Something new [asc=c, ascq=1]
 END
+for words in "" "power loss expected" "a, b. (c) 1:2/3 +4-5 %"; do check "drive words: $words" "$words" "$(drive_words "$words")"; done
+check "drive words: 40 characters" "$(printf 'x%.0s' {1..40})" "$(drive_words "$(printf 'x%.0s' {1..40})")"
+check "drive words: one long word" "" "$(drive_words "$(printf 'x%.0s' {1..41})")"
+check "drive words: cut after a word" "microcode digital signature validation" "$(drive_words "microcode digital signature validation failure")"
+for words in 'a|b' 'a=b' 'a;b' $'a\tb' $'a\e[1mb' 'é' '"a"' '<a>'; do check "drive words: not $words" "" "$(drive_words "$words")"; done
+check "smart lines: healthy" "smart=healthy" "$(smart_lines healthy)"
+check "smart lines: failing" "smart=warning" "$(smart_lines warning)"
+check "smart lines: words" "smart=warning smart_warning=power loss expected" "$(smart_lines $'warning\nwarns power loss expected' | paste -sd' ')"
+check "smart lines: no words" "smart=warning smart_warning=" "$(smart_lines $'warning\nwarns' | paste -sd' ')"
 check "smart, a verdict after a remark" ok \
   "$(parse_smart_health <<<"${no_verdict[4]}"$'\n''SMART overall-health self-assessment test result: PASSED')"
 # Which drive it is, by names that last: the links in /dev/disk/by-id, made up here.
@@ -904,8 +916,30 @@ odd_drives "$good" "$fails" first
 check "smart: a drive fails" "warning, kept warning, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
 check "smart: a day later it only gives errors" "unknown, kept warning, noted smart:smartctl" "$(one_smart)"
-odd_drives "$good" "SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]" first
-check "smart: a warning is no failure, and not well" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
+odd_drives "$good" "SMART Health Status: Something new [asc=c, ascq=1]" first
+check "smart: a word that nobody knows" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
+hot="SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]"
+bare="SMART Health Status: Warning [asc=b, ascq=0]" power="SMART Health Status: Warning - power loss expected [asc=b, ascq=8]"
+kept_words() { echo "$(probe smart | paste -sd,), kept $(kept | paste -sd,), noted $(noted)"; }
+warned() { : > "$hang/hung"; kept_words; }
+odd_drives "$good" "$hot" first; one="warning,warns specified temperature exceeded"
+check "smart: a drive warns" "$one, kept $one, noted " "$(warned)"
+stub smartctl 'exit 1'
+check "smart: it is kept for the day, words and all" "$one, kept $one, noted " "$(warned)"
+odd_drives "$good" "$bare" first
+check "smart: a drive warns without a word" "warning,warns, kept warning,warns, noted " "$(warned)"
+odd_drives "$bare" "$power" first
+check "smart: two warn, and the first has no words" "warning,warns power loss expected, kept warning,warns power loss expected, noted " "$(warned)"
+odd_drives "$hot" "$power" first
+check "smart: two warn, and the first one's words count" "$one, kept $one, noted " "$(warned)"
+odd_drives "$hot" "$fails" first
+check "smart: one warns and one fails" "warning, kept warning, noted " "$(warned)"
+odd_drives "$good" "$hot"
+check "smart: it only warns now" "$one, kept $one, noted " "$(warned)"
+odd_drives "$lost" "$hot"
+check "smart: one warns and one is lost" "unknown, kept $one, noted smart:smartctl" "$(warned)"
+odd_drives "$good" "$good"
+check "smart: all is well again" "healthy, kept healthy, noted " "$(warned)"
 # The result of an older stix, which didn't note the drives, doesn't keep them from being asked.
 odd_drives "$good" "$good" first; echo healthy > "$hang/smart"; stub smartctl 'exit 1'
 check "smart: after an upgrade the drives are asked at once" "unknown" "$(probe smart)"
@@ -919,13 +953,33 @@ odd_drives "$lost" "$good"
 check "smart: they have changed names" "healthy, kept healthy, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
 check "smart: and the one that told is lost" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
-# Taken out: its error is no matter any more, and its mark goes.
+# Gone: its error is no matter any more, but it is remembered for 30 days, in case it comes back.
 stub smartctl "case \"\$*\" in --scan) echo '/dev/sda -d scsi' ;; *) echo '$good' ;; esac"
-check "smart: the lost one is taken out" "healthy, kept healthy, noted " "$(one_smart)"
-check "smart: only the other is noted now" "ata-TWO" "$(cat "$hang/answered.smart")"
+gone() { sed -n 's/^ata-ONE\t//p' "$hang/answered.smart"; }
+gone_since() { printf 'ata-ONE\t%s\nata-TWO\n' "$(($(date +%s) - $1))" > "$hang/answered.smart"; }
+again() { touch -d '2 days ago' "$hang/smart"; one_smart; }
+cp -P "$hang/links/ata-ONE" "$hang/link"; rm "$hang/links/ata-ONE"
+check "smart: the lost one is gone" "healthy, kept healthy, noted " "$(again)"
+check "smart: since now, and the other is there" "yes, ata-TWO" "$([ $(($(date +%s) - $(gone))) -lt 60 ] && echo yes), $(grep -v ata-ONE "$hang/answered.smart")"
+gone_since $((29 * 86400)); was=$(gone)
+check "smart: gone for 29 days" "healthy, kept healthy, noted " "$(again)"
+check "smart: with the time it was first missed" "$was" "$(gone)"
+cp "$hang/smartctl" "$hang/one_drive"; mv "$hang/link" "$hang/links/ata-ONE"
+odd_drives "$good" "$lost"
+check "smart: it comes back unreadable" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+check "smart: and is there again" "ata-ONE ata-TWO" "$(paste -sd' ' "$hang/answered.smart")"
+check "smart: it still counts the next time" "unknown, kept healthy, noted smart:smartctl" "$(again)"
+gone_since -86400; mv "$hang/links/ata-ONE" "$hang/link"; cp "$hang/one_drive" "$hang/smartctl"
+check "smart: gone since tomorrow, by a wrong clock" "healthy, kept healthy, noted " "$(again)"
+check "smart: is gone since now" yes "$([ "$(gone)" -le "$(date +%s)" ] && echo yes)"
+gone_since $((31 * 86400))
+check "smart: gone for 31 days" "healthy, kept healthy, noted " "$(again)"
+check "smart: is forgotten" "ata-TWO" "$(cat "$hang/answered.smart")"
+mv "$hang/link" "$hang/links/ata-ONE"; odd_drives "$good" "$lost"
+check "smart: and then it is a drive that never told" "healthy, kept healthy, noted " "$(one_smart)"
 rm -r "$hang/links"
 # Two that hang end the round; what is known of the one after them stays.
-drives a=PASSED b=PASSED c=PASSED; probe smart > /dev/null
+rm "$hang/answered.smart"; drives a=PASSED b=PASSED c=PASSED; probe smart > /dev/null
 drives a=hang b=hang c=PASSED; LIMIT=1 probe smart > /dev/null
 check "smart: a round that ended early forgets no drive" "/dev/a -d sat /dev/b -d sat /dev/c -d sat" "$(paste -sd' ' "$hang/answered.smart")"
 # Tools that answer, or fail, are read as before.

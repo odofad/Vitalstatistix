@@ -14,7 +14,7 @@ mod held;
 mod problem;
 mod rules;
 
-pub use problem::{Problem, ProblemKind};
+pub use problem::{is_serious, Problem, ProblemKind, DRIVE_WARNS};
 #[cfg(test)]
 pub use rules::MAX_UNITS;
 pub use rules::{content_problems, shows, HOME_DISK};
@@ -236,7 +236,7 @@ pub fn sort_stable(p: &mut [Problem]) {
 /// Puts the serious problems first; within each group the order stays. The one order for people,
 /// on every screen and in `stix status`. The log is written before this, in its own order.
 pub fn serious_first(p: &mut [Problem]) {
-    p.sort_by_key(|p| !p.kind.is_serious());
+    p.sort_by_key(|p| !p.is_serious());
 }
 
 /// What `stix status` prints: the problems, then how many there are and how many servers
@@ -445,6 +445,26 @@ mod tests {
         // Beside a warning from a drive that did answer.
         let both = edited("healthy-resolute.vitals", &[("smart", "warning"), ("probes_hung", "smartctl")]);
         assert_eq!(kinds(&content_problems("a", &both)), [ProblemKind::Smart, ProblemKind::Check]);
+    }
+
+    /// A drive that only warns stands with the warnings, also from what the log says; one that fails doesn't.
+    #[test]
+    fn a_drive_that_warns_is_a_warning() {
+        let warns = |words| edited("healthy-resolute.vitals", &[("smart", "warning"), ("smart_warning", words)]);
+        let (hot, bare) = (warns("specified temperature exceeded"), warns("<b>"));
+        let fails = edited("healthy-resolute.vitals", &[("smart", "warning"), ("root_pct", "95")]);
+        let mut p = judge(HUB, &[fresh("a", &hot), fresh("b", &bare), fresh("c", &fails)]);
+        serious_first(&mut p);
+        let want = [
+            "SMART  c  a drive reports a SMART failure",
+            "DISK  c  root disk 95% full",
+            "SMART  a  a drive reports a warning: specified temperature exceeded",
+            "SMART  b  a drive reports a warning",
+        ];
+        assert_eq!(p.iter().map(ToString::to_string).collect::<Vec<_>>(), want);
+        assert_eq!(p.iter().map(Problem::is_serious).collect::<Vec<_>>(), [true, true, false, false]);
+        assert_eq!(p[0].identity(), (ProblemKind::Smart, "c", ""));
+        assert_eq!(p[2].identity(), (ProblemKind::Smart, "a", ""), "one problem, whatever its level");
     }
 
     /// A name the collector doesn't write is shown as it is, but a file can't flood the list.

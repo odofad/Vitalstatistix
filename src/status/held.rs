@@ -206,6 +206,22 @@ mod tests {
         }
     }
 
+    /// What a drive said last stays, a warning or a failure, with the start of the problem.
+    #[test]
+    fn a_drive_keeps_the_level_it_had() {
+        let smart = |samples: &[(i64, &str)], words: &[(&str, &str)], log: &[Problem]| {
+            says(&file(key::SMART, samples, &[&[(key::PROBES_FAILED, "smart:smartctl")], words].concat()), log)
+        };
+        let (warns, fails) = ("a drive reports a warning: too hot", "a drive reports a SMART failure");
+        let was = [(0, "unknown"), (10, "warning"), (20, "warning"), (30, "healthy")];
+        assert_eq!(smart(&was, &[("history_1_smart_warning", "too hot")], &[]), one(warns, 0, false));
+        assert_eq!(smart(&was, &[("history_2_smart_warning", "too hot")], &[]), one(fails, 0, false));
+        let log = [open(ProblemKind::Smart, "", warns)];
+        assert_eq!(smart(&[(0, "unknown"), (10, "unknown")], &[], &log), one(warns, 10, true), "the log's");
+        // The words count only beside the value that they are about.
+        assert_eq!(smart(&[(0, "unknown"), (10, "healthy")], &[("history_1_smart_warning", "too hot")], &log), []);
+    }
+
     /// A reading that was never asked for holds nothing: its tool or its disk is gone.
     #[test]
     fn what_was_not_asked_for_holds_nothing() {

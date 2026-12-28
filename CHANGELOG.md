@@ -91,6 +91,9 @@ Watching
   ones; fail2ban when its answer isn't whole; and the GPU when a card doesn't tell its use any more.
 - A SAS drive that says it is going to fail is a SMART problem now. Only the words of other drives were
   understood before.
+- A SAS drive that only warns, of its temperature for example, is a SMART warning (!): "a drive reports a
+  warning: specified temperature exceeded". When it goes on to fail, the same problem turns serious.
+  While not every computer has this version, a client with 0.1.5 shows such a warning as a SMART failure.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
   "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
   check any more, such as after a tool was removed.

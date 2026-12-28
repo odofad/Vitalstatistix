@@ -65,7 +65,8 @@ problem_kinds! {
 }
 
 impl ProblemKind {
-    /// Whether it is serious; the others are warnings. On the screens, ✖ and !.
+    /// Whether problems of this kind are serious; the others are warnings. On the screens, ✖ and !. SMART can
+    /// be both: see [`is_serious`].
     pub fn is_serious(self) -> bool {
         use ProblemKind::{Disk, Duplicate, Hub, Offline, Smart, Unreadable, Zfs};
         matches!(self, Hub | Offline | Unreadable | Duplicate | Zfs | Smart | Disk)
@@ -76,6 +77,15 @@ impl ProblemKind {
     pub fn always_has_subject(self) -> bool {
         matches!(self, Self::Unit | Self::Check | Self::App)
     }
+}
+
+/// What a SMART problem says when a drive only warns. The drive's own words can follow.
+pub const DRIVE_WARNS: &str = "a drive reports a warning";
+
+/// Whether a problem of this kind with this text is serious: the one place for its level. It goes by the text,
+/// because that is what the problem log keeps.
+pub fn is_serious(kind: ProblemKind, detail: &str) -> bool {
+    kind.is_serious() && !(kind == ProblemKind::Smart && detail.starts_with(DRIVE_WARNS))
 }
 
 /// One current problem. Its identity is kind + server + subject; `detail`
@@ -94,6 +104,10 @@ pub struct Problem {
 impl Problem {
     pub fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
         Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into(), unknown: None }
+    }
+
+    pub fn is_serious(&self) -> bool {
+        is_serious(self.kind, &self.detail)
     }
 
     /// What to say after its detail when its reading is unknown.

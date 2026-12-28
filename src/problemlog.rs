@@ -5,10 +5,11 @@
 //! event, tab-separated: UTC time (`<=` before it: then or earlier), `appeared` or `resolved`,
 //! kind, server, subject (or `-`), detail, and `desktop` on a line about a desktop. A stix from before
 //! there were desktops passes over a line with that seventh field. The lines are in the order things were noticed; an
-//! `appeared` time can be earlier than the line before it. The open problems are found by replaying the log,
+//! `appeared` time can be earlier than the line before it. A problem that is open and gets another level (SMART) has
+//! one more `appeared` line, with the new text and its first start. The open problems are found by replaying the log,
 //! so no second state file can drift out of step with it.
 
-use std::collections::BTreeMap;
+use std::collections::{btree_map, BTreeMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -20,7 +21,7 @@ use crate::fetch;
 use crate::private;
 use crate::side::Side;
 use crate::since::{Since, Starts};
-use crate::status::{Problem, ProblemKind};
+use crate::status::{self, Problem, ProblemKind};
 
 /// First line of every problem log.
 pub const HEADER: &str = "# stix-problems/1";
@@ -68,6 +69,10 @@ pub type Key = (ProblemKind, String, String);
 impl Entry {
     fn key(&self) -> Key {
         (self.kind, self.server.clone(), self.subject.clone())
+    }
+
+    pub fn is_serious(&self) -> bool {
+        status::is_serious(self.kind, &self.detail)
     }
 
     /// The machine for a list. The hub is neither, whichever side its line is about.
@@ -148,9 +153,13 @@ fn replay(log: &str) -> (Of<(usize, Entry)>, Of<i64>) {
     let (mut open, mut resolved) = (BTreeMap::new(), BTreeMap::new());
     for (n, e) in log.lines().filter_map(Entry::from_line).enumerate() {
         match e.event {
-            Event::Appeared => {
-                open.insert((e.side, e.key()), (n, e));
-            }
+            Event::Appeared => match open.entry((e.side, e.key())) {
+                btree_map::Entry::Vacant(new) => {
+                    new.insert((n, e));
+                }
+                // The same problem with another level. It keeps its place and its start.
+                btree_map::Entry::Occupied(mut same) => same.get_mut().1.detail = e.detail,
+            },
             Event::Resolved => {
                 open.remove(&(e.side, e.key()));
                 resolved.insert((e.side, e.key()), e.at.at);
@@ -317,11 +326,15 @@ fn changes(log: &str, side: Side, current: &[Problem], starts: &Starts, at: i64)
     for p in current {
         let (kind, server, subject) = p.identity();
         let k = (kind, server.to_string(), subject.to_string());
-        if !open.contains_key(&(side, k.clone())) && written.insert(k.clone()) {
-            let from = starts.get(&k).copied().unwrap_or(Since::exactly(at));
-            let from = from.between(resolved.get(&(side, k)).copied(), at);
-            out.push(entry(from, Event::Appeared, side, p));
+        let known = open.get(&(side, k.clone())).map(|(_, e)| e);
+        if known.is_some_and(|e| e.is_serious() == p.is_serious()) || !written.insert(k.clone()) {
+            continue;
         }
+        let from = known.map(|e| e.at).unwrap_or_else(|| {
+            let from = starts.get(&k).copied().unwrap_or(Since::exactly(at));
+            from.between(resolved.get(&(side, k)).copied(), at)
+        });
+        out.push(entry(from, Event::Appeared, side, p));
     }
     for ((of, k), (_, e)) in open {
         if of == side && !now.contains_key(&k) {
@@ -732,6 +745,39 @@ mod tests {
             assert!(e.to_string().contains("problems.log.lock: it is a folder"), "{e}");
         }
         assert_eq!(last_open(&path, Side::Servers).unwrap(), unit);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A drive that only warned fails, and then only warns again: one problem, with its first start.
+    #[test]
+    fn a_problem_that_changes_its_level_has_one_more_line() {
+        let path = temp_log("level");
+        let smart = |detail: &str| [p(ProblemKind::Smart, "a", "", detail)];
+        let (warns, fails) = (smart("a drive reports a warning: too hot"), smart("a drive reports a SMART failure"));
+        let at = |n: u64| UNIX_EPOCH + std::time::Duration::from_secs(n * 60);
+        let check = |now: &[Problem], n: u64| record(&path, Side::Servers, now, at(n)).unwrap().len();
+        assert_eq!(check(&warns, 0), 1);
+        assert_eq!(check(&smart("a drive reports a warning"), 1), 0, "other words are no other level");
+        for (n, now) in [(2, &fails), (4, &warns), (6, &fails)] {
+            assert_eq!(check(now, n), 1);
+            assert_eq!(check(now, n + 1), 0, "only once");
+            assert_eq!(last_open(&path, Side::Servers).unwrap(), now);
+            let since = open_since(&path, Side::Servers).unwrap();
+            assert_eq!(since.values().copied().collect::<Vec<_>>(), [Since::exactly(0)]);
+        }
+        let levels: Vec<bool> = entries(&path).unwrap().iter().map(Entry::is_serious).collect();
+        assert_eq!(levels, [false, true, false, true]);
+        assert_eq!(clear_keep_open(&path).unwrap(), 1);
+        assert_eq!(last_open(&path, Side::Servers).unwrap(), fails, "the newest text");
+        assert_eq!(check(&fails, 8), 0);
+        assert_eq!(check(&[], 9), 1);
+        assert!(last_open(&path, Side::Servers).unwrap().is_empty(), "one line ends it");
+        assert_eq!(check(&warns, 10), 1);
+        assert_eq!(
+            open_since(&path, Side::Servers).unwrap().into_values().next(),
+            Some(Since::exactly(600)),
+            "a new one"
+        );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
