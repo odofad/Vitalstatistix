@@ -21,9 +21,32 @@ first file, and a retired one is removed with one command on the hub.
 
 ## Getting started
 
-1. Install stix on every machine:
+1. Install stix on every machine. There are two places to get the package from. Use one of them.
+
+   Our own archive, for Ubuntu 26.04 and 26.10 (amd64). Needs `curl`:
+     curl -fsSL https://ppa.painteddog.tv/painteddog-archive-keyring.gpg \
+       | sudo tee /usr/share/keyrings/painteddog-archive-keyring.gpg > /dev/null
+     sudo chmod 644 /usr/share/keyrings/painteddog-archive-keyring.gpg
+
+     sudo tee /etc/apt/sources.list.d/painteddog.sources > /dev/null <<EOF
+     Types: deb
+     URIs: https://ppa.painteddog.tv
+     Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+     Components: main
+     Signed-By: /usr/share/keyrings/painteddog-archive-keyring.gpg
+     EOF
+
+     sudo apt update
+     sudo apt install stix
+
+   Launchpad:
      sudo add-apt-repository ppa:odofad/stable
      sudo apt install stix
+
+   A new version can take a little longer to appear on Launchpad. To move a machine from there
+   to our archive, run `sudo add-apt-repository --remove ppa:odofad/stable`, then the lines for
+   the archive. Its settings, keys and history stay.
+
    Upgrades come with the normal `sudo apt upgrade`.
 
    To build from the source instead (as your normal user):
