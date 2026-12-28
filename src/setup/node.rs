@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use super::say;
+use super::{say, Machine};
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
 
@@ -38,8 +38,8 @@ pub(super) fn is_hub(default_file: &Path, sshd_conf: &Path) -> bool {
 
 /// Says which lines of this machine's own list of web pages are skipped, and why. No reason to stop:
 /// that list is a directory, so a check that fails says nothing either.
-pub(super) fn say_web_list_faults() {
-    if let Ok(r) = cmd::capture(COLLECTOR, &["--check-web-list"], None, cmd::SHORT) {
+pub(super) fn say_web_list_faults(on: &Machine) {
+    if let Ok(r) = cmd::capture(&on.tool(COLLECTOR), &["--check-web-list"], None, cmd::SHORT) {
         web_list_faults(&r.stdout).iter().for_each(|line| say(line));
     }
 }
@@ -65,11 +65,12 @@ pub(super) fn render_node_default(hub: &str) -> String {
     format!("STIX_ROLE=node\nSTIX_HUB_HOST={hub}\n")
 }
 
-pub(super) fn run_collector_once() -> Result<()> {
-    if !Path::new(COLLECTOR).exists() {
+pub(super) fn run_collector_once(on: &Machine) -> Result<()> {
+    let collector = on.tool(COLLECTOR);
+    if !Path::new(&collector).exists() {
         return Err(not_installed());
     }
-    let r = cmd::capture(COLLECTOR, &[], None, cmd::NETWORK)?;
+    let r = cmd::capture(&collector, &[], None, cmd::NETWORK)?;
     if r.ok() {
         Ok(())
     } else {

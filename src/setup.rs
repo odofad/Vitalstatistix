@@ -28,6 +28,31 @@ const VITALS_USER: &str = "vitals";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
 const NODE_DIR: &str = "/etc/stix";
 
+/// Where setup works: on this machine, or, in the tests, in a folder that stands for it.
+struct Machine {
+    /// In front of every path; empty for this machine.
+    root: String,
+}
+
+impl Machine {
+    fn this() -> Self {
+        Self { root: String::new() }
+    }
+
+    fn at(&self, path: &str) -> PathBuf {
+        PathBuf::from(format!("{}{path}", self.root))
+    }
+
+    /// A tool to run, by its name or its path. In a folder that stands for a machine that is a
+    /// stand-in from its `bin`, never the tool itself.
+    fn tool(&self, tool: &str) -> String {
+        if self.root.is_empty() {
+            return tool.to_string();
+        }
+        format!("{}/bin/{}", self.root, tool.rsplit('/').next().unwrap_or(tool))
+    }
+}
+
 // --- validation ---------------------------------------------------------------
 
 /// Accepts an IPv6 address, or a host name / IPv4 address: dot-separated
@@ -159,7 +184,11 @@ fn current_user() -> Result<String> {
 
 /// This machine's short hostname (`hostname -s`), as the collector names its file.
 pub fn short_hostname() -> Result<String> {
-    let r = cmd::capture("hostname", &["-s"], None, cmd::SHORT)?;
+    hostname_of(&Machine::this())
+}
+
+fn hostname_of(on: &Machine) -> Result<String> {
+    let r = cmd::capture(&on.tool("hostname"), &["-s"], None, cmd::SHORT)?;
     let h = r.stdout.trim().to_string();
     if r.ok() && !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
         Ok(h)

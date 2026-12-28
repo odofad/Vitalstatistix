@@ -7,7 +7,8 @@ use super::client::{client_config, has_own_lines, old_config, render_client_conf
 use super::node::{is_hub, not_installed, prove_delivery, render_node_default, say_web_list_faults, COLLECTOR};
 use super::{
     ask, confirm, current_user, ensure_dir, fingerprint_of, home, require, run_ok, say, short_hostname, usage,
-    validate_fingerprint, validate_host, validate_user, write_atomic, RunBy, DEFAULT_FILE, NODE_DIR, SSHD_CONF,
+    validate_fingerprint, validate_host, validate_user, write_atomic, Machine, RunBy, DEFAULT_FILE, NODE_DIR,
+    SSHD_CONF,
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -143,7 +144,7 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         say(hint);
     }
     if role == Role::Node {
-        say_web_list_faults();
+        say_web_list_faults(&Machine::this());
     }
     let hub_cmd = format!("sudo stix hub add-key '{key}' {label}");
     if opts.no_ssh {

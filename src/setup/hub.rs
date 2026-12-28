@@ -6,8 +6,8 @@ use std::path::Path;
 
 use super::node::{node_of, run_collector_once, say_web_list_faults};
 use super::{
-    fingerprint_of, read_if_there, require, run_ok, say, short_hostname, usage, write_atomic, RunBy, DEFAULT_FILE,
-    NODE_DIR, SSHD_CONF, VITALS_USER,
+    fingerprint_of, hostname_of, read_if_there, require, run_ok, say, short_hostname, usage, write_atomic, Machine,
+    RunBy, DEFAULT_FILE, NODE_DIR, SSHD_CONF, VITALS_USER,
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -49,7 +49,13 @@ Match User vitals
 /// Any failed step, with the tool's own message.
 pub fn setup_hub() -> Result<()> {
     require(RunBy::Root, "setup hub")?;
-    if let Some(hub) = node_of(Path::new(DEFAULT_FILE))? {
+    make_hub(&Machine::this())
+}
+
+/// The work of [`setup_hub`].
+fn make_hub(on: &Machine) -> Result<()> {
+    let default_file = on.at(DEFAULT_FILE);
+    if let Some(hub) = node_of(&default_file)? {
         // A node turned hub stops reporting to the real hub (audit A-M4).
         return Err(Error::new(
             ErrorKind::BadInput,
@@ -60,16 +66,17 @@ pub fn setup_hub() -> Result<()> {
         ));
     }
     // Set up before? Then a missing key list is a lost one, not a first run.
-    let was_hub = Path::new(SSHD_CONF).exists();
-    ensure_vitals_user()?;
-    prepare_chroot()?;
-    run_ok("install", &["-d", "-o", "root", "-g", "root", "-m", "755", NODE_DIR, KEYS_DIR])?;
-    let keys = Path::new(KEYS_DIR).join(VITALS_USER);
+    let was_hub = on.at(SSHD_CONF).exists();
+    ensure_vitals_user(on)?;
+    prepare_chroot(on)?;
+    let (node_dir, keys_dir) = (on.at(NODE_DIR), on.at(KEYS_DIR));
+    make_folder(on, "root", "root", "755", &[&node_dir, &keys_dir])?;
+    let keys = keys_dir.join(VITALS_USER);
     let lost_keys = !keys.exists() && was_hub;
     if !keys.exists() {
         write_atomic(&keys, "", 0o644)?;
     }
-    if Path::new(VITALS_HOME).join(".ssh/authorized_keys").exists() {
+    if on.at(VITALS_HOME).join(".ssh/authorized_keys").exists() {
         say(&format!(
             "note: keys in {VITALS_HOME}/.ssh are no longer used; register each machine again \
              (sudo stix hub add-key) so its key is in {}",
@@ -77,16 +84,16 @@ pub fn setup_hub() -> Result<()> {
         ));
     }
     say(&format!("vitals account and {HUB_DIR} ready"));
-    install_sshd_conf()?;
-    write_atomic(Path::new(DEFAULT_FILE), "STIX_ROLE=hub\n", 0o644)?;
+    install_sshd_conf(on)?;
+    write_atomic(&default_file, "STIX_ROLE=hub\n", 0o644)?;
     say(&format!("{DEFAULT_FILE}: STIX_ROLE=hub"));
-    run_collector_once()?;
-    say_web_list_faults();
-    let host = short_hostname()?;
-    if Path::new(HUB_DIR).join(format!("{host}.vitals")).exists() {
+    run_collector_once(on)?;
+    say_web_list_faults(on);
+    let host = hostname_of(on)?;
+    if on.at(HUB_DIR).join(format!("{host}.vitals")).exists() {
         say(&format!("the hub's own file {HUB_DIR}/{host}.vitals is written"));
     }
-    let fp = local_fingerprint()?;
+    let fp = local_fingerprint(on)?;
     say("");
     say(&format!("Hub ready. Host key fingerprint: {fp}"));
     say("Nodes and clients will show this fingerprint and ask you to confirm it.");
@@ -105,10 +112,10 @@ pub fn setup_hub() -> Result<()> {
 /// An older layout kept the files in `CHROOT` itself, owned by `vitals`; once
 /// `CHROOT` is root's, nothing the account planted there can be swapped any
 /// more, so its old entries are unlinked (never followed).
-fn prepare_chroot() -> Result<()> {
-    run_ok("install", &["-d", "-o", "root", "-g", VITALS_USER, "-m", "750", CHROOT])?;
-    let files = Path::new(HUB_DIR);
-    for entry in fs::read_dir(CHROOT).ctx(|| format!("reading {CHROOT}"))? {
+fn prepare_chroot(on: &Machine) -> Result<()> {
+    let (chroot, files) = (on.at(CHROOT), on.at(HUB_DIR));
+    make_folder(on, "root", VITALS_USER, "750", &[&chroot])?;
+    for entry in fs::read_dir(&chroot).ctx(|| format!("reading {CHROOT}"))? {
         let path = entry.ctx(|| format!("reading {CHROOT}"))?.path();
         let meta = fs::symlink_metadata(&path).ctx(|| format!("checking {}", path.display()))?;
         if path == files && meta.is_dir() {
@@ -122,28 +129,36 @@ fn prepare_chroot() -> Result<()> {
         }
         fs::remove_file(&path).ctx(|| format!("removing {}", path.display()))?;
     }
-    run_ok("install", &["-d", "-o", VITALS_USER, "-g", VITALS_USER, "-m", "750", HUB_DIR])
+    make_folder(on, VITALS_USER, VITALS_USER, "750", &[&files])
 }
 
-fn ensure_vitals_user() -> Result<()> {
-    if cmd::capture("id", &["-u", VITALS_USER], None, cmd::SHORT)?.ok() {
+/// Makes these folders, or gives those that are there this owner, group and mode.
+fn make_folder(on: &Machine, owner: &str, group: &str, mode: &str, folders: &[&Path]) -> Result<()> {
+    let folders: Vec<String> = folders.iter().map(|f| f.display().to_string()).collect();
+    let mut args = vec!["-d", "-o", owner, "-g", group, "-m", mode];
+    args.extend(folders.iter().map(String::as_str));
+    run_ok(&on.tool("install"), &args)
+}
+
+fn ensure_vitals_user(on: &Machine) -> Result<()> {
+    if cmd::capture(&on.tool("id"), &["-u", VITALS_USER], None, cmd::SHORT)?.ok() {
         return Ok(());
     }
-    run_ok("useradd", &["-r", "-m", "-d", VITALS_HOME, "-s", "/usr/sbin/nologin", VITALS_USER])?;
+    run_ok(&on.tool("useradd"), &["-r", "-m", "-d", VITALS_HOME, "-s", "/usr/sbin/nologin", VITALS_USER])?;
     say("created the vitals user");
     Ok(())
 }
 
 /// Writes `stix.conf`; if `sshd -t` rejects the result, puts the old file back.
-fn install_sshd_conf() -> Result<()> {
-    let conf = Path::new(SSHD_CONF);
+fn install_sshd_conf(on: &Machine) -> Result<()> {
+    let conf = &on.at(SSHD_CONF);
     let old = read_if_there(conf)?;
     if old.as_deref() == Some(SSHD_CONF_TEXT) {
         say(&format!("{SSHD_CONF} already in place"));
         return Ok(());
     }
     write_atomic(conf, SSHD_CONF_TEXT, 0o644)?;
-    let test = cmd::capture(SSHD, &["-t"], None, cmd::SHORT)?;
+    let test = cmd::capture(&on.tool(SSHD), &["-t"], None, cmd::SHORT)?;
     if !test.ok() {
         match &old {
             Some(text) => write_atomic(conf, text, 0o644)?,
@@ -154,13 +169,13 @@ fn install_sshd_conf() -> Result<()> {
             format!("sshd -t rejected {SSHD_CONF}; the previous state is restored: {}", test.stderr_line()),
         ));
     }
-    run_ok("systemctl", &["try-reload-or-restart", "ssh"])?;
+    run_ok(&on.tool("systemctl"), &["try-reload-or-restart", "ssh"])?;
     say(&format!("{SSHD_CONF} written, checked with sshd -t, sshd reloaded"));
     Ok(())
 }
 
-fn local_fingerprint() -> Result<String> {
-    let r = cmd::capture("ssh-keygen", &["-lf", HOST_KEY_PUB], None, cmd::SHORT)?;
+fn local_fingerprint(on: &Machine) -> Result<String> {
+    let r = cmd::capture(&on.tool("ssh-keygen"), &["-lf", HOST_KEY_PUB], None, cmd::SHORT)?;
     fingerprint_of(&r.stdout)
         .ok_or_else(|| Error::new(ErrorKind::Command, format!("cannot read the fingerprint of {HOST_KEY_PUB}")))
 }
@@ -306,6 +321,149 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     const KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHVbXUiys61fp05wWaXvxugz4RjauynH/KfyoN0SgiwC test@host";
+
+    /// A folder that stands for a hub. Its tools are stand-ins, which note how they were called in
+    /// `calls`. `install` makes the folders with their mode; their owner is only noted.
+    fn scratch(name: &str) -> Machine {
+        let root = env::temp_dir().join(format!("stix-hub-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        for dir in ["bin", "etc/default", "etc/ssh/sshd_config.d", "var/lib", "var/users"] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let on = Machine { root: root.display().to_string() };
+        for (tool, does) in [
+            ("id", r#"[ -e "$R/var/users/$2" ]"#),
+            ("useradd", r#"for name; do :; done; : > "$R/var/users/$name""#),
+            ("install", r#"shift 5; mode="$2"; shift 2; mkdir -p "$@" && chmod "$mode" "$@""#),
+            // What it would read, as it is then.
+            (
+                "sshd",
+                r#"cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#,
+            ),
+            ("systemctl", ""),
+            ("hostname", "echo thishub"),
+            ("ssh-keygen", "echo '256 SHA256:abc root@thishub (ED25519)'"),
+            ("collect_vitals.sh", r#"[ $# -gt 0 ] || echo end=1 > "$R/var/server-status/files/thishub.vitals""#),
+        ] {
+            let note = format!(r#"echo "{tool} $*" | sed "s|$R||g" >> "$R/calls""#);
+            let path = root.join("bin").join(tool);
+            // Written by another process: while this one has it open, a tool that another test starts
+            // could inherit that, and then it can't be run ("Text file busy").
+            let text = format!("#!/bin/sh\nR='{}'\n{note}\n{does}\n", on.root);
+            let write = ["-c", r#"cat > "$0" && chmod 755 "$0""#, path.to_str().unwrap()];
+            assert!(cmd::capture("sh", &write, Some(&text), cmd::SHORT).unwrap().ok());
+        }
+        on
+    }
+
+    /// The calls since the last time, one line each.
+    fn calls(on: &Machine) -> String {
+        let calls = fs::read_to_string(on.at("/calls")).unwrap_or_default();
+        let _ = fs::remove_file(on.at("/calls"));
+        calls
+    }
+
+    fn text(on: &Machine, path: &str) -> String {
+        fs::read_to_string(on.at(path)).unwrap()
+    }
+
+    fn mode(on: &Machine, path: &str) -> u32 {
+        fs::symlink_metadata(on.at(path)).unwrap().permissions().mode() & 0o7777
+    }
+
+    const MADE: &str = "\
+id -u vitals
+useradd -r -m -d /var/lib/vitals -s /usr/sbin/nologin vitals
+install -d -o root -g vitals -m 750 /var/server-status
+install -d -o vitals -g vitals -m 750 /var/server-status/files
+install -d -o root -g root -m 755 /etc/stix /etc/stix/authorized_keys
+sshd -t
+systemctl try-reload-or-restart ssh
+collect_vitals.sh 
+collect_vitals.sh --check-web-list
+hostname -s
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+";
+
+    #[test]
+    fn a_new_hub_gets_its_account_folders_and_lock_down() {
+        let on = scratch("new");
+        make_hub(&on).unwrap();
+        assert_eq!(calls(&on), MADE, "in this order: sshd is asked before it is reloaded");
+        assert_eq!(text(&on, "/tested"), SSHD_CONF_TEXT, "asked about the new text");
+        for (path, want) in [
+            ("/var/server-status", 0o750),
+            ("/var/server-status/files", 0o750),
+            ("/etc/stix", 0o755),
+            ("/etc/stix/authorized_keys", 0o755),
+            ("/etc/stix/authorized_keys/vitals", 0o644),
+            ("/etc/ssh/sshd_config.d/stix.conf", 0o644),
+            ("/etc/default/stix", 0o644),
+        ] {
+            assert_eq!(mode(&on, path), want, "{path}");
+        }
+        assert_eq!(text(&on, "/etc/ssh/sshd_config.d/stix.conf"), SSHD_CONF_TEXT);
+        assert_eq!(text(&on, "/etc/default/stix"), "STIX_ROLE=hub\n");
+        assert_eq!(text(&on, "/etc/stix/authorized_keys/vitals"), "");
+
+        // Once more: no account is made, sshd is left alone, and the keys and files stay.
+        fs::write(on.at("/etc/stix/authorized_keys/vitals"), "a key\n").unwrap();
+        fs::write(on.at("/var/server-status/files/web01.vitals"), "a report\n").unwrap();
+        make_hub(&on).unwrap();
+        let again: String = MADE
+            .split_inclusive('\n')
+            .filter(|l| !["useradd", "sshd", "systemctl"].iter().any(|t| l.starts_with(t)))
+            .collect();
+        assert_eq!(calls(&on), again);
+        assert_eq!(text(&on, "/etc/stix/authorized_keys/vitals"), "a key\n");
+        assert_eq!(text(&on, "/var/server-status/files/web01.vitals"), "a report\n");
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// What sshd doesn't take is never loaded, and the lock-down from before is back.
+    #[test]
+    fn a_lock_down_that_sshd_refuses_is_undone() {
+        let on = scratch("refused");
+        let conf = on.at(SSHD_CONF);
+        fs::write(on.at("/sshd_says_no"), "").unwrap();
+        for old in [None, Some("Match User vitals\n")] {
+            if let Some(old) = old {
+                fs::write(&conf, old).unwrap();
+            }
+            let why = make_hub(&on).unwrap_err().to_string();
+            assert!(why.contains("the previous state is restored: bad line"), "{why}");
+            assert_eq!(fs::read_to_string(&conf).ok().as_deref(), old);
+            let calls = calls(&on);
+            assert!(calls.contains("sshd -t\n") && !calls.contains("systemctl"), "{calls}");
+            assert!(!on.at("/etc/default/stix").exists(), "it isn't a hub yet");
+        }
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// An older layout kept the files beside the present folder: they go, a link itself and not
+    /// what it points to, but a folder that nobody expects stops it. A node is never made a hub.
+    #[test]
+    fn what_a_hub_finds_in_its_folder() {
+        let on = scratch("found");
+        fs::create_dir_all(on.at("/var/server-status")).unwrap();
+        fs::write(on.at("/var/server-status/old.vitals"), "x").unwrap();
+        fs::write(on.at("/kept"), "x").unwrap();
+        std::os::unix::fs::symlink(on.at("/kept"), on.at("/var/server-status/link")).unwrap();
+        make_hub(&on).unwrap();
+        let left: Vec<_> = fs::read_dir(on.at(CHROOT)).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["files"]);
+        assert!(on.at("/kept").exists());
+        fs::create_dir(on.at("/var/server-status/mine")).unwrap();
+        let why = make_hub(&on).unwrap_err().to_string();
+        assert!(why.contains("unexpected folder") && on.at("/var/server-status/mine").exists(), "{why}");
+
+        calls(&on);
+        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
+        let why = make_hub(&on).unwrap_err().to_string();
+        assert!(why.contains("a node reporting to 10.77.0.1"), "{why}");
+        assert_eq!(calls(&on), "", "nothing was done");
+        fs::remove_dir_all(&on.root).unwrap();
+    }
 
     #[test]
     fn sshd_block_matches_the_tested_one() {
