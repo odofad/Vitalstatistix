@@ -369,6 +369,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 
 - [x] Dashboard: header, hub block, Problems, Servers (`src/tui/`; checks run in a background thread; below 120×36 it says so)
 - [x] Splash: the first screen, 3 seconds over the real start, once per login of the user; any key skips it and does nothing else, but Ctrl-C quits (`src/tui/splash.rs`)
+- [x] TERM, HUP, INT and QUIT end the dashboard properly: the tools of its check are stopped, the terminal is as before, and the exit status says which signal it was. A second signal ends it at once, once the tools are stopped; so do 5 seconds, should it be stuck (`src/tui/signals.rs`)
 - [x] Detail, full log with Clear (keeps open problems) and Export, ping overlay, help (F1: `share/help.txt`) with an About page (`a`, as Magvault; also `stix about`, which has the logo)
 - [x] Readings from before (a server that is offline, can't be read or was left out) are grey on its page, under "as of its last report, <time>"; the state of one that can't be read is `✖ unreadable`, with when its newest file arrived, unless it is offline
 - [x] Auto-refresh every 10 minutes (and `r`; checks run in the background)

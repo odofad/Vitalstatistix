@@ -39,9 +39,10 @@ A program reports its health by keeping a small text file and registering it onc
 
 ## Small and boring
 
-One package for every role, one dependency (ratatui), one account on the hub. Plain bash for
-the collector, plain Rust for the client. Features that need a second account, a daemon or a
-database wait until real use proves they are needed (`docs/PLAN.md`, "Deferred work").
+One package for every role, one account on the hub, and no crate that ratatui doesn't already
+bring. Plain bash for the collector, plain Rust for the client. Features that need a second
+account, a daemon or a database wait until real use proves they are needed (`docs/PLAN.md`,
+"Deferred work").
 
 ## Secure by shape
 

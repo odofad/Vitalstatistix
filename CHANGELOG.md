@@ -150,6 +150,9 @@ Using it
 - Ctrl-C quits from everywhere, as `q` does on the dashboard. Before, it did nothing there, and on
   the log page it asked whether to clear the log. In a window that is too small `q` now quits
   whatever is open, as the message there says, and every other key but Ctrl-C is ignored.
+- When something else ends the dashboard, such as `kill` or closing the terminal's window, it now
+  gives the terminal back as it was and stops the copying first. Before, the shell showed nothing
+  of what you typed until `reset`.
 - The About screen is centred and has no logo any more; `stix about` keeps it. Neither has a
   Family line.
 

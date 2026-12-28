@@ -44,7 +44,7 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, splash, pulse, keys, view, pages, run, look, marks, words, widgets, mockups, tests
+  tui/             # ratatui dashboard: app, splash, pulse, keys, view, pages, run, signals, look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in
@@ -83,7 +83,7 @@ Follow the official Rust Style Guide and API Guidelines:
 
 ## 4. Error Handling
 
-Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only dependency on purpose.
+Standard library only. Do not add `thiserror` or `anyhow` (§11).
 
 - `error.rs` holds an `ErrorKind` enum and a `.ctx()` helper for human context.
 - Callers match on the kind, never on message text.
@@ -141,7 +141,8 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 
 ## 11. Dependencies
 
-- Ratatui (with its crossterm backend), 0.30, the same as Magvault. Nothing else unless it clearly earns its place.
+- Ratatui (with its crossterm backend), 0.30, the same as Magvault, and no crate that ratatui doesn't already bring.
+- One of those is named in `Cargo.toml` only when stix needs it itself and the standard library can't do it: `signal-hook`, to give the terminal back when a signal ends the dashboard. Its version is the one ratatui brings, so `Cargo.lock` and the vendored crates gain no package.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
 - Crates are vendored for the package build (§23).

@@ -11,11 +11,10 @@ use std::{fs, thread};
 
 use super::app::{App, Screen};
 use super::pulse::Art;
-use super::run;
 use super::splash::Marker;
 use super::tests::screen;
+use super::{run, signals};
 use crate::clock::Local;
-use crate::cmd;
 use crate::fetch::{self, Config, Paths};
 use crate::setup;
 
@@ -100,7 +99,7 @@ impl Sitting {
         fs::set_permissions(&sftp, fs::Permissions::from_mode(0o755)).unwrap();
         let exe = std::env::current_exe().unwrap();
         let line = format!(
-            "tty > tty; stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
+            "tty > tty; ulimit -c 0; stty rows {ROWS} cols {COLS}; {before} stty -g > before; '{}' --exact {} --nocapture; \
              echo $? > code; stty -g > after",
             exe.display(),
             "tui::terminal_tests::the_dashboard_itself",
@@ -131,6 +130,12 @@ impl Sitting {
     fn press(&mut self, keys: &[u8]) {
         self.keys.write_all(keys).unwrap();
         self.keys.flush().unwrap();
+    }
+
+    /// Sends the dashboard itself a signal.
+    fn signal(&self, name: &str) {
+        let id = fs::read_to_string(self.dir.join("pid")).unwrap();
+        assert!(Command::new("kill").args([&format!("-{name}"), &id]).status().unwrap().success());
     }
 
     /// Makes the window whole again, after a `before` that made it small.
@@ -208,24 +213,28 @@ fn the_dashboard_itself() {
     let paths = Paths::under(&dir, None, None);
     // Stands in for another stix that is checking.
     let _other = (role == "waits").then(|| fetch::lock(&paths, &fetch::LIMITS, &|_| ()).unwrap());
-    let ended = run::in_terminal(|terminal| {
-        if role == "crash" {
+    if role == "crash" {
+        let _ = run::in_terminal(|_| {
             let _keys = run::read_keys();
             fs::write(dir.join("ready"), "").unwrap();
             wait_for(&dir.join("typed"));
             thread::sleep(Duration::from_millis(300));
             panic!("on purpose");
-        }
-        let marker = Marker::in_folder(&dir, setup::euid().ok());
-        // Only the tests of the splash have one: longer than any of them waits, or gone soon.
-        let splash = match role.as_str() {
-            "splash" => Some((Art::Braille, 5 * WAIT, marker)),
-            "brief" => Some((Art::Braille, Duration::from_millis(500), marker)),
-            _ => None,
-        };
-        run::event_loop(terminal, &mut app, &cfg, &paths, EVERY, splash)
-    });
-    cmd::stop_all();
+        });
+    }
+    if role == "stuck" {
+        let _signals = signals::Signals::listen().unwrap();
+        fs::write(dir.join("ready"), "").unwrap();
+        thread::sleep(WAIT);
+    }
+    let marker = Marker::in_folder(&dir, setup::euid().ok());
+    // Only the tests of the splash have one: longer than any of them waits, or gone soon.
+    let splash = match role.as_str() {
+        "splash" => Some((Art::Braille, 5 * WAIT, marker)),
+        "brief" => Some((Art::Braille, Duration::from_millis(500), marker)),
+        _ => None,
+    };
+    let ended = run::dashboard(&mut app, &cfg, &paths, EVERY, splash);
     if let Err(e) = ended {
         fs::write(dir.join("error"), e.to_string()).unwrap();
         std::process::exit(3);
@@ -368,6 +377,75 @@ fn ctrl_c_quits_from_everywhere() {
     for one in all {
         one.join().unwrap();
     }
+}
+
+/// Whether this test was started to ignore a signal, as in a job in the background: then what it
+/// starts ignores that too.
+fn ignores(signal: i32) -> bool {
+    signals::ignored(&fs::read_to_string("/proc/self/status").unwrap(), signal)
+}
+
+/// `kill`, a session that ends, and the like, on the splash and on the dashboard: the terminal is
+/// as before, the copying that ran is stopped, and the shell sees which signal it was.
+#[test]
+fn a_signal_gives_the_terminal_back() {
+    let sit = |(name, number, role): (&str, i32, &str)| {
+        let s = Sitting::down(&format!("{role}-{name}"), role, "");
+        s.until("the start", |s| {
+            s.checks() == 1 && s.screen().contains(if role == "splash" { "asking the hub" } else { "● checking" })
+        });
+        let copying = s.copying().unwrap();
+        s.signal(name);
+        assert_eq!(s.end(), (128 + number).to_string(), "{role}, {name}");
+        assert!(!Path::new(&format!("/proc/{copying}")).exists(), "{role}, {name}: sftp goes on");
+    };
+    let all = [("TERM", 15), ("HUP", 1), ("INT", 2), ("QUIT", 3)].into_iter().filter(|s| !ignores(s.1));
+    let all = all.flat_map(|(name, number)| ["splash", "dashboard"].map(|role| (name, number, role)));
+    let all: Vec<_> = all.map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// Where stix can't end by itself, a second signal ends it at once, whichever it is, and without
+/// one it takes a few seconds.
+#[test]
+fn a_signal_ends_a_stix_that_is_stuck() {
+    let sit = |tag, second: Option<(&str, i32)>| {
+        let s = Sitting::down(tag, "stuck", "");
+        wait_for(&s.dir.join("ready"));
+        let from = Instant::now();
+        s.signal("TERM");
+        thread::sleep(Duration::from_millis(500));
+        assert!(!s.dir.join("code").exists(), "{tag}: the first alone doesn't end it");
+        if let Some((name, _)) = second {
+            s.signal(name);
+        }
+        assert_eq!(s.end(), (128 + second.map_or(15, |s| s.1)).to_string(), "{tag}");
+        from.elapsed()
+    };
+    let alone = thread::spawn(move || sit("stuck-one", None));
+    let second = if ignores(1) { ("TERM", 15) } else { ("HUP", 1) };
+    // How it ended says that it was the second.
+    sit("stuck-two", Some(second));
+    let one = alone.join().unwrap();
+    assert!(one >= Duration::from_secs(5), "{one:?}");
+}
+
+/// The terminal's window is closed: the shell in it ends, and the system tells stix so.
+#[test]
+fn it_ends_with_its_terminal() {
+    if ignores(1) {
+        return;
+    }
+    let mut s = Sitting::down("closed", "dashboard", "");
+    s.until("the start", |s| s.checks() == 1 && s.screen().contains("● checking"));
+    let copying = s.copying().unwrap();
+    s.script.kill().unwrap();
+    s.script.wait().unwrap();
+    let id = fs::read_to_string(s.dir.join("pid")).unwrap();
+    s.until("the end", |_| !Path::new(&format!("/proc/{id}")).exists());
+    assert!(!Path::new(&format!("/proc/{copying}")).exists(), "sftp goes on");
 }
 
 /// In a window that is too small only the message about it shows, and `q` does what it says.
