@@ -61,6 +61,7 @@ check "jellyfin: one address" "http|10.0.0.5|8096|" "$(jellyfin "$(at 10.0.0.5)"
 check "jellyfin: the first that others can reach" "http|10.0.0.5|8096|" "$(jellyfin "$(at 127.0.0.1 10.0.0.5 10.0.0.6)" | parse_jellyfin)"
 check "jellyfin: rather one that isn't link-local" "http|fd00::5|8096|" "$(jellyfin "$(at ::1 fe80::5 fd00::5 10.0.0.6)" | parse_jellyfin)"
 check "jellyfin: link-local isn't only this machine" "http|FE80::5|8096|" "$(jellyfin "$(at 127.0.0.1 FE80::5)" | parse_jellyfin)"
+check "jellyfin: rather one that isn't link-local, IPv4" "http|10.0.0.6|8096|" "$(jellyfin "$(at 127.0.0.1 169.254.1.2 10.0.0.6)" | parse_jellyfin)"
 check "jellyfin: only this machine" "http|127.0.0.1|8096|" "$(jellyfin "$(at 127.0.0.1)" | parse_jellyfin)"
 check "jellyfin: an empty address is all" "http|*|8096|" "$(jellyfin "$(at '')" | parse_jellyfin)"
 check "jellyfin: an interface's name" "http|eth0|8096|" "$(jellyfin "$(at eth0)" | parse_jellyfin)"
@@ -90,6 +91,8 @@ check "cups: SSLPort and SSLListen" "https|*|443| https|10.0.0.5|443|" "$(cups '
 check "cups: the one that others can reach" "http|10.0.0.5|631|" "$(cups 'Listen 127.0.0.1:631' 'Listen [::1]:631' 'Listen 10.0.0.5' 'Listen 10.0.0.6:631' | parse_cups)"
 check "cups: IPv6" "http|[fd00::5]|631|" "$(cups 'Listen localhost:631' 'Listen [fd00::5]:631' | parse_cups)"
 check "cups: rather one that isn't link-local" "http|[fd00::5]|631|" "$(cups 'Listen [::1]:631' 'Listen [fe80::5]:631' 'Listen [fd00::5]:631' | parse_cups)"
+check "cups: rather one that isn't link-local, IPv4" "http|10.0.0.5|631| http|169.254.1.2|631|" \
+  "$(cups 'Listen 169.254.1.2:631' 'Listen 10.0.0.5:631' | parse_cups) $(cups 'Listen localhost:631' 'Listen 169.254.1.2:631' | parse_cups)"
 check "cups: link-local isn't only this machine" "http|[FE80::5]|631|" "$(cups 'Listen localhost:631' 'Listen [FE80::5]:631' | parse_cups)"
 check "cups: a name may be reachable" "http|print.example.org|631|" "$(cups 'Listen localhost:631' 'Listen print.example.org:631' | parse_cups)"
 
@@ -126,8 +129,9 @@ for h in 10.8.0.1 192.0.2.7 fd00::6 '[2001:db8::1]' ::ffff:192.0.2.7 999.999.999
 for p in x '/a b' '/a|hand' '/a?b'; do check "address: path '$p'" "|unknown" "$(addr http 10.8.0.12 80 "$p")"; done
 check "address: another scheme" "|unknown" "$(addr ftp 10.8.0.12 80 '')"
 mine fd00::9; check "address: own is IPv6" "http://[fd00::9]:80|" "$(addr http '*' 80 '')"
-mine fe80::5 fd00::9 fea::1
-for h in fe80::5 '[FE80::5]' '*'; do check "address: link-local ($h)" "|unknown" "$(addr http "$h" 80 '')"; done
+mine fe80::5 fd00::9 fea::1 169.254.1.2 169.25.4.1
+for h in fe80::5 '[FE80::5]' '*' 169.254.1.2 ::ffff:169.254.1.2; do check "address: link-local ($h)" "|unknown" "$(addr http "$h" 80 '')"; done
+check "address: not every 169 is link-local" "http://169.25.4.1:80|" "$(addr http 169.25.4.1 80 '')"
 check "address: not every fe is link-local" "http://[fea::1]:80|" "$(addr http fea::1 80 '')"
 WEB_MINE=(); check "address: own addresses not known" "|unknown |unknown http://127.0.0.1:80|local http://[::1]:80|local" \
   "$(addr http '*' 80 '') $(addr http fd00::9 80 '') $(addr http 127.0.0.1 80 '') $(addr http ::1 80 '')"
@@ -255,12 +259,14 @@ web_5_name=Syncthing (ann)
 web_5_addr=http://127.0.0.1:8384
 web_5_note=local' "$all"
 check "the hub's address as a name" "$all" "$(web hub.example.org)"
-sed -i 's/echo "10.8.0.1 STREAM x"/printf "%s\\n" "fe80::1%eth0 STREAM x" "fe80::1%eth0 DGRAM" "10.8.0.1 STREAM" "192.0.2.1 STREAM"/' "$B/getent"
+sed -i 's/echo "10.8.0.1 STREAM x"/printf "%s\\n" "fe80::1%eth0 STREAM x" "169.254.1.2 STREAM" "10.8.0.1 STREAM" "192.0.2.1 STREAM"/' "$B/getent"
 check "the hub's name: rather an address that isn't link-local" "web_1_addr=http://10.8.0.12:3000" "$(web hub.example.org | sed -n 2p)"
 stub getent 'echo "fe80::1%eth0 STREAM x"'
 check "the hub's name: only a link-local address" web_1_note=unknown "$(web hub.example.org | grep 1_note)"; answers
 check "on the hub: its own address" "web_1_addr=http://10.8.0.1:3000" "$(web '' '10.8.0.1 192.168.1.5' | sed -n 2p)"
 check "no way to the hub: unknown, and what is local stays" $'web_1_note=unknown\nweb_2_note=unknown\nweb_3_note=local\nweb_4_note=unknown\nweb_5_note=local' "$(web 10.99.0.1 | grep note)"
+check "on the hub: rather an address that isn't link-local" "web_1_addr=http://10.8.0.1:3000 web_1_note=unknown" \
+  "$(web '' '169.254.1.2 10.8.0.1' | sed -n 2p) $(web '' 169.254.1.2 | grep 1_note)"
 check "on the hub without an address" web_1_note=unknown "$(web '' unknown | grep 1_note)"
 
 # A service of root's own: only where nobody else can write.
