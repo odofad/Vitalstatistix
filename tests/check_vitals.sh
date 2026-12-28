@@ -47,7 +47,7 @@ check_file() {
         if (pk == "load_pct" && k != pk && !int_ok(val[k])) bad(k ": " val[k])
         if ((pk in also) && !pct_ok(val[k]) && !oneof(val[k], also[pk])) bad(k ": " val[k])
       }
-      if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
+      if ("uptime" in val && val["uptime"] != "unknown" && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
       if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")

@@ -52,7 +52,7 @@ The file is the only interface between the collector and the client, so it is fr
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
 | mem\_used\_pct, root\_pct | integer % | `38`, `61` |
 | home\_pct | integer %, or `unknown`; only when `/home` is a local file system of its own (see below), in the history too; optional | `48` |
-| uptime | `Nd Nh` | `14d 3h` |
+| uptime | `Nd Nh`, or `unknown` | `14d 3h` |
 | ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, or `none` | `none` |

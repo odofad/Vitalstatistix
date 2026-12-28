@@ -15,8 +15,10 @@ if [ -n "$(trap -p INT)" ]; then
 fi
 
 T=$(mktemp -d)
-# What a failed test left running goes too: it has this folder in its command line.
-trap 'pkill -KILL -f "$T/"; rm -rf "$T"' EXIT
+# shellcheck source-path=SCRIPTDIR source=stand_ins.sh
+. "$here/stand_ins.sh"
+# What a failed test left running goes too.
+trap 'end_tools; rm -rf "$T"' EXIT
 mkdir "$T/out"
 printf 'STIX_ROLE=hub\n' > "$T/stix"
 # One registered app, owned by this user (accepted because the run is not root).
@@ -34,7 +36,7 @@ printf '<configuration><gui enabled="true" tls="true">\n<address>127.0.0.1:8384<
 printf 'Photo box = http://10.0.0.9/photos\nBad = http://ann:MARKER-SECRET@10.0.0.9\n' > "$T/root/etc/stix/web_addresses"
 echo 'ann:x:1000:1000::/home/ann:/bin/sh' > "$T/root/etc/passwd"
 chmod 755 "$T/root" "$T/root/etc" "$T/root/etc/stix"; chmod 644 "$T/root/etc/stix/web_addresses"
-stand_in() { printf '#!/bin/bash\n%s\n' "$2" > "$T/web/$1"; chmod +x "$T/web/$1"; }
+stand_in() { make_tool "$T/web/$1" "$2"; }
 stand_in systemctl "[ \"\$1\" = show ] || exec $(type -P systemctl) \"\$@\"
 printf 'Id=forgejo.service\nLoadState=loaded\nUser=$(id -un)\nGroup=\n\n'"
 # shellcheck disable=SC2016  # expanded by the stand-in
@@ -51,7 +53,8 @@ export STIX_CONFIG="$T/stix" STIX_STATE_DIR="$T/state" STIX_HUB_DIR="$T/out" STI
 # is left behind and holds a pipe would keep this test waiting.
 said() {
   local rc=0
-  timeout -k 5 120 "$@" > "$T/said" 2>&1 || rc=$?
+  # `timeout` is noted as a stand-in is: it leads a group of its own, with the run in it.
+  bash -c "$STAND_IN_NOTES\"\$0\"; exec timeout -k 5 120 \"\$@\"" "$T/stand_ins" "$@" > "$T/said" 2>&1 || rc=$?
   cat "$T/said"
   return "$rc"
 }
@@ -98,7 +101,7 @@ rmdir "$T/state/out.abcdef"
 
 # A tool that hangs is named in the file, only in that run. The limit is cut to 2 seconds.
 check "no probes_hung key when all answered" "" "$(grep '^probes_hung=' "$file")"
-mkdir "$T/bin"; printf '#!/bin/sh\nsleep 30\n' > "$T/bin/zpool"; chmod +x "$T/bin/zpool"
+mkdir "$T/bin"; make_tool "$T/bin/zpool" 'sleep 30'
 # shellcheck disable=SC2016  # expanded by the inner shell
 PATH="$T/bin:$PATH" said bash -c '. "$1"; PROBE_SECONDS=2 PROBE_GRACE=1; main' _ "$here/../scripts/collect_vitals.sh"
 check "hung tool: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
@@ -124,6 +127,13 @@ check "stalled web search: what wasn't reached is unknown" "Syncthing unknown" "
 check "stalled web search: nothing is left" "" "$(find "$T/state" -name 'out.*'; pgrep -f "$T/web/tr")"
 rm "$T/web/tr"
 stand_in getent 'exit 0'
+# A time since boot that is no number: the report goes out, and doesn't make one up.
+for up in 99999999999999999999.00 text ''; do
+  printf '%s 1.00\n' "$up" > "$T/uptime"
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  output=$(said bash -c '. "$1"; UPTIME="$2"; main' _ "$here/../scripts/collect_vitals.sh" "$T/uptime")
+  check "uptime '$up': a report, and nothing said" "OK $file, uptime=unknown, " "$(bash "$here/check_vitals.sh" "$file"), $(grep '^uptime=' "$file"), $output"
+done
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
 # there PID: that process or one in its group. What the search for web pages starts beside its tools
@@ -133,8 +143,7 @@ there() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
 hung_in() {
   local signal="$1" tool="$2" when="${3:-*}" pid run to
   rm -f "$T/bin"/* "$T/pid"
-  printf '#!/bin/bash\ncase "$*" in %s) echo $$ > "%s"; trap "" TERM; sleep 60 & wait; sleep 60 ;; esac\n' "$when" "$T/pid" > "$T/bin/$tool"
-  chmod +x "$T/bin/$tool"
+  make_tool "$T/bin/$tool" "case \"\$*\" in $when) echo \$\$ > '$T/pid'; trap '' TERM; sleep 60 & wait; sleep 60 ;; esac"
   # Job control, so that the run is a group of its own that heeds INT, as in a terminal.
   set -m
   PATH="$T/bin:$PATH" bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!

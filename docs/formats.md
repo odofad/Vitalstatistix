@@ -36,7 +36,8 @@ version line can only change by changing that line, together with its readers an
   before a reboot or damaged are dropped, and the file with the last one.
 - `web_list`: one line of `stat` (device, inode, owner, mode, size, times): the state of
   `/etc/stix/web_addresses` whose faults the journal was told. Gone when that file is.
-- `ignored_units`: the same for `/etc/stix/ignored_units`, on a desktop.
+- `web_list.unread`: there while that file can't be read, which the journal was told once.
+- `ignored_units`, `ignored_units.unread`: the same for `/etc/stix/ignored_units`, on a desktop.
 - `settings`: one such line for `/etc/default/stix`, while that is refused and the journal was told, or
   `none` where there is no file. Gone with the next good run.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).

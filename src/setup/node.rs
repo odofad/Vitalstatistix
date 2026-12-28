@@ -68,11 +68,21 @@ pub(super) fn set_up_as(on: &Machine) -> Result<SetUpAs> {
     }
 }
 
-/// Says which lines of this machine's own list are skipped, and why. No reason to stop: without them
-/// the report only says more, so a check that fails says nothing either.
+/// Says which lines of this machine's own list are skipped, and why, or that it could not be checked.
+/// No reason to stop: without them the report only says more.
 pub(super) fn say_list_faults(on: &Machine, list: &OwnList) {
-    if let Ok(r) = cmd::capture(&on.tool(COLLECTOR), &[list.check], None, cmd::SHORT) {
-        list_faults(list, &r.stdout).iter().for_each(|line| say(line));
+    match cmd::capture(&on.tool(COLLECTOR), &[list.check], None, cmd::SHORT) {
+        Ok(r) if r.ok() => list_faults(list, &r.stdout).iter().for_each(|line| say(line)),
+        Ok(r) => say(&not_checked(list, &r.stderr_line())),
+        Err(e) => say(&not_checked(list, &e.to_string())),
+    }
+}
+
+/// The warning for a list that could not be checked. The collector names the file itself.
+fn not_checked(list: &OwnList, why: &str) -> String {
+    match why.strip_prefix("collect_vitals: ") {
+        Some(said) => format!("Warning: {said}"),
+        None => format!("Warning: could not check {}: {why}", list.file),
     }
 }
 
@@ -145,6 +155,9 @@ mod tests {
             list_faults(&IGNORED_UNITS, "line 1: not a unit name\n"),
             ["/etc/stix/ignored_units: line 1: not a unit name (line skipped)"]
         );
+        let late = not_checked(&WEB_LIST, "collect_vitals: could not check /etc/stix/web_addresses in time");
+        assert_eq!(late, "Warning: could not check /etc/stix/web_addresses in time");
+        assert_eq!(not_checked(&WEB_LIST, "x"), "Warning: could not check /etc/stix/web_addresses: x");
     }
 
     #[test]

@@ -122,18 +122,27 @@ on_exit() {
 # Sets NOW, the seconds since boot, for a time limit. Bash's SECONDS goes by the wall clock and jumps
 # when that is set, so it only helps out when UPTIME can't be read, isn't a number or stands still:
 # then the seconds since the last good reading are its, so that every limit still comes.
+# UPTIME has hundredths, so two readings can be alike only when they are that close. It stands still when
+# it reads the same UPTIME_TRIES times in a row, which takes longer than a hundredth on any machine, and
+# no clock is asked. That is only tried when SECONDS says that time went by.
 NOW=0
-UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0
+UPTIME_LAST="" UPTIME_NOW=0 UPTIME_SECONDS=0 UPTIME_STILL=""
+readonly UPTIME_TRIES=1000
 uptime_now() {
-  local text="" up passed
-  { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
-  up="${text%%[. ]*}"
-  # It has hundredths, so it reads differently each time. Never taken as octal.
-  if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
-    UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS NOW=$((10#$up))
-    return 0
-  fi
-  passed=$((SECONDS - UPTIME_SECONDS))
+  local text up passed tries=0
+  while :; do
+    text=""
+    { IFS= read -r text < "$UPTIME" || true; } 2>/dev/null
+    up="${text%%[. ]*}"
+    # Never taken as octal.
+    if [ "$text" != "$UPTIME_LAST" ] && [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+      UPTIME_LAST="$text" UPTIME_NOW=$((10#$up)) UPTIME_SECONDS=$SECONDS UPTIME_STILL="" NOW=$((10#$up))
+      return 0
+    fi
+    passed=$((SECONDS - UPTIME_SECONDS))
+    if [ -z "$text" ] || [ "$text" != "$UPTIME_LAST" ] || [ -n "$UPTIME_STILL" ] || [ "$passed" -eq 0 ]; then break; fi
+    tries=$((tries + 1)); [ "$tries" -lt "$UPTIME_TRIES" ] || UPTIME_STILL=yes
+  done
   # The clock was set back: from here on, then.
   if [ "$passed" -lt 0 ]; then UPTIME_NOW=$NOW UPTIME_SECONDS=$SECONDS passed=0; fi
   NOW=$((UPTIME_NOW + passed))
@@ -1491,6 +1500,7 @@ parse_web_list() {
     }'
 }
 
+NOT_READ="could not be read"
 # own_list FILE PARSER: a list of this machine's admin, parsed; "bad|0|REASON" when the whole file is
 # ignored. Only inside `in_time`.
 own_list() {
@@ -1503,7 +1513,7 @@ own_list() {
   elif ! root_only "$file"; then echo "bad|0|in a folder that others than root can change"
   elif [ "$(stat -c %s -- "$file")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
   elif text=$(web_run list 1 "${read[@]}" | tr -d '\000' | "$parser"); then [ -z "$text" ] || printf '%s\n' "$text"
-  else echo "bad|0|could not be read"
+  else echo "bad|0|$NOT_READ"
   fi
 }
 
@@ -1516,10 +1526,12 @@ list_faults() {
 # note_list FILE NAME FAULTS PARSED: tells the journal once per change of the machine's own list what is
 # wrong in it, as the function FAULTS puts it. That is not worth a mail from cron. The file as it was
 # then is kept in STATE_DIR as NAME, and where that can't be written nothing is told, or it would be
-# told again in every run.
+# told again in every run. That it could not be read has nothing to do with a change: it is told when it
+# begins, which NAME.unread remembers, and again only after it could be read.
 note_list() {
   local list="$1" file="$STATE_DIR/$2" now last="" tmp faults
-  now=$(stat -c '%d %i %u %a %s %y %z' -- "$list" 2>/dev/null) || { rm -f "$file"; return 0; }
+  now=$(stat -c '%d %i %u %a %s %y %z' -- "$list" 2>/dev/null) || { rm -f "$file" "$file.unread"; return 0; }
+  if [ "$4" = "bad|0|$NOT_READ" ]; then file+=.unread now=unread; else rm -f "$file.unread"; fi
   if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
   [ "$now" != "$last" ] || return 0
   tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
@@ -1635,14 +1647,14 @@ heard() {
   part=""
 }
 
-# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS, and ends it with all that it
-# started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
+# in_time FUNCTION ARGUMENTS...: runs that search, which has WEB_SECONDS from the caller's NOW, and ends it
+# with all that it started where it still runs WEB_ENDING_SECONDS after those. Its lines are in the caller's `found`;
 # `over` is empty when it was ended, and `done_homes` when it hadn't come so far.
 in_time() {
   local from="" leader="" part="" end sig
   # shellcheck disable=SC2064  # this signal, now
   for sig in INT TERM HUP; do trap "search_interrupted $sig" "$sig"; done
-  uptime_now; end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
+  end=$((NOW + WEB_SECONDS + WEB_ENDING_SECONDS))
   # With job control the search gets a process group of its own, whose number it tells first. Inside it
   # that is off again, see `limited`. Where nobody listens any more it doesn't begin. It holds neither
   # the lock nor cron's mail.
@@ -1685,13 +1697,14 @@ probe_web() {
   printf '%s' "$found" | web_table
 }
 
-# check_list LIST FAULTS: for `stix setup`: what is wrong in one of the machine's own lists, if anything.
-# Two functions of ours. Under the same limit.
+# check_list LIST FAULTS FILE: for `stix setup`: what is wrong in one of the machine's own lists, if
+# anything. Two functions of ours, and the list's file. Under the same limit; past it, it says so and fails.
 check_list() {
   # shellcheck disable=SC2034  # `heard` sets them
   local found="" over="" done_homes=""
   uptime_now; WEB_END=$((NOW + WEB_SECONDS))
-  in_time checked "$@"
+  in_time checked "$1" "$2"
+  [ -n "$over" ] || die "could not check $3 in time"
   printf '%s' "$found"
 }
 checked() { "$1" | "$2"; }
@@ -1880,7 +1893,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local up_s uptime_h ips hung current history_old history_count ring
+  local uptime_h ips hung current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
@@ -1913,8 +1926,9 @@ main() {
   mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
   root_pct=$(probe_root_pct)
   home_pct=$(probe_home_pct)
-  up_s=$(awk '{ print int($1) }' /proc/uptime)
-  uptime_h="$((up_s / 86400))d $(((up_s % 86400) / 3600))h"
+  uptime_now
+  uptime_h=unknown
+  [ -z "$UPTIME_LAST" ] || uptime_h="$((NOW / 86400))d $(((NOW % 86400) / 3600))h"
   ips=$(probe_ips)
   FAILED=$(probe_failed_units)
   [ "$STIX_ROLE" != desktop ] || split_failed "$FAILED"
@@ -1982,8 +1996,8 @@ main() {
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   case "${1:-}" in
-    --check-web-list) check_list web_list web_list_faults ;;
-    --check-ignored-units) check_list unit_list unit_list_faults ;;
+    --check-web-list) check_list web_list web_list_faults "$WEB_LIST" ;;
+    --check-ignored-units) check_list unit_list unit_list_faults "$UNIT_LIST" ;;
     --settings) say_settings ;;
     *) main "$@" ;;
   esac
