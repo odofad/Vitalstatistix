@@ -14,7 +14,7 @@ use super::look::{self, Depth};
 use super::marks::Mark;
 use super::server_page;
 use super::view::{plain, quiet};
-use super::widgets::{centered, columns, cut, cut_lines, fit, heads, pane, right, width, wrap, GAP};
+use super::widgets::{centered, columns, cut, cut_lines, fit, heads, pane, right, width, wrap, InUse, GAP};
 use super::words;
 use crate::about;
 use crate::problemlog::{Entry, Event};
@@ -66,7 +66,7 @@ pub fn max_scroll(app: &App, area: Rect) -> usize {
 /// Where a page's text goes in `body`: the same rectangle [`draw_page`] uses, so End
 /// leaves no dead line (audit A-M13).
 fn page_inner(body: Rect) -> Rect {
-    pane("", true, Depth::Exact).inner(body)
+    pane("", InUse::Yes, Depth::Exact).inner(body)
 }
 
 /// Draws the open page between the header and the foot line.
@@ -77,7 +77,7 @@ pub fn draw_page(f: &mut Frame, app: &App, area: Rect) {
     }
     let inner = page_inner(body);
     let page = page(app, inner);
-    f.render_widget(pane(page.title, !app.window_open(), app.depth), body);
+    f.render_widget(pane(page.title, InUse::when(!app.window_open()), app.depth), body);
     let shown = page.heads.into_iter().chain(page.shown);
     f.render_widget(Paragraph::new(cut_lines(shown, usize::from(inner.width))), inner);
 }
@@ -98,13 +98,13 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::raw(""));
         lines.push(keys(&[("any key", "closes")]));
         // On the dashboard it covers the Servers pane exactly, so no cut-off pieces of the
-        // pane show beside it (testbed PPA run, 19 Dec 2026); on a page it sits in the middle.
+        // pane show beside it; on a page it sits in the middle.
         let r = over.unwrap_or_else(|| centered(area, PING_W, u16::try_from(lines.len() + 2).unwrap_or(u16::MAX)));
         make_room(f, r);
         f.render_widget(
             Paragraph::new(lines).block(pane(
                 &cut(&format!("Ping {}", p.target), w.saturating_sub(2)),
-                true,
+                InUse::Yes,
                 app.depth,
             )),
             r,
@@ -120,7 +120,7 @@ pub fn draw_overlays(f: &mut Frame, app: &App, area: Rect) {
         ];
         let r = centered(area, 90, 7);
         make_room(f, r);
-        f.render_widget(Paragraph::new(lines).block(pane("Clear log", true, app.depth)), r);
+        f.render_widget(Paragraph::new(lines).block(pane("Clear log", InUse::Yes, app.depth)), r);
     }
 }
 

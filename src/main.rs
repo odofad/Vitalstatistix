@@ -192,7 +192,7 @@ mod tests {
     const ROLE: &str = "STIX_STATUS_TEST";
 
     /// Its copying stops with it, whichever signal it is, and it ends by that signal, without a word
-    /// about the copying. Until now sftp went on for up to 90 seconds.
+    /// about the copying. Left alone, sftp would go on for up to 90 seconds.
     #[test]
     fn a_signal_ends_status_and_its_copying() {
         use std::os::unix::process::ExitStatusExt;

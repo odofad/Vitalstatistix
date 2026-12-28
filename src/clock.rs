@@ -11,6 +11,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cmd;
 
+/// "Now" by the clock that the servers' ages go by: the hub's, or this client's while the hub's
+/// isn't known. A type of its own, because the two can be far apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HubTime(pub SystemTime);
+
 /// Seconds since the epoch for a time (0 before the epoch).
 pub fn epoch(t: SystemTime) -> i64 {
     t.duration_since(UNIX_EPOCH).ok().and_then(|d| i64::try_from(d.as_secs()).ok()).unwrap_or(0)

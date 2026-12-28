@@ -7,9 +7,27 @@ use ratatui::widgets::{Block, BorderType};
 use super::look::{self, Depth};
 use super::marks::mark_len;
 
+/// Whether the keys work in a pane.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum InUse {
+    Yes,
+    No,
+}
+
+impl InUse {
+    pub fn when(yes: bool) -> Self {
+        if yes {
+            Self::Yes
+        } else {
+            Self::No
+        }
+    }
+}
+
 /// A bordered pane. The one in use has the accent colour, and a double border where there are
 /// no colours.
-pub fn pane(title: &str, in_use: bool, depth: Depth) -> Block<'static> {
+pub fn pane(title: &str, in_use: InUse, depth: Depth) -> Block<'static> {
+    let in_use = in_use == InUse::Yes;
     let double = in_use && depth == Depth::NoColour;
     let (border, name) = if in_use { (look::accent(), look::accent()) } else { (look::line(), look::quiet()) };
     Block::bordered()

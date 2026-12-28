@@ -580,7 +580,7 @@ mod tests {
         }
     }
 
-    /// The reviewer's case: two files that take turns growing, on a fresh cache.
+    /// Two files that take turns growing, on a fresh cache.
     #[test]
     fn files_that_take_turns_growing_hold_up_nobody_for_long() {
         let (d, _, _) = folders("turns");

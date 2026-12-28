@@ -10,7 +10,7 @@ use super::app::{App, Login, Pane, ServerRow};
 use super::look;
 use super::marks::{self, selected, Mark};
 use super::view::{no_answer_yet, plain, quiet};
-use super::widgets::{as_many_as_fit, cut, cut_lines, fit, hidden, pane, right, top_for, width};
+use super::widgets::{as_many_as_fit, cut, cut_lines, fit, hidden, pane, right, top_for, width, InUse};
 use super::words;
 use crate::clock;
 use crate::status::{ProblemKind, State};
@@ -32,7 +32,7 @@ const AGE_W: usize = 10;
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Servers;
-    let block = pane(&format!("Servers {}", app.servers.len()), focused && !app.window_open(), app.depth);
+    let block = pane(&format!("Servers {}", app.servers.len()), InUse::when(focused && !app.window_open()), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let (w, h) = (usize::from(inner.width), usize::from(inner.height));

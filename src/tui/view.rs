@@ -6,10 +6,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
-use super::app::{App, Pane, ProblemRow, Screen, ServerRow};
+use super::app::{App, FirstCheck, Pane, ProblemRow, Screen, ServerRow};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap, GAP};
+use super::widgets::{
+    as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, wrap, InUse, GAP,
+};
 use super::{frame, pages, servers, words};
 use super::{MIN_H, MIN_W};
 use crate::clock;
@@ -71,14 +73,17 @@ fn draw_dashboard(f: &mut Frame, app: &App, area: Rect) {
     let hub = hub_lines(app, inner);
     let height = u16::try_from(hub.len() + 2).unwrap_or(u16::MAX);
     let [top, below] = Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(left);
-    f.render_widget(Paragraph::new(cut_lines(hub, inner)).block(pane("Hub", false, app.depth)), top);
+    f.render_widget(Paragraph::new(cut_lines(hub, inner)).block(pane("Hub", InUse::No, app.depth)), top);
     draw_problems(f, app, below);
     servers::draw(f, app, right);
 }
 
-/// A pane's text before the first answer; not "checking" once a check was lost.
-pub fn no_answer_yet(running: bool) -> Line<'static> {
-    let says = if running { Mark::Now.with("checking …") } else { Mark::NotYet.with("not checked yet") };
+/// A pane's text before the first answer.
+pub fn no_answer_yet(first: FirstCheck) -> Line<'static> {
+    let says = match first {
+        FirstCheck::Running => Mark::Now.with("checking …"),
+        FirstCheck::Lost => Mark::NotYet.with("not checked yet"),
+    };
     Line::from(vec![Span::raw(" "), says])
 }
 
@@ -97,9 +102,12 @@ fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     if let Some(e) = &app.error {
         return failure(app, w, &capital(e), None, "F1 says under Troubleshooting what to do. r checks again.");
     }
-    if let Some(running) = app.waiting() {
-        let first = Mark::Now.with(&format!("checking {} …", app.hub));
-        return vec![if running { Line::from(vec![Span::raw(" "), first]) } else { no_answer_yet(false) }];
+    if let Some(first) = app.waiting() {
+        let checking = Mark::Now.with(&format!("checking {} …", app.hub));
+        return vec![match first {
+            FirstCheck::Running => Line::from(vec![Span::raw(" "), checking]),
+            FirstCheck::Lost => no_answer_yet(first),
+        }];
     }
     if let Some(e) = &app.hub_error {
         let what = match e {
@@ -169,12 +177,13 @@ fn problem_columns(problems: &[ProblemRow], w: usize) -> (usize, usize) {
 
 fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Pane::Problems;
-    let block = pane(&format!("Problems {}", app.problems.len()), focused && !app.window_open(), app.depth);
+    let block =
+        pane(&format!("Problems {}", app.problems.len()), InUse::when(focused && !app.window_open()), app.depth);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let (w, h) = (usize::from(inner.width), usize::from(inner.height));
     let mut lines = match app.waiting() {
-        Some(running) => vec![no_answer_yet(running)],
+        Some(first) => vec![no_answer_yet(first)],
         None if app.problems.is_empty() => nothing_wrong(app),
         None => problem_table(app, focused, w, h),
     };

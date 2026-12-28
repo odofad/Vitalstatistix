@@ -239,7 +239,7 @@ The client copies the hub folder every 10 minutes while open, and on `r`, then r
 - **Limits** on what a server's file can make the client do: at most 16 apps, 5 records each, records cut to 120 characters, 20 failed units (the rest in one line), 64 KB per file, 500 servers per fetch (those the client has a good copy of first, then the rest by name; one HUB line says how many were not copied). A server passed over, by this limit or by the time limit, is not judged: it keeps the state and problems shown last time, and nothing is logged for it. Once checks have missed it for 30 minutes it is judged by the age of its copy again, so servers past the 500 limit show OFFLINE after about half an hour; the HUB line stays. A copy taken in whole ends the 30 minutes, and more than 20 minutes without a check start them afresh: after a night off, an old copy means nothing yet. The problem log is shortened past 1 MB, keeping every open problem.
 - **Parse:** split on the first `=`; a file without `end=1` or a required key keeps the previous copy; strip control characters again before drawing.
 - **Web pages** (`src/web.rs`): a list on the server’s page, under its readings, and in `stix web`. The limits of the contract are checked again: an entry that breaks one is left out, and a note that this client doesn’t know is ignored. On the server's page an address stays on one line: scheme, host and port stand there whole, or `address too long to show` does; where the line is too narrow the note is left out first, then the end of the path, with a `…`. `stix web` always prints the whole address. Both sides test the form of names and addresses with the same list, `tests/fixtures/web_pages.txt`. stix never opens an address.
-- **Judge:** state and problems by the rules above, in `status.rs`, unit-tested against `tests/fixtures/`.
+- **Judge:** state and problems by the rules above, in `status.rs` and `status/`, unit-tested against `tests/fixtures/`.
 - **Draw:** screens and keys as in the mockups (`docs/mockups/stix.md`), in the colours and with the marks of rulebook §20. What the screens say for a stored value is one table (`src/tui/words.rs`). Screens write dates as 27 Dec 2026; files, the exported log and command output as 2026-12-27. `p` pings the first IP, now the WireGuard address.
 
 
@@ -368,7 +368,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 
 - [x] Fetch, keeping the last copy on failure (`fetch.rs`; built with `scp -p`, since replaced by `sftp`, see Client)
 - [x] Parser with `end=1` and required-key checks (`vitals.rs`)
-- [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`)
+- [x] State rules (15 / 35 minutes) and every problem rule, including APP, APPS and HUB (`status.rs`, `status/`)
 - [x] Appeared/resolved log in `~/.local/state/stix/` (`problemlog.rs`)
 - [x] `stix status`: the same answer as text; exit 0 none, 1 problems, 3 could not check
 - [x] Fixes from the first run (`docs/tests/phase4-c77c696-20261219.md`): an unreachable hub shows the last shown problems and logs only HUB; app lines keep the app's order; `scp` runs without `-q`, so errors carry ssh's reason

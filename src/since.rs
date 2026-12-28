@@ -2,7 +2,7 @@
 //!
 //! A server's file holds its last samples, so a client that was away can tell that a disk has
 //! been full for an hour, and doesn't have to say "since I looked". The rules themselves are in
-//! `status.rs`; here they are only asked again for each sample.
+//! `status/rules.rs`; here they are only asked again for each sample.
 
 use std::collections::BTreeMap;
 use std::fmt;

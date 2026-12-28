@@ -440,7 +440,7 @@ mod tests {
         (App { refreshing: true, ..App::new("10.77.0.1", Local { offset: 0 }, 0) }, paths)
     }
 
-    /// The check's thread died: until now "refreshing" stayed for ever and no check started again.
+    /// The check's thread died: "refreshing" must not stay for ever and keep the next check away.
     #[test]
     fn a_lost_check_makes_room_for_the_next() {
         let (mut app, paths) = dashboard();

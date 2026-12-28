@@ -27,7 +27,7 @@ check() {
 check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/apt b" \
   "$(kv sudo_recent $'a COMMAND=/usr/bin/apt\nb\x07')"
 
-# --- disk_reason (testbed MU-17: a full disk gave a raw "printf: write error") ---
+# --- disk_reason (a full disk gives one plain line, not bash's "printf: write error") ---
 check "disk full: no blocks" "disk full" "$(printf ' Avail Inodes IFree\n     0 655360 600000\n' | disk_reason)"
 check "disk full: a few KB left" "disk full" "$(printf ' Avail Inodes IFree\n     4 655360 600000\n' | disk_reason)"
 check "disk full: no inodes" "disk full" "$(printf ' Avail Inodes IFree\n 90000 655360      0\n' | disk_reason)"
@@ -35,11 +35,11 @@ check "space left" "write error" "$(printf ' Avail Inodes IFree\n 90000 655360 6
 check "no inode counts (btrfs) with space" "write error" "$(printf ' Avail Inodes IFree\n 90000      0      0\n' | disk_reason)"
 check "no df output" "write error" "$(printf '' | disk_reason)"
 
-# --- one_line (phase 2 report, P2-08: scp's own error made a second stderr line) ---
+# --- one_line (scp's own error makes no second stderr line) ---
 check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
   "$(one_line $'scp: Connection closed\n\nHost key verification failed.\r')"
 check "one_line single line unchanged" "timed out after 60 s" "$(one_line 'timed out after 60 s')"
-# Regression (P4-06 / P2-08): scp -q also hides ssh's own reason for a failure.
+# scp -q would also hide ssh's own reason for a failure.
 check "deliver keeps ssh's error text (no scp -q)" 0 "$(grep -c 'scp -q' "$here/../scripts/collect_vitals.sh")"
 check "one_line keeps ssh reason" "ssh: connect to host 10.77.0.250 port 22: No route to host; scp: Connection closed" \
   "$(one_line "$(printf 'ssh: connect to host 10.77.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
@@ -208,7 +208,7 @@ check "failed logins: the id of a failure, used again" 2 "$(failed "Connection c
   "Connection closed by authenticating user root $at [preauth]")"
 check "failed logins: a wrong password, then its id used again" 2 "$(failed "Failed password for admin from $at ssh2" \
   "Connection closed by authenticating user admin $at [preauth]" "Connection closed by authenticating user root $at [preauth]")"
-# LogLevel VERBOSE has a line per refused key. The one exception from "not less than 0.1.4".
+# LogLevel VERBOSE has a line per refused key. The one exception from the rule of `rule_0_1_4` below.
 key="Failed publickey for admin from $at ssh2: ED25519 SHA256:abc"
 check "failed logins: keys that didn't fit, then one that did" 0 "$(failed "$key" "$key" "Accepted publickey for admin from $at ssh2")"
 check "failed logins: a wrong password between them still counts" 1 "$(failed "$key" "Failed password for admin from $at ssh2" "Accepted publickey for admin from $at ssh2")"
@@ -224,7 +224,7 @@ check "failed logins: a login doesn't settle another connection" 2 "$({ conn 1 "
   conn 2 "Accepted publickey for a from $at ssh2"; conn 3 "Failed password for a from $at ssh2"; } | parse_failed_logins)"
 check "failed logins: an older sshd's lines" 1 "$(conn 7 "Failed password for admin from $at ssh2" | sed 's/sshd-session/sshd/' | parse_failed_logins)"
 
-# Whatever 0.1.4 counted still counts: its rule, against ours, a line at a time and together.
+# The least that has to count: the plain rule of version 0.1.4, against ours, a line at a time and together.
 rule_0_1_4() { awk '/Invalid user / { n++; next }
   /Failed (password|publickey) for / && !/for invalid user/ { n++ } END { print n + 0 }'; }
 old_lines=("Invalid user nosuch from $at" "Failed password for admin from $at ssh2"
@@ -500,7 +500,7 @@ check "nobody keeps the caller's stderr" "closed" "$(
   for _ in $(seq 50); do kill -0 "$reader" 2>/dev/null || break; sleep 0.1; done
   kill "$reader" 2>/dev/null; kill -KILL "$(cat "$hang/left.pid")"
 )"
-# The tool's own children outlive it, ignore TERM and hold its output (the reviewer's case).
+# The tool's own children outlive it, ignore TERM and hold its output.
 stub zpool "trap '' TERM; echo 'all pools are healthy'; sleep 60 & echo \$! > '$hang/child.pid'; wait; sleep 60"
 check "children that ignore TERM" "unknown, lock free, child gone" \
   "$(LIMIT=4 quick probe zfs), lock $(lock_free), child $(running child)"

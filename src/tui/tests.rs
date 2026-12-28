@@ -15,7 +15,7 @@ use super::app::{Action, App, Message, Pane, Screen};
 use super::marks::Mark;
 use super::view::draw;
 use crate::check::Check;
-use crate::clock::Local;
+use crate::clock::{HubTime, Local};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::since::Since;
 use crate::status::{self, HubView, Problem, ProblemKind, ServerView, State};
@@ -99,7 +99,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
         servers,
         hub_error: hub_failure,
         clock_offset: Some(0),
-        hub_now: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        hub_now: HubTime(UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap())),
         listed: None,
         warnings: Vec::new(),
     };
@@ -511,7 +511,7 @@ fn before_a_time() {
     assert_eq!(super::pages::log_text(&a), text);
 }
 
-/// The tester saw `syncstix healthok`: a name of eight letters filled its column.
+/// Not `syncstix healthok`: a name of eight letters fills its column.
 #[test]
 fn an_apps_name_never_runs_into_its_state() {
     let long = "a".repeat(32);

@@ -272,8 +272,8 @@ fn wait_for(file: &Path) {
 }
 
 /// Half a key sequence, or one that nobody knows: the library that reads the keys then waits for
-/// the next byte. Until now the whole dashboard waited with it, for as long as nobody pressed a
-/// key: the running check stayed on the screen, and no check started any more.
+/// the next byte. The dashboard must not wait with it: the running check would stay on the screen
+/// for as long as nobody pressed a key, and no other would start.
 #[test]
 fn half_a_key_holds_up_only_the_keys() {
     let sit = |(tag, half): (&str, &'static [u8])| {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression test for tests/check_vitals.sh against the real fixtures.
 # Every fixture must pass except truncated.vitals, which must fail only for
-# being truncated (phase 1 report: 12-sample files were wrongly rejected).
+# being truncated.
 # Usage: bash tests/check_vitals_test.sh
 
 set -uo pipefail
