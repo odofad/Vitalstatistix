@@ -57,9 +57,13 @@ version line can only change by changing that line, together with its readers an
   passed over: comments, `export NAME`, other names.
 - Refused are a role that is none of the three, such as with a blank after it or in capitals; Windows
   line ends; a file without a role that has a line which was meant to give one, such as
-  `export STIX_ROLE=node` or one with a blank in front; and something that is no file. The
+  `export STIX_ROLE=node` or one with a blank in front; a folder, a pipe or a device; and a file that
+  can't be read. The
   collector then prints one line and sends nothing, `stix setup` changes nothing, and the journal
   gets that line once per change of the file. A link to `/dev/null` is a file without a role.
+- Where the file is there and gives no role, but `/etc/stix/node_key` is there too, every
+  `stix setup` for this machine shows what the file holds and changes nothing: it was a server's or a
+  desktop's. With the file removed, setup makes a new one.
 - `collect_vitals.sh --settings` prints what it read, `role=` and `hub=`, and `roles=<number>` when more than
   one line gives a role; that is how setup reads it.
 
@@ -140,8 +144,8 @@ version line can only change by changing that line, together with its readers an
   where they stand (all of them, should one be there twice; the last one counts), and adds at
   the end what isn't there yet. Every other line stays as it is. It changes nothing when the
   file can't be read (its mode, or not UTF-8) or has a line that is no good or not known, and
-  names the file and the line. stix up to 0.1.4 refuses a config that has them, and one with the
-  desktops' lines.
+  names the file and the line. stix up to 0.1.4 refuses a config that has them, and stix up to
+  0.1.5 one with the desktops' lines.
 
 ## Key lists — `/etc/stix/authorized_keys/vitals` and `vitals-desktops` (hub)
 

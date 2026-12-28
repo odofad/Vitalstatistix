@@ -69,23 +69,27 @@ fn asked_on_each_port(on: &Machine, account: &Account, hub: &str) -> Result<Logi
     Ok(of_all_ports(account, includes_ours(on), &found))
 }
 
-/// The answer for all ports together, from what is wrong on each. Its machines come in by one of them,
-/// so an account is shut out only when each keeps it out; but it has to be locked in on every one.
+/// The answer for all ports together, from what is wrong on each. An account has to be locked in on
+/// every one. But stix comes in by port 22, so where sshd listens on that one, it alone decides whether
+/// the account is shut out. Where it doesn't, something leads to the others, and one of them will do.
 fn of_all_ports(account: &Account, included: bool, found: &[(&str, Option<Why>)]) -> Login {
     let says = |port: &str, why: &Why| {
         let place = if found.len() > 1 { format!("on port {port}: ") } else { String::new() };
         place + &why.says(account, included)
     };
-    let wrong =
-        |shut: bool| found.iter().find_map(|(p, w)| w.as_ref().filter(|w| w.is_open() != shut).map(|w| (*p, w)));
-    let shut_on = found.iter().filter(|(_, w)| w.as_ref().is_some_and(Why::shuts_out)).count();
-    if let Some((port, why)) = wrong(false) {
-        return Login::Wrong(says(port, why));
+    let first = |which: &dyn Fn(&str, &Why) -> bool| {
+        found.iter().find_map(|(p, w)| w.as_ref().filter(|w| which(p, w)).map(|w| says(p, w)))
+    };
+    if let Some(open) = first(&|_, why| why.is_open()) {
+        return Login::Wrong(open);
     }
-    match wrong(true) {
-        None => Login::Works,
-        Some((port, why)) if shut_on == found.len() => Login::Wrong(says(port, why)),
-        Some((port, why)) => Login::Differs(says(port, why)),
+    let on_22 = found.iter().any(|(p, _)| *p == SSH_PORT);
+    let decides = |port: &str| port == SSH_PORT || !on_22;
+    let way_in = found.iter().any(|(p, w)| decides(p) && !w.as_ref().is_some_and(Why::shuts_out));
+    if way_in {
+        first(&|_, _| true).map_or(Login::Works, Login::Differs)
+    } else {
+        first(&|port, _| decides(port)).map_or(Login::Works, Login::Wrong)
     }
 }
 
@@ -210,7 +214,8 @@ impl<'a> Settings<'a> {
     fn forwards(&self) -> Vec<&'static str> {
         let off = |name: &str| self.words(name).iter().all(|v| *v == "no");
         let mut open = Vec::new();
-        // That one is for all of these together, but not for tunnels.
+        // That one covers all of these. In OpenSSH 10.2 it covers tunnels too, but stix has a line of
+        // its own against those, so that not all hangs on one, and asks for it by itself below.
         if self.words("disableforwarding") != ["yes"] {
             open.extend(
                 ["AllowTcpForwarding", "AllowStreamLocalForwarding", "GatewayPorts"].iter().filter(|n| !off(n)),
@@ -437,6 +442,14 @@ mod tests {
         assert_eq!(all(&[("22", None), ("2222", None)]), Login::Works);
         let some = all(&[("22", None), ("2222", Some(Why::NotAllowed))]);
         assert!(matches!(&some, Login::Differs(w) if w.starts_with("on port 2222: the hub's ssh")), "{some:?}");
+        let shut = || Some(Why::NotAllowed);
+        // Setup and the machines use port 22: where sshd listens on it, no other makes up for it.
+        let on_22 = all(&[("22", Some(Why::Denied("DenyUsers"))), ("2222", None)]);
+        assert!(matches!(&on_22, Login::Wrong(w) if w.starts_with("on port 22: ")), "{on_22:?}");
+        let warned = all(&[("2222", shut()), ("22", Some(Why::NotOurs("x".into())))]);
+        assert!(matches!(&warned, Login::Differs(w) if w.starts_with("on port 2222: ")), "{warned:?}");
+        assert!(matches!(all(&[("2200", shut()), ("2222", None)]), Login::Differs(_)), "none is 22");
+        assert!(matches!(all(&[("2200", shut()), ("2222", shut())]), Login::Wrong(_)));
         let each = all(&[("22", Some(Why::NotAllowed)), ("2222", Some(Why::GroupNotAllowed))]);
         assert!(matches!(&each, Login::Wrong(w) if w.starts_with("on port 22: ")), "{each:?}");
         let one = all(&[("22", Some(Why::NotAllowed)), ("2222", open())]);
