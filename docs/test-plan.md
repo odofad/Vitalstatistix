@@ -280,8 +280,12 @@ The web pages that a server reports, `stix web`, the pane on a server's page, an
 |---|---|---|
 | WP-15 | A server that isn't the hub (`silly_server1`) | WP-01 to WP-10 pass there; OWN is the address with which it reaches the hub |
 | WP-16 | Ubuntu 26.10 (`silly_2610`) | the same there |
-| WP-17 | Real settings of CUPS and Syncthing (`silly_server1`, `silly_2610`) | with Ubuntu's packages as installed: `CUPS` with `http://localhost:631` and `Syncthing (ubuntu)` with its loopback address, both `this machine only`; once Syncthing listens on all addresses, the server's own address; `CUPS = hide` hides CUPS |
+| WP-17 | Real settings of CUPS (`silly_server1`, `silly_2610`) | with Ubuntu's package as installed: `CUPS` with `http://localhost:631`, `this machine only`; `CUPS = hide` hides it |
+| WP-17a | Syncthing 1.x from Ubuntu's own package, 1.29 on 26.04 (`silly_server1`) | `Syncthing (stixsync)` with the address from its own settings, wherever this version puts them: `this machine only` on loopback, the server's own address when it listens on all; the same with the settings in the other place; with settings in both, those in `~/.config/syncthing`, before `~/.local/state/syncthing` |
+| WP-17b | Syncthing 2.x from Syncthing's own package source, as on the real installs (`silly_server1`, `silly_2610`) | as WP-17a |
 | WP-18 | A home on real NFS (`silly_server2`, `silly_server1`) | the Syncthing of an account whose home is on NFS is not listed, whether the NFS server answers or not; the run takes no longer with a dead one, and there is no CHECK; added by hand it is listed |
+
+The tester first notes which Syncthing each VM has. The other version is added only where the owner's rules for that VM allow it; otherwise that case is reported as not run, not as failed.
 
 Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them. They were checked once by hand on real installs on 27 December 2026, read-only: see `Vitalstatistix/2026-12-27_web_pages_real_installs/REPORT.md` in the `odofad/test-evidence` repo.
 
