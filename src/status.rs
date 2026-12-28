@@ -171,6 +171,12 @@ pub fn still_open(servers: &[ServerView<'_>], raised: &[Problem], open: &[Proble
             out.silent.extend(open.iter().filter(|p| p.server == s.name && offline_hides(p) && new(p)).cloned());
         } else if let Some(v) = s.vitals {
             out.listed.extend(held::held(s.name, v, open).into_iter().filter(new));
+        } else {
+            // None of its files could be read, so nothing is known about what they hold.
+            let kept = |p: &&Problem| {
+                p.server == s.name && offline_hides(p) && !p.detail.starts_with(FROM_THE_FUTURE) && new(p)
+            };
+            out.listed.extend(open.iter().filter(kept).cloned());
         }
     }
     out
@@ -184,13 +190,27 @@ fn offline_hides(p: &Problem) -> bool {
 }
 
 /// The problems that the log has open, in those that were listed and those of offline servers that weren't.
-pub fn as_last_listed(open: Vec<Problem>) -> StillOpen {
+/// `ahead` tells whether a server's file is one from the future: that is said beside OFFLINE too.
+pub fn as_last_listed(open: Vec<Problem>, ahead: impl Fn(&str) -> bool) -> StillOpen {
     let offline: BTreeSet<String> =
         open.iter().filter(|p| p.kind == ProblemKind::Offline).map(|p| p.server.clone()).collect();
-    let (silent, listed) = open
-        .into_iter()
-        .partition(|p| offline.contains(&p.server) && offline_hides(p) && !p.detail.starts_with(FROM_THE_FUTURE));
+    let (silent, listed) = open.into_iter().partition(|p| {
+        offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
+    });
     StillOpen { listed, silent }
+}
+
+/// Gives problems shown last time the "reading unknown since" that they had: the log doesn't keep it, and the
+/// `file` of a server is still the one that they were judged from.
+pub fn mark_unknown<'a>(shown: &mut [Problem], file: impl Fn(&str) -> Option<&'a Vitals>) {
+    let servers: BTreeSet<String> = shown.iter().map(|p| p.server.clone()).collect();
+    for (name, v) in servers.iter().filter_map(|name| Some((name, file(name)?))) {
+        for held in held::held(name, v, shown) {
+            for p in shown.iter_mut().filter(|p| p.identity() == held.identity()) {
+                p.unknown = held.unknown;
+            }
+        }
+    }
 }
 
 /// The servers in `expect` that have no file on the hub, by the hub's own `listing`.

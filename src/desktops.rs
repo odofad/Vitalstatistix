@@ -160,19 +160,22 @@ fn judge(cfg: &Config, fetched: &Fetched, all: &[Problem], now: SystemTime) -> J
             open = still.len();
             silent.extend(still);
         } else if c.left_out || fetched.hub_error.is_some() {
-            listed.extend(last(&c.name)); // Nothing new is known.
+            let mut shown = last(&c.name); // Nothing new is known.
+            status::mark_unknown(&mut shown, |_| c.vitals.as_ref());
+            listed.extend(shown);
         } else {
             listed.extend(problems(c, fetched, &last(&c.name)));
         }
         rows.push(Desktop { name: c.name.clone(), seen, open, long_ago: ago >= LONG_AGO });
     }
     let known = |name: &String| rows.iter().any(|d| d.name == *name);
+    // A listing that was cut off can't tell that a file isn't there.
+    let cut = fetched.warnings.contains(&Warning::ListingCut);
     // No row, but not gone from the hub as far as this check can tell.
-    let there = |name: &String| fetched.listed.as_ref().is_none_or(|files| files.contains(name));
+    let there = |name: &String| cut || fetched.listed.as_ref().is_none_or(|files| files.contains(name));
     silent.extend(all.iter().filter(|p| p.kind != ProblemKind::Hub && !known(&p.server) && there(&p.server)).cloned());
     let without: Vec<&String> = match &fetched.listed {
-        // A listing that was cut off can't tell that a file isn't there.
-        Some(_) if fetched.warnings.contains(&Warning::ListingCut) => Vec::new(),
+        Some(_) if cut => Vec::new(),
         Some(files) => cfg.expect.difference(files).filter(|n| !known(n)).collect(),
         None => cfg.expect.iter().filter(|n| !known(n)).collect(),
     };
@@ -407,6 +410,10 @@ mod tests {
         assert_eq!(lines(&found), ["ZFS  pc1  a ZFS pool is not healthy", "CHECK  pc1  zpool gave no answer"]);
         assert!(found.problems.iter().any(|p| p.kind == ProblemKind::Zfs && p.unknown.is_some()));
         assert_eq!(hub.log().len(), 2);
+        // The same with the hub away.
+        let away = hub.fails(32, HubError::Unreachable("no route".into()), false);
+        let zfs = |d: &Desktops| d.problems.iter().find(|p| p.kind == ProblemKind::Zfs).cloned();
+        assert_eq!(zfs(&away), zfs(&found));
         // One that hangs is told whatever it is asked for.
         hub.put(
             "pc1",
