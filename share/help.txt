@@ -155,7 +155,8 @@ both pages with their problems, and each keeps its place. A client that reads no
 such page.
 
   Problems   as for the servers, but only of desktops that are reporting. A line at the bottom names
-             the others that had a problem when they were last seen.
+             the others that had a problem when they were last seen. While no desktop is reporting it
+             says that, and the top line "none reporting", because nobody knows of any problem then.
 
   Desktops   every desktop, the most recently heard from first. A desktop that is switched off or
              away is no problem, so line 1 says "reporting" (heard from in the last 15 minutes) or
@@ -169,7 +170,7 @@ such page.
 Enter opens the page of a server with everything it reported. A reading that is a problem has the
 mark of that problem there, and its problems are listed with all their text. When the server is
 offline or its newest report can't be read, all its readings are grey, under a line that says when
-they were taken.
+they were taken. For a desktop that isn't reporting, "Last report" says that.
 
 "Web pages", at the bottom of that page, lists the programs on the server that have one, such as
 Forgejo or Jellyfin, and the address of each, from their own settings. "this machine only" can be
@@ -513,7 +514,8 @@ be reached. Then it exits with:
       stix hangs)
 
 `stix status --desktops` does the same for the desktops. A desktop that is switched off or away is no
-problem: the last line says how many report, such as `no problems (4 desktops, 2 reporting)`. What was
+problem: the last line says how many report, such as `no problems (4 desktops, 2 reporting)`, or
+`No desktop is reporting now. (4 desktops, 0 reporting)`, which exits with 0 as well. What was
 wrong with one that doesn't report isn't listed, but stays open in the problem log until it reports
 again. How busy a desktop is and who logs in there is never a problem. `stix status` itself is about
 the servers only. When it says that this client reads no desktops, run `stix setup client` again.

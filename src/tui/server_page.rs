@@ -102,7 +102,9 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let mut left = vec![("State".to_string(), state(app, server, desktop, room(half)))];
     let mut right = Vec::new();
     if let Some(v) = vitals {
-        let as_of = old.as_ref().map(|what| Line::from(quiet(&format!(" {what}"))));
+        // For a silent desktop the row above it says the same.
+        let said = silent.is_some_and(|d| d.report.unreadable.is_none());
+        let as_of = old.as_ref().filter(|_| !said).map(|what| Line::from(quiet(&format!(" {what}"))));
         left[0].1.extend(as_of.into_iter().chain(shown(machine(v, room(half)))));
         // The rule that lists a problem also marks the reading that it is about.
         let mut raised = status::content_problems(name, v);

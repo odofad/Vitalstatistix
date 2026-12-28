@@ -16,6 +16,7 @@ use super::widgets::{
 use super::{frame, pages, servers, words};
 use super::{MIN_H, MIN_W};
 use crate::clock;
+use crate::desktops::Quiet;
 use crate::fetch::HubError;
 use crate::side::Side;
 use crate::status::{Problem, ProblemKind, State, FRESH_UNDER};
@@ -190,11 +191,15 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let desktops = app.desktops_open();
     let waiting = if desktops.is_some() { app.waiting_for_desktops() } else { app.waiting() };
     let foot = desktops.map_or_else(|| vec![CURRENT_ONLY.to_string()], |d| who_is_listed(d, w));
+    let nobody = desktops.and_then(|d| d.quiet(app.now));
     let mut lines = match waiting {
         Some(first) => vec![no_answer_yet(first)],
         None if problems.is_empty() => {
-            let mut lines = nothing_wrong(app);
-            if desktops.is_some() {
+            let mut lines = match nobody {
+                Some(quiet) => vec![foot_line(quiet.says())],
+                None => nothing_wrong(app),
+            };
+            if desktops.is_some() && nobody != Some(Quiet::NoneYet) {
                 lines.resize(h.saturating_sub(foot.len()).max(lines.len()), Line::raw(""));
                 lines.extend(foot.iter().map(|text| foot_line(text)));
             }
@@ -280,20 +285,17 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String])
     lines
 }
 
-pub const NO_DESKTOP_YET: &str = "No desktop has reported yet.";
-
 /// What the Problems pane says without a problem, and nothing that isn't so.
 fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     let minutes = FRESH_UNDER.as_secs() / 60;
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
     let (reported, all, side) = match app.desktops_open() {
-        Some(d) => (d.rows.iter().filter(|r| r.is_reporting(app.now)).count(), d.row_count(), Side::Desktops),
+        Some(d) => (d.reporting(app.now), d.row_count(), Side::Desktops),
         None => (app.servers.iter().filter(fresh).count(), app.servers.len(), Side::Servers),
     };
     let machine = side.machine();
     let machines = match (reported, all) {
-        (_, 0) if side == Side::Desktops => NO_DESKTOP_YET.to_string(),
         (_, 0) => "No server has a file on the hub yet.".to_string(),
         (1, 1) => format!("The one {machine} reported in the last {minutes} minutes."),
         (n, _) if n == all => format!("All {all} {machine}s reported in the last {minutes} minutes."),

@@ -11,7 +11,7 @@ use super::desktops::DesktopsPage;
 use super::look;
 use super::mockups::{sample_app, sample_desktops, sample_with_desktops};
 use super::tests::{drawn, key, screen};
-use crate::desktops::{Desktops, Seen};
+use crate::desktops::{Desktop, Desktops, Seen};
 use crate::fetch::HubError;
 use crate::status::{Problem, ProblemKind};
 
@@ -134,7 +134,11 @@ fn a_desktop_goes_silent_between_checks() {
     assert!(s.lines().next().unwrap().contains("Desktops ✖ 2 ! 1 "), "{s}");
     a.set_now(a.now + 3600);
     let s = screen(&a, 120, 36);
-    assert!(s.contains("Problems 0") && s.contains("0 of 6 desktops reported in the last 15 minutes."), "{s}");
+    assert!(s.contains("Problems 0") && s.contains("│ No desktop is reporting now. "), "{s}");
+    assert!(s.contains("4 others had a problem when last seen: ") && !s.contains("Nothing needs"), "{s}");
+    assert!(s.lines().next().unwrap().contains("Desktops — none reporting "), "{s}");
+    assert_eq!(style(&a, "— none reporting").fg, look::quiet().fg);
+    assert_eq!(style(&a, "No desktop is reporting now.").fg, look::quiet().fg);
 }
 
 #[test]
@@ -240,6 +244,28 @@ fn nothing_wrong_on_any_desktop() {
     assert!(!s.contains("when last seen") && s.contains("Desktops ✓ no problems"), "{s}");
 }
 
+/// Nobody has said that all is well: no tick, and no "nothing needs attention".
+#[test]
+fn before_any_desktop_has_reported() {
+    let mut nobody = only(&sample_desktops(), "nobody");
+    for expected in [false, true] {
+        if expected {
+            nobody.rows = vec![Desktop { name: "cut04".into(), seen: Seen::Never, open: 0, long_ago: false }];
+        }
+        let mut a = App { desktops: Some(DesktopsPage::default()), ..sample_app() };
+        a.set_desktops(&nobody);
+        press(&mut a, &[KeyCode::Char('2')]);
+        let s = screen(&a, 120, 36);
+        assert!(s.lines().next().unwrap().contains("Desktops — none yet "), "{s}");
+        assert_eq!(style(&a, "— none yet").fg, look::quiet().fg);
+        let left: String = s.lines().map(|l| l.chars().take(64).collect::<String>() + "\n").collect();
+        assert!(left.contains("│ No desktop has reported yet. "), "{s}");
+        for not in ["✓ N", "Resolved", "Only desktops"] {
+            assert!(!left.contains(not), "{not}: {s}");
+        }
+    }
+}
+
 fn only(found: &Desktops, name: &str) -> Desktops {
     let mut one = found.clone();
     one.rows.retain(|r| r.name == name);
@@ -266,6 +292,20 @@ fn what_is_no_problem_on_a_desktop_has_no_mark() {
         ["Memory used     99 % ", "Failed logins   99 in", "fail2ban        3 addresses", "Root disk       ✖ 95 %"]
     {
         assert!(s.contains(want), "{want}: {s}");
+    }
+}
+
+/// "Last report" says how old it all is, and nothing in it stands out.
+#[test]
+fn the_readings_of_a_silent_desktop() {
+    let mut a = sample_with_desktops();
+    press(&mut a, &[KeyCode::Tab]);
+    a.select(3);
+    press(&mut a, &[KeyCode::Enter]);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("Last report     14 Dec 2026 18:05") && !s.contains("as of its last"), "{s}");
+    for reading in ["✖ not healthy", "0d 8h", "26 %"] {
+        assert_eq!(style(&a, reading).fg, look::quiet().fg, "{reading}");
     }
 }
 

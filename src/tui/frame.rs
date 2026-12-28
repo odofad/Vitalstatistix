@@ -15,6 +15,7 @@ use super::marks::Mark;
 use super::pages;
 use super::widgets::{cut, cut_line, width};
 use super::words;
+use crate::desktops::Quiet;
 use crate::fetch::HubError;
 use crate::side::Side;
 
@@ -114,8 +115,13 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
             counts.push(mark.with(&n.to_string()));
         }
     }
+    let quiet = app.desktops.as_ref().filter(|_| side == Side::Desktops).and_then(|d| d.quiet(app.now));
     if counts.is_empty() {
-        counts.push(Mark::Good.with("no problems"));
+        counts.push(match quiet {
+            None => Mark::Good.with("no problems"),
+            Some(Quiet::NoneYet) => Mark::NoValue.with("none yet"),
+            Some(Quiet::NoneNow) => Mark::NoValue.with("none reporting"),
+        });
     }
     counts.into_iter().flat_map(|c| [Span::raw(" "), c]).collect()
 }
