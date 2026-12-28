@@ -120,7 +120,11 @@ they were taken.
 Forgejo or Jellyfin, and the address of each, from their own settings. "this machine only" can be
 opened on that server alone, "port unknown" means that stix couldn't read the settings, and "added
 by hand" comes from the server's own list (see Files and places). It is only a list: stix never
-opens an address, and nothing there is ever a problem. `stix web` prints the same.
+opens an address, and nothing there is ever a problem. `stix web` prints the same, and always the
+whole address; the page leaves out the end of one that is too long.
+
+The list is what each server's own file says. Whoever holds that server's hub key can list any
+address under any name, so look at the host before you log in.
 
 The bottom line lists the keys that do something right now, the likeliest first; F1 shows them
 all. A message takes its place until you press a key.

@@ -3,6 +3,8 @@
 //!
 //! The collector's limits are checked again, because any key holder can write any file.
 
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use crate::clock::Local;
 use crate::fetch::Report;
 use crate::vitals::{key, value, Vitals};
@@ -29,9 +31,8 @@ pub fn pages(v: &Vitals) -> Vec<WebPage> {
     let get = |n: usize, what: &str| v.get(&format!("{}{n}_{what}", key::WEB_PREFIX));
     let page = |n: usize| {
         let (name, address, note) = (get(n, "name")?, get(n, "addr")?, get(n, "note"));
-        let named = (1..=MAX_NAME).contains(&name.len()) && name.bytes().all(|b| (b' '..=b'~').contains(&b));
         let known = is_address(address);
-        if !named || name.trim().is_empty() || !(known || address.is_empty() && note == Some(value::UNKNOWN)) {
+        if !is_name(name) || !(known || address.is_empty() && note == Some(value::UNKNOWN)) {
             return None;
         }
         let note = match note {
@@ -44,13 +45,54 @@ pub fn pages(v: &Vitals) -> Vec<WebPage> {
     (1..=MAX_PAGES).filter_map(page).collect()
 }
 
+/// Plain characters that can't be taken for an address or for the next column.
+fn is_name(name: &str) -> bool {
+    (1..=MAX_NAME).contains(&name.len())
+        && name.bytes().all(|b| (b' '..=b'~').contains(&b) && !b"=|@".contains(&b))
+        && name.trim() == name
+        && !name.contains("  ")
+        && !name.contains("://")
+}
+
 /// `http://HOST[:PORT][/PATH]` or the same with https, of plain characters: without a user, a
-/// password, a query or a fragment.
+/// password, a query or a fragment. The collector's `parse_web_list` keeps to the same form.
 fn is_address(a: &str) -> bool {
     let Some(rest) = a.strip_prefix("http://").or_else(|| a.strip_prefix("https://")) else { return false };
-    let (host, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let only = |s: &str, signs: &str| s.chars().all(|c| c.is_ascii_alphanumeric() || signs.contains(c));
-    a.len() <= MAX_ADDRESS && !host.is_empty() && only(host, ".:[]-") && only(path, "/._~-")
+    let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    // The colons of an IPv6 address are inside its brackets.
+    let after = place.find(']').map_or(0, |at| at + 1);
+    let (host, port) = match place[after..].find(':') {
+        Some(at) => (&place[..after + at], Some(&place[after + at + 1..])),
+        None => (place, None),
+    };
+    let path_ok = path.chars().all(|c| c.is_ascii_alphanumeric() || "/._~-".contains(c));
+    a.len() <= MAX_ADDRESS && is_host(host) && port.is_none_or(is_port) && path_ok
+}
+
+/// A name, an IPv4 address, or an IPv6 address in brackets.
+fn is_host(host: &str) -> bool {
+    if let Some(ipv6) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
+        return !ipv6.contains('.') && ipv6.parse::<Ipv6Addr>().is_ok();
+    }
+    if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return host.parse::<Ipv4Addr>().is_ok();
+    }
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+        && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !host.ends_with('-')
+}
+
+fn is_port(port: &str) -> bool {
+    (1..=5).contains(&port.len())
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|n| n > 0)
+}
+
+/// Where the path of an address starts, or its end without one. What stands before it says which
+/// machine it is, and is shown whole or not at all.
+pub fn path_start(address: &str) -> usize {
+    let host = address.find("://").map_or(0, |at| at + 3);
+    address[host..].find('/').map_or(address.len(), |at| host + at)
 }
 
 /// What `stix web` prints: one line for each web page, with the columns aligned: the server, the
@@ -112,6 +154,33 @@ mod tests {
         assert_eq!(one("Photo box", a, "from-the-future"), page(Some(a), None), "a note nobody knows");
         assert_eq!(one("Photo box", "", "unknown"), page(None, None));
         assert!(pages(&with(&[])).is_empty(), "an older collector");
+    }
+
+    /// The collector's test reads the same file.
+    #[test]
+    fn the_form_is_the_collectors() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/web_pages.txt");
+        let text = std::fs::read_to_string(file).unwrap();
+        let mut read = 0;
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
+            let (what, rest) = line.split_once(' ').unwrap();
+            let (kind, text) = rest.split_once(' ').unwrap();
+            let taken = match what {
+                "address" => !one("x", text, "").is_empty(),
+                "name" => !one(text, "http://a", "").is_empty(),
+                _ => panic!("{line}"),
+            };
+            assert_eq!(taken, kind == "good", "{line}");
+            read += 1;
+        }
+        assert!(read >= 70, "{read}");
+    }
+
+    #[test]
+    fn the_path_starts_after_the_host_and_port() {
+        for (host, path) in [("http://a", ""), ("http://a:80", "/"), ("https://[fd00::5]:8443", "/a//b")] {
+            assert_eq!(path_start(&format!("{host}{path}")), host.len());
+        }
     }
 
     #[test]

@@ -269,12 +269,12 @@ fn web_pages_have_a_pane_of_their_own_under_the_readings() {
             "  this machine only ",
             "│ Open WebUI  — port unknown  ",
             "│ Long        https://web.example.org/path/",
-            "  added by hand ",
         ] {
             assert!(s.contains(line), "{line}: {s}");
         }
         assert!(!s.contains("Bad") && !s.contains("ann"), "{s}");
-        assert!(whole(&a, w, h).replace([' ', '│'], "").contains("path/path/"), "{s}");
+        let long = s.lines().find(|l| l.contains("│ Long ")).unwrap();
+        assert!(long.ends_with("… │") && !long.contains("by hand"), "the note went, then the path's end: {long}");
     }
     assert!(!whole(&page(&[]), 120, 36).contains("Web pages"), "nothing reported, no pane");
     // From an offline server: all quiet, marks too.
@@ -286,6 +286,37 @@ fn web_pages_have_a_pane_of_their_own_under_the_readings() {
     let colours: BTreeSet<String> =
         texts.filter(|c| !" │─╭╮╰╯".contains(c.symbol())).map(|c| format!("{:?}", c.fg)).collect();
     assert_eq!(colours.len(), 1, "{colours:?} {s}");
+}
+
+/// The line of a web page whose name is `x`, on a page of 120 columns.
+fn web_line(address: &str, note: &str) -> String {
+    let a = page(&[("web_1_name", "x"), ("web_1_addr", address), ("web_1_note", note)]);
+    let s = screen(&App { scroll: max_scroll(&a, Rect::new(0, 0, 120, 33)), ..a.clone() }, 120, 36);
+    let mut lines = s.lines().skip_while(|l| !l.contains("─ Web pages ")).skip(1);
+    let line = lines.next().unwrap().trim_matches(['│', ' ']).to_string();
+    assert!(lines.next().unwrap().starts_with('╰'), "one line: {s}");
+    line
+}
+
+#[test]
+fn a_web_address_shows_its_host_whole_or_not_at_all() {
+    // Between the borders: a space, the name, two spaces, 113 columns, a space.
+    let host = |w: usize| format!("http://{}.example.org:3000", "h".repeat(w - 24));
+    let row = |rest: &str| format!("x  {rest}");
+    let fills = host(113);
+    assert_eq!(fills.len(), 113);
+    assert_eq!(web_line(&fills, "local"), row(&fills), "it fills the line, so the note goes");
+    assert_eq!(web_line(&host(114), "local"), row("address too long to show"));
+    // The note goes first, then the end of the path.
+    let with_note = host(94);
+    assert_eq!(web_line(&with_note, "local"), row(&format!("{with_note}  this machine only")));
+    assert_eq!(web_line(&host(95), "local"), row(&host(95)));
+    let long = format!("{}/{}", host(40), "path/".repeat(30));
+    assert_eq!(web_line(&long, "hand"), row(&format!("{}…", &long[..112])));
+    // At least the first sign of the path stands behind the host.
+    assert_eq!(web_line(&format!("{}/path", host(111)), ""), row(&format!("{}/…", host(111))));
+    assert_eq!(web_line(&format!("{}/path", host(112)), ""), row("address too long to show"));
+    assert_eq!(web_line(&format!("{fills}/"), ""), row("address too long to show"));
 }
 
 #[test]

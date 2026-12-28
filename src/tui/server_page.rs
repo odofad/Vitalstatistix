@@ -337,22 +337,44 @@ fn sudo(app: &App, v: &Vitals, w: usize) -> Vec<Line<'static>> {
     l
 }
 
-/// The programs with a web page, and where; a long address goes on in the next line.
+/// In place of an address whose host doesn't fit.
+const TOO_LONG: &str = "address too long to show";
+
+/// An address in `w` columns, in one line. Scheme, host and port are there whole, or nothing of it
+/// is: a part of a host could be read as another one. A path that is cut ends in `…`.
+fn address(a: &str, w: usize) -> Vec<Span<'static>> {
+    if width(a) <= w {
+        return vec![plain(a)];
+    }
+    // At least the path's first sign, so that nobody takes the host for the part that is cut.
+    if web::path_start(a) + 2 > w {
+        return vec![quiet(TOO_LONG)];
+    }
+    vec![plain(&a[..w - 1]), quiet("…")]
+}
+
+/// The programs with a web page, and where: one line for each. Where it is too narrow for all, the
+/// note goes first, then the end of the path.
 fn web_pages(pages: &[WebPage], w: usize) -> Vec<Line<'static>> {
     let widest = |cell: fn(&WebPage) -> &str| pages.iter().map(|p| width(cell(p))).max().unwrap_or(0);
     let (name_w, note_w) = (widest(|p| &p.name), widest(|p| p.note.unwrap_or_default()));
     let unknown = Mark::NoValue.with(web::NO_ADDRESS);
-    let room = w.saturating_sub(1 + name_w + note_w + 2 * GAP.len() + 1);
-    let address_w = widest(|p| p.address.as_deref().unwrap_or_default()).max(unknown.width()).min(room);
+    let room = w.saturating_sub(1 + name_w + GAP.len() + 1);
+    // The notes stand under each other, but for one after an address that is longer than this.
+    let address_w = widest(|p| p.address.as_deref().unwrap_or_default()).max(unknown.width());
+    let address_w = address_w.min(room.saturating_sub(GAP.len() + note_w));
     let line = |p: &WebPage| {
-        let address = match &p.address {
-            Some(a) => wrap(a, address_w, usize::MAX).iter().map(|s| plain(s)).collect(),
-            None => vec![unknown.clone()],
-        };
-        let note = p.note.map(quiet).into_iter().collect();
-        columns(vec![(vec![plain(&p.name)], name_w), (address, address_w), (note, note_w)])
+        let address = p.address.as_ref().map_or_else(|| vec![unknown.clone()], |a| address(a, room));
+        let used = p.address.as_ref().map_or(unknown.width(), |a| width(a));
+        let mut spans = vec![Span::raw(" "), plain(&fit(&p.name, name_w)), Span::raw(GAP)];
+        spans.extend(address);
+        let at = used.max(address_w) + GAP.len();
+        if let Some(note) = p.note.filter(|note| at + width(note) <= room) {
+            spans.extend([Span::raw(" ".repeat(at - used)), quiet(note)]);
+        }
+        Line::from(spans)
     };
-    pages.iter().flat_map(line).collect()
+    pages.iter().map(line).collect()
 }
 
 /// This server's problems, each with all of its text.
