@@ -59,6 +59,8 @@ check "jellyfin: both ports the same" "https|*|8920|" "$(jellyfin "${tls[@]}" '<
 at() { local a; echo '<LocalNetworkAddresses>'; for a in "$@"; do echo "<string>$a</string>"; done; echo '</LocalNetworkAddresses>'; }
 check "jellyfin: one address" "http|10.0.0.5|8096|" "$(jellyfin "$(at 10.0.0.5)" | parse_jellyfin)"
 check "jellyfin: the first that others can reach" "http|10.0.0.5|8096|" "$(jellyfin "$(at 127.0.0.1 10.0.0.5 10.0.0.6)" | parse_jellyfin)"
+check "jellyfin: rather one that isn't link-local" "http|fd00::5|8096|" "$(jellyfin "$(at ::1 fe80::5 fd00::5 10.0.0.6)" | parse_jellyfin)"
+check "jellyfin: link-local isn't only this machine" "http|FE80::5|8096|" "$(jellyfin "$(at 127.0.0.1 FE80::5)" | parse_jellyfin)"
 check "jellyfin: only this machine" "http|127.0.0.1|8096|" "$(jellyfin "$(at 127.0.0.1)" | parse_jellyfin)"
 check "jellyfin: an empty address is all" "http|*|8096|" "$(jellyfin "$(at '')" | parse_jellyfin)"
 check "jellyfin: an interface's name" "http|eth0|8096|" "$(jellyfin "$(at eth0)" | parse_jellyfin)"
@@ -87,6 +89,8 @@ check "cups: Port" "http|*|8631|" "$(cups 'Listen localhost:631' 'Port 8631 # al
 check "cups: SSLPort and SSLListen" "https|*|443| https|10.0.0.5|443|" "$(cups 'SSLPort 443' | parse_cups) $(cups 'SSLListen 10.0.0.5:443' | parse_cups)"
 check "cups: the one that others can reach" "http|10.0.0.5|631|" "$(cups 'Listen 127.0.0.1:631' 'Listen [::1]:631' 'Listen 10.0.0.5' 'Listen 10.0.0.6:631' | parse_cups)"
 check "cups: IPv6" "http|[fd00::5]|631|" "$(cups 'Listen localhost:631' 'Listen [fd00::5]:631' | parse_cups)"
+check "cups: rather one that isn't link-local" "http|[fd00::5]|631|" "$(cups 'Listen [::1]:631' 'Listen [fe80::5]:631' 'Listen [fd00::5]:631' | parse_cups)"
+check "cups: link-local isn't only this machine" "http|[FE80::5]|631|" "$(cups 'Listen localhost:631' 'Listen [FE80::5]:631' | parse_cups)"
 check "cups: a name may be reachable" "http|print.example.org|631|" "$(cups 'Listen localhost:631' 'Listen print.example.org:631' | parse_cups)"
 
 # More than WEB_FILE_MAX bytes of comment.
@@ -122,6 +126,9 @@ for h in 10.8.0.1 192.0.2.7 fd00::6 '[2001:db8::1]' ::ffff:192.0.2.7 999.999.999
 for p in x '/a b' '/a|hand' '/a?b'; do check "address: path '$p'" "|unknown" "$(addr http 10.8.0.12 80 "$p")"; done
 check "address: another scheme" "|unknown" "$(addr ftp 10.8.0.12 80 '')"
 mine fd00::9; check "address: own is IPv6" "http://[fd00::9]:80|" "$(addr http '*' 80 '')"
+mine fe80::5 fd00::9 fea::1
+for h in fe80::5 '[FE80::5]' '*'; do check "address: link-local ($h)" "|unknown" "$(addr http "$h" 80 '')"; done
+check "address: not every fe is link-local" "http://[fea::1]:80|" "$(addr http fea::1 80 '')"
 WEB_MINE=(); check "address: own addresses not known" "|unknown |unknown http://127.0.0.1:80|local http://[::1]:80|local" \
   "$(addr http '*' 80 '') $(addr http fd00::9 80 '') $(addr http 127.0.0.1 80 '') $(addr http ::1 80 '')"
 mine 10.8.0.12; WEB_OWN=""; check "address: no way to the hub" "|unknown" "$(addr http '*' 80 '')"
@@ -234,6 +241,10 @@ web_5_name=Syncthing (ann)
 web_5_addr=http://127.0.0.1:8384
 web_5_note=local' "$all"
 check "the hub's address as a name" "$all" "$(web hub.example.org)"
+sed -i 's/echo "10.8.0.1 STREAM x"/printf "%s\\n" "fe80::1%eth0 STREAM x" "fe80::1%eth0 DGRAM" "10.8.0.1 STREAM" "192.0.2.1 STREAM"/' "$B/getent"
+check "the hub's name: rather an address that isn't link-local" "web_1_addr=http://10.8.0.12:3000" "$(web hub.example.org | sed -n 2p)"
+stub getent 'echo "fe80::1%eth0 STREAM x"'
+check "the hub's name: only a link-local address" web_1_note=unknown "$(web hub.example.org | grep 1_note)"; answers
 check "on the hub: its own address" "web_1_addr=http://10.8.0.1:3000" "$(web '' '10.8.0.1 192.168.1.5' | sed -n 2p)"
 check "no way to the hub: unknown, and what is local stays" $'web_1_note=unknown\nweb_2_note=unknown\nweb_3_note=local\nweb_4_note=unknown\nweb_5_note=local' "$(web 10.99.0.1 | grep note)"
 check "on the hub without an address" web_1_note=unknown "$(web '' unknown | grep 1_note)"
@@ -356,6 +367,9 @@ echo 'ann:x:1005:1005::/home/eve:/bin/sh' >> "$passwd"
 check "a doubled name: only the first counts" "Syncthing (ann), " "$(names), $(web | grep 6666)"
 cp "$T/passwd.few" "$passwd"; echo 'cyd:x:1006:1006::/home/cyd:/bin/sh' >> "$passwd"; cp "$T/nss" "$T/nss.good"
 check "another account" "Syncthing (ann) Syncthing (cyd)" "$(names)"
+echo 'zero:x:1008:0::/home/cyd:/bin/sh' >> "$passwd"
+check "an account in root's group isn't listed" "Syncthing (ann) Syncthing (cyd)" "$(names)"
+stub id 'exit 1'; as_root > /dev/null; check "as root: and isn't read" "" "$(rights /home/zero; rights +1008)"; away "$B/id"; hash -r
 echo 'cyd:x:1007:1007::/home/cyd:/bin/sh' >> "$T/nss"; check "the system has another number for the name" "Syncthing (ann)" "$(names)"
 cp "$T/nss.good" "$T/nss"
 stub getent 'sleep 60'; check "the system doesn't say" " unknown,  unknown" "$(entry 'Syncthing (ann)'), $(entry 'Syncthing (cyd)')"; answers
@@ -437,6 +451,14 @@ chmod g+w "$R/etc/stix"; check "a folder that others can write" ", ignored: in a
 cp "$STIX_WEB_LIST" "$T/list"; away "$STIX_WEB_LIST"; ln -s "$T/list" "$STIX_WEB_LIST"; check "a link is ignored" "" "$(web | grep Good)"
 away "$STIX_WEB_LIST"; mkfifo "$STIX_WEB_LIST"; check "a fifo is ignored" "" "$(web | grep Good)"
 away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; big; } > "$STIX_WEB_LIST"; check "one that is too large" "ignored: larger than 65536 bytes" "$(faults)"
+# 64 KB of names and addresses go through pipes, not through a file in the temp folder.
+away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; yes 'Bad' | head -c 65000; echo; } > "$STIX_WEB_LIST"
+from() { readlink /proc/self/fd/0 | sed 's/:.*//'; cat > /dev/null; }
+# shellcheck disable=SC2329  # called by the collector's functions
+check "a long list is read through a pipe" pipe "$(WEB_END=$((SECONDS + 5)); parse_web_list() { from; }; web_list)"
+# shellcheck disable=SC2329  # called by the collector's functions
+check "a long list is told through a pipe" pipe "$(WEB_END=$((SECONDS + 5)); web_list_faults() { from >&2; }; note_web_list "$(web_list)" 2>&1)"
+check "a long list: the good line counts" "http://10.0.0.7 hand" "$(entry Good)"
 away "$STIX_WEB_LIST"; web > /dev/null
 check "no list, no state" no "$([ -e "$S/web_list" ] && echo yes || echo no)"
 own Bad; chmod 500 "$S"; lines=$(wc -l < "$T/journal"); web > /dev/null
@@ -470,6 +492,15 @@ stopped '*'; from=$SECONDS; web > "$T/out"
 check "all readers stopped: within the limit" yes "$([ $((SECONDS - from)) -le 13 ] && echo yes || echo $((SECONDS - from)))"
 check "all readers stopped: none is left" 0 "$(left_over)"
 check "all readers stopped: all are unknown" "Forgejo Jellyfin CUPS" "$(awk -F= '/_name=/ { n = $2 } /note=unknown/ { print n }' "$T/out" | head -n 3 | paste -sd ' ')"
+# The time runs out with the third reader: what was read before it stays.
+cp "$passwd" "$T/passwd.slow"
+for i in 1 2 3; do echo "user$i:x:$((2000 + i)):1::/home/user$i:/bin/sh"; done >> "$passwd"
+stopped '*/home/user*'
+# shellcheck disable=SC2030  # only here
+( WEB_SECONDS=3; web ) > "$T/out"
+check "no time for all accounts: those that were read stay" "Syncthing (ann) local Syncthing (bob) local Syncthing (cyd) local" "$(awk -F= '/_name/ || /_note/ { print $2 }' "$T/out" | grep -A 1 -E '^Syncthing .(ann|bob|cyd)' | grep -v '^--' | paste -sd ' ')"
+check "no time for all accounts: and one line says so" 1 "$(grep -c '^web_[0-9]*_name=Syncthing$' "$T/out")"
+cp "$T/passwd.slow" "$passwd"
 stopped '*/etc/*'
 # shellcheck disable=SC2030  # only here
 ( WEB_SECONDS=5; web ) > "$T/out"; check "slow services: Syncthing has its turn" "http://127.0.0.1:1111 local" "$(sed -n '/=Syncthing (ann)/,+2p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
