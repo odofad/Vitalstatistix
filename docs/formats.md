@@ -14,8 +14,8 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `home_pct`, `probes_hung`, `apps_dir`, and one `app_<name>` / `app_<name>_problems` pair per registered app
-  (`docs/app-health.md`).
+  `machine_id`, `home_pct`, `probes_hung`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
+  (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct` only
   in samples that had one.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
@@ -34,6 +34,8 @@ version line can only change by changing that line, together with its readers an
   time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, `home` for a `df`
   of `/home`, a health file for `health`, else empty. Lines of processes that are gone, from
   before a reboot or damaged are dropped, and the file with the last one.
+- `web_list`: one line of `stat` (device, inode, owner, mode, size, times): the state of
+  `/etc/stix/web_addresses` whose faults the journal was told. Gone when that file is.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
@@ -44,6 +46,31 @@ version line can only change by changing that line, together with its readers an
   `STIX_HUB_USER=<user>` (default `vitals`). Missing file or no role: the collector does
   nothing, unless `/etc/stix/node_key` is there. Then the settings were lost: one line says to
   run `setup node` again, exit 1.
+
+## A server's own list of web pages — `/etc/stix/web_addresses`
+
+- **Writer:** an admin, by hand; stix never makes it. **Reader:** the collector.
+- Optional. Root's, a regular file, not writable by group or others, at most 64 KB; otherwise all of
+  it is ignored.
+- One entry per line; blank lines, and `#` comments on a line of their own or after a space:
+
+  ```
+  # the router's page, under a name of our own
+  Router  = http://10.0.0.1
+  Forgejo = https://git.example.org/user/login
+  CUPS    = hide
+  ```
+
+- **Name:** 1 to 32 plain characters (ASCII) without `=` and `|`; capitals don't matter. The name of
+  a program that stix found takes the place of what it found; any other name adds an entry; `hide`
+  leaves the entry out. Each name once.
+- **Address:** `http://` or `https://`, a name or an address (IPv6 in brackets), a port if it needs
+  one, and a path of letters, digits and `/ . _ ~ -`; at most 200 characters. No user name or
+  password, and nothing after `?` or `#`: everyone who may read the reports sees it.
+- At most 20 addresses. These have room first; what stix finds gets the rest.
+- A line that doesn't fit is skipped. `stix setup node` names it, and so does the journal
+  (`journalctl -t stix`), once for each change of the file: the line's number and the reason, never
+  its text, which could be a password in the wrong place.
 
 ## Client config — `~/.config/stix/config`
 

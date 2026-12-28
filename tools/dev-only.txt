@@ -22,3 +22,4 @@ tests/collector_test.sh
 tests/probe_loop.sh
 tests/signal_reader.sh
 tests/third-party.sh
+tests/web_pages_test.sh

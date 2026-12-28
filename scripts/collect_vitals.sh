@@ -13,7 +13,8 @@
 #   home_pct (only when /home is a local file system of its own);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
-#     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe.
+#     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe;
+#   web_N_name, web_N_addr and web_N_note for N = 1 .. 20: the programs with a web page.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
 #     failed_logins gpu_util smart, and home_pct when there was one
@@ -42,6 +43,14 @@ KNOWN_HOSTS="${STIX_KNOWN_HOSTS:-/etc/stix/known_hosts}"
 LOCK_FILE="${STIX_LOCK:-/run/stix.lock}"
 APPS_DIR="${STIX_APPS_DIR:-/etc/stix/apps.d}"
 APPS_MAX=16
+# The machine's own list of web pages, beside the ones that are found.
+WEB_LIST="${STIX_WEB_LIST:-/etc/stix/web_addresses}"
+# In front of every path of the programs whose web pages are looked for; for the tests.
+WEB_ROOT="${STIX_WEB_ROOT:-}"
+# For all of that search together; the most entries; and the most bytes of one settings file.
+WEB_SECONDS=10
+WEB_MAX=20
+WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
@@ -895,6 +904,425 @@ probe_apps() {
   done
 }
 
+# --- web pages (a directory: never a problem, a CHECK, or a line on stderr) ------
+
+# web_address SCHEME HOST PORT PATH OWN -> "ADDRESS|NOTE" for a program that listens there. OWN is
+# this machine's own address, for one that listens on all. Anything unclear gives "|unknown".
+web_address() {
+  local scheme="$1" host="$2" port="$3" path="$4" own="$5" note=""
+  if ! [[ "$port" =~ ^0*[0-9]{1,5}$ ]] || [ $((10#$port)) -lt 1 ] || [ $((10#$port)) -gt 65535 ]; then
+    echo "|unknown"; return
+  fi
+  host="${host#\[}"; host="${host%\]}"; host="${host#::ffff:}"
+  case "$host" in ''|'*'|0.0.0.0) host="$own" ;; esac
+  if [[ "$host" =~ ^[0:]*::[0:]*$ || "$host" =~ ^0+(:0+){7}$ ]]; then host="$own"; fi
+  if [ "$host" = localhost ]; then note=local
+  elif [[ "$host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then
+    case "$host" in 127.*) note=local ;; esac
+  elif [[ "$host" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:]*$ ]]; then
+    if [[ "$host" =~ ^[0:]*:0*1$ ]]; then note=local; fi
+    host="[$host]"
+  else echo "|unknown"; return
+  fi
+  echo "$scheme://$host:$((10#$port))$path|$note"
+}
+
+# The settings of one program on stdin -> "SCHEME|HOST|PORT|PATH", "none" when it has no web page,
+# or "unknown". These files hold keys and password hashes too: nothing else of them is ever
+# printed, put in a variable of the shell, or in a command line, where every user could see it.
+# A file with nothing in it, and one of more than WEB_FILE_MAX bytes, is unknown.
+
+# Forgejo's app.ini, section [server].
+parse_forgejo() {
+  awk -v most="$WEB_FILE_MAX" '
+    { size += length($0) + 1; sub(/\r$/, "") }
+    NR == 1 { sub(/^\357\273\277/, "") }
+    /^[ \t]*[#;]/ { next }
+    /^[ \t]*\[/ { s = $0; sub(/^[ \t]*\[[ \t]*/, "", s); sub(/[ \t]*\].*/, "", s); on = (s == "server"); next }
+    on && /^[ \t]*(PROTOCOL|HTTP_ADDR|HTTP_PORT)[ \t]*[=:]/ {
+      k = $0; sub(/[ \t]*[=:].*/, "", k); sub(/^[ \t]*/, "", k)
+      v = $0; sub(/^[^=:]*[=:][ \t]*/, "", v)
+      q = substr(v, 1, 1)
+      if (q == "`" || q == "\"" || q == "\047") { v = substr(v, 2); if (!index(v, q)) bad = 1; v = substr(v, 1, index(v, q) - 1) }
+      else sub(/[ \t]*([#;].*)?$/, "", v)
+      # "%(NAME)s" stands for another setting.
+      if (v ~ /[%|]/) bad = 1
+      val[k] = v
+    }
+    END {
+      scheme = val["PROTOCOL"] == "" ? "http" : val["PROTOCOL"]
+      if (!size || size > most || bad || (scheme != "http" && scheme != "https")) { print "unknown"; exit }
+      print scheme "|" (val["HTTP_ADDR"] == "" ? "0.0.0.0" : val["HTTP_ADDR"]) "|" (val["HTTP_PORT"] == "" ? 3000 : val["HTTP_PORT"]) "|"
+    }'
+}
+
+# Jellyfin's network.xml.
+parse_jellyfin() {
+  awk -v most="$WEB_FILE_MAX" '
+    # What stands between <name> and </name>, or `other` without them.
+    function text(name, other,    i, j) {
+      i = index(xml, "<" name ">")
+      if (!i) return other
+      i += length(name) + 2
+      j = index(substr(xml, i), "</" name ">")
+      return j ? substr(xml, i, j - 1) : ""
+    }
+    function yes(name, other,    v) { v = text(name, other); return v == "true" || v == "1" }
+    { size += length($0) + 1; if (size <= most) xml = xml $0 " " }
+    END {
+      if (size > most || !index(xml, "</NetworkConfiguration>") || index(xml, "<!--") || !yes("EnableIPv4", "true")) { print "unknown"; exit }
+      http = text("InternalHttpPort", "8096"); https = text("InternalHttpsPort", "8920")
+      if (http == https) { http = 8096; https = 8920 }
+      # Without a certificate it serves no https, whatever else is set.
+      tls = yes("EnableHttps", "false") && yes("RequireHttps", "false") && text("CertificatePath", "") ~ /[^ \t]/
+      host = "*"
+      n = split(text("LocalNetworkAddresses", ""), part, /<string>/)
+      for (i = 2; i <= n; i++) {
+        sub(/<\/string>.*/, "", part[i]); gsub(/^[ \t]+|[ \t]+$/, "", part[i])
+        # An empty first one means all addresses.
+        if (part[i] == "") { if (i == 2) break; continue }
+        near = part[i] ~ /^(127\.|::1$)/
+        if (host == "*" || !near) host = part[i]
+        if (!near) break
+      }
+      path = text("BaseUrl", ""); gsub(/^[ \t]+|[ \t]+$/, "", path)
+      if (path != "" && path !~ /^\//) path = "/" path
+      sub(/\/$/, "", path)
+      if (length(path) > 64 || path !~ /^[A-Za-z0-9\/._-]*$/ || index(path, "..") || index(path, "//")) path = ""
+      gsub(/[|]/, "?", host)
+      print (tls ? "https" : "http") "|" host "|" (tls ? https : http) "|" path
+    }'
+}
+
+# Syncthing's config.xml: only its <gui> element.
+parse_syncthing() {
+  awk -v most="$WEB_FILE_MAX" '
+    function flag(name, other,    v) {
+      if (!match(tag, "[ \t]" name "[ \t]*=[ \t]*[\"\047][^\"\047]*")) return other
+      v = substr(tag, RSTART, RLENGTH); sub(/^[^"\047]*["\047]/, "", v)
+      return v
+    }
+    { size += length($0) + 1; if (size <= most) xml = xml $0 " " }
+    END {
+      start = match(xml, /<gui[ \t>]/)
+      rest = substr(xml, start + 4)
+      if (size > most || !start || !index(xml, "</configuration>") || index(xml, "<!--") || match(rest, /<gui[ \t>]/)) { print "unknown"; exit }
+      tag = substr(rest, 1, index(rest, ">") - 1)
+      on = flag("enabled", "true"); tls = flag("tls", "false")
+      if (on == "false") { print "none"; exit }
+      rest = substr(rest, 1, index(rest, "</gui>") - 1)
+      i = index(rest, "<address>"); j = index(rest, "</address>")
+      a = i && j > i ? substr(rest, i + 9, j - i - 9) : ""
+      gsub(/^[ \t]+|[ \t]+$/, "", a)
+      # Without a port, or a socket.
+      if (on != "true" || (tls != "true" && tls != "false") || a !~ /:[0-9]+$/ || a ~ /[\/|]/) { print "unknown"; exit }
+      port = a; sub(/.*:/, "", port); sub(/:[0-9]+$/, "", a)
+      print (tls == "true" ? "https" : "http") "|" a "|" port "|"
+    }'
+}
+
+# CUPS' cupsd.conf. Of several lines the first that others can reach. A missing WebInterface line
+# means yes: so cupsd is built for Ubuntu 26.04 and 26.10, whatever its manual page says.
+# DefaultEncryption asks for encryption at a login only, on the same port: that stays http.
+parse_cups() {
+  awk -v most="$WEB_FILE_MAX" '
+    BEGIN { web = 1 }
+    { size += length($0) + 1; sub(/\r$/, ""); sub(/#.*/, ""); sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "") }
+    /^<\// { inside = 0; next }
+    /^</ { inside = 1; next }
+    inside || $0 == "" { next }
+    { k = tolower($1); v = $0; sub(/^[^ \t]+[ \t]*/, "", v) }
+    k == "webinterface" {
+      v = tolower(v)
+      if (v ~ /^(true|on|enabled|yes)$/ || v + 0 != 0) web = 1
+      else if (v ~ /^(false|off|disabled|no|0)$/) web = 0
+      next
+    }
+    k ~ /^(ssl)?(listen|port)$/ && v !~ /^\// && v != "" {
+      if (v ~ /^[0-9]+$/) { host = "*"; port = v }
+      else if (v ~ /:[^]:]*$/) { host = v; sub(/:[^:]*$/, "", host); port = v; sub(/.*:/, "", port) }
+      else { host = v; port = 631 }
+      if (host == "") host = "*"
+      gsub(/[|]/, "?", host); gsub(/[|]/, "?", port)
+      if (tolower(host) == "localhost") host = "localhost"
+      # A name that is no address hides whether others can reach it, so it comes before "local".
+      rank = (host == "localhost" || host ~ /^(127\.|\[?::1\]?$)/) ? 1 : (host ~ /^[0-9.]+$|^\[?[0-9A-Fa-f:]*:|^\*$/) ? 3 : 2
+      if (rank > best) { best = rank; found = (k ~ /^ssl/ ? "https" : "http") "|" host "|" port "|" }
+    }
+    END {
+      if (!size || size > most) print "unknown"
+      else if (!web || !best) print "none"
+      else print found
+    }'
+}
+
+# root_only FILE: whether nobody but root can change what is there: root's file, in folders that
+# are root's up to the top, without a link.
+root_only() {
+  local path="$1" want=regular
+  while trusted "$(file_facts "${path:-/}")" "$want"; do
+    [ "$path" != "$WEB_ROOT" ] || return 0
+    path="${path%/*}"; want=directory
+  done
+  return 1
+}
+
+# as_account ACCOUNT GROUP TOOL...: runs the tool with that account's rights, and none of root's.
+# Not with `runuser`, which writes two lines into the journal each time.
+as_account() {
+  local account="$1" group="$2"
+  shift 2
+  if ! is_root; then "$@"; return; fi
+  setpriv --reuid="$account" --regid="$group" --init-groups --inh-caps=-all --no-new-privs -- "$@"
+}
+
+# To read a file with: never through a link in the last step, never waiting for a fifo, and one
+# byte more than WEB_FILE_MAX at most.
+WEB_DD="iflag=nofollow,nonblock,count_bytes bs=65536 count=$((WEB_FILE_MAX + 1)) status=none"
+
+# read_settings ACCOUNT GROUP FILE: a service's settings, read as the account that it runs as, so
+# that this account can't lead root to a file that it can't read itself. Fails when the account is
+# unknown. A service of root's own must have them where only root can write.
+read_settings() {
+  local account="$1" group="$2" file="$WEB_ROOT$3" uid
+  case "$3" in /*) ;; *) return 1 ;; esac
+  uid=$(id -u -- "${account:-root}") || return 1
+  # shellcheck disable=SC2086  # words of our own
+  if [ "$uid" -eq 0 ]; then
+    root_only "$file" || return 1
+    dd if="$file" $WEB_DD
+  else
+    [ -n "$group" ] || group=$(id -g -- "$account") || return 1
+    as_account "$account" "$group" dd if="$file" $WEB_DD
+  fi
+}
+
+# This machine's address on the way to the hub $1; nothing when there is none.
+address_to() {
+  local to="$1"
+  case "$to" in
+    *:*) ;;
+    *[!0-9.]*) to=$(getent ahosts "$to" | awk '{ print $1; exit }') || return 0 ;;
+  esac
+  [ -n "$to" ] || return 0
+  ip -o route get "$to" | awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }' || true
+}
+
+# The searches run as this script again, `--web-services` and `--web-homes`, so that `guarded` can
+# stop a whole one. They print a line for each thing they know, at once: what was printed counts
+# also when the rest hung.
+
+# web_services HUB FIRST: "seen|NAME" for each program that is installed, then "is|NAME|ADDRESS|NOTE"
+# for each; "own|ADDRESS"; and "homes|" when Syncthing is installed. HUB is empty on the hub,
+# whose own address is FIRST. A service that is masked can't run and has no page.
+web_services() {
+  local hub="$1" own="$2" k v id="" state="" as="" in="" run="" name file found snap=""
+  local -A account=() group=() exec=()
+  while IFS='=' read -r k v; do
+    case "$k" in
+      Id) id="$v" ;;
+      LoadState) state="$v" ;;
+      User) as="$v" ;;
+      Group) in="$v" ;;
+      ExecStart) run="${run:-$v}" ;;
+      '')
+        if [ "$state" = loaded ]; then account[$id]="$as"; group[$id]="$in"; exec[$id]="$run"; fi
+        id="" state="" as="" in="" run="" ;;
+    esac
+  done < <(systemctl show -p Id,LoadState,User,Group,ExecStart -- forgejo.service jellyfin.service cups.service open-webui.service; echo)
+  if [ -d "$WEB_ROOT/snap/open-webui" ]; then snap=yes; account[open-webui.service]=""; fi
+  if command -v syncthing > /dev/null; then echo "homes|"; elif [ "${#account[@]}" -eq 0 ]; then return 0; fi
+  for name in Forgejo Jellyfin CUPS "Open WebUI"; do
+    k="${name,,}"; [ -z "${account["${k/ /-}.service"]+is}" ] || echo "seen|$name"
+  done
+  [ -z "$hub" ] || own=$(address_to "$hub")
+  echo "own|$own"
+
+  id=forgejo.service
+  if [ -n "${account[$id]+is}" ]; then
+    file=/etc/forgejo/app.ini
+    if [[ "${exec[$id]}" =~ argv\[\]=[^\;]*[[:space:]](--config|-c)[=[:space:]]([^[:space:]]+) ]]; then file="${BASH_REMATCH[2]}"; fi
+    found=$(read_settings "${account[$id]}" "${group[$id]}" "$file" | parse_forgejo) || found=unknown
+    web_found Forgejo "$found" "$own"
+  fi
+  id=jellyfin.service
+  if [ -n "${account[$id]+is}" ]; then
+    found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/jellyfin/network.xml | parse_jellyfin) || found=unknown
+    web_found Jellyfin "$found" "$own"
+  fi
+  id=cups.service
+  if [ -n "${account[$id]+is}" ]; then
+    found=$(read_settings "${account[$id]}" "${group[$id]}" /etc/cups/cupsd.conf | parse_cups) || found=unknown
+    web_found CUPS "$found" "$own"
+  fi
+  if [ -n "$snap" ]; then
+    # With an unset name `snap get` gives nothing at all.
+    found=$(snap get open-webui host port | awk '$1 == "host" { h = $2 } $1 == "port" { p = $2 } END { print "http|" h "|" p "|" }') \
+      || found=$(snap get open-webui port | awk 'NR == 1 { print "http|127.0.0.1|" $1 "|" }') || found=unknown
+    web_found "Open WebUI" "$found" "$own"
+  elif [ -n "${account[open-webui.service]+is}" ]; then
+    web_found "Open WebUI" unknown "$own"
+  fi
+}
+
+# web_found NAME RESULT OWN: the line for what a parser found.
+web_found() {
+  local scheme host port path
+  case "$2" in
+    none) echo "none|$1" ;;
+    *'|'*) IFS='|' read -r scheme host port path <<<"$2"; echo "is|$1|$(web_address "$scheme" "$host" "$port" "$path" "$3")" ;;
+    *) echo "is|$1||unknown" ;;
+  esac
+}
+
+# web_homes OWN: "home|ACCOUNT|ADDRESS|NOTE" for each ordinary account with settings of Syncthing,
+# read with that account's rights, and "end|" after the last one. Syncthing takes ~/.config first,
+# and ~/.local/state only when no settings are there.
+web_homes() {
+  local own="$1" account uid gid home found rc
+  # shellcheck disable=SC2016  # expanded by the inner sh
+  local script='cd -- "$1" || exit 3
+    for d in .config .local/state; do
+      f="$d/syncthing/config.xml"
+      [ -e "$f" ] || [ -L "$f" ] || continue
+      for part in "${d%/*}" "$d" "$d/syncthing"; do [ ! -L "$part" ] || exit 4; done
+      shift
+      exec dd if="$f" "$@"
+    done
+    exit 3'
+  while IFS=: read -r account _ uid gid _ home _; do
+    [[ "$uid" =~ ^[0-9]{4,5}$ ]] && [ "$uid" -ge 1000 ] && [ "$uid" -lt 60000 ] || continue
+    case "$home" in /?*) ;; *) continue ;; esac
+    rc=0
+    # shellcheck disable=SC2086  # words of our own
+    found=$(as_account "$account" "$gid" sh -c "$script" sh "$WEB_ROOT$home" $WEB_DD | parse_syncthing) || rc=$?
+    # 3: this account has none.
+    case "$rc" in 0) ;; 3) continue ;; *) found=unknown ;; esac
+    # `none`: its web page is switched off.
+    found=$(web_found "$account" "$found" "$own")
+    case "$found" in "is|"*) echo "home|${found#*|}" ;; esac
+  done < <(getent passwd)
+  echo "end|"
+}
+
+# The machine's own list on stdin (docs/formats.md) -> "add|NAME|ADDRESS", "hide|NAME" and
+# "bad|LINE|REASON" lines. A bad line is never quoted: it could hold a password by mistake.
+parse_web_list() {
+  awk -v max="$WEB_MAX" '
+    function bad(why) { print "bad|" NR "|" why }
+    { sub(/\r$/, ""); sub(/^[ \t]*#.*/, ""); sub(/[ \t]+#.*/, ""); gsub(/^[ \t]+|[ \t]+$/, "") }
+    $0 == "" { next }
+    !index($0, "=") { bad("not NAME = ADDRESS or NAME = hide"); next }
+    {
+      name = substr($0, 1, index($0, "=") - 1); sub(/[ \t]+$/, "", name)
+      a = substr($0, index($0, "=") + 1); sub(/^[ \t]+/, "", a)
+      if (name == "") { bad("no name"); next }
+      if (length(name) > 32) { bad("name longer than 32 characters"); next }
+      if (name ~ /[^ -~]|[|]/) { bad("name with a character other than plain letters, digits and signs"); next }
+      if (tolower(name) in had) { bad("name is there already"); next }
+      if (a == "hide") { had[tolower(name)] = 1; print "hide|" name; next }
+      if (a !~ /^https?:\/\//) { bad("address doesn\047t start with http:// or https://"); next }
+      if (length(a) > 200) { bad("address longer than 200 characters"); next }
+      if (index(a, "@")) { bad("address with a user name or password"); next }
+      if (a ~ /[?#]/) { bad("address with a part after ? or #"); next }
+      host = a; sub(/^https?:\/\//, "", host); path = host
+      sub(/\/.*/, "", host); path = substr(path, length(host) + 1)
+      port = host
+      if (host ~ /^\[/) { sub(/^\[[^\]]*\]/, "", port); sub(/\].*/, "]", host); ok = host ~ /^\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\]$/ }
+      else { sub(/^[^:]*/, "", port); sub(/:.*/, "", host); ok = host ~ /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9.])?$/ }
+      if (port != "" && (port !~ /^:[0-9][0-9]?[0-9]?[0-9]?[0-9]?$/ || substr(port, 2) + 0 < 1 || substr(port, 2) + 0 > 65535)) ok = 0
+      if (!ok) { bad("no such host or port"); next }
+      if (path !~ /^[A-Za-z0-9\/._~-]*$/) { bad("path with a character other than letters, digits and / . _ ~ -"); next }
+      if (++n > max) { bad("more than " max " addresses"); next }
+      had[tolower(name)] = 1
+      print "add|" name "|" a
+    }'
+}
+
+# The machine's own list, parsed; "bad|0|REASON" when the whole file is ignored.
+web_list() {
+  local facts
+  facts=$(file_facts "$WEB_LIST") || return 0
+  if ! trusted "$facts" regular; then
+    facts=$(untrusted_reason "$facts"); echo "bad|0|${facts#registration }"
+  elif [ "$(stat -c %s -- "$WEB_LIST")" -gt "$WEB_FILE_MAX" ]; then echo "bad|0|larger than $WEB_FILE_MAX bytes"
+  else parse_web_list < "$WEB_LIST"
+  fi
+}
+
+# The "bad" lines of web_list on stdin, as people read them.
+web_list_faults() {
+  awk -F'|' '$1 != "bad" { next } $2 == 0 { print "ignored: " $3; next } { print "line " $2 ": " $3 }'
+}
+
+# note_web_list PARSED: tells the journal once per change of the machine's own list what is wrong
+# in it. That is not worth a mail from cron. The file as it was then is kept in STATE_DIR, and
+# where that can't be written nothing is told, or it would be told again in every run.
+note_web_list() {
+  local file="$STATE_DIR/web_list" now last="" tmp faults
+  now=$(stat -c '%d %i %u %a %s %y %z' -- "$WEB_LIST" 2>/dev/null) || { rm -f "$file"; return 0; }
+  if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
+  [ "$now" != "$last" ] || return 0
+  tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
+  if ! printf '%s\n' "$now" > "$tmp" || ! mv -fT "$tmp" "$file"; then rm -f "$tmp"; return 0; fi
+  faults=$(web_list_faults <<<"$1" | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
+  [ -z "$faults" ] || limited 5 systemd-cat -t stix -p warning printf '%s\n' "$WEB_LIST: $faults" > /dev/null || true
+}
+
+# web_table: the search's lines and those of the machine's own list on stdin -> the web_N_* keys.
+# A program without a result is one that the search hung at: unknown.
+web_table() {
+  awk -F'|' -v max="$WEB_MAX" '
+    function set(name, address, note,    k) {
+      if (address != "" && (length(address) > 200 || address !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/)) { address = ""; note = "unknown" }
+      k = tolower(name)
+      if (!(k in at)) { at[k] = ++n; names[n] = name }
+      addresses[at[k]] = address; notes[at[k]] = note
+    }
+    $1 == "seen" { set($2, "", "unknown") }
+    $1 == "none" { gone[tolower($2)] = 1 }
+    $1 == "is" { set($2, $3, $4) }
+    $1 == "home" { home[++homes] = $2; ha[homes] = $3; hn[homes] = $4 }
+    $1 == "unfinished" { unfinished = 1 }
+    $1 == "add" { add[++adds] = $2; aa[adds] = $3 }
+    $1 == "hide" { gone[tolower($2)] = 1 }
+    END {
+      for (i = 1; i <= homes; i++) {
+        who = home[i]; gsub(/[^A-Za-z0-9._-]/, "?", who)
+        set(homes == 1 && !unfinished ? "Syncthing" : "Syncthing (" substr(who, 1, 20) ")", ha[i], hn[i])
+      }
+      if (unfinished) set("Syncthing", "", "unknown")
+      for (i = 1; i <= adds; i++) { by_hand[tolower(add[i])] = 1; set(add[i], aa[i], "hand") }
+      for (i = 1; i <= n; i++) {
+        k = tolower(names[i])
+        if ((k in gone) && !(k in by_hand)) continue
+        # The own list has room first.
+        if (!(k in by_hand) && ++shown > max - adds) continue
+        out++
+        printf "web_%d_name=%s\nweb_%d_addr=%s\n", out, names[i], out, addresses[i]
+        if (notes[i] != "") printf "web_%d_note=%s\n", out, notes[i]
+      }
+    }'
+}
+
+# probe_web HUB IPS: the web_N_* lines, after WEB_SECONDS at most.
+probe_web() {
+  local hub="$1" first="${2%% *}" start=$SECONDS left self="${BASH_SOURCE[0]}" found="" homes="" own list
+  [ "$first" != unknown ] || first=""
+  list=$(web_list) || list=""
+  note_web_list "$list"
+  # `guarded`, not `run`: a search that hangs is no CHECK.
+  found=$(guarded web services "$WEB_SECONDS" bash "$self" --web-services "$hub" "$first") || true
+  case $'\n'"$found" in
+    *$'\nhomes|'*)
+      own=$(awk -F'|' '$1 == "own" { print $2; exit }' <<<"$found")
+      left=$((WEB_SECONDS - (SECONDS - start))); [ "$left" -ge 1 ] || left=1
+      homes=$(guarded web homes "$left" bash "$self" --web-homes "$own") || true
+      case $'\n'"$homes" in *$'\nend|'*) ;; *) homes+=$'\n''unfinished|' ;; esac ;;
+  esac
+  printf '%s\n' "$found" "$homes" "$list" | web_table
+}
+
 # --- config and delivery -------------------------------------------------------
 
 # Read STIX_* settings without executing the file.
@@ -1031,6 +1459,8 @@ main() {
     hung=$(probes_hung)
     [ -z "$hung" ] || kv probes_hung "$hung"
     probe_apps
+    # Whatever goes wrong in there, the report is worth more.
+    if [ "$STIX_ROLE" = hub ]; then probe_web "" "$ips" || true; else probe_web "$STIX_HUB_HOST" "$ips" || true; fi
     kv history_count "$history_count"
     [ -z "$history_old" ] || printf '%s\n' "$history_old"
     kv end 1
@@ -1049,5 +1479,12 @@ main() {
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
-  main "$@"
+  case "${1:-}" in
+    # For probe_web.
+    --web-services) web_services "$2" "$3" ;;
+    --web-homes) web_homes "$2" ;;
+    # For `stix setup node`: what is wrong in the machine's own list of web pages, if anything.
+    --check-web-list) web_list | web_list_faults ;;
+    *) main "$@" ;;
+  esac
 fi

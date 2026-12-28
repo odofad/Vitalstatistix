@@ -70,8 +70,8 @@ The help text and the About page are compiled into the binary (`share/help.txt`,
 
 Some tools the collector uses are not in the list:
 
-- `flock`, `runuser`, `setsid`: in `util-linux`, which is essential, so every Ubuntu has it and
-  lintian calls a dependency on it an error. 26.04, 26.10 and 27.04 all have the three in
+- `flock`, `runuser`, `setpriv`, `setsid`: in `util-linux`, which is essential, so every Ubuntu has it and
+  lintian calls a dependency on it an error. 26.04, 26.10 and 27.04 all have the four in
   `util-linux` itself, and the options used are old ones.
 - `awk`: the base system always has one (`base-files` needs it), normally `mawk`. The
   collector must run with `gawk` too.
@@ -89,7 +89,7 @@ Some tools the collector uses are not in the list:
   `/var/lib/stix`, `/run/stix.lock`. Leave alone, because they belong to the hub or to the
   admin's setup, not to the package:
   - `/etc/stix/` (a node's key and the hub's host key, the hub's key list, `apps.d`
-    registrations made by other packages)
+    registrations made by other packages, a server's own list `web_addresses`)
   - `/var/server-status/` (every server's file on the hub)
   - the `vitals` user and `/etc/ssh/sshd_config.d/stix.conf` (the hub's lock-down; removing
     it without the user would be the wrong half to remove)

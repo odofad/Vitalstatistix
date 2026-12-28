@@ -470,6 +470,10 @@ copy in /usr/share/doc/stix/examples/.
     /usr/lib/stix/collect_vitals.sh   the collector
     /var/lib/stix/                 its last 12 reports, for the 30-minute rules
     /etc/stix/apps.d/              app health registrations
+    /etc/stix/web_addresses        optional, written by you: web pages to add, correct or hide in
+                                   what this server reports, such as `Router = http://10.0.0.1`,
+                                   or `CUPS = hide`. `sudo stix setup node` names a line that
+                                   is wrong, and so does `journalctl -t stix`
 
   On the hub
     /var/server-status/files/      one NAME.vitals file per server
