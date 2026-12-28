@@ -216,6 +216,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// Under cron the third high sample raises CPU, 20 minutes after the first, and the start is
+    /// that first one. So when the line comes the problem is 20 minutes old, not 30.
+    #[test]
+    fn cpu_begins_with_the_first_high_sample() {
+        let load = |samples: &[(i64, &str)]| starts(&file(key::LOAD, samples, &[(key::NPROC, "1")]));
+        assert_eq!(load(&[(0, "3.1"), (10, "2.6"), (20, "0.4")]), [], "two are not enough");
+        let cpu = |ago| [(ProblemKind::Cpu, String::new(), Some(ago))];
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6"), (30, "0.4")]), cpu((20, false)), "18:20 says 18:00");
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6"), (30, "2.1"), (40, "2")]), cpu((30, false)));
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6")]), cpu((20, true)), "nothing older");
+    }
+
     /// A hand-made file can hold hundreds of samples; the collector keeps 12.
     #[test]
     fn only_the_newest_samples_count() {

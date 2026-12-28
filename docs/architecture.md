@@ -40,6 +40,7 @@ last line end=1              vitals                                       dashbo
 | `clock.rs` | UTC parsing and local-time display without a date library |
 | `since.rs` | when a problem began, from the samples in its server's file; the time in a log line |
 | `setup.rs` | `setup hub`, `setup node`, `setup client`, `hub add-key`, `hub forget` |
+| `smart.rs` | what `setup node` says about the service that comes with smartmontools |
 | `sshkey.rs` | ed25519 key and label checks; key-list lines |
 | `cmd.rs` | runs external tools: argument lists, timeouts, process-group kill, one-line errors |
 | `error.rs` | error kinds and context |
@@ -76,7 +77,8 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
 4. Every cached server is judged: state from the file's age, problems from its values and
    history, CLOCK from its timestamp against its arrival (or from a file dated in the
    future), DUPLICATE from its machine ids. A server on an `expect=` line of the config
-   that the hub doesn't list is MISSING. Ages and future dates use the hub's clock from
+   that the hub doesn't list is MISSING, and the dashboard gives it a row after the servers with
+   a file. Ages and future dates use the hub's clock from
    the probe, or this client's when the probe could not be read (a HUB line says so); a
    client clock more than 5 minutes off gets its own CLOCK line.
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they

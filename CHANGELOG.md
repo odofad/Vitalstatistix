@@ -28,8 +28,9 @@ Updating
 Watching
 - New problem MISSING: list the servers you expect in `~/.config/stix/config`, one
   `expect=NAME` line each, and stix says when one has no file on the hub. Without such lines
-  nothing changes. `stix setup client` run again keeps these lines and your comments. In the
-  Servers pane such a server has a row of its own after the others, in yellow; it isn't counted.
+  nothing changes. `stix setup client` run again leaves these lines and your comments where they
+  are and changes only `hub=` and `user=`. In the Servers pane such a server has a row of its
+  own after the others, in yellow; it isn't counted.
 - The time beside a problem is when it began, not when stix first looked: it comes from the
   server's own reports of the last two hours, so a client that was off all night no longer says
   "since" this morning. "<15:46" means that it was there at 15:46 already, and stix can't
@@ -56,6 +57,10 @@ Watching
 - A domain name such as `DOM\user` is shown whole as the last login.
 - A server whose report is dated in the future no longer counts as fresh: it is stale, with
   a CLOCK line, and OFFLINE when that date hasn't changed for 35 minutes.
+- CPU, MEM and GPU no longer say "for 30 min", which was often wrong: they show after 20 minutes.
+  The dashboard and the log say since when. `stix status`, and so a mail from cron, no longer
+  says how long. A problem that is open during the update stays the same one.
+- A machine with one core has "1 core" in its CPU line, where it said "1 cores".
 - When the hub's clock can't be read, a HUB line says that ages use this computer's clock.
 - On a slow connection a check uses what did arrive, and one HUB line says how many servers
   were not copied. Those go first next time, and keep the state last shown for up to half an
@@ -123,6 +128,9 @@ Using it
   same computer that hangs in its check, and something that the copying had started and that
   lives on. For the first, `stix status` and the Hub box now say
   "could not check: another stix hangs" and name the process, after about two minutes.
+- When something is in the way of stix's own lock file, "could not check" says what: "it is a
+  folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
+  program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
 - While another stix checks, the dashboard says "waiting for another stix".
 - Quitting the dashboard during a check also ends the copying. Before, starting stix again at once
   could say "could not check: clearing …".
@@ -158,9 +166,10 @@ Package
   then say "not checked".
 - It brings a service of its own, which stix doesn't use. On a server with real drives its
   service also runs by itself and can mail root about a failing drive. On a real machine
-  without SMART disks that service fails, and stix shows it as UNIT. Switch it off there:
+  where `smartctl` finds no disk with SMART that service fails, and stix shows it as UNIT. Switch
+  it off there:
   `sudo systemctl disable --now smartmontools`, then
-  `sudo systemctl reset-failed smartmontools`.
+  `sudo systemctl reset-failed smartmontools`. `stix setup node` says so where it is certain.
 
 ## 0.1.4 — smaller findings from the 0.1.3 test run (December 2026)
 

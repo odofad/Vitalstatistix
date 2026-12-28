@@ -1,20 +1,22 @@
 # Packaging stix (for the maintainer)
 
-What the `stix` package must do, for whoever builds the `.deb` and publishes it to
-Launchpad. The release steps are in `docs/PLAN.md`, "Packaging and releasing"; this page
-is the detail. `scripts/install-from-git.sh` (development builds) is the reference:
-an installed package must leave a machine exactly as that script does.
+What the `stix` package must do, for whoever builds and publishes the `.deb`. Packages are
+built on the owner's package server; the released 0.1.4 is on Launchpad. The release steps
+are in `docs/PLAN.md`, "Packaging and releasing"; this page is the detail.
+`scripts/install-from-git.sh` (development builds) is the reference: an installed package
+must leave a machine exactly as that script does.
 
 ## The package
 
-- One binary package, `stix`, for every role (hub, node, client). Released for
-  Ubuntu 26.04 (resolute); the nightly builds it for 26.10 (stonking) too. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
-- Architecture `any`. Build with resolute's default `rustc` and `cargo` (`rust-version` is
+- One binary package, `stix`, for every role (hub, node, client). 0.1.4 was released for
+  Ubuntu 26.04 (resolute); the nightly builds for 26.04 and 26.10 (stonking). Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
+- Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
   1.89).
 - The only crate dependency is ratatui 0.30, which brings 81 crates in all (default features off, only `crossterm`)
-  (`share/third-party.txt`). Launchpad builds offline: vendor them into the source
-  (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`) and build with
-  `cargo build --release --offline --locked`.
+  (`share/third-party.txt`). The build is
+  `cargo build --release --offline --locked`, so the source must have them vendored
+  (`cargo vendor`, plus the `.cargo/config.toml` that points at `vendor/`). Neither is in git.
+  Whether that is still done by hand is not settled (`docs/PLAN.md`, "Each release").
 
 ## Installed files
 
@@ -103,7 +105,7 @@ The testbed bot can run these against the package as it ran them against the git
 2. The three files are in place with the modes above; `/etc/default/stix` does not exist on
    a fresh machine; the cron job runs and does nothing until setup.
 3. The phase 3 setup tests (P3-01 is replaced by the build's own tests) and the security
-   retest's Part B pass on machines installed from the PPA.
+   retest's Part B pass on machines that installed the package.
 4. Upgrading from one package version to the next keeps `/etc/default/stix`, `/etc/stix/`
    and `/var/lib/stix/` as they were, and asks nothing.
 5. `apt purge stix` on a node removes exactly the purge list above.

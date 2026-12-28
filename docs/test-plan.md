@@ -37,7 +37,7 @@ A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in 
 
 It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
 
-Stix targets Ubuntu 26.04 (resolute), the release of the first four VMs.
+Stix is released for Ubuntu 26.04 (resolute), the release of the first four VMs. The nightly builds it for 26.04 and 26.10.
 
 ## Phase gates
 
@@ -218,7 +218,7 @@ command again; nothing from a file or an argument is executed.
 | MU-23 | A flooding file (audit A-S3) | a generated server file near 64 KB with 300 failed units and 30 apps of 10 long records: at most 20 UNIT lines plus one "and N more", at most 80 APP lines; the log grows by a bounded amount per check |
 | MU-24 | A damaged log (audit A-M5) | `printf 'x\xc3' >> ~/.local/state/stix/problems.log`, two checks: no second header, nothing logged twice; then cause one new problem: its line is on a line of its own and `stix` shows it in the log; a log whose first line is replaced: `stix status` rc 3 naming the file, the file untouched |
 | MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
-| MU-26 | Quick runs are not half an hour | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU … for 30 min` appears; stop the load: it clears on the next report |
+| MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`since` or `before` a time); stop the load: it clears on the next report |
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
@@ -228,9 +228,9 @@ MISSING, CHECK, a `/home` disk of its own, and the wider count of failed logins 
 
 | ID | Test | Pass when |
 |---|---|---|
-| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` is not in the Servers pane; `expect=sillyserver1`, which has a file, adds nothing. (Planned: a row for the expected server in the Servers pane, after the servers that have files and not counted as a server. A step for it will be added when that lands.) |
+| AD-01 | An expected server without a file (`silly_client`) | with `expect=ghost1` in the client config: `MISSING  ghost1  no file on the hub`, exit 1, the server count unchanged; on the dashboard MISSING is yellow and `ghost1` has a row in the Servers pane after the servers with a file: its name and `no file on the hub` in the same yellow, a dash for everything else, and not counted in the pane's title; Enter, `d` and `p` on it open nothing and say `ghost1 has no file on the hub`; `expect=sillyserver1`, which has a file, adds nothing |
 | AD-02 | MISSING resolves and comes back (`silly_hub`, `silly_client`) | once `ghost1.vitals` is on the hub the line is gone and the log has one `resolved` MISSING line; after the file is removed MISSING is back |
-| AD-03 | `setup client` again (`silly_client`) | on a client already set up, with a comment and `expect=` lines added to its config: exit 0, `kept its comments and expect= lines`; the comment and every `expect=` line are still there, in the same order |
+| AD-03 | `setup client` again (`silly_client`) | on a client already set up, whose config has comments, `expect=` lines, a blank line and indents around `hub=` and `user=`, and other values for those two: exit 0, `kept its comments and expect= lines`; only the values of `hub=` and `user=` have changed, where they stand, and every other line is as it was |
 | AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (yellow on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
 | AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
 | AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
@@ -247,7 +247,7 @@ A network `/home` is not tested: no machine here has one.
 
 ### Phase 6 · Release (outline)
 
-Each build is uploaded to `ppa:odofad/stable` and tested on the testbed from there (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting.
+Each release is built on the owner's package server (`docs/PLAN.md`, "Each release") and tested on the testbed (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting. Which repository the testbed installs from is not settled yet.
 
 ## Rules
 

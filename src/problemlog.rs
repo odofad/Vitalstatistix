@@ -435,8 +435,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("problems.log");
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
-        let cpu1 = p(ProblemKind::Cpu, "a", "", "load 2.5 on 1 cores for 30 min");
-        let cpu2 = p(ProblemKind::Cpu, "a", "", "load 3.1 on 1 cores for 30 min");
+        let cpu1 = p(ProblemKind::Cpu, "a", "", "load 2.5 on 1 core");
+        let cpu2 = p(ProblemKind::Cpu, "a", "", "load 3.1 on 1 core");
         let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
 
         assert_eq!(record(&path, &[cpu1.clone(), unit.clone()], t).unwrap().len(), 2);
@@ -451,6 +451,23 @@ mod tests {
         assert_eq!(text.lines().count(), 4);
         assert_eq!(open_problems(&text).len(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 0.1.4 ended these texts with "for 30 min". A problem that is open across the update stays
+    /// the same one: nothing new in the log, and its start stays.
+    #[test]
+    fn an_older_text_of_an_open_problem_is_no_event() {
+        let old = "# stix-problems/1\n\
+             2026-12-27T16:00:00Z\tappeared\tCPU\ta\t-\tload 4.03 on 1 cores for 30 min\n\
+             2026-12-27T16:00:00Z\tappeared\tMEM\ta\t-\tmemory 95% used for 30 min\n\
+             2026-12-27T16:00:00Z\tappeared\tGPU\ta\t-\tGPU 91% busy for 30 min\n";
+        let now = [
+            p(ProblemKind::Cpu, "a", "", "load 3.9 on 1 core"),
+            p(ProblemKind::Mem, "a", "", "memory 95% used"),
+            p(ProblemKind::Gpu, "a", "", "GPU 91% busy"),
+        ];
+        assert_eq!(changes(old, &now, &Starts::new(), 1_798_400_000), []);
+        assert_eq!(changes(old, &now[..2], &Starts::new(), 1_798_400_000).len(), 1, "and it still ends once");
     }
 
     /// Regression for test report phase4-c77c696, P4-06: an unreachable hub
@@ -487,7 +504,7 @@ mod tests {
         let path = dir.join("problems.log");
         let t = UNIX_EPOCH + Duration::from_secs(1_797_594_000);
         let unit = p(ProblemKind::Unit, "a", "x.service", "x.service failed");
-        let cpu = p(ProblemKind::Cpu, "a", "", "load 3 on 1 cores for 30 min");
+        let cpu = p(ProblemKind::Cpu, "a", "", "load 3 on 1 core");
         record(&path, &[unit.clone(), cpu], t).unwrap();
         record(&path, std::slice::from_ref(&unit), t).unwrap();
         assert_eq!(entries(&path).unwrap().len(), 3);

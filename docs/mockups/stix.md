@@ -83,9 +83,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
 │   ! FAIL2BAN  gw02      3 addresses banned                             17:05 ││   build01      ✓ fresh    17:29   3 min ago                        │
 │   ! CLOCK     build01   clock 7 min ahead of the hub's                 17:00 ││   Address      10.8.0.31                                           │
-│   ! CPU       build01   load 19.5 on 8 cores for 30 min                17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02                │
-│   ! MEM       build01   memory 93% used for 30 min                     17:00 ││   Upgraded     14 Dec 2026                                         │
-│   ! GPU       ai01      GPU 91% busy for 30 min                        17:00 ││                                                                    │
+│   ! CPU       build01   load 19.5 on 8 cores                           17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02                │
+│   ! MEM       build01   memory 93% used                                17:00 ││   Upgraded     14 Dec 2026                                         │
+│   ! GPU       ai01      GPU 91% busy                                   17:00 ││                                                                    │
 │                                                                              ││   media01      ✓ fresh    17:29   3 min ago                        │
 │                                                                              ││   Address      10.8.0.40  192.168.1.60                             │
 │                                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48                │
@@ -165,8 +165,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                                                         │
 │ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                                              │
 │      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                                                           │
-│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                                                           │
-│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy                                                                                      │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy                                                                                      │
 │ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                                              │
 │ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                                              │
 │ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                                               │
@@ -212,8 +212,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                                                         │
 │ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                                              │
 │      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                                                           │
-│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                                                           │
-│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                                                           │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy                                                                                      │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy                                                                                      │
 │ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                                              │
 │ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                                              │
 │ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                                               │
@@ -271,9 +271,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
 │   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   build01      ✓ fresh    17:29   3 min ago          │
 │   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.31                             │
-│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
-│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Upgraded     14 Dec 2026                           │
-│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││                                                      │
+│   ! CPU       build01   load 19.5 on 8 cores           17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
+│   ! MEM       build01   memory 93% used                17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy                   17:00 ││                                                      │
 │                                                              ││   media01      ✓ fresh    17:29   3 min ago          │
 │                                                              ││   Address      10.8.0.40  192.168.1.60               │
 │                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
@@ -341,8 +341,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ 17 Dec 2026 16:50  ZFS      dl385    ✖ APPEARED  a ZFS pool is not healthy                                           │
 │ 17 Dec 2026 16:58  OFFLINE  nas01    ✖ APPEARED  no vitals for 36 min                                                │
 │      before 16:40  UNIT     media01  ! APPEARED  jellyfin.service failed                                             │
-│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy for 30 min                                             │
-│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy for 30 min                                             │
+│ 17 Dec 2026 15:20  GPU      ai01     ✓ RESOLVED  GPU 91% busy                                                        │
+│ 17 Dec 2026 14:02  GPU      ai01     ! APPEARED  GPU 91% busy                                                        │
 │ 17 Dec 2026 11:48  STALE    pve02    ✓ RESOLVED  no vitals for 16 min                                                │
 │ 17 Dec 2026 11:22  STALE    pve02    ! APPEARED  no vitals for 16 min                                                │
 │ 16 Dec 2026 23:40  UNIT     media01  ✓ RESOLVED  plex.service failed                                                 │
@@ -476,9 +476,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   ! LOGINS    gw02      14 failed SSH logins in the last hour          17:05 ││                                                                    │
 │   ! FAIL2BAN  gw02      3 addresses banned                             17:05 ││                                                                    │
 │   ! CLOCK     build01   clock 7 min ahead of the hub's                 17:00 ││                                                                    │
-│   ! CPU       build01   load 19.5 on 8 cores for 30 min                17:00 ││                                                                    │
-│   ! MEM       build01   memory 93% used for 30 min                     17:00 ││                                                                    │
-│   ! GPU       ai01      GPU 91% busy for 30 min                        17:00 ││                                                                    │
+│   ! CPU       build01   load 19.5 on 8 cores                           17:00 ││                                                                    │
+│   ! MEM       build01   memory 93% used                                17:00 ││                                                                    │
+│   ! GPU       ai01      GPU 91% busy                                   17:00 ││                                                                    │
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
 │                                                                              ││                                                                    │
@@ -605,9 +605,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
 │   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   nas01        ✖ offline  16:45   47 min ago         │
 │   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.16                             │
-│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Up           —         Login  admin  15 Dec 10:00  │
-│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Upgraded     14 Dec 2026                           │
-│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││                                                      │
+│   ! CPU       build01   load 19.5 on 8 cores           17:00 ││   Up           —         Login  admin  15 Dec 10:00  │
+│   ! MEM       build01   memory 93% used                17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy                   17:00 ││                                                      │
 │                                                              ││   backup02     ✖ offline  02:32   15 h ago           │
 │                                                              ││   Address      10.8.0.18                             │
 │                                                              ││   Up           —         Login  none                 │
@@ -650,9 +650,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││   Upgraded     14 Dec 2026                           │
 │   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││                                                      │
 │   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   media01      ✓ fresh    17:29   3 min ago          │
-│   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ││   Address      10.8.0.40  192.168.1.60               │
-│   ! MEM       build01   memory 93% used for 30 min     17:00 ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
-│   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! CPU       build01   load 19.5 on 8 cores           17:00 ││   Address      10.8.0.40  192.168.1.60               │
+│   ! MEM       build01   memory 93% used                17:00 ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│   ! GPU       ai01      GPU 91% busy                   17:00 ││   Upgraded     14 Dec 2026                           │
 │                                                              ││                                                      │
 │                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
 │                                                              ││   Address      10.8.0.55                             │
@@ -687,9 +687,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ║   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ║│                                                      │
 ║   ! FAIL2BAN  gw02      3 addresses banned             17:05 ║│   build01      ✓ fresh    17:29   3 min ago          │
 ║   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ║│   Address      10.8.0.31                             │
-║   ! CPU       build01   load 19.5 on 8 cores for 30 m… 17:00 ║│   Up           5d 1h     Login  ci     17 Dec 17:02  │
-║   ! MEM       build01   memory 93% used for 30 min     17:00 ║│   Upgraded     14 Dec 2026                           │
-║   ! GPU       ai01      GPU 91% busy for 30 min        17:00 ║│                                                      │
+║   ! CPU       build01   load 19.5 on 8 cores           17:00 ║│   Up           5d 1h     Login  ci     17 Dec 17:02  │
+║   ! MEM       build01   memory 93% used                17:00 ║│   Upgraded     14 Dec 2026                           │
+║   ! GPU       ai01      GPU 91% busy                   17:00 ║│                                                      │
 ║                                                              ║│   media01      ✓ fresh    17:29   3 min ago          │
 ║                                                              ║│   Address      10.8.0.40  192.168.1.60               │
 ║                                                              ║│   Up           41d 2h    Login  admin  16 Dec 21:48  │

@@ -15,7 +15,8 @@ Sections 1–21 use the same numbers and titles as the Magvault rulebook, so a r
 - `clippy.toml`: `too-many-lines-threshold = 100`, `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`.
 - `[lints.clippy]` in `Cargo.toml`: `too_many_lines`, `unwrap_used`, `fn_params_excessive_bools` set to `warn`.
 - Edition 2021 and `rust-version = "1.89"`, the same as Magvault (ratatui 0.30 needs 1.88). Document both in the README.
-- Stix targets Ubuntu 26.04 (resolute) only. Launchpad builds with resolute's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
+- The hub and servers run Ubuntu 26.04 (resolute) only. Desktops may run 26.04 or the newest interim release, 26.10 (stonking) today. So the package must build and pass its tests on both, and every collector reading must be right on both.
+- The build uses each release's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
 
 ## 2. Project Structure
 
@@ -28,11 +29,13 @@ src/
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # stix setup hub|node|client, stix hub add-key|forget
+  smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
   since.rs         # when a problem began, from the samples (§17)
   status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # client config and paths, check lock, cache, last good copy
+  config.rs        # what stands where the client's config belongs, and its text
+  fetch.rs         # client config lines and paths, check lock, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
   future.rs        # how long each file date in the future has been seen
@@ -109,7 +112,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Every fixture is a real collector output, saved from a run, not hand-written.
 - One focused test that would have caught a real bug beats broad happy-path coverage. A regression test for every bug found on a real machine.
 - Poll instead of fixed sleeps. Test doubles are labelled as such.
-- The collector: `shellcheck` clean, and a run on two resolute machines before a release.
+- The collector: `shellcheck` clean. Before a release it runs on two 26.04 machines and on one with the newest interim release (26.10 today), and its readings are compared with what the machine itself shows.
 
 ## 8. Change & Extensibility
 
@@ -129,7 +132,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `systemctl is-failed`, `smartctl --scan` and `-i` (setup node); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.
@@ -141,7 +144,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Ratatui (with its crossterm backend), 0.30, the same as Magvault. Nothing else unless it clearly earns its place.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
-- Crates are vendored for the Launchpad build (§23).
+- Crates are vendored for the package build (§23).
 
 ## 12. Data Integrity
 
@@ -252,10 +255,10 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 ## 23. Packaging & Releases (Stix-only)
 
-- `debian/changelog` is committed before every `dput`, so GitHub always matches the PPA.
-- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`.
-- Every release goes to `ppa:odofad/stable`. The testbed installs it from there and passes its checks before any real machine upgrades.
-- Each upload is tagged (`debian/<version>`).
+- `debian/changelog` is committed before every package build, so git always matches the published package.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. Whether they are still vendored by hand is not settled yet.
+- Every release follows "Each release" in `docs/PLAN.md`: built from `main` on the owner's package server, started by hand by the maintainer. The testbed installs it and passes its checks before any real machine upgrades. Which repository the testbed installs from is not settled yet.
+- Each release is tagged (`debian/<version>`).
 
 ---
 

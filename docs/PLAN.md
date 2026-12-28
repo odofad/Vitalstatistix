@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.4). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5-rc.1, a release candidate; 0.1.4 is the latest release). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.4 from `ppa:odofad/stable` passed its upgrade test on the testbed on 20 December 2026 and is tagged; installing it on every real machine is what remains. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -129,7 +129,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | MEM | `mem_used_pct` > 90 in the same samples | any is under |
 | GPU | `gpu_util` > 80 in the same samples | any is under |
 
-The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not half an hour. A file whose history doesn’t reach 18 minutes back raises none of them.
+The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not 20 minutes. A file whose history doesn’t reach 18 minutes back raises none of them.
 | UNREADABLE | file missing `end=1` or a required key for two fetches in a row | a good file arrives |
 | CLOCK | the file's `timestamp` is more than 5 minutes from when it arrived on the hub (its modification time): the server's clock is off. Or the file itself is dated more than 5 minutes ahead of the hub's clock; then only that is said, once (`file dated 12 min in the future`) | within 5 minutes; for a file dated in the future, when one with a sane date arrives |
 | DUPLICATE | the file's `machine_id` came back after another one within the last 24 hours: two machines share a hostname and take turns writing one file (one change alone is a reinstall) | 24 hours with no change back |
@@ -149,7 +149,7 @@ Updates available is not a problem; its line in the Servers pane says “! updat
 - An app's problem lines keep the order the app wrote them in (most serious first); otherwise problems are ordered by kind, then server. Every list of current problems, `stix status` included, has the serious ones (✖) before the warnings (!); in the problem log the order is by kind alone.
 - A problem's identity is its kind, its server and a stable subject: the unit name for UNIT, the app and record text for APP, nothing for the others. Changing numbers (load, counts, minutes) are in its detail, not its identity, so the problem log records one appearance and one resolution, not one per fetch.
 - The problem log (`~/.local/state/stix/problems.log`) starts with the line `# stix-problems/1` and holds one tab-separated line per event: UTC time, `appeared` or `resolved`, kind, server, subject (or `-`), detail. The lines stay in the order in which things were noticed; an open problem's line is never rewritten.
-- **When a problem began.** For ZFS, SMART, DISK (root and home), UNIT (each unit), LOGINS, CPU, MEM and GPU the `appeared` time comes from the samples in the server's file, so a client that was away doesn't say "since I looked": it is the earliest sample of the unbroken run, ending now, in which the rule's limit is passed. Only the newest 12 samples count, the two hours that the collector keeps. A sample without the value, or more than 15 minutes between two samples, ends the run. The start is exact only when the sample just before the run says that the problem wasn’t there, and is at most 15 minutes older. Otherwise (a gap, an `unknown` or empty value, no older sample) the problem may be older: the time is written with `<=` before it. The Problems pane shows that under SINCE as "<16:40", and an exact start as "16:40", for up to 24 hours, also across midnight; then as "by 26 Dec" and "26 Dec"; the log page as "before 16:40" for today, else "before 26 Dec 2026 16:40". An exported log always has the date. When a problem is raised doesn't change: CPU, MEM and GPU still need their 30 minutes, and then began at the first sample over the limit.
+- **When a problem began.** For ZFS, SMART, DISK (root and home), UNIT (each unit), LOGINS, CPU, MEM and GPU the `appeared` time comes from the samples in the server's file, so a client that was away doesn't say "since I looked": it is the earliest sample of the unbroken run, ending now, in which the rule's limit is passed. Only the newest 12 samples count, the two hours that the collector keeps. A sample without the value, or more than 15 minutes between two samples, ends the run. The start is exact only when the sample just before the run says that the problem wasn’t there, and is at most 15 minutes older. Otherwise (a gap, an `unknown` or empty value, no older sample) the problem may be older: the time is written with `<=` before it. The Problems pane shows that under SINCE as "<16:40", and an exact start as "16:40", for up to 24 hours, also across midnight; then as "by 26 Dec" and "26 Dec"; the log page as "before 16:40" for today, else "before 26 Dec 2026 16:40". An exported log always has the date. When a problem is raised doesn't change: CPU, MEM and GPU still need every sample of the last 18 minutes, and then began at the first sample over the limit.
   - The time is never earlier than the last time the same problem was resolved, nor later than the check. If the server's clock is more than 5 minutes off, or can't be told, the check's own time is used, as for every other kind. A resolved line always has the check's time.
 
 ## Hub
@@ -244,8 +244,8 @@ Each machine is set up where it stands. Passwords are only ever typed into `ssh`
 | Command | Run on | Does |
 | --- | --- | --- |
 | `sudo stix setup hub` | hub | creates `vitals`, the chroot `/var/server-status` with `files/` inside, and an empty root-owned `/etc/stix/authorized_keys/vitals`; writes `stix.conf`, checks it with `sshd -t` (and puts the old one back if that fails), reloads sshd; sets `STIX_ROLE=hub`; runs the collector once; prints the hub's host key fingerprint |
-| `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; runs the collector once to prove delivery |
-| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; run again it keeps the `expect=` lines and the comments, or stops before it changes anything: at a line it doesn’t know, or at a config that is a pipe, a device, a folder with something in it, or a link to anything but the user’s own file, in a folder they can write. A link to such a file stays, and the file behind it is written. `stix status` and the dashboard refuse the same things in the same words, with two differences, because they only read: the folder doesn’t matter, and the file behind a link may also be root’s, for a config that is managed centrally |
+| `sudo stix setup node` | each node | asks for the hub address and an admin user there; fetches the hub's host key and asks you to confirm its fingerprint; saves it to `/etc/stix/known_hosts`; creates `/etc/stix/node_key`; registers it on the hub; sets `STIX_ROLE=node` and `STIX_HUB_HOST`; says how to switch off the service of smartmontools, when that has failed and `smartctl` says for certain that no disk here has SMART (setup doesn’t do it itself); runs the collector once to prove delivery |
+| `stix setup client` | each client, as your normal user | the same, with the key, `known_hosts` and `config` in `~/.config/stix/`; ends with a test pull into `~/.cache/stix/`; run again it changes only the `hub=` and `user=` lines, where they stand, or stops before it changes anything: at a line it doesn’t know, or at a config that is a pipe, a device, a folder with something in it, or a link to anything but the user’s own file, in a folder they can write. A link to such a file stays, and the file behind it is written. `stix status` and the dashboard refuse the same things in the same words, with two differences, because they only read: the folder doesn’t matter, and the file behind a link may also be root’s, for a config that is managed centrally |
 | `sudo stix hub add-key '<key>' <label>` | hub | adds or replaces one `restrict` line in `/etc/stix/authorized_keys/vitals` |
 | `sudo stix hub forget <name>` | hub | removes a retired server's file and its `node-<name>` key, so it drops off every client and can't report again; refuses the hub's own name; safe to repeat |
 
@@ -259,7 +259,7 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role, released to `ppa:odofad/stable` for Ubuntu 26.04 (resolute). The nightly also builds for 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's own package server, which has an experimental and a stable repository, and are no longer uploaded by hand. The released 0.1.4 is on Launchpad, `ppa:odofad/stable`, for Ubuntu 26.04 (resolute); stix is not in the server's stable repository yet. The nightly builds for 26.04 and 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
@@ -271,30 +271,39 @@ One package, `stix`, for every role, released to `ppa:odofad/stable` for Ubuntu 
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
 
-Launchpad builds offline, so the Rust crates are vendored into the upload (`cargo vendor`) and built with `cargo build --release --offline --locked`. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses resolute's default `rustc` and `cargo` (rulebook §1).
+The package build uses no network for crates (`cargo build --release --offline --locked`), so they must be vendored into the source (`cargo vendor`). `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses each release's default `rustc` and `cargo` (rulebook §1).
 
 **Each release**
 
 1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
-2. `cargo vendor`, then `debuild -S` (`docs/packaging.md`, Build details).
-3. `dput ppa:odofad/stable`. The maintainer does this by hand, from `main`.
-4. The testbed installs the build from stable and runs its checks (`docs/packaging.md`).
+2. Merge `dev2` into `dev` and publish `main` from it (`DEVELOPMENT.md`).
+3. The maintainer starts the stable build on the package server, by hand. It builds `main` and
+   publishes to the server's stable repository; nothing else starts it.
+4. The testbed installs the build and runs its checks (`docs/packaging.md`).
    Only when they pass do real machines (such as RTMPRelay) upgrade.
 5. Tag the commit, e.g. `debian/0.1.2-1`.
+
+Not settled yet:
+
+- whether 0.1.5 also goes to Launchpad (undecided);
+- whether the crates are still vendored by hand, or by the package server's build;
+- which Ubuntu releases the stable build is for;
+- which repository the testbed installs from in step 4;
+- how machines that have 0.1.4 from Launchpad move to the package server.
 
 **The nightly** (since 27 Dec 2026)
 
 A timer outside this repository clones `dev` every night, builds it for resolute and stonking and
-publishes it to the experimental PPA only. It builds only when `dev` has moved since the last
-nightly that worked.
+publishes it to the package server's experimental repository only. It builds only when `dev` has
+moved since the last nightly that worked.
 
 - What goes into `dev` must build as a package, with every test.
-- A package whose version is there already is not replaced. A merge into `dev` that should reach
-  experimental needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
+- A package whose version is there already is not replaced: the build isn't published, and is
+  tried again the next night. A merge into `dev` that should reach experimental needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
   `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
   of them are lower than `0.1.5-1~resolute1`.
 
-To install on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
+To install the released 0.1.4 on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. The README and the help give these lines until stix is in the package server's stable repository. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
 ## Build phases
 
@@ -306,7 +315,7 @@ The file format and the collector come first because everything else reads them;
 3. Setup commands, built from git         gate: hub and 2 nodes report for 24 h, no gaps
 4. Client core: parse, state, problems    gate: fixture tests pass for every problem type
 5. TUI screens and keys                   gate: matches the mockups, runs on the live hub
-6. Package and release via the PPA        gate: the stable .deb on every machine
+6. Package and release                    gate: the stable .deb on every machine
 ```
 
 Phase 4 can start alongside phase 3 once the phase 1 fixtures exist.
@@ -383,6 +392,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.4: the open findings from the `a6e7af1` run fixed (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule, now judged by time); its testbed run is MU-03, 08, 09, 10, 17, 24 and 26
 - [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
 - [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
+- [ ] 0.1.5: the first stable build on the package server ("Each release" above, with what is not settled yet)
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 

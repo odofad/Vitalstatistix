@@ -47,17 +47,20 @@ version line can only change by changing that line, together with its readers an
 
 ## Client config — `~/.config/stix/config`
 
-- **Writer:** `stix setup client`. **Reader:** `src/fetch.rs`. Mode 600.
+- **Writer:** `stix setup client`. **Reader:** `src/config.rs` (the file),
+  `src/fetch.rs` (its lines). Mode 600.
 - A regular file. It may be a link to one of the user's own: setup writes that file and keeps the
-  link. At most 1 MB. A pipe or a device is refused without being opened; so is, by setup, a link to nothing or
-  to another user's file, and a folder with something in it.
+  link. At most 1 MB. A pipe or a device is refused at once; so are a link to nothing or to
+  another user's file, and a folder with something in it. The checks, which only read, also take
+  a link to a file of root's.
 - `hub=<address>` (required) and `user=<user>` (default `vitals`). Blank lines and `#` comments
   are allowed; any other line is an error.
 - `expect=<server>`, optional, any number of them: a server that should have a file on the hub
   (`docs/PLAN.md`, MISSING). A name is `[A-Za-z0-9._-]`, at most 64 characters, not starting with
   `.` or `-`; another one is an error, the same one twice counts once. Written by the operator;
-  `stix setup client` keeps these lines and the `#` comments, in their order; `hub=` and `user=`
-  go to the top, and blank lines and indents are dropped. It changes nothing when the file can't
+  `stix setup client` changes only the values of `hub=` and `user=`, where they stand (all of
+  them, should one be there twice; the last one counts), and adds at the end what isn't there
+  yet. Every other line stays as it is. It changes nothing when the file can't
   be read (its mode, or not UTF-8) or has a line that is no good or not known, and names the file
   and the line. stix up to 0.1.4 refuses a config that has them.
 
@@ -124,7 +127,8 @@ check.
   time per user. Not a contract.
 - 32 bytes, one line: the process id of the check that last took the lock, and when it did, in
   nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
-- Never written through a link: a symbolic or hard link in its place is removed first.
+- Never written through a link: a symbolic or hard link in its place is removed first. A folder
+  stays, also an empty one, and stix says to move it away.
 
 ## Splash marker — `$XDG_RUNTIME_DIR/stix-splash-shown`
 
