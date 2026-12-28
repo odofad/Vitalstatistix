@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use crate::clock;
+use crate::clock::{self, HubTime};
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog;
@@ -45,12 +45,12 @@ pub fn paths_from_env() -> Result<Paths> {
 /// arrived on the hub (its modification time, kept by `-get -p`). `hub_now` is the hub's
 /// clock, so this client's clock plays no part (audit A-M2). Only for a good, current
 /// copy: an unreadable server's age is from another file.
-fn skew(c: &Cached, hub_now: SystemTime) -> Option<i64> {
+fn skew(c: &Cached, hub_now: HubTime) -> Option<i64> {
     if c.unreadable.is_some() {
         return None;
     }
     let written = clock::parse_utc_iso(c.vitals.as_ref()?.get(key::TIMESTAMP)?)?;
-    let arrived = clock::epoch(hub_now) - i64::try_from(c.age.as_secs()).ok()?;
+    let arrived = clock::epoch(hub_now.0) - i64::try_from(c.age.as_secs()).ok()?;
     Some(written - arrived)
 }
 
@@ -242,7 +242,7 @@ mod tests {
             servers: Vec::new(),
             hub_error: Some(fetch::HubError::Unreachable("away".into())),
             clock_offset: None,
-            hub_now: now,
+            hub_now: HubTime(now),
             listed: None,
             warnings: Vec::new(),
         };
@@ -291,7 +291,7 @@ mod tests {
             servers: Vec::new(),
             hub_error: None,
             clock_offset: Some(0),
-            hub_now: now,
+            hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
             warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
@@ -451,7 +451,7 @@ mod tests {
             servers: vec![a],
             hub_error: None,
             clock_offset: Some(0),
-            hub_now: now,
+            hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
@@ -488,7 +488,7 @@ mod tests {
             }],
             hub_error: None,
             clock_offset: Some(0),
-            hub_now: now,
+            hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
@@ -531,7 +531,7 @@ mod tests {
             servers: vec![a],
             hub_error: None,
             clock_offset: Some(0),
-            hub_now: now,
+            hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
             warnings: Vec::new(),
         };
@@ -577,7 +577,7 @@ mod tests {
             ],
             hub_error: None,
             clock_offset: Some(0),
-            hub_now,
+            hub_now: HubTime(hub_now),
             listed: None,
             warnings: Vec::new(),
         };

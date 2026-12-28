@@ -14,7 +14,7 @@ use super::pulse::Art;
 use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
-use crate::clock::Local;
+use crate::clock::{HubTime, Local};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
 use crate::since::Since;
@@ -152,8 +152,8 @@ pub(super) fn sample() -> Check {
         })
         .collect();
     let listed = Some(listed);
-    let fetched =
-        Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now: now(), listed, warnings: Vec::new() };
+    let (offset, hub_now) = (Some(0), HubTime(now()));
+    let fetched = Fetched { servers, hub_error: None, clock_offset: offset, hub_now, listed, warnings: Vec::new() };
     Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
 }
 

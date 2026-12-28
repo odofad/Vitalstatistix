@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::clock;
+use crate::clock::{self, HubTime};
 use crate::cmd;
 use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -205,7 +205,7 @@ pub struct Fetched {
     /// The hub's clock minus this client's, in seconds, from the probe; `None` when unknown.
     pub clock_offset: Option<i64>,
     /// "Now" by the hub's clock (the client's when the offset is unknown): ages use it.
-    pub hub_now: SystemTime,
+    pub hub_now: HubTime,
     /// The servers that have a file on the hub, by its listing; `None` when it wasn't read.
     pub listed: Option<BTreeSet<String>>,
     /// What the fetch had to leave out, when it worked.
@@ -402,8 +402,8 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         }
         Pulled::Failed(why) => (Some(why), None),
     };
-    let hub_now = clock_offset.map_or(now, |off| shift(now, off));
-    let mut servers = load_cache(&paths.cache, hub_now)?;
+    let hub_now = HubTime(clock_offset.map_or(now, |off| shift(now, off)));
+    let mut servers = load_cache(&paths.cache, hub_now.0)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     if listed.is_some() {
         // Both are written in silence, and the 30- and 35-minute rules live on them.
