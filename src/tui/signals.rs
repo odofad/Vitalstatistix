@@ -1,13 +1,15 @@
 //! The signals that end stix from outside. Left alone they end it on the spot: the terminal stays
 //! as the dashboard set it, without an echo of what one types, and the tools of a check go on.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
-use std::{fs, thread};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+use std::{fs, io, thread};
 
+use ratatui::crossterm::cursor::Show;
+use ratatui::crossterm::terminal::{disable_raw_mode, LeaveAlternateScreen};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
-use signal_hook::{flag, iterator, low_level};
+use signal_hook::{iterator, low_level};
 
 use crate::cmd;
 use crate::error::{Ctx, Result};
@@ -16,14 +18,19 @@ use crate::error::{Ctx, Result};
 const ENDING: [i32; 4] = [SIGTERM, SIGHUP, SIGINT, SIGQUIT];
 /// How long stix may take to end by itself. It can't where its terminal takes no more output.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// For this long after the first signal another one doesn't count, because one end can bring two:
+/// when a terminal's window closes, both the shell and the system send SIGHUP. The dashboard needs
+/// about half of it to end by itself.
+const SAME_END: Duration = Duration::from_secs(1);
+/// How long a stix that is stuck tries to put the old screen back.
+const LAST_TRY: Duration = Duration::from_millis(500);
 
 /// Notes the first of the [`ENDING`] signals that comes.
 pub(super) struct Signals(Arc<AtomicI32>);
 
 impl Signals {
-    /// The first signal stops the tools and is noted, for the dashboard to end. After that the next
-    /// one ends stix at once, and so does [`PATIENCE`]. Not sooner, because one end can bring two
-    /// signals: when a terminal's window closes, both the shell and the system send SIGHUP.
+    /// The first signal stops the tools and is noted, for the dashboard to end. Should that not
+    /// work, the next one after [`SAME_END`] ends stix at once, and so does [`PATIENCE`].
     ///
     /// A signal that this process was started to ignore (`nohup`) stays ignored.
     ///
@@ -32,20 +39,25 @@ impl Signals {
     pub(super) fn listen() -> Result<Self> {
         let status = fs::read_to_string("/proc/self/status").unwrap_or_default();
         let ending: Vec<i32> = ENDING.into_iter().filter(|s| !ignored(&status, *s)).collect();
-        let at_once = Arc::new(AtomicBool::new(false));
-        for signal in &ending {
-            flag::register_conditional_default(*signal, at_once.clone()).ctx(|| format!("signal {signal}"))?;
-        }
         let mut signals = iterator::Signals::new(ending).ctx(|| "listening for signals".to_string())?;
         let came = Arc::new(AtomicI32::new(0));
         let note = came.clone();
         thread::spawn(move || {
             let Some(first) = signals.forever().next() else { return };
+            let from = Instant::now();
             note.store(first, Ordering::SeqCst);
             cmd::stop_all();
-            at_once.store(true, Ordering::SeqCst);
-            thread::sleep(PATIENCE);
-            end_by(first);
+            let mut last = first;
+            while from.elapsed() < PATIENCE {
+                let next = signals.pending().next();
+                if let Some(next) = next.filter(|_| from.elapsed() >= SAME_END) {
+                    last = next;
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            give_the_terminal_back();
+            end_by(last);
         });
         Ok(Self(came))
     }
@@ -62,6 +74,18 @@ impl Signals {
             end_by(signal);
         }
     }
+}
+
+/// For a stix that is stuck. The terminal's settings go first: they don't pass through its output,
+/// which may be what holds stix up. The rest does, so it gets [`LAST_TRY`] and no more.
+fn give_the_terminal_back() {
+    let (tried, done) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = disable_raw_mode();
+        let _ = ratatui::crossterm::execute!(io::stdout(), LeaveAlternateScreen, Show);
+        let _ = tried.send(());
+    });
+    let _ = done.recv_timeout(LAST_TRY);
 }
 
 fn end_by(signal: i32) {

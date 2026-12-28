@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use std::{fs, thread};
@@ -32,11 +33,14 @@ struct Seen {
     at: (usize, usize),
     /// Text of which the end is still to come.
     rest: Vec<u8>,
+    /// A program has its own screen, over the one with the shell's lines; and the cursor shows.
+    own_screen: bool,
+    cursor: bool,
 }
 
 impl Seen {
     fn new() -> Self {
-        Self { cells: vec![vec![' '; COLS]; ROWS], at: (0, 0), rest: Vec::new() }
+        Self { cells: vec![vec![' '; COLS]; ROWS], at: (0, 0), rest: Vec::new(), own_screen: false, cursor: true }
     }
 
     fn take(&mut self, bytes: &[u8]) {
@@ -65,7 +69,9 @@ impl Seen {
                     self.at = (n.next().unwrap_or(0), n.next().unwrap_or(0));
                 }
                 'J' => self.cells = vec![vec![' '; COLS]; ROWS],
-                'h' if args == "?1049" => self.cells = vec![vec![' '; COLS]; ROWS],
+                'h' if args == "?1049" => (self.cells, self.own_screen) = (vec![vec![' '; COLS]; ROWS], true),
+                'l' if args == "?1049" => self.own_screen = false,
+                end @ ('h' | 'l') if args == "?25" => self.cursor = end == 'h',
                 _ => {}
             }
             i = end + 1;
@@ -85,6 +91,8 @@ struct Sitting {
     script: Child,
     keys: ChildStdin,
     seen: Arc<Mutex<Seen>>,
+    /// The terminal takes no more output while this is set.
+    blocked: Arc<AtomicBool>,
 }
 
 impl Sitting {
@@ -117,14 +125,18 @@ impl Sitting {
             .unwrap();
         let (keys, mut out) = (script.stdin.take().unwrap(), script.stdout.take().unwrap());
         let seen = Arc::new(Mutex::new(Seen::new()));
-        let screen = seen.clone();
+        let blocked = Arc::new(AtomicBool::new(false));
+        let (screen, wait) = (seen.clone(), blocked.clone());
         thread::spawn(move || {
             let mut buf = [0; 4096];
             while let Ok(n @ 1..) = out.read(&mut buf) {
                 screen.lock().unwrap().take(&buf[..n]);
+                while wait.load(Ordering::SeqCst) {
+                    thread::sleep(Duration::from_millis(5));
+                }
             }
         });
-        Self { dir, script, keys, seen }
+        Self { dir, script, keys, seen, blocked }
     }
 
     fn press(&mut self, keys: &[u8]) {
@@ -222,10 +234,19 @@ fn the_dashboard_itself() {
             panic!("on purpose");
         });
     }
-    if role == "stuck" {
+    if role == "stuck" || role == "blocked" {
         let _signals = signals::Signals::listen().unwrap();
-        fs::write(dir.join("ready"), "").unwrap();
-        thread::sleep(WAIT);
+        let _ = run::in_terminal(|_| {
+            fs::write(dir.join("ready"), "").unwrap();
+            // Until the terminal takes no more; then this waits with the output locked.
+            let filling = if role == "blocked" { usize::MAX } else { 0 };
+            for _ in 0..filling {
+                let _ = std::io::stdout().lock().write_all(&[b'x'; 1000]);
+                fs::write(dir.join("wrote"), "").unwrap();
+            }
+            thread::sleep(WAIT);
+            Ok(())
+        });
     }
     let marker = Marker::in_folder(&dir, setup::euid().ok());
     // Only the tests of the splash have one: longer than any of them waits, or gone soon.
@@ -407,29 +428,83 @@ fn a_signal_gives_the_terminal_back() {
     }
 }
 
+/// Two signals close together are one end: the dashboard still has the time to give the terminal back.
+#[test]
+fn a_second_signal_soon_after_changes_nothing() {
+    let sit = |(gap, (first, number), second): (u64, (&str, i32), &str)| {
+        let tag = format!("{first}-{second}-{gap}");
+        let s = Sitting::down(&tag, "dashboard", "");
+        s.until("the start", |s| s.checks() == 1 && s.screen().contains("● checking"));
+        let copying = s.copying().unwrap();
+        let from = Instant::now();
+        s.signal(first);
+        thread::sleep(Duration::from_millis(gap));
+        // It may have ended already.
+        let id = fs::read_to_string(s.dir.join("pid")).unwrap();
+        let _ = Command::new("kill").args([&format!("-{second}"), &id]).stderr(Stdio::null()).status();
+        // On a very busy builder it can come so late that it counts.
+        let soon = from.elapsed() < Duration::from_secs(1);
+        let code = s.end();
+        assert!(code == (128 + number).to_string() || !soon, "{tag}: {code}");
+        assert!(!Path::new(&format!("/proc/{copying}")).exists(), "{tag}: sftp goes on");
+    };
+    let hup = if ignores(1) { ("TERM", 15) } else { ("HUP", 1) };
+    let gaps = [10, 30, 60, 100, 150, 200, 300];
+    let all = gaps.into_iter().flat_map(|gap| [(gap, ("TERM", 15), "TERM"), (gap, hup, "TERM")]);
+    let all: Vec<_> = all.map(|one| thread::spawn(move || sit(one))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
 /// Where stix can't end by itself, a second signal ends it at once, whichever it is, and without
-/// one it takes a few seconds.
+/// one it takes a few seconds. The terminal is as before also then, and where it takes no more
+/// output at least its settings are.
 #[test]
 fn a_signal_ends_a_stix_that_is_stuck() {
-    let sit = |tag, second: Option<(&str, i32)>| {
-        let s = Sitting::down(tag, "stuck", "");
+    let sit = |role: &'static str, second: Option<(&str, i32)>| {
+        let tag = format!("{role}-{}", second.map_or("one", |_| "two"));
+        let s = Sitting::down(&tag, role, "");
         wait_for(&s.dir.join("ready"));
+        if role == "blocked" {
+            s.blocked.store(true, Ordering::SeqCst);
+            let written = || fs::metadata(s.dir.join("wrote")).and_then(|m| m.modified()).ok();
+            s.until("the terminal to be full", |_| {
+                let before = written();
+                thread::sleep(Duration::from_millis(500));
+                before.is_some() && before == written()
+            });
+        }
         let from = Instant::now();
         s.signal("TERM");
-        thread::sleep(Duration::from_millis(500));
+        thread::sleep(Duration::from_millis(1500));
         assert!(!s.dir.join("code").exists(), "{tag}: the first alone doesn't end it");
         if let Some((name, _)) = second {
             s.signal(name);
         }
+        let id = fs::read_to_string(s.dir.join("pid")).unwrap();
+        s.until("stix's end", |_| !Path::new(&format!("/proc/{id}")).exists());
+        // The shell also has something to say about it.
+        s.blocked.store(false, Ordering::SeqCst);
+        let seen = s.seen.clone();
         assert_eq!(s.end(), (128 + second.map_or(15, |s| s.1)).to_string(), "{tag}");
-        from.elapsed()
+        let took = from.elapsed();
+        if role == "stuck" {
+            let old = || seen.lock().map(|s| !s.own_screen && s.cursor).unwrap();
+            while !old() {
+                assert!(from.elapsed() < WAIT, "{tag}: the shell's screen isn't back");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        assert!(second.is_some() || took >= Duration::from_secs(5), "{tag}: {took:?}");
     };
-    let alone = thread::spawn(move || sit("stuck-one", None));
-    let second = if ignores(1) { ("TERM", 15) } else { ("HUP", 1) };
     // How it ended says that it was the second.
-    sit("stuck-two", Some(second));
-    let one = alone.join().unwrap();
-    assert!(one >= Duration::from_secs(5), "{one:?}");
+    let second = if ignores(1) { ("TERM", 15) } else { ("HUP", 1) };
+    let all = ["stuck", "blocked"].into_iter().flat_map(|role| [(role, None), (role, Some(second))]);
+    let all: Vec<_> = all.map(|(role, second)| thread::spawn(move || sit(role, second))).collect();
+    for one in all {
+        one.join().unwrap();
+    }
 }
 
 /// The terminal's window is closed: the shell in it ends, and the system tells stix so.
