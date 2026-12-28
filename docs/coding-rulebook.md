@@ -29,7 +29,7 @@ src/
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
   setup.rs         # what the setup commands share: questions, name checks, writing files
-  setup/           # hub (and hub add-key|forget), account (the hub's two), join (what all share), node, client
+  setup/           # hub, keys (hub add-key|forget), account (the hub's two), login (may they log in), join (what all share), node, client
   smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
@@ -137,7 +137,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `systemctl is-failed`, `smartctl --scan` and `-i`, the collector with `--check-web-list` (setup node); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `systemctl is-failed`, `smartctl --scan` and `-i`, the collector with `--check-web-list` (setup node); the collector with `--settings` (setup hub, node and desktop); `sshd -t` and `-T`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.

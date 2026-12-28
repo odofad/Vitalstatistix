@@ -9,7 +9,7 @@ must leave a machine exactly as that script does.
 
 ## The package
 
-- One binary package, `stix`, for every role (hub, node, client). 0.1.4 was released for
+- One binary package, `stix`, for every role (hub, node, desktop, client). 0.1.4 was released for
   Ubuntu 26.04 (resolute), 0.1.5 for 26.04 and 26.10 (stonking). The nightly and the stable build are both for
   these two; the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
