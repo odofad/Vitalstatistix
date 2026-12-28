@@ -167,12 +167,10 @@ fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
     lines
 }
 
-/// The server's state in a word. Files that arrive but can't be read are no good news, however new
-/// they are; a server that is offline is that first, as in its problems.
+/// The server's state in a word; for one that can't be read, also when its newest file arrived.
 fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
-    let state = app.state(s);
-    if s.unreadable.is_none() || state == State::Offline {
-        let (mark, word) = words::state(state);
+    if !app.is_unreadable(s) {
+        let (mark, word) = words::state(app.state(s));
         return vec![vec![mark.with(word)]];
     }
     let day = |t| app.local.day(t);

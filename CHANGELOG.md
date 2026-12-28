@@ -96,7 +96,8 @@ Using it
   line says how many lines there are below.
 - When a server is offline, can't be read or was left out of a check, its readings are all grey,
   under a line such as "as of its last report, 27 Dec 2026 16:45". The state of one that can't be
-  read is "unreadable", with the time its newest file arrived, and no longer "fresh".
+  read is "unreadable", with the time its newest file arrived, and no longer "fresh"; the
+  dashboard says the same.
 - The problem log is a table with heads that stay when it scrolls, and long lines are no longer
   cut. An exported log is unchanged. A second export within the same minute no longer fails: its
   file has `-2` after the time.

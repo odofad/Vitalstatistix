@@ -314,6 +314,12 @@ impl App {
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
+
+    /// Whether its files arrive but can't be read, which is said in place of the state: that is no
+    /// good one, however new they are. A server that is offline is that first, as in its problems.
+    pub fn is_unreadable(&self, s: &ServerRow) -> bool {
+        s.unreadable.is_some() && self.state(s) != State::Offline
+    }
 }
 
 fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
