@@ -211,7 +211,7 @@ command again; nothing from a file or an argument is executed.
 | MU-17 | The hub's disk full | on the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
 | MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: every server keeps its real state, and one line `CLOCK <client>  this client's clock is 120 min ahead of/behind the hub's` appears; after the clock is put right it resolves |
 
-| MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB |
+| MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB. With the hub's own file as the server file, the dashboard says `✖ unreadable`, and not `fresh`, for it in the Servers pane and the Hub box while its last good report is under 35 minutes old |
 | MU-20 | The hub's folder missing (audit A-M1) | `sudo mv /var/server-status/files /var/server-status/files.off`: `stix status` says HUB "folder can't be read", rc 1, never `no problems (0 servers)`; the log shows no servers resolved; after moving it back, all clear |
 | MU-21 | Two checks at once (audit A-M3) | the dashboard open while `stix status` runs in a loop for one refresh: no server vanishes, nothing is logged as resolved that wasn't |
 | MU-22 | The hub's own file (audit A-S1) | on the hub, `sudo strace -f -e trace=file /usr/lib/stix/collect_vitals.sh 2>&1 \| grep '\.tmp'`: the temp file is in `/var/server-status/`, never in `files/` |
@@ -243,10 +243,14 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-13 | The splash (`silly_client`) | the first start after a login shows `V I T A L S T A T I S T I X` and what stix is doing for about 3 seconds, then the dashboard; the next start shows none; any key skips it and does nothing else |
 | AD-14 | Ctrl-C (`silly_client`) | it quits from the dashboard, a server's page, the log, the question about clearing it, help, About, ping, the splash and a window that is too small, each time with exit status 0 and a shell that works as before; the log is not cleared |
 | AD-15 | Serious problems first (`silly_hub`, `silly_client`) | with a DISK and a MISSING problem found by the same check, `stix status` (and so a mail from cron) has DISK above MISSING, and the dashboard `✖ DISK` above `! MISSING`, with `✖ 1 ! 1` in the top line; the log has MISSING first, its order by kind |
+| AD-16 | A signal ends the dashboard (`silly_client`) | TERM, HUP, INT and QUIT (from `kill`), each on the dashboard and TERM also on the splash: stix ends within about a second, the shell's own screen, cursor and echo are back, no `sftp` of the check is left, and the exit status names the signal: 143, 129, 130 and 131 |
+| AD-17 | Two signals close together (`silly_client`) | HUP and, 0.1 seconds later, TERM: as after the first alone, with exit status 129 |
+| AD-18 | A stix that is stuck (`silly_client`) | with a terminal that takes no more output: one TERM ends stix after about 5.5 seconds, status 143; TERM and then HUP 1.5 seconds later end it within a second of the HUP, status 129; both times the terminal's settings are as before. That the old picture stays and the cursor is hidden until `reset` is a known limit, not a failure |
+| AD-19 | An ignored HUP stays ignored (`silly_client`) | started with HUP ignored, as `nohup` does it: the dashboard goes on after HUP, and TERM ends it as in AD-16 |
 
 A network `/home` is not tested: no machine here has one.
 
-**Gate:** AD-01 to AD-15 pass.
+**Gate:** AD-01 to AD-19 pass.
 
 ### Phase 6 · Release (outline)
 

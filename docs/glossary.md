@@ -28,7 +28,8 @@ identity.
 and client confirms it at setup.
 
 **Fresh, stale, offline** — a server's state from its file's age on the hub: under 15 minutes,
-15 to 35, over 35.
+15 to 35, over 35. In the dashboard a server whose newest files can't be read says unreadable
+instead, unless it is offline.
 
 **History** — the last 12 samples carried in each vitals file (`history_1_...` is the newest
 earlier one). Kept on the server in `/var/lib/stix/history`.
