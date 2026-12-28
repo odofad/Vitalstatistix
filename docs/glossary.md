@@ -66,8 +66,9 @@ FAIL2BAN, CLOCK, CPU, MEM, GPU.
 **Problem log** — `~/.local/state/stix/problems.log` on each client: one line per appearance or
 resolution.
 
-**Role** — what a machine is to stix: `STIX_ROLE=hub` or `node` in `/etc/default/stix`, or a
-client (a user with `~/.config/stix/config`). A machine can have more than one.
+**Role** — what a machine is to stix: `STIX_ROLE=hub`, `node` or `desktop` in
+`/etc/default/stix`, or a client (a user with `~/.config/stix/config`). A machine can be a
+client beside one of the others.
 
 **Schema** — the vitals file's format version (`schema=1`). Adding an optional key keeps it;
 removing a key or changing what a value means bumps it.
