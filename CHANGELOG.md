@@ -3,7 +3,7 @@
 What changed in each release, for people running stix. The package's own history is in
 `debian/changelog`.
 
-## Unreleased
+## 0.1.5 — missing servers, tools that hang, and since when (December 2026)
 
 Updating
 - Update the clients first, then the servers and the hub. What is new in a report, such as CHECK
