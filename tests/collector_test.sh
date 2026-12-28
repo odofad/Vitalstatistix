@@ -702,10 +702,47 @@ check "asked again once it is gone" "healthy, asked a b, files " "$(probe smart)
 # Tools that answer, or fail, are read as before.
 stub zpool 'echo "all pools are healthy"'
 check "tool in time" healthy "$(probe zfs)"
-stub systemctl 'exit 1'
-check "failing tool" none "$(probe failed_units)"
+# A tool that fails found nothing out: `unknown`, whatever it printed, and never `none`, 0 or `no`.
+for how in 'exit 1' 'echo "Failed to connect to bus: No such file or directory" >&2; exit 1' \
+  'echo "a.service loaded failed failed A"; exit 1' 'echo "Running in chroot, ignoring request." >&2' 'echo "The list failed again"'; do
+  stub systemctl "$how"
+  check "failed units: $how" unknown "$(probe failed_units)"
+done
+stub systemctl 'exit 0'
+check "failed units: an empty list" none "$(probe failed_units)"
+stub systemctl 'echo "a.service loaded failed failed A thing"; echo "b.mount not-found failed failed b.mount"'
+check "failed units: a list" "a.service b.mount" "$(probe failed_units)"
+stub systemctl 'echo "A warning" >&2; echo "a.service loaded failed failed A thing"'
+check "failed units: a list beside a warning" "a.service" "$(probe failed_units)"
+stub journalctl 'exit 1'
+check "failed logins: the journal can't be read" unknown "$(probe failed_logins)"
+check "sudo: the journal can't be read" unknown "$(probe sudo)"
+stub journalctl 'echo "No journal files were found." >&2'
+check "failed logins: there is no journal" unknown "$(probe failed_logins)"
+check "sudo: there is no journal" unknown "$(probe sudo)"
+stub journalctl 'case "$*" in *"-n 1"*) echo booted ;; esac'
+check "failed logins: none in the journal" 0 "$(probe failed_logins)"
+check "sudo: none in the journal" none "$(probe sudo)"
+stub apt-get 'echo "E: The package lists could not be parsed" >&2; exit 100'
+check "updates: apt-get fails" unknown "$(probe updates)"
 stub apt-get 'echo done'
 check "no updates from apt-get" no "$(probe updates)"
+stub nvidia-smi 'echo "Unable to determine the device handle for GPU0: 0000:01:00.0: Unknown Error"; exit 15'
+check "gpu: nvidia-smi fails" unknown "$(probe gpu)"
+stub nvidia-smi 'echo 12'
+check "gpu: nvidia-smi answers" 12 "$(probe gpu)"
+stub fail2ban-client 'echo "Failed to access socket path"; exit 255'
+check "fail2ban: the server doesn't answer" unknown "$(probe fail2ban)"
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a, b"; exit; }; [ "$2" = b ] && { echo "no such jail"; exit 255; }; echo "Currently banned: 3"'
+check "fail2ban: a jail can't be asked" unknown "$(probe fail2ban)"
+stub ip 'exit 1'
+check "ips: ip fails" unknown "$(probe ips)"
+stub ip 'exit 0'
+check "ips: there are none" "" "$(probe ips)"
+stub smartctl 'exit 1'
+rm -f "$hang/smart"
+check "smart: the drives can't be listed" "unknown, kept no" "$(probe smart), kept $(kept)"
 printf 'Start-Date: 2026-12-14  08:00:00\nUpgrade: b\n' > "$hang/history.log"
 check "the newer log is enough" "$(utc_iso '2026-12-14 08:00:00')" "$(probe last_upgrade)"
 

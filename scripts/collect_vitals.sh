@@ -404,6 +404,14 @@ parse_ips() {
        END { s = wg other; sub(/^ /, "", s); print s }'
 }
 
+# `systemctl --failed --no-legend --plain` with its errors: the units, `none` for an empty list, or
+# `unknown` when there is text but no list. A row is UNIT LOAD ACTIVE SUB and the description.
+parse_failed_units() {
+  awk '$1 ~ /\.[a-z]+$/ && $3 == "failed" { units = units (units == "" ? "" : " ") $1; next }
+       NF { text = 1 }
+       END { print (units != "" ? units : text ? "unknown" : "none") }'
+}
+
 # `zpool status -x`: healthy, not_healthy, not_present or unknown.
 parse_zfs() {
   local out
@@ -545,17 +553,25 @@ count_history() {
 
 # --- probes -------------------------------------------------------------------
 
+# With its errors, because it can end well without a list (in a chroot, for one).
 probe_failed_units() {
   local out
-  out=$(run systemctl --failed --no-legend --plain | awk '{ print $1 }' | paste -sd ' ' -) || out=unknown
-  echo "${out:-none}"
+  out=$(MUST_SUCCEED=1 TOOL_NAME=systemctl run sh -c 'exec systemctl --failed --no-legend --plain 2>&1' | parse_failed_units) \
+    || out=unknown
+  echo "$out"
 }
+
+# Whether the journal has anything at all to show. journalctl also ends well when there is no
+# journal, so that it found nothing is an answer only when this is so.
+journal_there() { [ -n "$(run journalctl -q -n 1 --no-pager -o cat)" ]; }
 
 # _UID=0: any user can log as "sshd", but sshd writes these lines from a process of root's.
 probe_failed_logins() {
   local n
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  n=$(ENDLESS_OK=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session _UID=0 | parse_failed_logins) || n=unknown
+  n=$(ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -S -60min --no-pager -o short-iso -t sshd -t sshd-session _UID=0 \
+    | parse_failed_logins) || n=unknown
+  [ "$n" != 0 ] || journal_there || n=unknown
   echo "$n"
 }
 
@@ -576,15 +592,15 @@ probe_machine_id() {
 probe_sudo() {
   local out
   command -v journalctl >/dev/null 2>&1 || { echo unknown; return; }
-  out=$(ENDLESS_OK=1 run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
+  out=$(ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -t sudo -n 200 --no-pager -o short-iso | parse_sudo) || out=unknown
+  [ -n "$out" ] || journal_there || out=unknown
   echo "${out:-none}"
 }
 
 # `last` first (wtmp); where it is not installed, as on stock 26.04 and 26.10, the journal.
 # Both list the newest first and hold every kind of login, so one found before the time ran
 # out stands; none found is then `unknown`, not `none`, and the journal can't settle it for
-# `last`. journalctl also ends well when there is no journal, so an empty answer counts only
-# when it has anything at all to show.
+# `last`.
 probe_last_login() {
   local line="" user when
   if command -v last >/dev/null 2>&1; then
@@ -596,7 +612,7 @@ probe_last_login() {
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
     IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
       --output-fields=MESSAGE,USER_ID,CLASS "${LOGIN_RECORDS[@]}" | parse_session_login) || wait "$!" || { echo unknown; return; }
-    [ -n "$line" ] || [ -n "$(run journalctl -q -n 1 --no-pager -o cat)" ] || { echo unknown; return; }
+    [ -n "$line" ] || journal_there || { echo unknown; return; }
   elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
     echo unknown; return
   fi
@@ -625,7 +641,7 @@ probe_updates() {
     counts=$(TOOL_NAME=apt-check run sh -c 'exec "$1" 2>&1 >/dev/null' sh "$APT_CHECK") || counts=""
     n="${counts%%;*}"
   elif command -v apt-get >/dev/null 2>&1; then
-    n=$(run apt-get -s -o Debug::NoLocking=1 upgrade | { grep -c '^Inst ' || true; }) || n=""
+    n=$(MUST_SUCCEED=1 run apt-get -s -o Debug::NoLocking=1 upgrade | { grep -c '^Inst ' || true; }) || n=""
   fi
   case "${n:-}" in
     ''|*[!0-9]*) echo unknown ;;
@@ -637,7 +653,8 @@ probe_updates() {
 probe_gpu() {
   local out=""
   if command -v nvidia-smi >/dev/null 2>&1; then
-    out=$(run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu) || out=""
+    # An error text can hold numbers too.
+    out=$(MUST_SUCCEED=1 run nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | parse_gpu) || out=""
   elif command -v rocm-smi >/dev/null 2>&1; then
     out=$(run rocm-smi --showuse | grep 'GPU use' | parse_gpu) || out=""
   else
@@ -650,10 +667,10 @@ probe_fail2ban() {
   local status jail n banned=0
   command -v fail2ban-client >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  status=$(run fail2ban-client status) || status=""
+  status=$(MUST_SUCCEED=1 run fail2ban-client status) || status=""
   [ -n "$status" ] || { echo unknown; return; }
   while read -r jail; do
-    n=$(run fail2ban-client status "$jail" | parse_banned) || { echo unknown; return; }
+    n=$(MUST_SUCCEED=1 run fail2ban-client status "$jail" | parse_banned) || { echo unknown; return; }
     banned=$((banned + ${n:-0}))
   done < <(printf '%s\n' "$status" | parse_jail_list)
   echo "banned $banned"
@@ -715,7 +732,7 @@ probe_home_pct() {
 
 probe_ips() {
   local ips
-  ips=$(run ip -4 -o addr show | parse_ips) || ips=unknown
+  ips=$(MUST_SUCCEED=1 run ip -4 -o addr show | parse_ips) || ips=unknown
   echo "$ips"
 }
 
@@ -741,7 +758,7 @@ probe_smart() {
   if [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
     cat "$result"; return
   fi
-  drives=$(run smartctl --scan) || { echo unknown; return; }
+  drives=$(MUST_SUCCEED=1 run smartctl --scan) || { echo unknown; return; }
   while read -r line; do
     line="${line%%#*}"
     read -ra args <<<"$line"
