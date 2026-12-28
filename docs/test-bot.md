@@ -1709,7 +1709,7 @@ stix status; echo "rc=$?"
 
 Pass when `apt-cache policy` offers `NEW` from the stable component; the upgrade ends with `rc=0`, without a question, and says `same`; the version is that of the release in all three places, with a commit and not `unknown`; the collector prints only `rc=0`; and `stix status` ends with its count of servers, `rc=0`, or `rc=1` with problems that were there before.
 
-Where there is no previous stable version for this Ubuntu (26.10 before 0.1.5), leave out the lines with `OLD` and `sums` and report the upgrade as not run. Where the previous one is only on Launchpad, get `OLD` from there: add the PPA as the README says, and remove it again after the step.
+From 0.1.5 on, both Ubuntu releases have a stable version in the archive, so `OLD` comes from there. Where the archive doesn't list the previous one, get it from Launchpad: add the PPA as the README says, and remove it again after the step. For 0.1.5 that was 0.1.4 on both: the package built for 26.04, `0.1.4-1~resolute1`, which Launchpad offers for 26.10 too.
 
 Both VMs keep the new package. Put the result in `<YYYY-MM-DD>_stable_<version>/REPORT.md`; one table is enough.
 
