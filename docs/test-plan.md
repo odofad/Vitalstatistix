@@ -253,6 +253,40 @@ A network `/home` is not tested: no machine here has one.
 
 **Gate:** AD-01 to AD-20 pass.
 
+### Web pages
+
+The web pages that a server reports, `stix web`, the pane on a server's page, and a server's own list (`docs/PLAN.md`, "Web pages"; `docs/formats.md`). WP-01 to WP-10 run as root on a copy of the collector with made-up settings under `/srv/webtest` and accounts named `webt…`, in this order; a "page" there is one entry of the report. OWN stands for the machine's own address.
+
+| ID | Test | Pass when |
+|---|---|---|
+| WP-01 | What the reader may do (`silly_hub`) | the settings of each account are read with that account's number and main group only: no other groups, no capabilities, `NoNewPrivs` 1 |
+| WP-02 | Settings that belong to somebody else (`silly_hub`) | with a hard link or a symbolic link to another account's settings, or a link to `/etc/shadow`, in place of an account's own: its page is `unknown`, the others are as before |
+| WP-03 | Only the main group of a service's account (`silly_hub`) | settings that the service's account can read through its main group give `Forgejo` with `http://OWN:3999`; through another of its groups, or readable by root only, `unknown` |
+| WP-04 | A service that runs as root, with a loose folder (`silly_hub`) | `CUPS` with `http://localhost:631` and `local`; `unknown` while its folder, or the one above, can be written by group or others |
+| WP-05 | The list by hand, and the journal (`silly_hub`) | good lines are taken as `hand`; a wrong line is skipped; a list that group can write, a link, or one in a loose folder is ignored; the journal gets one line for each change of the file, with the number and the reason and never the text, and the run prints nothing; `hide` leaves an entry out, and a line with a found program's name takes its place |
+| WP-06 | A second name for a number (`silly_hub`) | two accounts with one number each keep their own page; a service whose account has root's number is `unknown`, and nobody read its settings |
+| WP-07 | A reader that is stopped from its own account (`silly_hub`) | only that account's page is `unknown`, the run takes at most 3 seconds longer, and no process is left |
+| WP-08 | More than 20 accounts, and the time (`silly_hub`) | 25 accounts give 20 pages, the first 20; at most 3 seconds more than with none |
+| WP-09 | A dead network home, and an automount (`silly_hub`) | both are passed over: no page, nothing mounted, no delay |
+| WP-10 | From cron (`silly_hub`) | the same pages as by hand, no mail, nothing from `setpriv` or `runuser` in the journal; afterwards the lists of accounts and groups are as they were |
+| WP-11 | A server's own list (`silly_server1`, `silly_client`) | with a good and a wrong line in `/etc/stix/web_addresses`: `stix setup node` names the wrong one with its number and reason, `(line skipped)`, exit 0; the journal has it once, however often the collector runs; the collector prints nothing, so there is no mail; the text of the line is nowhere; the client shows the good one as `added by hand` |
+| WP-12 | What `stix web` prints (`silly_client`) | one line for each page of all servers, or with a name of that server: server, name, whole address, `reported DATE TIME`, and `this machine only` or `added by hand`; `port unknown` in place of an address that isn't known; `Syncthing (ann)` with its account; 20 for one server at most; a server without pages: `no web pages reported by NAME`, exit 0 |
+| WP-13 | Its exit codes, and that it leaves no trace (`silly_client`) | 0 with the list although that server has a problem; 1 for a server without a readable report, and with the hub away, then with the list from the last reports; 2 for wrong use; 3 when not set up; the problem log and the cache are the same before and after |
+| WP-14 | The pane "Web pages" (`silly_client`) | on the server's page below the readings, as wide as the screen, with `reported DATE TIME` at the right end of its title's line; name, address, and `this machine only`, `— port unknown` or `added by hand`; a long address stays on one line and ends in `…`; it scrolls with the page; grey when the server is offline; a server without pages has no pane |
+
+**Still to be tested.** WP-01 to WP-10 passed as root on the test hub before the change was merged, but for the last part of WP-05 (`hide`). That run did not cover these, and nobody has run WP-11 to WP-14 on the testbed yet:
+
+| ID | Test | Pass when |
+|---|---|---|
+| WP-15 | A server that isn't the hub (`silly_server1`) | WP-01 to WP-10 pass there; OWN is the address with which it reaches the hub |
+| WP-16 | Ubuntu 26.10 (`silly_2610`) | the same there |
+| WP-17 | Real settings of CUPS and Syncthing (`silly_server1`, `silly_2610`) | with Ubuntu's packages as installed: `CUPS` with `http://localhost:631` and `Syncthing (ubuntu)` with its loopback address, both `this machine only`; once Syncthing listens on all addresses, the server's own address; `CUPS = hide` hides CUPS |
+| WP-18 | A home on real NFS (`silly_server2`, `silly_server1`) | the Syncthing of an account whose home is on NFS is not listed, whether the NFS server answers or not; the run takes no longer with a dead one, and there is no CHECK; added by hand it is listed |
+
+Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them.
+
+**Gate:** WP-01 to WP-14 pass. WP-15 to WP-18 belong to the full round.
+
 ### Phase 6 · Release (outline)
 
 Each release is built on the owner's package server (`docs/PLAN.md`, "Each release") and tested on the testbed (the package checks in `docs/packaging.md`, and an upgrade from the version before) before real machines upgrade; every machine then keeps reporting. Which repository the testbed installs from is not settled yet.

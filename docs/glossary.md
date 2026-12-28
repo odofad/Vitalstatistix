@@ -76,5 +76,12 @@ More than 5 minutes is CLOCK.
 **Vitals file** — `<hostname>.vitals`: one `key=value` per line, `schema=1` first, `end=1` last
 (`docs/formats.md`).
 
+**Web pages** — the programs on a server that have one, with their addresses, as its vitals file
+lists them (`web_1_name` and so on). Shown on the server's page and by `stix web`. A list to look
+things up in, never a problem.
+
+**Own list of web pages** — `/etc/stix/web_addresses` on a server, written by an admin: adds,
+corrects and hides web pages (`docs/formats.md`).
+
 **`vitals` account** — the hub's locked-down user: SFTP only, chrooted to `/var/server-status`,
 no shell, no forwarding.
