@@ -132,11 +132,21 @@ pub fn euid() -> Result<u32> {
     euid_from_status(&status).ok_or_else(|| Error::new(ErrorKind::Io, "no Uid line in /proc/self/status"))
 }
 
-fn require_root(want_root: bool, what: &str) -> Result<()> {
+/// Who has to run a command.
+#[derive(Clone, Copy)]
+enum RunBy {
+    Root,
+    /// The user it is for, never root.
+    User,
+}
+
+fn require(who: RunBy, what: &str) -> Result<()> {
     let is_root = euid()? == 0;
-    match (want_root, is_root) {
-        (true, false) => Err(Error::new(ErrorKind::Privilege, format!("{what} needs root; run it with sudo"))),
-        (false, true) => Err(Error::new(ErrorKind::Privilege, format!("{what} runs as your normal user, not root"))),
+    match (who, is_root) {
+        (RunBy::Root, false) => Err(Error::new(ErrorKind::Privilege, format!("{what} needs root; run it with sudo"))),
+        (RunBy::User, true) => {
+            Err(Error::new(ErrorKind::Privilege, format!("{what} runs as your normal user, not root")))
+        }
         _ => Ok(()),
     }
 }

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use super::client::{client_config, has_own_lines, old_config, render_client_config, test_pull};
 use super::node::{is_hub, not_installed, prove_delivery, render_node_default, say_web_list_faults, COLLECTOR};
 use super::{
-    ask, confirm, current_user, ensure_dir, fingerprint_of, home, require_root, run_ok, say, short_hostname, usage,
-    validate_fingerprint, validate_host, validate_user, write_atomic, DEFAULT_FILE, NODE_DIR, SSHD_CONF,
+    ask, confirm, current_user, ensure_dir, fingerprint_of, home, require, run_ok, say, short_hostname, usage,
+    validate_fingerprint, validate_host, validate_user, write_atomic, RunBy, DEFAULT_FILE, NODE_DIR, SSHD_CONF,
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
@@ -102,7 +102,11 @@ pub fn parse_join_opts(args: &[String]) -> Result<JoinOpts> {
 /// # Errors
 /// Any failed step; a failed registration also prints the command to run on the hub.
 pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
-    require_root(role == Role::Node, &format!("setup {}", role.as_str()))?;
+    let who = match role {
+        Role::Node => RunBy::Root,
+        Role::Client => RunBy::User,
+    };
+    require(who, &format!("setup {}", role.as_str()))?;
     if role == Role::Node && !Path::new(COLLECTOR).exists() {
         return Err(not_installed());
     }
@@ -156,7 +160,8 @@ pub fn join(role: Role, opts: &JoinOpts) -> Result<()> {
         // Everything else is in place; only the key is missing on the hub, so say how to
         // finish. Which advice depends on who refused: ssh itself (255) or the command on the hub.
         say("");
-        for line in registration_failure(status.code() == Some(255), &admin) {
+        let refused = if status.code() == Some(255) { RefusedBy::Login } else { RefusedBy::HubCommand };
+        for line in registration_failure(refused, &admin) {
             say(line.as_str());
         }
         say(&manual_step(&hub_cmd, role));
@@ -254,26 +259,33 @@ fn write_role_config(role: Role, hub: &str) -> Result<()> {
 fn register(hub: &str, admin: &str, known_hosts: &Path, hub_cmd: &str) -> Result<std::process::ExitStatus> {
     say(&format!("Registering the key on {hub} as {admin}; ssh and sudo may ask for {admin}'s password."));
     let target = format!("{admin}@{hub}");
-    let args = registration_args(known_hosts, &target, hub_cmd, cmd::stdin_is_terminal());
+    let terminal = if cmd::stdin_is_terminal() { Terminal::Ours } else { Terminal::None };
+    let args = registration_args(known_hosts, &target, hub_cmd, terminal);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     cmd::interactive("ssh", &args, cmd::INTERACTIVE)
+}
+
+/// What stopped a registration.
+#[derive(Clone, Copy)]
+enum RefusedBy {
+    Login,
+    HubCommand,
 }
 
 /// What to say when registering failed. ssh exits 255 when it could not log in at all;
 /// any other failure is the command on the hub (sudo, or `hub add-key`), which has
 /// already printed its own reason.
-fn registration_failure(login_failed: bool, admin: &str) -> Vec<String> {
-    if login_failed {
-        vec![
+fn registration_failure(refused: RefusedBy, admin: &str) -> Vec<String> {
+    match refused {
+        RefusedBy::Login => vec![
             format!("Could not log in to the hub as {admin} (a hub that accepts only SSH keys does this)."),
             "Everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
-        ]
-    } else {
-        vec![
+        ],
+        RefusedBy::HubCommand => vec![
             "The hub was reached, but adding the key there failed; its reason is on the lines above.".to_string(),
             "If it says to run `sudo stix setup hub`, do that on the hub first, then run this setup again.".to_string(),
             "Otherwise everything else is set up. To finish, run this one line on the hub as an admin:".to_string(),
-        ]
+        ],
     }
 }
 
@@ -287,12 +299,19 @@ fn manual_step(hub_cmd: &str, role: Role) -> String {
     format!("\n{hub_cmd}\n\n{check}")
 }
 
+/// Whether stix itself runs in a terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Terminal {
+    Ours,
+    None,
+}
+
 /// The `ssh` arguments for registering a key. `-t` (a terminal on the hub, so
 /// `sudo` can prompt) only when we have a terminal ourselves; without one, `ssh`
 /// would warn and `sudo` could not prompt anyway.
-pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, tty: bool) -> Vec<String> {
+pub fn registration_args(known_hosts: &Path, target: &str, hub_cmd: &str, terminal: Terminal) -> Vec<String> {
     let mut args = Vec::new();
-    if tty {
+    if terminal == Terminal::Ours {
         args.push("-t".to_string());
     }
     args.extend([
@@ -378,8 +397,8 @@ mod tests {
     fn registration_uses_t_only_with_a_terminal() {
         let kh = Path::new("/etc/stix/known_hosts");
         let cmd = "sudo stix hub add-key 'ssh-ed25519 AAAA' node-a";
-        let with = registration_args(kh, "ubuntu@10.77.0.1", cmd, true);
-        let without = registration_args(kh, "ubuntu@10.77.0.1", cmd, false);
+        let with = registration_args(kh, "ubuntu@10.77.0.1", cmd, Terminal::Ours);
+        let without = registration_args(kh, "ubuntu@10.77.0.1", cmd, Terminal::None);
         assert_eq!(with.first().map(String::as_str), Some("-t"));
         assert!(!without.iter().any(|a| a == "-t"));
         assert_eq!(&with[1..], &without[..]);
@@ -391,10 +410,10 @@ mod tests {
     #[test]
     fn registration_failure_says_who_refused() {
         // ssh could not log in: the key-only hint, then the line to run.
-        let login = registration_failure(true, "wd").join("\n");
+        let login = registration_failure(RefusedBy::Login, "wd").join("\n");
         assert!(login.contains("Could not log in to the hub as wd") && !login.contains("setup hub"));
         // The hub's own command failed: point at its message, and at setup hub first.
-        let hub = registration_failure(false, "wd").join("\n");
+        let hub = registration_failure(RefusedBy::HubCommand, "wd").join("\n");
         assert!(!hub.contains("only SSH keys"), "{hub}");
         assert!(hub.find("sudo stix setup hub").unwrap() < hub.find("run this one line").unwrap());
     }

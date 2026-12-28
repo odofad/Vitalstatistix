@@ -25,6 +25,14 @@ pub enum Pane {
     Servers,
 }
 
+/// How the first check stands, before any has ended with an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstCheck {
+    Running,
+    /// It ended without one.
+    Lost,
+}
+
 /// Which screen is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -208,9 +216,10 @@ impl App {
         }
     }
 
-    /// Whether no check has ever ended with an answer: `Some(true)` while the first one may still.
-    pub fn waiting(&self) -> Option<bool> {
-        self.checked.is_none().then_some(self.error.is_none())
+    /// The first check, for as long as none has ever ended with an answer.
+    pub fn waiting(&self) -> Option<FirstCheck> {
+        let first = if self.error.is_none() { FirstCheck::Running } else { FirstCheck::Lost };
+        self.checked.is_none().then_some(first)
     }
 
     /// The name in row `i` of the Servers pane.

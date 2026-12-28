@@ -15,7 +15,7 @@ use super::app::{App, ServerRow};
 use super::look;
 use super::marks::{self, Mark};
 use super::view::{plain, quiet};
-use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, Part, GAP};
+use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
 use super::words;
 use crate::clock;
 use crate::status::{self, Problem, ProblemKind, State};
@@ -62,7 +62,7 @@ pub fn draw(f: &mut Frame, app: &App, body: Rect) {
     for p in panes {
         let inner = usize::from(p.at.width.saturating_sub(2));
         // Nothing can be selected here, so no pane is the one in use.
-        let mut block = pane(&p.title, false, app.depth);
+        let mut block = pane(&p.title, InUse::No, app.depth);
         if let Some(text) = p.beside {
             let end = Span::styled("─", look::line());
             block = block.title_top(Line::from(vec![quiet(&format!(" {text} ")), end]).right_aligned());

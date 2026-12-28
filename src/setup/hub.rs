@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::node::{node_of, run_collector_once, say_web_list_faults};
 use super::{
-    fingerprint_of, read_if_there, require_root, run_ok, say, short_hostname, usage, write_atomic, DEFAULT_FILE,
+    fingerprint_of, read_if_there, require, run_ok, say, short_hostname, usage, write_atomic, RunBy, DEFAULT_FILE,
     NODE_DIR, SSHD_CONF, VITALS_USER,
 };
 use crate::cmd;
@@ -48,7 +48,7 @@ Match User vitals
 /// # Errors
 /// Any failed step, with the tool's own message.
 pub fn setup_hub() -> Result<()> {
-    require_root(true, "setup hub")?;
+    require(RunBy::Root, "setup hub")?;
     if let Some(hub) = node_of(Path::new(DEFAULT_FILE))? {
         // A node turned hub stops reporting to the real hub (audit A-M4).
         return Err(Error::new(
@@ -174,7 +174,7 @@ pub fn hub_add_key(args: &[String]) -> Result<()> {
     let [key, label] = args else {
         return Err(usage("hub add-key needs exactly two arguments: '<ssh-ed25519 key>' <label>"));
     };
-    require_root(true, "hub add-key")?;
+    require(RunBy::Root, "hub add-key")?;
     let key = PublicKey::parse(key)?;
     let label = registration_label(label)?;
     let auth = Path::new(KEYS_DIR).join(VITALS_USER);
@@ -213,7 +213,7 @@ pub fn hub_forget(args: &[String]) -> Result<()> {
     let [name] = args else {
         return Err(usage("hub forget needs exactly one argument: the server's name as the Servers pane shows it"));
     };
-    require_root(true, "hub forget")?;
+    require(RunBy::Root, "hub forget")?;
     if !fetch::safe_name(name) {
         return Err(Error::new(ErrorKind::BadInput, format!("bad server name {name:?}")));
     }
