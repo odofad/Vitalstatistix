@@ -181,6 +181,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
 - What a client keeps about the servers is for its user only: the cache folder and the log's folder are mode 700, the problem log and an exported log 600, from the moment they are created (`private.rs`).
+- A time limit in the collector counts the time since boot (`uptime_now`), never bash’s `SECONDS`, which jumps when the clock is set. What a limit is around must be all of it: a helper such as `awk` can stall as well as the tool it reads from.
 - The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats

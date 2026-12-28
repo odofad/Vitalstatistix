@@ -305,8 +305,8 @@ away "$R/etc"; cp -r "$T/etc.good" "$R/etc"; away "$R/home"; cp -r "$T/home.good
 # The files themselves: a link, a fifo, a folder, no right to read, too large, an unknown account.
 ini="$R/etc/forgejo/app.ini"; cp "$ini" "$T/app.ini"
 away "$ini"; ln -s "$T/app.ini" "$ini"; check "forgejo: a link" " unknown" "$(entry Forgejo)"
-away "$ini"; mkfifo "$ini"; from=$SECONDS; check "forgejo: a fifo" " unknown" "$(entry Forgejo)"
-check "forgejo: a fifo isn't waited for" yes "$([ $((SECONDS - from)) -lt 5 ] && echo yes || echo no)"
+away "$ini"; mkfifo "$ini"; uptime_now; from=$NOW; check "forgejo: a fifo" " unknown" "$(entry Forgejo)"
+uptime_now; check "forgejo: a fifo isn't waited for" yes "$([ $((NOW - from)) -lt 5 ] && echo yes || echo no)"
 away "$ini"; mkdir "$ini"; check "forgejo: a folder" " unknown" "$(entry Forgejo)"
 away "$ini"; cp "$T/app.ini" "$ini"; chmod 000 "$ini"; check "forgejo: not readable" " unknown" "$(entry Forgejo)"; chmod 644 "$ini"
 { cat "$T/app.ini"; big; } > "$ini"; check "forgejo: too large" " unknown" "$(entry Forgejo)"; cp "$T/app.ini" "$ini"
@@ -328,7 +328,7 @@ stub id 'exit 1'
 as_root() {
   : > "$T/setpriv"
   # shellcheck disable=SC2329  # called by the collector's functions
-  ( is_root() { true; }; WEB_END=$((SECONDS + 10)); web_addresses 10.8.0.1 x; web_services; web_homes ) 2>> "$T/stderr" | tee -a "$T/as_root"
+  ( is_root() { true; }; uptime_now; WEB_END=$((NOW + 10)); web_addresses 10.8.0.1 x; web_services; web_homes ) 2>> "$T/stderr" | tee -a "$T/as_root"
 }
 # rights PATTERN: the first two words of the calls that match.
 rights() { awk -v p="$1" '$0 ~ p { print $1, $2 }' "$T/setpriv" | paste -sd ' '; }
@@ -475,9 +475,9 @@ away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; big; } > "$STIX_WEB_LIST
 away "$STIX_WEB_LIST"; { echo 'Good = http://10.0.0.7'; yes 'Bad' | head -c 65000; echo; } > "$STIX_WEB_LIST"
 from() { readlink /proc/self/fd/0 | sed 's/:.*//'; cat > /dev/null; }
 # shellcheck disable=SC2329  # called by the collector's functions
-check "a long list is read through a pipe" pipe "$(WEB_END=$((SECONDS + 5)); parse_web_list() { from; }; web_list)"
-# shellcheck disable=SC2329  # called by the collector's functions
-check "a long list is told through a pipe" pipe "$(WEB_END=$((SECONDS + 5)); web_list_faults() { from >&2; }; note_web_list "$(web_list)" 2>&1)"
+check "a long list is read through a pipe" pipe "$(uptime_now; WEB_END=$((NOW + 5)); parse_web_list() { from; }; web_list)"
+# shellcheck disable=SC2030,SC2329  # called by the collector's functions
+check "a long list is told through a pipe" pipe "$(uptime_now; WEB_END=$((NOW + 5)); web_list_faults() { from >&2; }; note_web_list "$(web_list)" 2>&1)"
 check "a long list: the good line counts" "http://10.0.0.7 hand" "$(entry Good)"
 away "$STIX_WEB_LIST"; web > /dev/null
 check "no list, no state" no "$([ -e "$S/web_list" ] && echo yes || echo no)"
@@ -495,21 +495,87 @@ cfg bob .config 127.0.0.1:2222
 # shellcheck disable=SC2016  # expanded by the stand-in
 stopped() { stub dd 'case "$PWD $*" in '"$1"') kill -STOP $$ ;; esac; exec /usr/bin/dd "$@"'; }
 # shellcheck disable=SC2009  # to count, and by a whole path
-left_over() { ps -eo args | grep -cF "$B/" | awk '{ print $1 - 1 }'; }
+left_over() { ps -eo args > "$T/running"; grep -cF "$B/" "$T/running"; }
+# timed MOST [HUB]: a whole search into $W/out, with a trace of its steps. TIMED is "yes", or what was
+# wrong: a step that began after the deadline or got more time than was left, or a search that took
+# more than MOST seconds. The seconds in which the machine itself stood still don't count: `beat`,
+# beside the search, starts a program and writes a small file ten times a second, and what one round
+# takes over that is such time. When something is wrong, all of it is printed.
+# All times are since boot: nothing here goes by a clock that can be set.
+W="$T"
+now() { local up; read -r up _ < /proc/uptime; printf -v "$1" %s "$((10#${up/./} * 10))"; }
+beat() {
+  local a b lost=0
+  while [ ! -e "$W/beat.stop" ]; do
+    now a
+    sleep 0.1; echo "$a" > "$W/beat.new"; mv -f "$W/beat.new" "$W/beat.last"
+    now b
+    [ $((b - a)) -lt 300 ] || { lost=$((lost + b - a - 100)); echo "$a $b" >> "$W/beat.lost"; }
+  done
+  echo "$lost" > "$W/beat.sum"
+}
+# What the machine says of itself.
+standing() {
+  echo "$1: wall clock $EPOCHREALTIME, up $(cut -d ' ' -f 1 /proc/uptime) s," \
+    "$(awk -v hz="$(getconf CLK_TCK)" '$1 == "cpu" { printf "I/O wait %.2f s, steal %.2f s (all processors)", $6 / hz, $9 / hz }' /proc/stat)"
+}
+# STALLED: a folder with stand-ins for this search only. CLOCK: so many seconds the clock is set on
+# after its first steps, as bash sees it.
+STALLED="" CLOCK=""
+# shellcheck disable=SC2030,SC2031,SC2034,SC2329  # the collector's own, with a trace around them
+traced() (
+  eval "plain_$(declare -f web_run)"; eval "plain_$(declare -f guarded)"; eval "plain_$(declare -f web_services)"
+  web_run() { local asked="$2" came; uptime_now; came="$NOW"; plain_web_run "$@"; }
+  guarded() {
+    local from to rc=0
+    now from; plain_guarded "$@" || rc=$?; now to
+    echo "$from $to $came $WEB_END $asked $3 $rc ${OUTCOME:-ended} $2" >> "$W/steps"
+    return "$rc"
+  }
+  web_services() { SECONDS=$((SECONDS + ${CLOCK:-0})); plain_web_services; }
+  PATH="${STALLED:+$STALLED:}$PATH"
+  web "$@"
+)
+timed() {
+  local most="$1" from to lost beater before
+  shift
+  : > "$W/steps"; : > "$W/beat.lost"
+  [ ! -e "$W/beat.stop" ] || away "$W/beat.stop"
+  before=$(standing before)
+  beat & beater=$!
+  now from; traced "$@" > "$W/out"; now to
+  : > "$W/beat.stop"; wait "$beater"
+  lost=$(< "$W/beat.sum")
+  TIMED=$(awk -v took=$((to - from)) -v lost="$lost" -v most="$most" '
+    $3 >= $4 { print "a step began after the deadline: " $9; bad = 1 }
+    $6 > $5 || $3 + $6 > $4 { print "a step got too much time: " $9; bad = 1 }
+    END {
+      if (took - lost > most * 1000) { printf "%.1f s, %.1f of them the machine\n", took / 1000, lost / 1000; bad = 1 }
+      if (!bad) print "yes"
+    }' "$W/steps")
+  [ "$TIMED" != yes ] || return 0
+  echo "the search took $((to - from)) ms; the machine stood still for $lost ms of that. Its steps:"
+  sort -n "$W/steps" | awk -v from="$from" '{
+    printf "  at %6.2f s, limit %s s, took %5.2f s, %s, exit %s:", ($1 - from) / 1000, $6, ($2 - $1) / 1000, $8, $7
+    for (i = 9; i <= NF; i++) printf " %s", $i
+    print "" }'
+  awk -v from="$from" '{ printf "  the machine: a round begun at %.2f s took %.2f s\n", ($1 - from) / 1000, ($2 - $1) / 1000 }' "$W/beat.lost"
+  printf '  %s\n' "$before" "$(standing after)"
+}
 stopped '*/home/bob\ *'
 took=()
 for i in 1 2 3; do
-  from=$SECONDS
+  uptime_now; from=$NOW
   check "a stopped reader, run $i: only that one is unknown" "http://127.0.0.1:1111 local |  unknown | http://127.0.0.1:3333 local | http://10.0.0.7 hand" \
     "$(web > "$T/out"; for n in ann bob cyd; do awk -F= -v name="Syncthing ($n)" '/_name=/ { on = ($2 == name) } on && !/_name=/ { print $2 }' "$T/out" | paste -sd ' '; done | paste -sd '|' | sed 's/|/ | /g') | $(sed -n '/=Good/,$p' "$T/out" | sed '1d; s/.*=//' | paste -sd ' ')"
-  took+=("$((SECONDS - from))")
+  uptime_now; took+=("$((NOW - from))")
 done
 # About 1.7 of its own seconds each. The first run may meet a busy machine, not all of them.
 check "a stopped reader: only its own limit" yes "$(printf '%s\n' "${took[@]}" | sort -n | awk 'NR == 1 { print $1 <= 4 ? "yes" : $1 }')"
 [ "$(printf '%s\n' "${took[@]}" | sort -n | tail -n 1)" -le 6 ] || echo "note: slow runs, in seconds: ${took[*]}"
 check "a stopped reader: none is left" 0 "$(left_over)"
-stopped '*'; from=$SECONDS; web > "$T/out"
-check "all readers stopped: within the limit" yes "$([ $((SECONDS - from)) -le 13 ] && echo yes || echo $((SECONDS - from)))"
+stopped '*'; timed 13
+check "all readers stopped: within the limit" yes "$TIMED"
 check "all readers stopped: none is left" 0 "$(left_over)"
 check "all readers stopped: all are unknown" "Forgejo Jellyfin CUPS" "$(awk -F= '/_name=/ { n = $2 } /note=unknown/ { print n }' "$T/out" | head -n 3 | paste -sd ' ')"
 # The time runs out with the third reader: what was read before it stays.
@@ -536,14 +602,54 @@ stub systemctl 'sleep 60'
 mkdir -p "$R/etc/systemd/system" "$R/usr/lib/systemd/system"
 touch "$R/usr/lib/systemd/system/forgejo.service" "$R/usr/lib/systemd/system/cups.service" "$R/etc/systemd/system/open-webui.service"
 ln -s /dev/null "$R/etc/systemd/system/cups.service"
-from=$SECONDS; web > "$T/out"
+timed 6
 check "a hung service search: what is installed is unknown, the rest goes on" \
   "Forgejo unknown Open WebUI unknown Syncthing (ann) local Syncthing (bob) local Syncthing (cyd) local Good hand" "$(awk -F= '/_name/ || /_note/ { print $2 }' "$T/out" | paste -sd ' ')"
-check "a hung service search: not longer than its limit" yes "$([ $((SECONDS - from)) -le 6 ] && echo yes || echo no)"
-stub ip 'sleep 60'; stub getent 'sleep 60'; from=$SECONDS; web hub.example.org > "$T/out"
+check "a hung service search: not longer than its limit" yes "$TIMED"
+stub ip 'sleep 60'; stub getent 'sleep 60'; timed 13 hub.example.org
 check "everything hangs: the own list stays" "Forgejo unknown Open WebUI unknown Syncthing (ann) unknown" "$(awk -F= '/_name/ || /_note/ { print $2 }' "$T/out" | head -n 6 | paste -sd ' ')"
 check "everything hangs: by hand" hand "$(tail -n 1 "$T/out" | sed 's/.*=//')"
-check "everything hangs: within the limit" yes "$([ $((SECONDS - from)) -le 13 ] && echo yes || echo no)"
+check "everything hangs: within the limit" yes "$TIMED"
+# What the search starts beside its tools has no limit of its own: the one around all of it holds then.
+# Each of them stalled in turn, all at the same time.
+answers; stub systemctl "cat '$T/units'"
+for name in forgejo jellyfin cups; do touch "$R/usr/lib/systemd/system/$name.service"; done
+away "$R/etc/systemd/system/cups.service"; hash -r
+stall() (
+  W="$T/stall.$1"; STALLED="$B/stalled.$1"; STATE_DIR="$W/state" WEB_SECONDS=4 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=2
+  mkdir -p "$STATE_DIR" "$STALLED"
+  # shellcheck disable=SC2016  # expanded by the stand-in
+  printf '#!/bin/bash\ntrap "" HUP TERM\n: > "%s"\nwhile :; do sleep 1; done\n' "$W/ran" > "$STALLED/$1"; chmod +x "$STALLED/$1"
+  # Two seconds more to end it, and to clear up.
+  timed 8.5 > "$W/told"; echo "$TIMED" >> "$W/told"
+  { [ -e "$W/ran" ] && echo ran; find "$STATE_DIR" -name 'out.*' | sed 's/.*/left: &/'; } > "$W/after"
+)
+# One home is behind a link.
+ln -s home "$R/homes"; cp "$passwd" "$T/passwd.few"; sed -i 's|:/home/ann:|:/homes/ann:|' "$passwd"
+helpers=(awk tr stat id readlink mktemp mv dd setsid)
+pids=(); for name in "${helpers[@]}"; do stall "$name" & pids+=("$!"); done; wait "${pids[@]}"
+check "a stalled helper: nothing is left running" 0 "$(left_over)"
+for name in "${helpers[@]}"; do
+  check "a stalled $name: the search ends in time" yes "$(cat "$T/stall.$name/told")"
+  check "a stalled $name: it was in use, and no file is left half-written" ran "$(cat "$T/stall.$name/after")"
+  check "a stalled $name: every program is still listed" "Forgejo Jellyfin CUPS Open Syncthing" \
+    "$(sed -n 's/^web_[0-9]*_name=\([A-Za-z]*\).*/\1/p' "$T/stall.$name/out" | grep -v Good | uniq | paste -sd ' ')"
+done
+check "a stalled mv: what was found before it stays" "http://10.0.0.7 hand" "$(sed -n '/=Good/,$p' "$T/stall.mv/out" | sed '1d; s/.*=//' | paste -sd ' ')"
+cp "$T/passwd.few" "$passwd"
+# A tool that still runs when the search is ended goes with it.
+stub systemctl 'trap "" HUP TERM; echo > "'"$T/ran"'"; while :; do sleep 1; done'
+# On a machine that is so busy that it hadn't begun by then, once more.
+for _ in 1 2 3 4 5; do ( WEB_SECONDS=4 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=-2; web ) > "$T/out"; [ ! -e "$T/ran" ] || break; done
+check "ended while a tool runs: the tool ran, and is gone" "yes 0" "$([ -e "$T/ran" ] && echo yes || echo no) $(left_over)"
+stub systemctl "cat '$T/units'"
+
+# The clock is set while the search runs.
+web > "$T/calm"; CLOCK=3600; timed 13
+check "the clock is set forward: the search isn't cut short" "yes $(cat "$T/calm")" "$TIMED $(cat "$T/out")"
+stopped '*'; CLOCK=-3600; timed 13; CLOCK=""
+check "the clock is set back: the search ends in time" yes "$TIMED"
+
 # shellcheck disable=SC2034  # used by the collector's functions
 ( WEB_SECONDS=0; web ) > "$T/out"; check "no time at all: Syncthing is unknown" 1 "$(grep -c '^web_[0-9]*_name=Syncthing$' "$T/out")"
 check "no tool is named as hung" "" "$(cat "$HUNG_FILE")"

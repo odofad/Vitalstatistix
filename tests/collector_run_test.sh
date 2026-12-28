@@ -104,9 +104,21 @@ check "hung web search: the run ends well" "OK $file" "$(bash "$here/check_vital
 check "hung web search: what hung is unknown, the rest stays" "Forgejo Syncthing (ann) unknown Photo box" \
   "$(sed -n 's/^web_[0-9]*_name=//p; s/^web_2_note=//p' "$file" | paste -sd ' ')"
 check "hung web search: not named" "" "$(grep '^probes_hung=' "$file")"
+# A helper in that search that gets no turn: the report goes out all the same, without what it was for.
+stand_in tr "case \"\$*\" in *000) kill -STOP \$\$ ;; esac; exec $(type -P tr) \"\$@\""
+# shellcheck disable=SC2016  # expanded by the inner shell
+output=$(bash -c '. "$1"; WEB_SECONDS=4 WEB_HOMES_SECONDS=1 WEB_ENDING_SECONDS=1; main' _ "$here/../scripts/collect_vitals.sh" 2>&1)
+check "stalled web search: prints nothing" "" "$output"
+check "stalled web search: the run ends well" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
+check "stalled web search: what wasn't reached is unknown" "Syncthing unknown" "$(sed -n 's/^web_[0-9]*_name=//p; s/^web_1_note=//p' "$file" | paste -sd ' ')"
+check "stalled web search: nothing is left" "" "$(find "$T/state" -name 'out.*'; pgrep -f "$T/web/tr")"
+rm "$T/web/tr"
 stand_in getent 'exit 0'
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
+# there PID: that process or one in its group. What the search for web pages starts beside its tools
+# has no group of its own.
+there() { pgrep -g "$1" >/dev/null || kill -0 "$1" 2>/dev/null; }
 hung_in() {
   local tool="$1" when="${2:-*}" pid run
   rm -f "$T/bin"/* "$T/pid"
@@ -120,15 +132,15 @@ hung_in() {
   pid=$(cat "$T/pid") || { echo "never ran"; kill -KILL -- "-$run"; return; }
   sleep 0.3
   kill -INT -- "-$run"
-  for _ in $(seq 50); do pgrep -g "$pid" >/dev/null || break; sleep 0.1; done
-  if pgrep -g "$pid" >/dev/null; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
+  for _ in $(seq 50); do there "$pid" || break; sleep 0.1; done
+  if there "$pid"; then echo "tool left"; kill -KILL -- "-$pid"; else echo "tool gone"; fi
   for _ in $(seq 50); do flock -n "$T/lock" true && break; sleep 0.1; done
   flock -n "$T/lock" true && echo "lock free" || echo "lock held"
   for _ in $(seq 50); do kill -0 "$run" 2>/dev/null || break; sleep 0.1; done
   kill -0 "$run" 2>/dev/null && { echo "run goes on"; kill -KILL -- "-$run"; }
   wait "$run" 2>/dev/null
 }
-for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last"; do
+for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last" "tr *000"; do
   read -r tool when <<<"$place"
   check "Ctrl-C in $place" $'tool gone\nlock free' "$(hung_in "$tool" "$when" 2>/dev/null)"
 done
