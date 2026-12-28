@@ -23,7 +23,8 @@ Desktops (the dashboard doesn't show them yet)
 - `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
   asks for `--server` or `--desktop`.
 - A desktop that can't reach the hub sends no mail and tries again 10 minutes later. Any other
-  failure, such as a refused key, is still told.
+  failure, such as a refused key, is still told. After a day without a report delivered its own journal
+  says so (`journalctl -t stix`), once a day.
 - A desktop's last login is the last person at its login screen. An SSH login doesn't replace it.
 - `/etc/stix/ignored_units` on a desktop names failed services that are no problem there, one a line
   (F1, Files and places). The report still names them.

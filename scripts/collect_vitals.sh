@@ -1866,6 +1866,45 @@ say_settings() {
   [ "$ROLES" -lt 2 ] || printf 'roles=%s\n' "$ROLES"
 }
 
+# A desktop that doesn't reach its hub says nothing to anyone. After a day without a report delivered,
+# and after each day more, the journal gets a line. `delivered` in STATE_DIR has "SINCE FROM BOOT UPTIME":
+# when a report was last delivered, or before the first one when this began, and the moment from which the
+# day counts. Within one boot it counts by the uptime, which goes on while the machine sleeps and
+# which no clock moves. After another boot there is only the clock; should that be before FROM, the day
+# begins anew.
+write_delivered() {
+  local boot
+  boot=$(boot_id)
+  { printf '%s %s %s %s\n' "$1" "$(date +%s)" "${boot:--}" "$NOW" > "$STATE_DIR/delivered.tmp" \
+    && mv -fT "$STATE_DIR/delivered.tmp" "$STATE_DIR/delivered"; } 2>/dev/null
+}
+
+# note_delivered: a report was delivered.
+note_delivered() {
+  [ "$STIX_ROLE" = desktop ] || return 0
+  uptime_now
+  write_delivered "$(date +%s)" || true
+}
+
+# note_undelivered: none was. Where that can't be kept nothing is told, or it would be in every run.
+note_undelivered() {
+  local file="$STATE_DIR/delivered" line="" since from boot up passed
+  [ "$STIX_ROLE" = desktop ] || return 0
+  uptime_now
+  if [ -f "$file" ] && [ ! -L "$file" ]; then { IFS= read -r -n 200 line < "$file" || true; } 2>/dev/null; fi
+  if ! [[ "$line" =~ ^[0-9]{1,12}\ [0-9]{1,12}\ [0-9a-f-]+\ [0-9]{1,12}$ ]]; then
+    write_delivered "$(date +%s)" || true
+    return 0
+  fi
+  read -r since from boot up <<<"$line"
+  if [ "$boot" = "$(boot_id)" ]; then passed=$((NOW - 10#$up)); else passed=$(($(date +%s) - 10#$from)); fi
+  if [ "$passed" -lt 0 ]; then write_delivered "$since" || true
+  elif [ "$passed" -ge 86400 ] && write_delivered "$since"; then
+    timeout -k 1 5 systemd-cat -t stix -p warning printf '%s\n' \
+      "no report delivered to the hub since $(date -d "@$since" '+%Y-%m-%d %H:%M')" > /dev/null 2>&1 < /dev/null || true
+  fi
+}
+
 deliver_node() {
   local file="$1" host="$2" err rc target
   case "$STIX_HUB_HOST" in ''|-*|*[!A-Za-z0-9.:-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
@@ -1879,8 +1918,9 @@ deliver_node() {
       -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="\"$KNOWN_HOSTS\"" \
       -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes \
-      "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
+      "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && { note_delivered; return 0; }
   rc=$?
+  note_undelivered
   # A desktop is away from its hub now and then: the next run tries again. Whoever runs this by hand is
   # told, and `stix setup` by the exit status.
   if [ "$STIX_ROLE" = desktop ] && [ "$rc" -eq 255 ] && unreachable "$err"; then
