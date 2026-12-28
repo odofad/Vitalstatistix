@@ -30,6 +30,27 @@ servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
 - The hub's `vitals` account can only copy files in one folder: no shell, no forwarding, and
   it can't change its own keys. stix never handles a password.
 
+## Network
+
+stix needs nothing but SSH between the machines, and SSH encrypts every transfer. Running it
+over a private WireGuard network is still recommended:
+
+- **SSH stays out of strangers' reach.** When the hub's SSH listens only on its WireGuard
+  address, or the firewall allows it only there, nobody outside can try passwords or attack
+  SSH itself.
+- **It is a second lock.** Reaching the hub then takes a WireGuard key as well as an SSH key.
+- **Each address belongs to one machine.** A WireGuard address is tied to a key, so another
+  machine can't easily pose as one of your servers.
+- **It protects web pages without encryption of their own.** The addresses that `stix web`
+  lists are often plain `http://`. A login there is encrypted on its way when you open the page
+  at the server's WireGuard address.
+
+stix doesn't set up WireGuard or a firewall; that is up to you. When a server has a WireGuard
+interface (`wg0`, for example), stix lists that address first, and `p` pings it.
+
+Keep the SSH keys and the host key check that `stix setup` puts in place: one compromised
+machine inside the network can still reach the others.
+
 ## Install
 
 ```bash

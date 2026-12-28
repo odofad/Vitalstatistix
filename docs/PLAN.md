@@ -274,7 +274,7 @@ Options for `setup node` and `setup client`: `--hub ADDR`, `--admin USER`, `--fi
 
 ## Packaging and releasing
 
-One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's own package server, which has an experimental and a stable repository, and are no longer uploaded by hand. The released 0.1.4 is on Launchpad, `ppa:odofad/stable`, for Ubuntu 26.04 (resolute); stix is not in the server's stable repository yet. The nightly builds for 26.04 and 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
+One package, `stix`, for every role. Since 27 December 2026 packages are built on the owner's package server. Its archive has two parts: an experimental component, for the nightly builds, and a stable component, for releases. Neither is a branch of this repository. The released 0.1.4 is on Launchpad, `ppa:odofad/stable`, for Ubuntu 26.04 (resolute); stix is not in the archive's stable component yet. The nightly and the stable build are both for 26.04 and 26.10 (stonking), so the package must build and pass its tests on both. Every machine gets the binary, the script and the cron file; the cron job does nothing until `stix setup` sets a role.
 
 | Field | Value |
 | --- | --- |
@@ -286,39 +286,37 @@ One package, `stix`, for every role. Since 27 December 2026 packages are built o
 
 The maintainer's detail (files, build stamp, tests, dependencies, purge) is in `docs/packaging.md`.
 
-The package build uses no network for crates (`cargo build --release --offline --locked`), so they must be vendored into the source (`cargo vendor`). `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses each release's default `rustc` and `cargo` (rulebook §1).
+The package build uses no network for crates (`cargo build --release --offline --locked`), so they are vendored into the source when the package server makes the orig tarball. `rust-version` is 1.89 with ratatui 0.30, the same as Magvault; the build uses each release's default `rustc` and `cargo` (rulebook §1).
 
 **Each release**
 
-1. Update the version in `Cargo.toml` and `Cargo.lock`, `debian/changelog` (for example `0.1.3-1~resolute1`), and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`, and commit them.
-2. Merge `dev2` into `dev` and publish `main` from it (`DEVELOPMENT.md`).
-3. The maintainer starts the stable build on the package server, by hand. It builds `main` and
-   publishes to the server's stable repository; nothing else starts it.
-4. The testbed installs the build and runs its checks (`docs/packaging.md`).
-   Only when they pass do real machines (such as RTMPRelay) upgrade.
-5. Tag the commit, e.g. `debian/0.1.2-1`.
+Nothing goes into the archive's stable component before the testbed has passed the same code from the experimental one.
 
-Not settled yet:
+1. On `dev2`, set the next release candidate, for example `0.1.6-rc.1`, in `Cargo.toml` and `Cargo.lock`, `0.1.6~rc1-1~resolute1` in `debian/changelog`, and `STIX_COMMIT` and `STIX_COMMIT_DATE` in `debian/rules`. Merge `dev2` into `dev`. The nightly builds it for both Ubuntu releases and publishes it to the experimental component.
+2. The testbed installs that build from the experimental component and runs its checks (`docs/packaging.md`), an upgrade from the version before among them. If something fails: fix it on `dev2` and go back to step 1 with the next candidate.
+3. When they pass, set the release version (`0.1.6`, `0.1.6-1~resolute1`) in the same places on `dev2`, with no other change but the changelogs. Merge `dev2` into `dev` and publish the `main` branch from it (`DEVELOPMENT.md`).
+4. The maintainer starts the stable build on the package server, by hand; nothing else starts it. It builds this repository's `main` branch for 26.04 (resolute) and 26.10 (stonking), and publishes to the archive's stable component only if both builds succeed.
+5. A short check of that exact package, about ten minutes and not a test round, on one test VM of each release (26.04 and 26.10): install it from the stable component, see that the version in `stix about` is the release's, run the collector once and `stix status` once, and see that the upgrade from the previous stable version works (P6-01 in `docs/test-plan.md`). If any of it fails, tell the owner at once: real machines can already see the package.
+6. Real machines upgrade.
+7. Tag the commit, e.g. `debian/0.1.2-1`.
 
-- whether 0.1.5 also goes to Launchpad (undecided);
-- whether the crates are still vendored by hand, or by the package server's build;
-- which Ubuntu releases the stable build is for;
-- which repository the testbed installs from in step 4;
-- how machines that have 0.1.4 from Launchpad move to the package server.
+**Vendoring** is part of the package server's build: it runs `cargo vendor --locked` when it makes the orig tarball, for the nightly and for a release. Nobody vendors by hand, except for a build by hand (`docs/packaging.md`).
+
+**Launchpad.** 0.1.5 also goes to `ppa:odofad/stable`. That upload is made for the maintainer and isn't one of the steps here. A machine that has 0.1.4 from Launchpad can stay on Launchpad for 0.1.5. Or it moves to the owner's archive, once stix is in its stable component: install the archive's keyring package and remove the Launchpad source. The settings and the history stay, as with any upgrade.
 
 **The nightly** (since 27 Dec 2026)
 
 A timer outside this repository clones `dev` every night, builds it for resolute and stonking and
-publishes it to the package server's experimental repository only. It builds only when `dev` has
+publishes it to the archive's experimental component only. It builds only when `dev` has
 moved since the last nightly that worked.
 
 - What goes into `dev` must build as a package, with every test.
 - A package whose version is there already is not replaced: the build isn't published, and is
-  tried again the next night. A merge into `dev` that should reach experimental needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
+  tried again the next night. A merge into `dev` that should reach the experimental component needs a higher version in the places of step 1: `0.1.5-rc.1` in `Cargo.toml` and
   `Cargo.lock`, `0.1.5~rc1-1~resolute1` in `debian/changelog`, then `rc.2` and so on. For apt all
   of them are lower than `0.1.5-1~resolute1`.
 
-To install the released 0.1.4 on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. The README and the help give these lines until stix is in the package server's stable repository. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
+To install the released 0.1.4 on a new machine: `sudo add-apt-repository ppa:odofad/stable`, `sudo apt install stix`, then the matching `stix setup` command. The README and the help keep naming the Launchpad PPA until stix is in the archive's stable component. If any machine is ARM, turn on arm64 in the PPA’s build settings first.
 
 ## Build phases
 
@@ -409,7 +407,8 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.4: the open findings from the `a6e7af1` run fixed (MU-03, MU-08, MU-09, MU-10, MU-17, MU-24 and the CPU rule, now judged by time); its testbed run is MU-03, 08, 09, 10, 17, 24 and 26
 - [x] 0.1.4 from stable (`0.1.4-1~resolute1`, packaged at `a07e612`): the upgrade from 0.1.2 on all four testbed machines, a cron soak of 2 h 10 min (42 of 42 reports valid), the hub restrictions and a quick pass of the dashboard and `stix status`. Passed 2026-12-20 (`docs/tests/release-0.1.4-b6a833c-20261220.md`). Not covered there: a fresh install of the package and the 24-hour soak
 - [x] Tag the packaging commits: `debian/0.1.1-1` to `debian/0.1.4-1` (0.1.0-1 has no tag)
-- [ ] 0.1.5: the first stable build on the package server ("Each release" above, with what is not settled yet)
+- [x] 0.1.5~rc1: the nightly of 28 December 2026 built it from `dev` (`7a336a1`) for 26.04 and 26.10 and published both to the experimental component; both installed cleanly
+- [ ] 0.1.5: the testbed's checks of the build from the experimental component, then the first stable build on the package server ("Each release" above); also on Launchpad
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 

@@ -65,7 +65,8 @@ test there puts back what it changed.
 ## 5. Before a release
 
 - Everything in section 1 passes at the release commit.
-- The package is built on the owner's package server (`docs/PLAN.md`, "Each release"), and the
-  package checks in `docs/packaging.md` pass on testbed machines that installed it, including an
-  upgrade from the version before. Which repository the testbed installs from is not settled yet.
-- Only then do real machines upgrade.
+- The nightly has built that code for 26.04 and 26.10 on the owner's package server, and the
+  package checks in `docs/packaging.md` pass on testbed machines that installed it from the
+  archive's experimental component, including an upgrade from the version before.
+- Only then is the stable build started (`docs/PLAN.md`, "Each release"). The package it
+  publishes gets the short check P6-01 (`docs/test-plan.md`) before real machines upgrade.
