@@ -510,7 +510,7 @@ mod tests {
             Since::exactly(0),
             Event::Appeared,
             ProblemKind::App,
-            "serval",
+            "store01",
             "magvault|drive x\tfailing",
             "drive x\tfailing",
         );

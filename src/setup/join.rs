@@ -585,14 +585,14 @@ mod tests {
     #[test]
     fn registration_failure_says_who_refused() {
         // ssh could not log in: the key-only hint, then the line to run.
-        let login = registration_failure(RefusedBy::Login, Role::Desktop, "wd").join("\n");
-        assert!(login.contains("Could not log in to the hub as wd") && !login.contains("setup hub"));
+        let login = registration_failure(RefusedBy::Login, Role::Desktop, "admin").join("\n");
+        assert!(login.contains("Could not log in to the hub as admin") && !login.contains("setup hub"));
         // The hub's own command failed: point at its message, and at setup hub first.
-        let hub = registration_failure(RefusedBy::HubCommand, Role::Node, "wd").join("\n");
+        let hub = registration_failure(RefusedBy::HubCommand, Role::Node, "admin").join("\n");
         assert!(!hub.contains("only SSH keys"), "{hub}");
         assert!(hub.find("sudo stix setup hub").unwrap() < hub.find("run this one line").unwrap());
         // A hub from before there were desktops doesn't know such a label.
-        let older = |role| registration_failure(RefusedBy::HubCommand, role, "wd").join("\n").contains("is older");
+        let older = |role| registration_failure(RefusedBy::HubCommand, role, "admin").join("\n").contains("is older");
         assert!(older(Role::Desktop) && !older(Role::Node) && !login.contains("is older"));
     }
 

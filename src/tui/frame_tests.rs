@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use super::app::{Action, App, Message, Pane, Screen};
 use super::frame::{areas, next, opened};
 use super::marks::Mark;
-use super::mockups::{checked, sample, sample_app, screens};
+use super::mockups::{checked, row_of, sample, sample_app, screens};
 use super::tests::{key, screen};
 use super::widgets::width;
 use crate::check::Check;
@@ -74,7 +74,7 @@ fn the_header_says_where_and_how_it_stands() {
     assert!(serious > 0 && warnings > 0);
     is(&a, &format!(" stix   Servers ✖ {serious} ! {warnings}"));
     a.focus = Pane::Servers;
-    a.srv_sel = 2;
+    a.srv_sel = row_of(&a, "gw02");
     a.on_key(key(KeyCode::Enter));
     is(&a, " stix   Servers > gw02");
     for (page, name) in [(Screen::Log, "Problem log"), (Screen::Help, "Help"), (Screen::About, "About stix")] {
