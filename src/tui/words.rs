@@ -17,7 +17,7 @@ const TABLE: [(&str, &str, Mark, &str); 11] = [
     (key::SMART, "healthy", Mark::Good, "healthy"),
     (key::SMART, value::WARNING, Mark::Stop, "a drive is failing"),
     // Unlike a missing GPU, this means that nobody watches the drives.
-    (key::SMART, value::NOT_PRESENT, Mark::NoValue, "not checked: no smartctl or no disk"),
+    (key::SMART, value::NOT_PRESENT, Mark::NoValue, "not checked: no disk smartctl can read"),
     (key::GPU_UTIL, value::NOT_PRESENT, Mark::NoValue, "none fitted"),
     (key::FAIL2BAN, value::NOT_PRESENT, Mark::NoValue, "not installed"),
     (key::FAIL2BAN, "banned 0", Mark::Good, "none banned"),
@@ -77,7 +77,12 @@ pub fn event(e: Event) -> &'static str {
 
 /// How bad a problem of this kind is.
 pub fn kind(k: ProblemKind) -> Mark {
-    if k.is_serious() {
+    level(k.is_serious())
+}
+
+/// How bad a problem is.
+pub fn level(serious: bool) -> Mark {
+    if serious {
         Mark::Stop
     } else {
         Mark::Look

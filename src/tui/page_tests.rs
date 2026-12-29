@@ -89,6 +89,8 @@ fn a_reading_has_the_mark_of_its_problem() {
         (vec![("failed_units", "a.service b.service")], "│ Failed units    ! a.service   ! b.service "),
         (vec![("zfs", "not_healthy")], "│ ZFS             ✖ not healthy "),
         (vec![("smart", "warning")], "│ SMART           ✖ a drive is failing   checked daily "),
+        (vec![("smart", "warning"), ("smart_warning", "power loss expected")], "  power loss expected "),
+        (vec![("smart", "warning"), ("smart_warning", "")], "│ SMART           ! a drive reports a warning "),
         (vec![("app_demo", "problem"), ("app_demo_problems", "down")], "│ demo            ! problem   down "),
         // Once over the limit is no problem yet; half an hour is.
         (vec![("mem_used_pct", "93")], "│ Memory used     93 % "),

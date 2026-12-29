@@ -80,6 +80,15 @@ Watching
   "none" then, failed logins 0, fail2ban "none banned", updates "none waiting", and the addresses
   were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
 
+- Readings that said "fine" when they could not be taken are "unknown" now: SMART when a drive can't be
+  read any more that could be read before, and then it is asked again in the next run and not a day later;
+  the last logins, failed logins and sudo use when a journal file can't be read that could have newer
+  ones; fail2ban when its answer isn't whole; and the GPU when a card doesn't tell its use any more.
+- A SAS drive that says it is going to fail is a SMART problem now. Only the words of other drives were
+  understood before.
+- A SAS drive that only warns, of its temperature for example, is a SMART warning (!): "a drive reports a
+  warning: specified temperature exceeded". When it goes on to fail, the same problem turns serious.
+  While not every computer has this version, a client with 0.1.5 shows such a warning as a SMART failure.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
   "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
   check any more, such as after a tool was removed.

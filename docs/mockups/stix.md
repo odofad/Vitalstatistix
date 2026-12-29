@@ -140,7 +140,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Health ────────────────────────────────────────────────────────────────╮│                                                                         │
 │ ZFS             — not used                                              ││                                                                         │
 │ Failed units    none                                                    ││                                                                         │
-│ SMART           — not checked: no smartctl or no disk                   ││                                                                         │
+│ SMART           — not checked: no disk smartctl can read                ││                                                                         │
 │ Updates         last 14 Dec 2026   none waiting                         ││                                                                         │
 ╰─────────────────────────────────────────────────────────────────────────╯╰─────────────────────────────────────────────────────────────────────────╯
 
@@ -322,7 +322,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Health ─────────────────────────────────────────────────╮│                                                          │
 │ ZFS             — not used                               ││                                                          │
 │ Failed units    none                                     ││                                                          │
-│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
 │ Updates         last 14 Dec 2026   none waiting          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 
@@ -445,7 +445,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Health ─────────────────────────────────────────────────╮│                                                          │
 │ ZFS             — not used                               ││                                                          │
 │ Failed units    none                                     ││                                                          │
-│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
 │ Updates         last 14 Dec 2026   none waiting          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 
@@ -825,7 +825,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Health ─────────────────────────────────────────────────╮│                                                          │
 │ ZFS             ✖ not healthy                            ││                                                          │
 │ Failed units    none                                     ││                                                          │
-│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
 │ Updates         last 2 Dec 2026   none waiting           ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 
@@ -866,7 +866,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Health ─────────────────────────────────────────────────╮│                                                          │
 │ ZFS             — not used                               ││                                                          │
 │ Failed units    ! jackd.service   cups.service ignored   ││                                                          │
-│ SMART           — not checked: no smartctl or no disk    ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
 │ Updates         last 14 Dec 2026   none waiting          ││                                                          │
 ╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
 ╭─ Web pages ───────────────────────────────────────────────────────────────────────────── reported 17 Dec 2026 17:26 ─╮

@@ -94,7 +94,7 @@ pub fn no_answer_yet(first: FirstCheck) -> Line<'static> {
 
 /// The worst of these kinds of problem, for a line that names several.
 fn worst(problems: &[&Problem]) -> Mark {
-    if problems.iter().any(|p| words::kind(p.kind) == Mark::Stop) {
+    if problems.iter().any(|p| p.is_serious()) {
         Mark::Stop
     } else {
         Mark::Look
@@ -267,7 +267,7 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String])
         let left = vec![
             Span::raw(" "),
             selected(on),
-            words::kind(r.problem.kind).with(&fit(&r.problem.label(), kind_w)),
+            words::level(r.problem.is_serious()).with(&fit(&r.problem.label(), kind_w)),
             plain(&format!("{GAP}{}{GAP}", fit(&r.problem.server, name_w))),
         ];
         let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
