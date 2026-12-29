@@ -8,7 +8,7 @@
 >
 > **On `silly_2610` only**, which holds none of that data: stix may be removed completely and set up afresh, and the destructive steps may run ("Destructive steps on `silly_2610`"). It has no backup.
 >
-> What 26.10 can't prove, the first setup of a hub on 26.04 and phase 2 on clean 26.04 machines, is reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
+> The first setup of a hub and of a server on a clean 26.04 machine, and phase 2 there, are reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
 
 Step-by-step instructions for the test bot that runs the machine tests in `docs/test-plan.md`. Follow them in order, record exact output, and write one report per run.
 
@@ -128,7 +128,9 @@ The only VM on which these may run. It has no backup, so each step says how to u
 2. **Then the first-time setups.**
 3. **Then a throwaway hub,** and on it, last of all, the full disk.
 
-Before 2 and 3, open the console of `silly_2610` from the VM host (`virsh -c qemu:///system console silly_2610`) and log in there; if you can't, don't run them. Check that `hostname -s` says `silly2610` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
+**Console.** AD-07 and the full disk need a working console login: open `virsh -c qemu:///system console silly_2610` from the VM host and check that you can log in there. Only check: **nobody sets or changes a password on this VM for it.** Without a working login, don't run those two; report them as **not run**, with that reason. The first-time setups and the throwaway hub run without it, except 3.5, which breaks `sshd`'s settings for a moment.
+
+Check that `hostname -s` says `silly2610` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
 
 ```bash
 sudo cp -an /etc/stix /root/stix-etc.before-destructive
@@ -159,9 +161,9 @@ sudo rm -rf /var/server-status /var/desktop-status
 - DK-25 (K.23).
 - P3-09 (3.9), as `ubuntu`, which needs the same kind of key.
 
-**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
+**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; 3.5 only with a working console login) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
 
-**The full disk (MU-17), last.** On the throwaway hub, with the console open, as a login there may fail while the disk is full. First leave a little room:
+**The full disk (MU-17), last.** On the throwaway hub, and only with a working console login, which you keep open: a login over SSH may fail while the disk is full. Without one, report it as **not run**, with that reason; the small file system of "How to run MU-17" needs no console. First leave a little room:
 
 ```bash
 A=$(df --output=avail -B1 / | tail -n 1); sudo fallocate -l $((A - 300000000)) /var/tmp/stixtest-fill.0; df -P /
@@ -370,7 +372,7 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 
 Run only when asked, with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
 
-No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. The first setups run on `silly_2610` ("Destructive steps on `silly_2610`"): 3.3 on the throwaway hub, 3.7 to 3.9 there. 3.3 on 26.04, and on 26.04 the "0 bytes" part of 3.2 on the hub, are **not run, accepted by the designer, needs a VM that holds nothing else**; in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
+No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. The first setups run on `silly_2610` ("Destructive steps on `silly_2610`"): 3.3 on the throwaway hub, 3.7 to 3.9 there. On a clean 26.04 machine the first setup of a hub (3.3) and of a server (3.7, 3.8), and the "0 bytes" part of 3.2 for them, are **not run, accepted by the designer, needs a VM that holds nothing else**; the run on `silly_2610` doesn't replace them, and is reported as run on 26.10. in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
 
 **Toolchain (each VM):**
 

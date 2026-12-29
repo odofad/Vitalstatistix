@@ -154,7 +154,7 @@ The stix side was a small step of its own between phases 3 and 4: the collector 
 
 - **Parser checks** in `tests/collector_test.sh`: record cleaning (non-ASCII, `|`, `=`, control characters, 120 characters, 5 records), app-name and key-name rules, registration parsing (`health=`, `max_age_minutes=` limits, comments, bad lines), and health-file parsing (format line, states, problem lines).
 - **A full run** in `tests/collector_run_test.sh`, as a normal user with a temporary `apps.d` and health files: fresh `ok`; `problem` with 7 long and non-ASCII lines (5 kept, cleaned, cut); stale; missing; wrong format; no state; a group-writable registration (skipped); a bad name (no key); 17 registrations (the 17th skipped). The output passes `check_vitals.sh`.
-- **Testbed steps** on `silly_server1`, as root: a real registration in each state; a health file with mode `0600` and one in a `0700` folder (both `unknown`, not readable by others); a health file replaced by a link to `/etc/shadow` (`unknown`, and nothing of `/etc/shadow` in the vitals file); a FIFO (`unknown` within 5 seconds, no hang); a group-writable `apps.d` (`apps_dir=unsafe`); the keys arriving on the hub.
+- **Testbed steps** on a test server, as root: a real registration in each state; a health file with mode `0600` and one in a `0700` folder (both `unknown`, not readable by others); a health file replaced by a link to `/etc/shadow` (`unknown`, and nothing of `/etc/shadow` in the vitals file); a FIFO (`unknown` within 5 seconds, no hang); a group-writable `apps.d` (`apps_dir=unsafe`); the keys arriving on the hub.
 - **Phase 4:** fixtures with app keys captured on the testbed, and unit tests for the APP and APPS rules.
 
 ### Rollout
