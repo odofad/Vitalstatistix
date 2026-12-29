@@ -83,12 +83,14 @@ impl ProblemKind {
 pub const DRIVE_WARNS: &str = "a drive reports a warning";
 /// What it says when a drive that was failing isn't there any more.
 pub const DRIVE_GONE: &str = "a drive that was failing is gone";
+/// What it says when nobody noted which drive was failing, and for 30 days one that is there gave no verdict.
+pub const DRIVE_UNSURE: &str = "a listed drive may be failing";
 
 /// Whether a problem of this kind with this text is serious: the one place for its level. It goes by the text,
 /// because that is what the problem log keeps.
 pub fn is_serious(kind: ProblemKind, detail: &str) -> bool {
     let mild = |text| kind == ProblemKind::Smart && detail.starts_with(text);
-    kind.is_serious() && !mild(DRIVE_WARNS) && !mild(DRIVE_GONE)
+    kind.is_serious() && !mild(DRIVE_WARNS) && !mild(DRIVE_GONE) && !mild(DRIVE_UNSURE)
 }
 
 /// One current problem. Its identity is kind + server + subject; `detail`

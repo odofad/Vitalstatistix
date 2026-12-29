@@ -69,6 +69,13 @@ out=$(failed history_1_smart_last_seen 2026-12-28 -e 's/^history_1_smart=.*/hist
 for v in '' yesterday 2026-12-28T10:00:00Z; do
   grep -q smart_last_seen <<<"$(failed smart_last_seen "$v" -e 's/^smart=.*/smart=warning/')" || { echo "FAIL smart_last_seen=$v accepted"; fail=1; }
 done
+# smart_unsure: the same; one of two words.
+for v in failing maybe; do
+  out=$(failed smart_unsure "$v" -e 's/^smart=.*/smart=warning/') || { echo "FAIL smart_unsure=$v rejected: $out"; fail=1; }
+done
+out=$(failed history_1_smart_unsure maybe -e 's/^history_1_smart=.*/history_1_smart=warning/') || { echo "FAIL history_1_smart_unsure rejected: $out"; fail=1; }
+grep -q smart_unsure <<<"$(failed smart_unsure yes -e 's/^smart=.*/smart=warning/')" || { echo "FAIL smart_unsure=yes accepted"; fail=1; }
+grep -q smart_unsure <<<"$(failed smart_unsure maybe -e 's/^smart=.*/smart=healthy/')" || { echo "FAIL smart_unsure beside healthy accepted"; fail=1; }
 grep -q smart_last_seen <<<"$(failed smart_last_seen 2026-12-28 -e 's/^smart=.*/smart=healthy/')" || { echo "FAIL smart_last_seen beside healthy accepted"; fail=1; }
 grep -q smart_last_seen <<<"$(failed smart_last_seen 2026-12-28 -e 's/^smart=.*/smart=warning\nsmart_warning=hot/')" || { echo "FAIL smart_last_seen beside smart_warning accepted"; fail=1; }
 # home_pct: optional; a number or unknown, in history too.
