@@ -1,6 +1,6 @@
 //! The problems that one server's file tells about: every rule about a value in it.
 
-use super::problem::{Problem, ProblemKind, APP_SUBJECT_SEP, DRIVE_WARNS};
+use super::problem::{Problem, ProblemKind, APP_SUBJECT_SEP, DRIVE_GONE, DRIVE_WARNS};
 use crate::vitals::{key, value, AppState, Vitals, MAX_RECORD_CHARS};
 
 /// LOGINS is raised at this many failed logins in the collector's window.
@@ -140,6 +140,7 @@ pub(super) fn of_sample(server: &str, v: &Vitals, n: u32) -> Vec<Problem> {
     }
     if then(ProblemKind::Smart, "") {
         let detail = match v.drive_warning(n) {
+            _ if v.drive_gone(n).is_some() => DRIVE_GONE.to_string(),
             None => "a drive reports a SMART failure".to_string(),
             Some("") => DRIVE_WARNS.to_string(),
             Some(words) => format!("{DRIVE_WARNS}: {words}"),

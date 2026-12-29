@@ -14,7 +14,7 @@ mod held;
 mod problem;
 mod rules;
 
-pub use problem::{is_serious, Problem, ProblemKind, DRIVE_WARNS};
+pub use problem::{is_serious, Problem, ProblemKind, DRIVE_GONE, DRIVE_WARNS};
 #[cfg(test)]
 pub use rules::MAX_UNITS;
 pub use rules::{content_problems, shows, HOME_DISK};
@@ -465,6 +465,13 @@ mod tests {
         assert_eq!(p.iter().map(Problem::is_serious).collect::<Vec<_>>(), [true, true, false, false]);
         assert_eq!(p[0].identity(), (ProblemKind::Smart, "c", ""));
         assert_eq!(p[2].identity(), (ProblemKind::Smart, "a", ""), "one problem, whatever its level");
+        let gone = edited("healthy-resolute.vitals", &[("smart", "warning"), ("smart_last_seen", "2026-12-14")]);
+        let p = judge(HUB, &[fresh("a", &gone)]);
+        assert_eq!(
+            p.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["SMART  a  a drive that was failing is gone"]
+        );
+        assert!(!p[0].is_serious() && p[0].identity() == (ProblemKind::Smart, "a", ""));
     }
 
     /// A name the collector doesn't write is shown as it is, but a file can't flood the list.

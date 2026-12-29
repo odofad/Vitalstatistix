@@ -767,6 +767,9 @@ mod tests {
         }
         let levels: Vec<bool> = entries(&path).unwrap().iter().map(Entry::is_serious).collect();
         assert_eq!(levels, [false, true, false, true]);
+        assert_eq!(check(&smart("a drive that was failing is gone"), 8), 1);
+        assert_eq!(check(&warns, 8), 0, "the same level");
+        assert_eq!(check(&fails, 8), 1);
         assert_eq!(clear_keep_open(&path).unwrap(), 1);
         assert_eq!(last_open(&path, Side::Servers).unwrap(), fails, "the newest text");
         assert_eq!(check(&fails, 8), 0);

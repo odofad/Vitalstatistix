@@ -77,6 +77,13 @@ check_file() {
         if (length(val[k]) > 40 || val[k] !~ /^[A-Za-z0-9 .,:\/()%+-]*$/) bad(k ": " val[k])
       }
 
+      # smart_last_seen: optional, in a sample too; the last day of a drive that was failing and is gone.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_last_seen$/) {
+        rd = k; sub(/_last_seen$/, "", rd)
+        if (val[rd] != "warning" || ((rd "_warning") in val)) bad(k " needs " rd "=warning, and no " rd "_warning")
+        if (!iso_ok(val[k] "T00:00:00Z")) bad(k ": " val[k])
+      }
+
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")

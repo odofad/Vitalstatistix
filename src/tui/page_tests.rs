@@ -91,6 +91,11 @@ fn a_reading_has_the_mark_of_its_problem() {
         (vec![("smart", "warning")], "│ SMART           ✖ a drive is failing   checked daily "),
         (vec![("smart", "warning"), ("smart_warning", "power loss expected")], "  power loss expected "),
         (vec![("smart", "warning"), ("smart_warning", "")], "│ SMART           ! a drive reports a warning "),
+        (
+            vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")],
+            "│ SMART           ! a drive that was failing is gone ",
+        ),
+        (vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")], "  last seen 14 Dec 2026 "),
         (vec![("app_demo", "problem"), ("app_demo_problems", "down")], "│ demo            ! problem   down "),
         // Once over the limit is no problem yet; half an hour is.
         (vec![("mem_used_pct", "93")], "│ Memory used     93 % "),

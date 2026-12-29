@@ -93,7 +93,11 @@ Watching
   understood before.
 - A SAS drive that only warns, of its temperature for example, is a SMART warning (!): "a drive reports a
   warning: specified temperature exceeded". When it goes on to fail, the same problem turns serious.
-  While not every computer has this version, a client with 0.1.5 shows such a warning as a SMART failure.
+- A drive that was failing and then gives no answer is still a SMART failure, where it could look
+  "healthy". When the server doesn't see it any more, that is a warning, "a drive that was failing is
+  gone", until it is back and well, a new drive is there, or 30 days have passed.
+- While not every computer has this version, a client with 0.1.5 shows both of these warnings as a
+  SMART failure.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
   "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
   check any more, such as after a tool was removed.

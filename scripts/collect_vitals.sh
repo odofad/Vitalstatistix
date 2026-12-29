@@ -12,6 +12,7 @@
 #   Optional: machine_id (/etc/machine-id, to tell two machines with one hostname apart);
 #   home_pct (only when /home is a local file system of its own);
 #   smart_warning (only when smart=warning means that a drive warns and none is failing: its words, or empty);
+#   smart_last_seen (only when smart=warning means that a drive that was failing is gone: the day);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   probes_failed (the readings that were asked for and got no answer, READING:TOOL, or none);
 #   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
@@ -20,7 +21,8 @@
 #   web_N_name, web_N_addr and web_N_note for N = 1 .. 20: the programs with a web page.
 #   History: history_count, then history_N_<key> for N = 1 (newest) .. 12, keys:
 #     timestamp load load_pct mem_used_pct root_pct zfs failed_units
-#     failed_logins gpu_util smart fail2ban, home_pct and smart_warning when there was one, and probes_failed
+#     failed_logins gpu_util smart fail2ban, home_pct, smart_warning and smart_last_seen when there was one, and
+#     probes_failed
 #     when one of these or an app got no answer
 #
 # Config: /etc/default/stix (STIX_ROLE=hub|node|desktop, STIX_HUB_HOST, STIX_HUB_USER). A desktop
@@ -421,36 +423,26 @@ no_answer() {
 # a line for each drive or graphics card that has given one.
 has_answered() { [ -e "$STATE_DIR/answered.$1" ]; }
 answered() { has_answered "$1" || { : > "$STATE_DIR/answered.$1"; } 2>/dev/null || true; }
-# one_answered READING ID...: whether one of these is among those lines, before the tab if there is one (see
-# gone_drives). By the names alone: it never leaves this machine.
-one_answered() {
-  local file="$STATE_DIR/answered.$1" id
-  shift
-  for id in "$@"; do ! grep -qxF -e "$id" <<<"$(cut -f1 "$file" 2>/dev/null)" || return 0; done
-  return 1
+# What that file holds: nothing unless it is an ordinary one of a sensible size.
+marks() {
+  local file="$STATE_DIR/answered.$1"
+  if [ -L "$file" ] || [ ! -f "$file" ] || [ "$(stat -c %s "$file" 2>/dev/null || echo 0)" -gt "$HISTORY_FILE_MAX" ]; then return 0; fi
+  cat "$file" 2>/dev/null || true
 }
-# those_answered READING LINES: these lines and no others from now on. Written only when that changes something.
+# one_answered READING ID: whether this is one of those lines. It never leaves this machine.
+one_answered() { grep -qxF -e "$2" <<<"$(marks "$1")"; }
+# those_answered READING LINES: these lines and no others from now on. Written only when that changes something,
+# and anything else in the place of the file goes.
 those_answered() {
   local file="$STATE_DIR/answered.$1" lines
   lines=$(sort -u <<<"$2" | sed '/^$/d')
-  if [ -e "$file" ] && [ "$(cat "$file" 2>/dev/null)" = "$lines" ]; then return 0; fi
-  { printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -f "$file.tmp" "$file"; } 2>/dev/null || true
-}
-
-# gone_drives NAMES: the lines of answered.smart about drives that aren't among NAMES, each with the time when it
-# was first missed, after a tab. A dying drive often goes and comes back unreadable, so it is remembered for
-# DRIVE_GONE_MAX seconds.
-gone_drives() {
-  awk -F'\t' -v now="$EPOCHSECONDS" -v max="$DRIVE_GONE_MAX" '
-    NR == FNR { here[$1]; next }
-    $1 == "" || $1 in here { next }
-    { since = ($2 ~ /^[0-9]+$/ && $2 + 0 <= now + 0) ? $2 : now }
-    now - since <= max { print $1 "\t" since }
-  ' <(printf '%s\n' "$1") "$STATE_DIR/answered.smart" 2>/dev/null || true
+  if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(marks "$1")" = "$lines" ]; then return 0; fi
+  { rm -f "$file.tmp" && printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -fT "$file.tmp" "$file"; } 2>/dev/null || true
 }
 
 # Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
 # because an admin can remove a mark. Only stix writes that file, so whatever else is there is left alone.
+# A kept SMART result of `warning` means that a drive was failing, and not which one: `?` stands for it.
 answered_before() {
   local reading samples="$STATE_DIR/history"
   ! has_answered history || return 0
@@ -469,6 +461,10 @@ answered_before() {
       }
       END { for (key in newest) if (newest[key] ~ /^([0-9]+|healthy|not_healthy|banned [0-9]+)$/) print key }
     ' "$samples" 2>/dev/null)
+  if ! has_answered smart && [ -f "$STATE_DIR/smart" ] && [ ! -L "$STATE_DIR/smart" ] \
+    && [ "$(head -c 100 "$STATE_DIR/smart" 2>/dev/null)" = warning ]; then
+    those_answered smart "$(printf -- '-\tfailed %s\t?' "$(date -u -r "$STATE_DIR/smart" +%F)")"
+  fi
   answered history
 }
 
@@ -716,6 +712,90 @@ drive_names() { # LINKS ARGUMENT...
   printf '%s\n' "${names:-$*}"
 }
 
+# What is known of the drives, on stdin, -> what that means for the server. Lines with tabs; first those of
+# answered.smart, each behind an `m`:
+#   SINCE STATE NAME...    a drive by all its names. SINCE: `-` while it is listed, else when it was first missed.
+#                          STATE: `ok` or `failed DAY` by its last verdict, with the last day it was listed, or
+#                          `seen` when it never gave one. The name `?` is one that an older stix saw failing.
+# then those of this round, each behind a `d`: VERDICT NAME... with a verdict of parse_smart_health, or `hung`.
+# Prints the result, whether to `keep` it for the day or `ask` again in the next run, and the new lines.
+#
+# A failing drive often gets worse: it gives no answer, loses its links, or is gone. So only a verdict ends what
+# it said last. A drive that isn't known and has no answer, when a failing one is missing, is taken for that one.
+# One that is gone is remembered for DRIVE_GONE_MAX seconds, and a new drive that gives a verdict replaces it.
+judge_drives() {
+  awk -F'\t' -v now="$EPOCHSECONDS" -v today="$(date -u +%F)" -v max="$DRIVE_GONE_MAX" '
+    function add(d, name) { if (!(name in owner)) { owner[name] = d; names[d] = names[d] "\t" name } }
+    function missed(s) { return s ~ /^[0-9]+$/ && s + 0 <= now + 0 ? s : now }
+    function recent(s) { return now - s <= max }
+    function failing(d) { return state[d] ~ /^failed/ }
+
+    $1 == "m" {
+      if ($2 !~ /^(-|[0-9]+)$/ || $3 !~ /^(ok|seen|failed [0-9-]+)$/ || $4 == "") next
+      if ($4 == "?") { old = 1; old_since = $2; old_state = $3; next }
+      n++; since[n] = $2; state[n] = $3
+      if ($3 != "seen") told = 1
+      for (i = 4; i <= NF; i++) add(n, $i)
+    }
+    $1 == "d" {
+      d = 0
+      for (i = 3; i <= NF && !d; i++) if ($i in owner) d = owner[$i]
+      if (!d) { d = ++n; state[d] = "seen"; unknown[d] = 1 }
+      for (i = 3; i <= NF; i++) add(d, $i)
+      here[d] = 1; since[d] = "-"; listed++
+      if ($2 == "ok" || $2 == "failed" || $2 ~ /^warns/) {
+        answers++
+        if (state[d] == "seen") replaced = 1
+        state[d] = $2 == "failed" ? "failed " today : "ok"
+        if ($2 == "failed") fails = 1
+        else if ($2 == "ok") healthy = 1
+        else if (warns == "" || warns == "warns") warns = $2
+        next
+      }
+      if (failing(d)) { remembered = 1; state[d] = "failed " today; next }
+      if ($2 == "hung" || $2 == "unclear" || $2 == "" && state[d] == "ok") ask = 1
+      if ($2 == "unclear") state[d] = "ok"
+      if (d in unknown) nameless[d] = $3 ~ /^\//
+    }
+    END {
+      for (d = 1; d <= n; d++) if (!(d in here) && failing(d))
+        for (c in nameless) if (since[d] == "-" || nameless[c]) {
+          here[d] = taken[c] = remembered = 1; since[d] = "-"; state[d] = "failed " today
+        }
+      if (old && !fails && !(listed && answers == listed) && !(told && replaced)) {
+        old_since = missed(old_since)
+        if (recent(old_since)) { remembered = 1; lines = old_since "\t" old_state "\t?\n" }
+      }
+      for (d = 1; d <= n; d++) {
+        if (d in taken) continue
+        if (!(d in here)) {
+          since[d] = missed(since[d])
+          if (!recent(since[d])) continue
+          if (failing(d) && replaced) state[d] = "ok"
+          if (failing(d) && substr(state[d], 8) > gone) gone = substr(state[d], 8)
+        }
+        lines = lines since[d] "\t" state[d] names[d] "\n"
+      }
+      if (remembered) ask = 1
+      if (fails || remembered) print "warning"
+      else if (ask) print "unknown"
+      else if (gone != "") print "warning\tgone " gone
+      else if (warns != "") print "warning\t" warns
+      else if (healthy) print "healthy"
+      else print "not_present"
+      print ask ? "ask" : "keep"
+      printf "%s", lines
+    }'
+}
+
+# Whether every drive of a round, as `judge_drives` reads them, was listed the last time too.
+same_drives() {
+  awk -F'\t' '
+    $1 == "m" && $2 == "-" { for (i = 4; i <= NF; i++) known[$i] }
+    $1 == "d" { found = 0; for (i = 3; i <= NF; i++) if ($i in known) found = 1; if (!found) other = 1 }
+    END { exit other }'
+}
+
 # Old history block on stdin -> the same samples one step older, at most
 # HISTORY_MAX - 1 of them, so the current sample can become history_1.
 shift_history() {
@@ -921,7 +1001,7 @@ nvidia_use() { # LINES
     grep -q "^${card,,} " <<<"$1" || lost=yes
   done
   if [ -n "$best" ] || has_answered gpu_util; then
-    [ -n "$there" ] || known+=$(cat "$STATE_DIR/answered.gpu_util" 2>/dev/null || true)
+    [ -n "$there" ] || known+=$(marks gpu_util)
     those_answered gpu_util "$known"
   fi
   [ -n "$lost" ] || echo "${best:-$mute}"
@@ -1091,63 +1171,70 @@ judged_failed() {
 # SMART once a day; the result is kept in STATE_DIR between runs. A drive that
 # hangs is passed over, but the second one ends the round, so a hung controller costs two
 # limits and not one per drive. A drive whose smartctl is stuck counts as hung. A hang means
-# `unknown`, unless a drive that answered has failed, and that result is not kept: the next
-# run asks again. So does an error from a drive that has given a verdict before. One that never did may have
-# none to give, whatever the error says, and the others decide. `answered.smart` holds the drives that did, also
-# those that --scan doesn't list now, which say nothing until they are back.
-# A drive that warns, while none is failing and all have answered, makes it `warning` too, with a second line: `warns`
-# and the words of the first one that has any. Without that file, as after an upgrade, the kept result doesn't count.
+# `unknown`, unless a drive that answered has failed, or one that doesn't was failing, and that result is not
+# kept: the next run asks again. So does an error from a drive that has given a verdict before. One that never
+# did may have none to give, whatever the error says, and the others decide. `answered.smart` holds the drives
+# (see judge_drives). Without that file, as after an upgrade, the kept result doesn't count.
+#
+# `warning` has a second line when no drive is failing: `warns` and the words of a drive that warns, or `gone` and
+# the last day of one that was failing. While one is gone each run looks whether another drive is there.
 probe_smart() {
-  local result="$STATE_DIR/smart" line drives verdict links before known="" warns="" checked=0 failed=0 hung=0 silent=0
+  local result="$STATE_DIR/smart" drives links="" line verdict round="" seen kept="" hung=0
   local -a args names
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  if has_answered smart && [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
-    cat "$result"; return
+  seen=$(marks smart | sed 's/^/m\t/')
+  if has_answered smart && [[ "$seen" != *$'\t?'* ]] && [ -f "$result" ] \
+    && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
+    kept=$(head -n 2 "$result")
+    [[ "$kept" == *$'\ngone '* ]] || { printf '%s\n' "$kept"; return; }
   fi
   drives=$(MUST_SUCCEED=1 run smartctl --scan) || { no_answer smart smartctl; echo unknown; return; }
+  drives=$(sed 's/#.*//; /^[ \t]*$/d' <<<"$drives")
   links=$(find "$DRIVE_LINKS" -type l -printf '%f %l\n' 2>/dev/null || true)
+  if [ -n "$kept" ] && { printf '%s\n' "$seen"; listed_drives "$links" "$drives"; } | same_drives; then
+    printf '%s\n' "$kept"; return
+  fi
   while read -r line; do
-    line="${line%%#*}"
     read -ra args <<<"$line"
     [ "${#args[@]}" -gt 0 ] || continue
     mapfile -t names < <(drive_names "$links" "${args[@]}")
-    before=""
-    if one_answered smart "${names[@]}"; then before=yes; known+=$(printf '%s\n' "${names[@]}")$'\n'; fi
-    [ "$hung" -lt 2 ] || continue
-    verdict=$(TOOL_SUBJECT="${args[*]}" run smartctl -H "${args[@]}" | parse_smart_health) || {
-      hung=$((hung + 1))
-      continue
-    }
-    case "$verdict" in
-      ok) checked=$((checked + 1)) ;;
-      failed) checked=$((checked + 1)); failed=1 ;;
-      warns*)
-        verdict=$(drive_words "${verdict#warns}"); verdict="warns${verdict:+ ${verdict# }}"
-        [ "${warns:-warns}" != warns ] || warns="$verdict" ;;
-      unclear) silent=1 ;;
-      none) continue ;;
-      *) [ -z "$before" ] || silent=1; continue ;;
-    esac
-    known+=$(printf '%s\n' "${names[@]}")$'\n'
+    if [ "$hung" -ge 2 ]; then verdict=hung
+    elif ! verdict=$(TOOL_SUBJECT="${args[*]}" run smartctl -H "${args[@]}" | parse_smart_health); then
+      verdict=hung; hung=$((hung + 1))
+    fi
+    case "$verdict" in warns*) verdict=$(drive_words "${verdict#warns}"); verdict="warns${verdict:+ ${verdict# }}" ;; esac
+    round+=$'\n'"d"$'\t'"$verdict"$(printf '\t%s' "${names[@]}")
   done <<<"$drives"
-  those_answered smart "$known$(gone_drives "$known")"
-  if [ "$failed" -eq 1 ]; then verdict=warning
-  elif [ "$((hung + silent))" -gt 0 ]; then verdict=unknown; no_answer smart smartctl
-  elif [ -n "$warns" ]; then verdict=warning$'\n'"$warns"
-  elif [ "$checked" -gt 0 ]; then verdict=healthy
-  else verdict=not_present
-  fi
-  # Kept only when every drive has answered; else they are asked again in the next run.
-  [ "$((hung + silent))" -gt 0 ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
-  echo "$verdict"
+  mapfile -t names < <(printf '%s\n' "$seen$round" | judge_drives)
+  those_answered smart "$(printf '%s\n' "${names[@]:2}")"
+  verdict="${names[0]/$'\t'/$'\n'}"
+  [ "$verdict" != unknown ] || no_answer smart smartctl
+  [ "${names[1]}" != keep ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
+  printf '%s\n' "$verdict"
+}
+
+# The drives of a --scan as a round without verdicts.
+listed_drives() { # LINKS DRIVES
+  local line
+  local -a args names
+  while read -r line; do
+    read -ra args <<<"$line"
+    [ "${#args[@]}" -gt 0 ] || continue
+    mapfile -t names < <(drive_names "$1" "${args[@]}")
+    printf 'd\t'; printf '\t%s' "${names[@]}"; echo
+  done <<<"$2"
 }
 
 # What probe_smart gave -> its lines in the report.
 smart_lines() {
-  local words="${1#*$'\n'warns}"
+  local more=""
   kv smart "${1%%$'\n'*}"
-  [ "$words" = "$1" ] || kv smart_warning "${words# }"
+  [[ "$1" != *$'\n'* ]] || more="${1#*$'\n'}"
+  case "$more" in
+    warns*) more="${more#warns}"; kv smart_warning "${more# }" ;;
+    gone\ *) kv smart_last_seen "${more#gone }" ;;
+  esac
 }
 
 # --- app health (docs/app-health.md) ------------------------------------------
