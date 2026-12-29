@@ -43,7 +43,7 @@ Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, an
 
 Each gate lists the test IDs that must pass. IDs are stable; reports refer to them.
 
-**Named exception** (accepted by the designer). Two things need a VM that holds nothing else: the steps that need a clean machine (the first setup of a hub, node, client or desktop: P3-03, P3-07, P3-08, P3-09, the fresh-install parts of P3-02 and of the package checks, and phase 2) and MU-17's DISK line on a really full root disk. Where they can't be run, the report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such a VM exists.
+**Named exception** (accepted by the designer). These need a VM that holds nothing else: the steps that need a clean machine (the first setup of a hub, node, client or desktop: P3-03, P3-07, P3-08, P3-09, DK-25, the fresh-install parts of P3-02 and of the package checks, and phase 2), MU-17's DISK line on a really full root disk, and AD-07. Where they can't be run, the report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such a VM exists.
 
 ### Phase 1 · Collector and file contract
 
@@ -272,7 +272,7 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (`! CHECK` on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
 | AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
 | AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
-| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-07 | A `/home` disk fills up (`silly_server2`) | **Held on every testbed VM** ("AD-07 is held", below). with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
 | AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
 | AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
 | AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
@@ -286,6 +286,8 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-18 | A stix that is stuck (`silly_client`) | with a terminal that takes no more output: one TERM ends stix after about 5.5 seconds, status 143; TERM and then HUP 1.5 seconds later end it within a second of the HUP, status 129; both times the terminal's settings are as before. That the old picture stays and the cursor is hidden until `reset` is a known limit, not a failure |
 | AD-19 | An ignored HUP stays ignored (`silly_client`) | started with HUP ignored, as `nohup` does it: the dashboard goes on after HUP, and TERM ends it as in AD-16 |
 | AD-20 | A signal during `stix status` (`silly_client`) | TERM, HUP, INT and QUIT (from `kill`) and Ctrl-C, each while it copies: it ends within about a second and prints nothing itself, no `sftp` of the check is left, and the exit status is 143, 129, 130, 131 and 130; the cached reports and the problem log are as before, and the next `stix status` works as usual |
+
+**AD-07 is held on every testbed VM**, `silly_2610` too. A disk mounted over `/home` hides every user's home, which could disturb the other project's work, and hides the login user's ssh keys, so a tester could be locked out of a VM that has no backup. It runs only on a VM that holds nothing else and has console access, or with the owner's yes. Until then it is **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). The repository's tests cover the reading with made-up mount lists and a stand-in `df` (`tests/collector_test.sh`: when `/home` is a disk of its own, and the value) and the DISK line from a saved report (`src/status.rs`: the text, the 90 % limit and `home` as the subject). They fill no real disk.
 
 A network `/home` is not tested: no machine here has one.
 
@@ -359,12 +361,15 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-22 | An ssh setting that keeps an account out (`silly_hub`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
 | DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
 | DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
+| DK-25 | A first desktop on a clean machine (a fresh VM, `silly_hub`, `silly_client`) | on a fresh install with stix just installed, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |
 
 **Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
 
 **Not run:** a full `/var`, because the test VMs hold another project's data; the repository's tests cover only the message for a failed write, not a delivery to a full hub. A random comparison of settings files with 0.1.5: the repository's tests compare a fixed list of files.
 
-**Gate:** DK-01 to DK-24 pass.
+**DK-25 is held** until there is a clean VM: it is **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). DK-02 makes a desktop out of a server, which is not the same.
+
+**Gate:** DK-01 to DK-25 pass.
 
 ### Phase 6 · Release (outline)
 

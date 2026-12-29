@@ -869,6 +869,8 @@ Pass when both last lines start `20000 calls: hung 0, wrong 0`. Record the `slow
 
 #### D.7 · AD-07 · A `/home` disk fills up (`silly_server2`)
 
+> **Held on every testbed VM, `silly_2610` too.** A disk mounted over `/home` hides every user's home, which could disturb the other project's work, and hides the login user's ssh keys, so you could be locked out of a VM that has no backup. Run it only on a VM that holds nothing else and has console access, or with the owner's yes. Otherwise skip the whole step and report it as **not run, accepted by the designer, needs a VM that holds nothing else**.
+
 The disk is a file, mounted over `/home`. Your key is copied first, or no new login would work while it is mounted. Run each block in one session. `/etc/fstab` stays as it is, so a restart undoes the mount.
 
 ```bash
@@ -2056,6 +2058,22 @@ sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; delive
 ```
 
 Pass when the first `deliver` prints only `rc=0` and the hub's file is new; setup prints `Warning: two STIX_ROLE lines in /etc/default/stix; the last is used`, `rc=0` (setup writes the file anew, which is why it is put back); and the last `deliver` gives `rc=0`.
+
+#### K.23 · DK-25 · A first desktop on a clean machine (a fresh VM, `silly_hub`, `silly_client`)
+
+> **Held until there is a clean VM.** None of the testbed VMs will do: report it as **not run, accepted by the designer, needs a VM that holds nothing else**. Don't remove stix's settings from a used VM to stand in for one.
+
+The new VM runs a fresh Ubuntu 26.04 or 26.10, has joined the testbed's network and has a name that the hub doesn't know; `H` is its `hostname -s`. The hub is set up. Note the desktop count of `std` on `silly_client` first. Install the version under test on the new VM ("Testbed"), then on it:
+
+```bash
+ls /etc/default/stix /etc/stix
+sudo stix setup desktop --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh; echo "rc=$?"
+cat /etc/default/stix; sudo stat -c '%n %a' /etc/stix/node_key /etc/stix/known_hosts
+```
+
+Run the printed `sudo stix hub add-key '...' desktop-H` line on `silly_hub`, then on the new VM `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, on `silly_hub` `sudo ls /var/server-status/files /var/desktop-status/files`, and on `silly_client` `std; st`.
+
+Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST=10.77.0.1`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `silly_hub` `sudo stix hub forget H --desktop`.
 
 Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
