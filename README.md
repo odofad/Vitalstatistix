@@ -1,16 +1,27 @@
 # Vitalstatistix
 
-A simple, exception-only server monitor. Stix for short.
+A simple server monitor for the terminal. Stix for short. It looks at all your servers and tells
+you only what needs attention: a full disk, a failing drive, a service that stopped, a server
+that went quiet.
 
-Every server sends a small plain-text vitals file to one hub every 10 minutes. The `stix`
-dashboard fetches those files and shows only what needs attention: a healthy server stays
-out of the Problems list, but every server is always listed in the Servers pane.
+It is for people who look after their own servers, at home or in a small company, and want to
+know what is wrong without running a monitoring system for it.
 
-No database, no agents, no list of servers to keep: SSH keys, cron and scp. A server appears
-when it sends its first file.
+This is `stix status` with four things wrong:
 
-Ubuntu 26.04 (resolute) for the hub and the servers; 26.04 or 26.10 (stonking) for desktops.
-Terminal first (ratatui). Open source, Apache 2.0.
+```text
+ZFS     db01     a ZFS pool is not healthy
+DISK    media01  root disk 93% full
+UNIT    media01  jellyfin.service failed
+LOGINS  gw02     14 failed SSH logins in the last hour
+4 problems (5 servers)
+```
+
+When all is well it prints `no problems (5 servers)`. The dashboard, `stix`, shows the same
+problems beside a list of every server.
+
+The hub and the servers run Ubuntu 26.04 (resolute); desktops run 26.04 or 26.10 (stonking).
+Open source, Apache 2.0.
 
 ## How it works
 
@@ -20,17 +31,160 @@ servers (cron, as root) --scp as vitals--> hub:/var/server-status/files/*.vitals
                                    stix (your laptop) <--sftp as vitals
 ```
 
-- Each file carries the current values and the last 12 samples, so the hub is a plain
-  folder and a client is right the moment it starts.
-- A server is fresh (reported in the last 15 minutes), stale (15 to 35) or offline (over 35).
-- It reports problems such as failed services, full disks, ZFS and SMART trouble, failed
-  logins, a wrong clock, and load, memory or GPU busy for 20 minutes. Other programs can
-  report their own problems through a health file (`docs/app-health.md`).
-- List the servers you expect in the client's config, if you like, and stix also tells you
-  when one of them has no file on the hub (see the help, "Troubleshooting").
-- The hub's `vitals` account can only copy files in one folder: no shell, no forwarding, and
-  it can't change its own keys. Desktops report to an account of their own, `vitals-desktops`,
-  so a desktop's key opens nothing of the servers'. stix never handles a password.
+1. **Every server writes a small text file about itself, every 10 minutes:** load, memory,
+   disks, drive health, failed services, logins, updates and more. It copies that file to one
+   machine, the hub.
+2. **The hub keeps the files in a folder.** It does nothing else with them, except that it
+   reports on itself in the same way.
+3. **stix on your laptop copies the files from the hub and judges them.** It does so when you
+   start it, every 10 minutes while it is open, and when you press `r`. What is wrong goes on
+   the Problems list and stays there until it is fixed. Every change goes into a log.
+
+**Each file carries its own history.** Beside the present values it holds the last 12 reports,
+two hours in all. So stix can tell a busy minute from 20 busy minutes, and since when a disk is
+full, even when your laptop was off all night.
+
+**The age of a file says how a server is.** It is *fresh* when it reported in the last 15
+minutes. It is *stale* from 15 to 35 minutes, often just a reboot. After that it is *offline*,
+and stix shows only that, because its old values can no longer be trusted. A new problem can
+take up to 20 minutes to show: 10 for the server to report and 10 for the next look.
+
+**What counts as a problem:** failed services, full disks, ZFS and drive trouble, failed logins,
+a wrong clock, a tool that gives no answer, and a processor, memory or graphics card that is
+busy for 20 minutes. Other programs can report their own through a small text file ([app
+health](docs/app-health.md)). There is no list of servers to keep: one appears when it sends its
+first file. If you like, name the servers you expect, and stix also says when one has no file on
+the hub.
+
+Enter opens the page of a server, with all that it reported. This one has two problems:
+
+```text
+ stix   Servers > gw02                                        laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ✓ fresh                                  ││ Last login      admin   17 Dec 2026 16:10                │
+│ Last report     17 Dec 2026 17:30   2 min ago            ││ Failed logins   ! 14 in the last hour                    │
+│ Hostname        gw02                                     ││ fail2ban        ! 3 addresses banned                     │
+│ Uptime          62d 9h                                   │╰──────────────────────────────────────────────────────────╯
+│ Addresses       10.8.0.20   203.0.113.7                  │╭─ Recent sudo ────────────────────────────────────────────╮
+╰──────────────────────────────────────────────────────────╯│ WHEN               WHO                                   │
+╭─ Resources ──────────────────────────────────────────────╮│ 17 Dec 2026 16:11  admin                                 │
+│ Load            0.76   1 core                            ││ 17 Dec 2026 16:14  admin                                 │
+│ Load %          76 %                                     │╰──────────────────────────────────────────────────────────╯
+│ Memory used     22 %                                     │╭─ Problems 2 ─────────────────────────────────────────────╮
+│ Root disk       26 %                                     ││   KIND      PROBLEM                                SINCE │
+│ Home disk       48 %                                     ││ ! LOGINS    14 failed SSH logins in    17 Dec 2026 17:05 │
+│ GPU             — none fitted                            ││             the last hour                                │
+╰──────────────────────────────────────────────────────────╯│ ! FAIL2BAN  3 addresses banned         17 Dec 2026 17:05 │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             — not used                               ││                                                          │
+│ Failed units    none                                     ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
+│ Updates         last 14 Dec 2026   none waiting          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
+```
+
+**Desktops** are computers that people work at. They report in the same way, but to a place of
+their own on the hub, so that a desktop's key opens nothing of the servers'. The main
+difference is silence: people switch a desktop off, so one that doesn't report is no problem.
+It is "last seen" at a time, not offline. Nor does a busy processor count, or a failed login.
+They have a page of their own:
+
+```text
+ stix   Servers ✖ 5 ! 10   Desktops ✖ 2 ! 2                   laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Problems 4 ─────────────────────────────────────────────────╮╭─ Desktops 6 ─────────────────────────────────────────╮
+│     KIND   DESKTOP  PROBLEM                            SINCE ││ ▶ edit01       ● reporting  17:31   1 min ago        │
+│ ▶ ✖ SMART  edit02   a drive reports a SMART failure    09:10 ││   Address      10.8.0.101                            │
+│   ✖ DISK   edit01   home disk 93% full                16 Dec ││   Up           0d 8h     Login  user1  17 Dec 09:02  │
+│   ! UNIT   sound01  jackd.service failed               16:40 ││   Upgraded     14 Dec 2026                           │
+│   ! CLOCK  edit02   clock 9 min behind the hub's       17:20 ││                                                      │
+│                                                              ││   edit02       ● reporting  17:30   2 min ago        │
+│                                                              ││   Address      10.8.0.102                            │
+│                                                              ││   Up           2d 7h     Login  user2  17 Dec 08:44  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   sound01      ● reporting  17:26   6 min ago        │
+│                                                              ││   Address      10.8.0.105  192.168.1.71              │
+│                                                              ││   Up           0d 8h     Login  admin  17 Dec 14:20  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   grade01      ○ last seen 14 Dec 18:05  ! 1 problem │
+│                                                              ││   Address      10.8.0.110                            │
+│                                                              ││   Up           —         Login  user2  14 Dec 08:15  │
+│                                                              ││   Upgraded     2 Dec 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   render03     ○ last seen 11 Nov 09:12    ! 36 days │
+│                                                              ││   Address      10.8.0.113                            │
+│                                                              ││   Up           —         Login  user3  10 Nov 09:30  │
+│                                                              ││   Upgraded     8 Nov 2026                            │
+│                                                              ││                                                      │
+│                                                              ││   cut04        ○ never reported                      │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│ Only desktops that are reporting are listed here.            ││                                                      │
+│ 1 other had a problem when last seen: grade01                ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Enter details   Tab desktops   1 servers   l log   r check now   F1 all keys
+```
+
+On the left is what is wrong with the desktops that are reporting now. On the right is every
+desktop, with when it was last seen.
+
+## Why it is built this way
+
+**Show what is wrong, and list everything.** A healthy server is never on the Problems list, but
+always in the list of servers. If the list is long on a good day, people stop reading it. And a
+server that vanished without a word would look like one that is well.
+
+**Wrong is worse than missing.** A check that can't run says "unknown", never "healthy" or 0. A
+problem stays on the list while its reading is unknown, until a good reading ends it. You act on
+what stix says, so it has to say when it doesn't know.
+
+**Files do the talking.** There is no database, no list of servers to keep, and nothing of
+stix's own that listens on the network or keeps running on a server: cron starts a script, and
+scp copies a file. Few parts mean little that can break, and you can read every file yourself
+when stix is not at hand.
+
+**The hub only stores.** All the judging is done on the machine you watch from. So the hub stays
+a plain folder, and if it is lost you set up another one and let each machine join it. Each
+server has its own history, so none is lost with the hub.
+
+**One narrow way in.** Servers and clients use an account on the hub, `vitals`, that can only
+copy files in one folder: no shell, no forwarding, and it can't change its own keys. Desktops
+have a second one like it, `vitals-desktops`. Any server's key can be stolen with the server, so
+a key must open as little as possible. It isn't nothing: whoever has a server's key can read and
+overwrite the other servers' reports. So the reports hold no secrets.
+
+**You set up each machine on that machine.** One command makes its key, shows the hub's
+fingerprint for you to compare, and registers the key on the hub. Nothing has to hold the
+logins of all your servers. A password is only ever typed into `ssh` or `sudo`; stix never
+handles one.
+
+**The terminal first.** It works over SSH, on a server without a desktop, and without colours,
+because every state has a mark and a word. The problems are also there as a command,
+`stix status`, so that cron and scripts can use them.
+
+**What it doesn't do.** It sends no alerts by itself: for mail, let cron run `stix status` (the
+help shows how). It draws no graphs and keeps no measurements for longer than two hours. It has
+one hub, and while that is away stix can only show the last reports and say so. It never repairs
+anything. We would rather have it small and right than complete.
+
+More about this is in [the design philosophy](docs/design-philosophy.md).
 
 ## Network
 
