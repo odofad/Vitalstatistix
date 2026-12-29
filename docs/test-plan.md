@@ -358,7 +358,7 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-19 | A drive that answered stops answering (`silly_server1`, `silly_client`) | `smart=unknown`; CHECK at the third report |
 | DK-20 | A problem log that can't be read (`silly_client`) | `stix status` prints the problems, then `could not read the problem log`, exit 3 |
 | DK-21 | The lock-down from outside (`silly_server1`, `silly_2610`, `silly_hub`) | with a server's and a desktop's key: no shell, no forward, no tunnel, no login as the other account, no write into the other's folder |
-| DK-22 | An ssh setting that keeps an account out (`silly_hub`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
+| DK-22 | An ssh setting that keeps an account out (`silly_hub`; also the throwaway hub on `silly_2610`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
 | DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
 | DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
 | DK-25 | A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`) | with stix removed completely and just installed again, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |

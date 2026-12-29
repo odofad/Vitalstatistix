@@ -54,7 +54,8 @@ Desktops
   keep one of the two accounts out, such as `AllowUsers`, or let it do more than copy files into its
   folder, or have no `Subsystem sftp` line, which copying needs. It names the setting. Other settings
   that differ from stix's own are a warning. Where sshd listens on several ports, port 22 has to let
-  them in, because stix uses that one.
+  them in, because stix uses that one. It ends with an error too when it can't read what sshd says
+  about an account, and so can't tell.
 - `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
 - If a machine stops reporting after the upgrade, check `/etc/default/stix` on it. A file that 0.1.5
   reported with still works. One whose role can't be read, such as with `export` in front, is no longer
