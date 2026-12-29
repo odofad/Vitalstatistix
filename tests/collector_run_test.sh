@@ -196,6 +196,12 @@ rm "$T/web/journalctl" "$T/web/df"
 said bash "$here/../scripts/collect_vitals.sh"
 check "there is room again" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 
+# The state folder can't be written to at all: one line of ours, and not one of a tool. A stand-in for chmod says it.
+stand_in chmod "case \"\$*\" in '700 $T/state') echo \"chmod: changing permissions of '$T/state': Read-only file system\" >&2; exit 1 ;; *) exec $(type -P chmod) \"\$@\" ;; esac"
+output=$(said bash "$here/../scripts/collect_vitals.sh"); rc=$?
+check "a read-only state folder: one line" "1 collect_vitals: can't write in $T/state: Read-only file system" "$rc $output"
+rm "$T/web/chmod"
+
 # A folder with the name of the hub's own report: an error, not a report that lies in it unseen.
 mv "$file" "$T/kept"; mkdir "$file"
 output=$(said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
