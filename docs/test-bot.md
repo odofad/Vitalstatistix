@@ -107,7 +107,7 @@ On `silly_server1` only, also install the tools that P1-13 needs: `sudo NEEDREST
 | 1.7 | P1-07 | `sudo rm -f /var/lib/stix/history`, then three times: `run; sudo grep -e '^timestamp=' -e '^history_count=' -e '^history_1_timestamp=' "$F"; sleep 2` | counts are 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | 1.8 | P1-08 | `for i in $(seq 14); do run >/dev/null; sleep 1.1; done; sudo grep -c '^history_.*_timestamp=' "$F"; sudo grep -c '^history_13_' "$F"` | `12`, then `0`; file still passes 1.4 |
 | 1.9 | P1-09 | `sudo flock /run/stix.lock sleep 6 & sleep 1; before=$(sudo md5sum "$F"); run; after=$(sudo md5sum "$F"); [ "$before" = "$after" ] && echo unchanged; wait` | `rc=0` at once, `unchanged` |
-| 1.10 | P1-10 | `sudo truncate -s 0 /etc/default/stix; before=$(sudo md5sum "$F"); run; [ "$before" = "$(sudo md5sum "$F")" ] && echo unchanged` | On a machine without `/etc/stix/node_key`: only `rc=0`, then `unchanged`. With a node key: one line that says to run `sudo stix setup node --hub ADDR` again, `rc=1`, then `unchanged` |
+| 1.10 | P1-10 | `sudo truncate -s 0 /etc/default/stix; before=$(sudo md5sum "$F"); run; [ "$before" = "$(sudo md5sum "$F")" ] && echo unchanged` | On a machine without `/etc/stix/node_key`: only `rc=0`, then `unchanged`. With a node key: one line that says `/etc/default/stix names no role`, to put its `STIX_ROLE=` line right or move the file away, and ends `nothing was sent`, `rc=1`, then `unchanged` |
 | 1.11 | P1-11 | `sudo sh -c 'echo STIX_ROLE=bogus > /etc/default/stix'; run` | one line naming `bogus`, `rc=1` |
 | 1.12 | P1-12 | `sudo sh -c 'echo STIX_ROLE=node > /etc/default/stix'; run` | one line about `STIX_HUB_HOST`, `rc=1` |
 | — | — | `sudo sh -c 'echo STIX_ROLE=hub > /etc/default/stix'` | restore hub mode before going on |
@@ -1684,6 +1684,267 @@ dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - >
 When the list has only `nfs-kernel-server` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
 
 Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the machines: no `fake-web.vitals`, no `/etc/stix/web_addresses`, no `*stixtest*` file, no account or group `webt*`, `stixsync` or `stixtest`, and nothing under `/srv/webtest` should remain.
+
+## Desktops and unknown readings
+
+Run only when asked, on the state phase 3 leaves. Build all five VMs from the target commit with `scripts/install-from-git.sh`, the hub first. `silly_2610` must be a node of `silly_hub` (join it as in 3.8 if it isn't); DK-02 makes it the desktop, and "After DK-20" makes it a node again. Start with every server delivering and `stix status` on `silly_client` saying `no problems`; note the server count.
+
+A file is *reporting* while it is under 15 minutes old on the hub, so several steps wait. `k`, `show` and `start` are those of phase 5.
+
+```bash
+# silly_client, as ubuntu
+st()   { stix status; echo "rc=$?"; }
+std()  { stix status --desktops; echo "rc=$?"; }
+plog() { cat ~/.local/state/stix/problems.log; }
+# silly_server1 and silly_2610
+deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
+# silly_hub
+D=/var/desktop-status/files
+```
+
+#### K.1 · DK-01 · The desktops' side of the hub (`silly_hub`)
+
+```bash
+sudo sha256sum /etc/stix/authorized_keys/vitals
+sudo stix setup hub; echo "rc=$?"; sudo stix setup hub; echo "rc=$?"
+sudo stat -c '%n %U:%G %a' /var/desktop-status $D /etc/stix/authorized_keys/vitals-desktops
+sudo sha256sum /etc/stix/authorized_keys/vitals
+```
+
+Pass when both runs give `rc=0`; the three lines are `root:vitals-desktops 750`, `vitals-desktops:vitals-desktops 750` and `root:root 644`; the two sums are alike.
+
+#### K.2 · DK-02 · A server becomes a desktop (`silly_2610`, `silly_hub`)
+
+On `silly_2610`: `sha256sum /etc/default/stix; sudo stix setup desktop --hub 10.77.0.1; echo "rc=$?"; sha256sum /etc/default/stix`.
+
+Pass when it prints `This machine reports to 10.77.0.1 as a server. To make it a desktop instead:`, the three commands (`sudo rm /etc/default/stix` here, `sudo stix hub forget silly2610 --server` on the hub, `sudo stix setup desktop --hub 10.77.0.1` here), then `stix: this machine is set up as a server, not a desktop; nothing was changed`, `rc=1`, and the two sums are alike.
+
+Then do the three steps, the last as `sudo stix setup desktop --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh`, run the `add-key` line that it prints on `silly_hub`, and `deliver` on `silly_2610`. Check:
+
+```bash
+# silly_hub
+sudo ls /var/server-status/files $D
+sudo grep -c 'desktop-silly2610' /etc/stix/authorized_keys/vitals-desktops /etc/stix/authorized_keys/vitals
+# silly_2610
+echo 'ls /files' | sudo sftp -b - -i /etc/stix/node_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o UserKnownHostsFile=/etc/stix/known_hosts vitals@10.77.0.1; echo "rc=$?"
+```
+
+Pass when `deliver` gives `rc=0`; `silly2610.vitals` is in the desktops' folder only; the counts are 1 and 0; and `vitals` answers `Permission denied (publickey)`, `rc=255`.
+
+#### K.3 · DK-03 · The client reads the desktops (`silly_client`)
+
+```bash
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
+sed -i '/^desktop_user=/d' ~/.config/stix/config
+std
+stix setup client --hub 10.77.0.1 --fingerprint <hub fp>; echo "rc=$?"
+grep '^desktop_user=' ~/.config/stix/config; std; st
+```
+
+Pass when the first `std` prints `stix: could not check: /home/ubuntu/.config/stix/config has no desktop_user= line, so this client reads no desktops; ` followed by `` `stix setup client` adds it once the hub has desktops `` and `rc=3`; after setup the line is `desktop_user=vitals-desktops`; `std` prints `no problems (1 desktop, 1 reporting)`, `rc=0`; and `st` has the server count noted at the start.
+
+#### K.4 · DK-04 · A desktop's problem (`silly_2610`, `silly_client`)
+
+Keep a healthy copy for later first, on `silly_hub`: `sudo cp $D/silly2610.vitals /var/tmp/stixtest-desk.vitals`.
+
+On `silly_2610`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. Make five wrong-password logins to `silly_2610` from `silly_client` as in D.9, then `deliver` again. Then:
+
+```bash
+echo 'Test page = http://10.77.0.5:8080' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver
+```
+
+On `silly_client`: `std; st; stix web silly2610`.
+
+Pass when `std` shows only `UNIT  silly2610  stix-fail.service failed`, then `1 problem (1 desktop, 1 reporting)`, `rc=1`, with no LOGINS line although the file's `failed_logins` is 5 or more; `st` is `rc=0` with no line about `silly2610`; and `stix web` lists `silly2610 (desktop)`, `Test page`, the address and `added by hand`. **Put back:** `sudo rm /etc/stix/web_addresses` on `silly_2610`.
+
+#### K.5 · DK-05 · Ignored units (`silly_2610`)
+
+```bash
+printf 'stix-fail\n' | sudo tee /etc/stix/ignored_units; deliver
+```
+
+On `silly_hub`: `sudo grep -E '^failed_units(_ignored)?=' $D/silly2610.vitals`. On `silly_client`: `std`. Then on `silly_2610`: `sudo rm /etc/stix/ignored_units; deliver`, and `std` again.
+
+Pass when the file has `failed_units_ignored=stix-fail.service` and `failed_units` does not name it, and `std` is `no problems (1 desktop, 1 reporting)`, `rc=0`; after the list is gone the UNIT line is back.
+
+#### K.6 · DK-06 · Switched off with a problem (`silly_2610`, `silly_client`)
+
+The unit of DK-04 is still failed and listed. A second desktop keeps one reporting, so that the header can be seen: on `silly_hub`,
+
+```bash
+desk2() { sudo sed "s/^timestamp=.*/timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)/" /var/tmp/stixtest-desk.vitals \
+  | sudo install -o vitals-desktops -g vitals-desktops -m 640 /dev/stdin $D/desk2.vitals; }
+desk2
+```
+
+On `silly_2610`: `sudo systemctl stop cron`. On `silly_client`: `std` (both report). Wait 16 minutes, run `desk2` on the hub again, then on `silly_client`: `std; grep -c 'resolved.UNIT.silly2610' ~/.local/state/stix/problems.log; start 150 42; k 2; show`.
+
+Pass when the second `std` is `no problems on reporting desktops; 1 silent with an open problem: silly2610 (2 desktops, 1 reporting)`, `rc=0`; the count is `0`; the top line has `Desktops ○ 1 silent with a problem` and no `✓`; the Problems pane says `No problems on desktops that are reporting.` and, at the bottom, `Only desktops that are reporting are listed here.` and `1 other had a problem when last seen: silly2610`; the row of `silly2610` says `○ last seen` with its time and `! 1 problem`. Select it (`k Tab`, `k Down`), `k Enter`, `show`: the page has `Problems when last seen` with the UNIT line. `k Escape`, `k q`.
+
+Then on `silly_hub`: `sudo rm $D/desk2.vitals`, and on `silly_client`: `std`. Pass when it says `No desktop is reporting now; 1 silent with an open problem: silly2610 (1 desktop, 0 reporting)`, `rc=0`.
+
+#### K.7 · DK-07 · A new client, and the desktop back
+
+On `silly_client`: `mv ~/.local/state/stix/problems.log ~/stix-log.bak-stixtest; std; grep -c 'appeared.UNIT.silly2610' ~/.local/state/stix/problems.log`, then `std` and the count again. Then on `silly_2610`: `sudo systemctl start cron; deliver`, on `silly_client`: `std`; on `silly_2610`: `sudo systemctl reset-failed stix-fail.service; deliver`, on `silly_client`: `std; grep -c 'resolved.UNIT.silly2610' ~/.local/state/stix/problems.log`.
+
+Pass when both first `std` name `silly2610` as silent with a problem and both counts are `1`; with the desktop back the UNIT line is listed, `rc=1`, and the log has no second `appeared`; after the reset `std` is `rc=0` and the last count is `1`. **Put back:** `mv ~/stix-log.bak-stixtest ~/.local/state/stix/problems.log`.
+
+#### K.8 · DK-08 · One name on both sides (`silly_hub`, `silly_client`)
+
+On `silly_hub`: `sudo install -o vitals-desktops -g vitals-desktops -m 640 /var/server-status/files/sillyserver2.vitals $D/sillyserver2.vitals`. On `silly_client`: `st; std`. On `silly_hub`:
+
+```bash
+sudo stix hub forget sillyserver2; echo "rc=$?"
+sudo stix hub forget sillyserver2 --desktop; echo "rc=$?"
+sudo ls /var/server-status/files $D
+```
+
+Pass when `st` has the server count unchanged and `std` counts 2 desktops, with no DUPLICATE on either side; the first `forget` prints `stix: a server and a desktop are called sillyserver2; nothing was changed. Say which: ` followed by `` `sudo stix hub forget sillyserver2 --server` or `--desktop` `` and `rc=1`; the second prints `removed /var/desktop-status/files/sillyserver2.vitals` and a line that no key `desktop-sillyserver2` is left, `rc=0`; the server's file is still there.
+
+#### K.9 · DK-09 · Expected, never reported (`silly_client`)
+
+`echo 'expect_desktop=ghostpc' >> ~/.config/stix/config; std; start 150 42; k 2; show`. Select `ghostpc` and `k Enter`; `show`; `k 1`; `show`; `k q`. Then `sed -i '/^expect_desktop=/d;/^desktop_user=/d' ~/.config/stix/config; start 150 42; k 2; show; k q`, and put the two lines back with `stix setup client` as in DK-03.
+
+Pass when `std` is as without the line (`rc=0`, no problem); the desktops page has a row `ghostpc` with `never reported`; Enter opens nothing and the bottom line says `○ ghostpc never reported`; `1` shows the servers again; and without `desktop_user=` the key `2` does nothing, and there is no `Desktops` in the top line.
+
+#### K.10 · DK-10 · Gone for 30 days (`silly_hub`, `silly_client`)
+
+On `silly_hub`, a file that is 31 days old, inside and out:
+
+```bash
+old=$(date -u -d '-31 days' +%Y-%m-%dT%H:%M:%SZ)
+sudo sed "s/^timestamp=.*/timestamp=$old/" /var/tmp/stixtest-desk.vitals \
+  | sudo install -o vitals-desktops -g vitals-desktops -m 640 /dev/stdin $D/desk3.vitals
+sudo touch -d "$old" $D/desk3.vitals
+```
+
+On `silly_client`: `std; start 150 42; k 2; show; k q`. Then `sudo rm $D/desk3.vitals` on the hub.
+
+Pass when the row of `desk3` says `○ last seen` with a date and `! 31 days` (or 30), and `std` has no line about it.
+
+#### K.11 · DK-11 · A hub that hangs on the desktops (`silly_client`)
+
+A stand-in for `sftp` that hangs for the desktops only:
+
+```bash
+T=$(mktemp -d)
+printf '#!/bin/sh\ncase "$*" in *vitals-desktops@*) exec sleep 600 ;; esac\nexec /usr/bin/sftp "$@"\n' > "$T/sftp"; chmod 755 "$T/sftp"
+(PATH="$T:$PATH"; time stix status; echo "rc=$?") > ~/stixtest-first 2>&1 &
+sleep 2; (PATH="$T:$PATH"; time stix status; echo "rc=$?"); wait; cat ~/stixtest-first
+time (PATH="$T:$PATH" stix status --desktops; echo "rc=$?")
+```
+
+Pass when both `stix status` show the servers' answer, `rc` as without the stand-in; the first ends within about 20 s; the second prints its answer within a few seconds, without waiting for the first, and ends within about 35 s (its own desktops' part comes after the first's); `--desktops` ends within about 20 s with a `HUB` line `desktops could not be read: sftp did not finish within 15 s`, `rc=1`. **Put back:** `rm -r "$T" ~/stixtest-first; std` (`rc=0`).
+
+#### K.12 · DK-12 · A desktop away from its hub (`silly_2610`)
+
+```bash
+sudo cp -a /etc/default/stix ~/stix.bak-stixtest
+sudo systemctl stop cron
+sudo sed -i 's/^STIX_HUB_HOST=.*/STIX_HUB_HOST=no-such-name.invalid/' /etc/default/stix
+deliver
+sudo sh -c 'read -r s f b u < /var/lib/stix/delivered; echo $((s - 172800)) $((f - 172800)) 0 $u > /var/lib/stix/delivered'
+for i in 1 2 3; do deliver; sudo journalctl -t stix --since -2min --no-pager | grep -c 'no report delivered'; done
+sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; deliver; sudo systemctl start cron
+```
+
+Pass when every run with the name that doesn't resolve gives `rc=75` and prints nothing (run these over `ssh` without `-t`: at a terminal one line `collect_vitals: the hub can't be reached: …` is right); the three counts are `0`, `1`, `1` and the journal line reads `no report delivered to the hub since YYYY-MM-DD HH:MM`, two days back; and the last run gives `rc=0`.
+
+#### K.13 · DK-13 · A login over SSH (`silly_2610`, `silly_client`)
+
+Log in to `silly_2610` over SSH, `deliver`, and on `silly_hub`: `sudo grep '^last_login' $D/silly2610.vitals`. On `silly_client`: `start 150 42; k 2`, open `silly2610`, `show`, `k q`.
+
+Pass when the file has `last_login_via=ssh` and the Logins pane says `over ssh`.
+
+#### K.14 · DK-14 · A reading that can't be taken (`silly_server1`, `silly_client`)
+
+Three runs 10 minutes apart count as three reports, so cron is stopped. The stand-in for `systemctl` fails only for the list of failed units.
+
+```bash
+# silly_server1
+sudo systemd-run --unit=stix-fail false; sleep 2; deliver
+sudo systemctl stop cron
+T=$(mktemp -d); chmod 755 "$T"
+printf '#!/bin/sh\ncase "$1" in --failed) exit 1 ;; esac\nexec /usr/bin/systemctl "$@"\n' > "$T/systemctl"; chmod 755 "$T/systemctl"
+bad() { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
+```
+
+On `silly_client`: `st`. Then `bad`, `st`; wait 10 minutes, `bad`, `st`; wait 10 minutes, `bad`, `st`, and on the hub `sudo grep -E '^(failed_units|probes_failed)=' /var/server-status/files/sillyserver1.vitals`. Then on `silly_server1`: `deliver` (without the stand-in), `st`; `sudo systemctl reset-failed stix-fail.service; deliver`, `st`; `sudo rm -r "$T"; sudo systemctl start cron`.
+
+Pass when the file has `failed_units=unknown` and `probes_failed=failed_units:systemctl`; after each `bad` the line `UNIT  sillyserver1  stix-fail.service failed; reading unknown since HH:MM` (the time of the first `bad` report) is listed, `rc=1`; `CHECK  sillyserver1  systemctl gave no answer` appears at the third and not before; the plain `deliver` ends the CHECK and the "reading unknown", with the UNIT line still there; and the last `st` is `rc=0`. Over the whole step the log gains one `appeared` and one `resolved` UNIT line.
+
+#### K.15 · DK-15 · fail2ban stopped, and switched off (`silly_server1`)
+
+Needs `fail2ban`; if it isn't installed, `sudo NEEDRESTART_MODE=l apt-get install -y fail2ban` and purge it after the step. Note with `systemctl is-enabled fail2ban; systemctl is-active fail2ban` how it was.
+
+`sudo systemctl enable --now fail2ban; deliver`; then `sudo systemctl stop cron fail2ban; deliver`, twice more 10 minutes apart, with `st` on `silly_client` after each. Then `sudo systemctl disable fail2ban; deliver`; `st`.
+
+Pass when the file has `fail2ban=unknown` and `probes_failed=fail2ban:fail2ban-client:stopped`; `CHECK  sillyserver1  fail2ban-client gave no answer (fail2ban is not running)` appears at the third report only; once disabled, the file still says `unknown`, `probes_failed` doesn't name it, and the CHECK is resolved. **Put back:** fail2ban as noted, `sudo systemctl start cron`.
+
+#### K.16 · DK-16 · Offline with a problem (`silly_server1`, `silly_hub`, `silly_client`)
+
+On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver; sudo systemctl stop cron`. On `silly_client`: `st; L=~/.local/state/stix/problems.log; grep -c 'UNIT.sillyserver1' $L`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`; on `silly_client` at once: `st; grep -c 'UNIT.sillyserver1' $L`. Then on `silly_server1`: `deliver; sudo systemctl start cron`, and on `silly_client`: `st; grep -c 'UNIT.sillyserver1' $L`.
+
+Pass when the middle `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and no UNIT line, the last shows the UNIT line again, and all three counts are the same (nothing resolved, nothing appeared twice). **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`.
+
+#### K.17 · DK-17 to DK-19 · The drives (`silly_server1`, `silly_client`)
+
+No VM has a drive with SMART, so a stand-in for `smartctl` answers, as two drives whose answers are files. Cron is stopped, or it would run without the stand-in. The kept result is a day old when it says `old`.
+
+```bash
+sudo systemctl stop cron
+sudo sh -c 'mkdir -p /var/tmp/stixtest-smart && cp -a /var/lib/stix/smart /var/lib/stix/answered.smart /var/tmp/stixtest-smart/ 2>/dev/null'
+sudo rm -f /var/lib/stix/smart /var/lib/stix/answered.smart
+T=$(mktemp -d); chmod 755 "$T"
+cat > "$T/smartctl" <<EOF
+#!/bin/sh
+case "\$1" in
+  --scan) cat $T/scan ;;
+  -H) cat "$T/\${2##*/}" ;;
+esac
+EOF
+chmod 755 "$T/smartctl"
+two()  { printf '/dev/stixa -d scsi # a\n/dev/stixb -d scsi # b\n' > "$T/scan"; }
+one()  { printf '/dev/stixa -d scsi # a\n' > "$T/scan"; }
+ok()   { echo 'SMART overall-health self-assessment test result: PASSED' > "$T/$1"; }
+old()  { sudo touch -d '-2 days' /var/lib/stix/smart; }
+run()  { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo grep -E '^history_1_(smart|smart_warning|smart_last_seen|probes_failed)=' /var/lib/stix/history; }
+```
+
+`run` shows the values of its own report, from the newest sample on the server (`history_1_…`).
+
+**DK-17, a drive that warns.** `two; ok stixa; echo 'SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]' > "$T/stixb"; run`, then `st` and the server's page on `silly_client`. Pass when `smart=warning`, `smart_warning=specified temperature exceeded`; `st` shows `SMART  sillyserver1  a drive reports a warning: specified temperature exceeded`; on the dashboard it is `! SMART`, not `✖`.
+
+**DK-18, a failing drive.** `echo 'SMART overall-health self-assessment test result: FAILED!' > "$T/stixb"; old; run; st`. Then `: > "$T/stixb"; old; run; st`. Then `one; old; run; st`. Then `two; ok stixb; run; st`. Pass when, in turn: `✖ SMART … a drive reports a SMART failure`; the same while `stixb` gives no answer; then `! SMART … a drive that was failing is gone`, with `smart_last_seen=` today's date (UTC) and `last seen D Mon YYYY` on the server's page; then `smart=healthy` and no SMART line. The log gets a new `appeared` line each time the level changes, and one `resolved` line at the end.
+
+**DK-19, a drive that answered stops answering.** `: > "$T/stixb"; old; run; st`, and again after 10 and after 20 minutes. Pass when `smart=unknown` and `probes_failed=smart:smartctl` each time, the server's page says SMART `unknown`, and `CHECK  sillyserver1  smartctl gave no answer` appears at the third report only.
+
+**Put back:**
+
+```bash
+sudo rm -rf "$T"; sudo rm -f /var/lib/stix/smart /var/lib/stix/answered.smart
+sudo sh -c 'cp -a /var/tmp/stixtest-smart/* /var/lib/stix/ 2>/dev/null'; sudo rm -rf /var/tmp/stixtest-smart
+sudo systemctl start cron; deliver
+```
+
+The next report must have no `smart` warning and `st` no SMART or CHECK line.
+
+#### K.18 · DK-20 · A problem log that can't be read (`silly_client`)
+
+```bash
+mv ~/.local/state/stix/problems.log ~/stix-log.bak-stixtest; mkdir ~/.local/state/stix/problems.log
+st; start 150 42; show; k q
+rmdir ~/.local/state/stix/problems.log; mv ~/stix-log.bak-stixtest ~/.local/state/stix/problems.log
+```
+
+Pass when `stix status` prints its list or `no problems (…)`, then `stix: could not read the problem log: …`, `rc=3`; the dashboard shows the servers, with the reason.
+
+#### After DK-20
+
+On `silly_2610`: `sudo rm /etc/default/stix`; on `silly_hub`: `sudo stix hub forget silly2610 --desktop; sudo rm /var/tmp/stixtest-desk.vitals`; on `silly_2610`: `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh`, the printed `add-key` on the hub, and `deliver`. On `silly_client`: `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`, the server count of the start plus `silly2610`, if it wasn't counted then).
+
+Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
 ## Phase 6 · Release
 
