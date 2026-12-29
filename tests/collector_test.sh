@@ -165,6 +165,33 @@ check "sshd's lines: only from a process of root's" yes "$([[ "${LOGIN_RECORDS[*
 check "ssh login time to UTC" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+02:00)"
 check "ssh login short-iso +0200 form" "2026-12-17T20:19:58Z" "$(utc_iso 2026-12-17T22:19:58+0200)"
 
+# --- which login came over SSH, for a desktop ---
+# session_by TIME USER LEADER, accepted TIME USER PID: logind's record of a session, and sshd's line.
+session_by() { printf '{"__REALTIME_TIMESTAMP":"%s","USER_ID":"%s","CLASS":"user","LEADER":"%s","_PID":"900","MESSAGE":"New session 4 of user %s"}\n' "$(at_us "$1")" "$2" "$3" "$2"; }
+accepted() { printf '{"__REALTIME_TIMESTAMP":"%s","_PID":"%s","MESSAGE":"Accepted publickey for %s from 10.0.0.1 port 1 ssh2"}\n' "$(at_us "$1")" "$3" "$2"; }
+over() { parse_session_login ssh; }
+check "over SSH: sshd's line has the session's process" "ann $e1 ssh" "$({ session_by "$t1" ann 77; accepted "$t1" bob 78; accepted "$t1" ann 77; older; } | over)"
+check "over SSH: no such line, so the console" "ann $e1" "$({ session_by "$t1" ann 77; accepted "$t1" bob 78; older; } | over)"
+check "over SSH: not a line of long before" "ann $e1" "$({ session_by "$t1" ann 77; accepted "$t2" ann 77; } | over)"
+check "over SSH: no session, only sshd's line" "ann $e1 ssh" "$(accepted "$t1" ann 77 | over)"
+check "over SSH: a session without a process" "ann $e1" "$({ new "$t1" ann user tty; accepted "$t1" ann 77; } | over)"
+check "over SSH: nobody" "" "$(over </dev/null)"
+t=2026-12-17T22:19:58+02:00
+while IFS='|' read -r row want; do
+  check "last, over SSH: $row" "ann $t$want" "$(parse_last_login ssh <<<"ann $row $t   still logged in")"
+done <<'EOF'
+pts/0 10.0.0.1| ssh
+pts/0 laptop.lan| ssh
+pts/0 fe80::1%eth0| ssh
+pts/0|
+pts/1 :0|
+tty2 tty2|
+seat0 login screen|
+:0 :0|
+pts/3 tmux(812).%0|
+pts/3 :pts/0:S.0|
+EOF
+
 # --- probe_last_login of a desktop: the login screen first ---
 desk=$(mktemp -d)
 # journalctl gives what is in `screen` for logind's records alone, `all` when sshd's are asked for too.
@@ -179,11 +206,14 @@ cp "$desk/screen" "$desk/all"
 check "desktop: SSH doesn't replace the login screen" "ann 2026-12-17T20:10:00Z" "$(last_on desktop)"
 check "server: whoever came last" "bob 2026-12-17T20:19:58Z" "$(last_on node)"
 { new "$t1" bob user tty; new "$t1" gdm-greeter greeter wayland; } > "$desk/screen"
-check "desktop: nobody at the login screen, so as a server" "bob 2026-12-17T20:19:58Z" "$(last_on desktop)"
+check "desktop: nobody at the login screen, so as a server, and marked" "bob 2026-12-17T20:19:58Z ssh" "$(last_on desktop)"
+check "server: never marked" "bob 2026-12-17T20:19:58Z" "$(last_on node)"
 mv "$desk/last" "$desk/no_last"
 # Where the system has a `last` of its own, the next two can't be tried.
 if ! command -v last >/dev/null 2>&1; then
-  check "desktop: the same without last" "bob 2026-12-17T20:19:58Z" "$(last_on desktop)"
+  check "desktop: the same without last, on the console" "bob 2026-12-17T20:19:58Z" "$(last_on desktop)"
+  { session_by "$t1" bob 77; accepted "$t1" bob 77; } > "$desk/all"
+  check "desktop: the same without last, over SSH" "bob 2026-12-17T20:19:58Z ssh" "$(last_on desktop)"
   : > "$desk/screen"; : > "$desk/all"; check "desktop: nobody at all" none "$(last_on desktop)"
 fi
 printf '#!/bin/sh\nexit 1\n' > "$desk/journalctl"

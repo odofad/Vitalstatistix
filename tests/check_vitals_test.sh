@@ -88,6 +88,18 @@ web_2_addr: web_2_name=x web_2_addr=http://ann:x@a
 web_2_addr: web_2_name=x web_2_addr=http://a/?q
 web_2_addr: web_2_name=x web_2_addr=http://a/#q
 EOF
+# How a desktop's last login came: only `ssh`, and only beside a login.
+via() { sed "s/^last_login=.*/last_login=$1\nlast_login_via=$2/" "$base" > "$tmp/via.vitals"; bash "$here/check_vitals.sh" "$tmp/via.vitals"; }
+via 'ann 2026-12-17T20:19:58Z' ssh > /dev/null || { echo "FAIL last_login_via rejected"; fail=1; }
+via 'ann unknown' ssh > /dev/null || { echo "FAIL last_login_via rejected, time unknown"; fail=1; }
+while IFS='|' read -r login how; do
+  via "$login" "$how" > /dev/null && { echo "FAIL accepted: last_login=$login last_login_via=$how"; fail=1; }
+done <<'EOF'
+none|ssh
+unknown|ssh
+ann 2026-12-17T20:19:58Z|
+ann 2026-12-17T20:19:58Z|telnet
+EOF
 # A desktop's ignored units: names, and none that counts as well.
 ignored() { sed "s/^failed_units=.*/failed_units=$1\nfailed_units_ignored=$2/" "$base" > "$tmp/units.vitals"; bash "$here/check_vitals.sh" "$tmp/units.vitals"; }
 ignored none a.service > /dev/null || { echo "FAIL ignored unit rejected"; fail=1; }

@@ -445,11 +445,15 @@ parse_zfs() {
 
 # `last -w --time-format iso`: "user <time as printed>" for the newest real
 # login, or nothing. The time is the first ISO field, wherever host sits.
+# With the argument `ssh` a login over SSH has " ssh" after it: on a pseudo terminal, from a machine.
+# A window on the screen has ":0" there, and tmux and screen names with other signs in them.
 parse_last_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " 'NF == 0 { next }
+  awk -v service=" $SERVICE_ACCOUNTS " -v mark="${1:-}" 'NF == 0 { next }
        index(service, " " $1 " ") || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
-       { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) { print $1, $i; exit } }'
+       { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) {
+           over = mark == "ssh" && i > 3 && $2 ~ /^(pts\/|ssh)/ && $3 ~ /^[0-9A-Za-z][0-9A-Za-z.:%_-]*$/
+           print $1, $i (over ? " ssh" : ""); exit } }'
 }
 
 # What says that someone logged in, for journalctl: logind's record of a new session, whatever
@@ -469,8 +473,9 @@ LOGIN_RECORDS=(_SYSTEMD_UNIT=systemd-logind.service MESSAGE_ID=8d45620c1a4348dbb
 # process that logged the user in; over SSH, sshd's "Accepted" line has that number as its _PID.
 # With the argument `graphical` only a session on a graphical screen counts, which logind calls x11,
 # wayland or mir: that is what a display manager opens for a person.
+# With `ssh` a login over SSH has " ssh" after it: one of which sshd's line is there, just before it.
 parse_session_login() {
-  awk -v service=" $SERVICE_ACCOUNTS " -v graphical="${1:-}" '
+  awk -v service=" $SERVICE_ACCOUNTS " -v graphical="$([ "${1:-}" != graphical ] || echo yes)" -v mark="$([ "${1:-}" != ssh ] || echo yes)" '
        function field(name) {
          if (!match($0, "\"" name "\" ?: ?\"([^\"\\\\]|\\\\\\\\)*\"")) return ""
          name = substr($0, RSTART, RLENGTH - 1); sub(/^"[^"]*" ?: ?"/, "", name)
@@ -478,10 +483,21 @@ parse_session_login() {
        }
        { user = field("USER_ID"); class = field("CLASS"); at = substr(field("__REALTIME_TIMESTAMP"), 1, 10)
          if (graphical && field("TYPE") !~ /^(x11|wayland|mir)$/) next
-         if (user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
-             word[2] ~ /^(publickey|password|keyboard-interactive.*)$/) { user = word[4]; class = "user" }
-         if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) { print user, "@" at; exit }
-       }'
+         by_sshd = user == "" && split(field("MESSAGE"), word, " ") > 4 && word[1] == "Accepted" && word[3] == "for" &&
+             word[2] ~ /^(publickey|password|keyboard-interactive.*)$/
+         if (by_sshd) { user = word[4]; class = "user" }
+         if (found != "") {
+           if (at != "" && at < since - 120) exit
+           if (by_sshd && field("_PID") == leader) { found = found " ssh"; exit }
+           next
+         }
+         if (user != "" && at != "" && class ~ /^user(-|$)/ && !index(service, " " user " ")) {
+           found = user " @" at; since = at; leader = field("LEADER")
+           if (mark && by_sshd) found = found " ssh"
+           if (!mark || by_sshd || leader == "") exit
+         }
+       }
+       END { if (found != "") print found }'
 }
 
 # apt history log(s), oldest first: local "YYYY-MM-DD HH:MM:SS" of the newest
@@ -639,15 +655,16 @@ probe_sudo() {
 journal_login() {
   local how="$1" fields=MESSAGE,USER_ID,CLASS
   shift
-  [ -z "$how" ] || fields+=,TYPE
+  case "$how" in graphical) fields+=,TYPE ;; ssh) fields+=,LEADER,_PID ;; esac
   IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 MUST_SUCCEED=1 run journalctl -q -r --no-pager -o json \
     --output-fields="$fields" "$@" | parse_session_login "$how") || wait "$!"
 }
 
 # On a desktop: the last person at the login screen, whoever came over SSH since. Only when there was
-# none, whoever a server would name.
+# none, whoever a server would name, and then with " ssh" after it when that was over SSH.
 probe_last_login() {
-  local line="" user when
+  local line="" user when how="" over=""
+  [ "${STIX_ROLE:-}" != desktop ] || how=ssh
   if [ "${STIX_ROLE:-}" = desktop ] && command -v journalctl >/dev/null 2>&1; then
     journal_login graphical "${LOGIN_RECORDS[@]:0:2}" || { echo unknown; return; }
   fi
@@ -655,19 +672,20 @@ probe_last_login() {
   elif command -v last >/dev/null 2>&1; then
     # No row limit: syncstix alone can fill any number. The parser stops at the first person.
     # `read` returns as soon as there is a line; the rest ends by itself, without the lock.
-    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login) \
+    IFS= read -r line < <(exec 3>&- 9>&-; ENDLESS_OK=1 run last -w --time-format iso | parse_last_login "$how") \
       || wait "$!" || { echo unknown; return; }
   fi
   if [ -z "$line" ] && command -v journalctl >/dev/null 2>&1; then
-    journal_login "" "${LOGIN_RECORDS[@]}" || { echo unknown; return; }
+    journal_login "$how" "${LOGIN_RECORDS[@]}" || { echo unknown; return; }
     [ -n "$line" ] || journal_there || { echo unknown; return; }
   elif [ -z "$line" ] && ! command -v last >/dev/null 2>&1; then
     echo unknown; return
   fi
   [ -n "$line" ] || { echo none; return; }
+  [ "$line" = "${line% ssh}" ] || { line="${line% ssh}"; over=" ssh"; }
   user="${line%% *}"
   when=$(utc_iso "${line#* }")
-  echo "$user ${when:-unknown}"
+  echo "$user ${when:-unknown}$over"
 }
 
 # The older log only when the newer one has no upgrade.
@@ -1756,12 +1774,17 @@ parse_unit_list() {
 unit_list() { own_list "$UNIT_LIST" parse_unit_list; }
 unit_list_faults() { list_faults "every failed unit counts"; }
 
-# What `in_time` runs: the list, and a word to the journal.
+# unit_search END UNITS: what `in_time` runs. Of those units the ones that the list names, a "unit|NAME"
+# each, then a word to the journal. Only those go out, since the caller takes a line at a time and the
+# list can have thousands. After "end|homes" the answer is whole.
 unit_search() {
   local list
   WEB_END="$1"
   list=$(unit_list) || list=""
-  [ -z "$list" ] || printf '%s\n' "$list"
+  printf '%s\n' "$2" "$list" | awk '
+    NR == 1 { n = split($0, unit, " "); for (i = 1; i <= n; i++) failed[unit[i]]; next }
+    sub(/^unit\|/, "") && ($0 in failed) { print "unit|" $0; delete failed[$0] }'
+  echo "end|homes"
   note_list "$UNIT_LIST" ignored_units unit_list_faults "$list"
 }
 
@@ -1774,7 +1797,13 @@ split_failed() {
   FAILED="$1" FAILED_IGNORED=""
   case "$1" in none|unknown) ;; *) FAILED="" ;; esac
   uptime_now
-  in_time unit_search "$((NOW + WEB_SECONDS))"
+  in_time unit_search "$((NOW + WEB_SECONDS))" "$1"
+  if [ -z "$done_homes" ]; then
+    # Ended before it had an answer, so before it could tell.
+    found=""
+    uptime_now; WEB_END=$((NOW + 3))
+    note_list "$UNIT_LIST" ignored_units unit_list_faults "bad|0|$NOT_READ"
+  fi
   [ -z "$FAILED" ] || return 0
   read -ra units <<<"$1"
   for unit in "${units[@]}"; do
@@ -1822,6 +1851,9 @@ load_config() {
       refuse "$CONFIG_FILE is not a regular file; move it away and run setup again"
     elif [ ! -r "$CONFIG_FILE" ]; then
       refuse "$CONFIG_FILE can't be read (owner and rights: $(stat -L -c '%U:%G %a' -- "$CONFIG_FILE" 2>/dev/null || echo unknown))"
+    # Setup shows such a file, or writes it anew.
+    elif [ -z "$ASKED" ] && [ "$(tr -dc '\0' 2>/dev/null < "$CONFIG_FILE" | head -c 1 | wc -c)" -gt 0 ]; then
+      refuse "$CONFIG_FILE is not a text file (it has a zero byte in it); move it away and run setup again"
     fi
     while IFS='=' read -r k v; do
       v="${v%\"}"; v="${v#\"}"
@@ -1830,10 +1862,10 @@ load_config() {
         STIX_HUB_HOST) STIX_HUB_HOST="$v" ;;
         STIX_HUB_USER) STIX_HUB_USER="$v" ;;
       esac
-    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE")
+    done < <(grep -E '^STIX_[A-Z_]+=' "$CONFIG_FILE" 2>/dev/null)
     if [ -z "$STIX_ROLE" ]; then
       line=$(grep -aiE "^($BOM)?[[:space:]]*(export[[:space:]]+(.*[[:space:]])?)?STIX_ROLE[[:space:]]*=[[:space:]\"']*[a-z]" "$CONFIG_FILE" \
-        | grep -avE -m 1 '^STIX_ROLE=') || line=""
+        | tr -d '\0' | grep -avE -m 1 '^STIX_ROLE=') || line=""
       [ -z "$line" ] || refuse "$CONFIG_FILE: the line '$(one_line "${line:0:80}")' gives no role; it must be STIX_ROLE=hub, STIX_ROLE=node or STIX_ROLE=desktop, from the start of the line"
     fi
   fi
@@ -1882,11 +1914,60 @@ say_settings() {
   [ "$ROLES" -lt 2 ] || printf 'roles=%s\n' "$ROLES"
 }
 
+# A desktop that doesn't reach its hub says nothing to anyone. After a day without a report delivered,
+# and after each day more, the journal gets a line. `delivered` in STATE_DIR has "SINCE FROM BOOT UPTIME":
+# when a report was last delivered, or before the first one when this began, and the moment from which the
+# day counts. Within one boot it counts by the uptime, which goes on while the machine sleeps and
+# which no clock moves. After another boot there is only the clock; should that be before FROM, the day
+# begins anew.
+write_delivered() {
+  local boot
+  boot=$(boot_id)
+  { printf '%s %s %s %s\n' "$1" "$(date +%s)" "${boot:--}" "$NOW" > "$STATE_DIR/delivered.tmp" \
+    && mv -fT "$STATE_DIR/delivered.tmp" "$STATE_DIR/delivered"; } 2>/dev/null
+}
+
+# note_delivered: a report was delivered.
+note_delivered() {
+  [ "$STIX_ROLE" = desktop ] || return 0
+  uptime_now
+  write_delivered "$(date +%s)" || true
+}
+
+# note_undelivered: none was. Where that can't be kept nothing is told, or it would be in every run.
+note_undelivered() {
+  local file="$STATE_DIR/delivered" line="" since from boot up passed
+  [ "$STIX_ROLE" = desktop ] || return 0
+  uptime_now
+  if [ -f "$file" ] && [ ! -L "$file" ]; then { IFS= read -r -n 200 line < "$file" || true; } 2>/dev/null; fi
+  if ! [[ "$line" =~ ^[0-9]{1,12}\ [0-9]{1,12}\ [0-9a-f-]+\ [0-9]{1,12}$ ]]; then
+    write_delivered "$(date +%s)" || true
+    return 0
+  fi
+  read -r since from boot up <<<"$line"
+  if [ "$boot" = "$(boot_id)" ]; then passed=$((NOW - 10#$up)); else passed=$(($(date +%s) - 10#$from)); fi
+  if [ "$passed" -lt 0 ]; then write_delivered "$since" || true
+  elif [ "$passed" -ge 86400 ] && write_delivered "$since"; then
+    timeout -k 1 5 systemd-cat -t stix -p warning printf '%s\n' \
+      "no report delivered to the hub since $(date -d "@$since" '+%Y-%m-%d %H:%M')" > /dev/null 2>&1 < /dev/null || true
+  fi
+}
+
+# Whether a server or a desktop knows where to report to. `--settings` leaves this out: setup writes the
+# hub's address anew.
+check_hub() {
+  case "$STIX_HUB_HOST" in
+    '') refuse "no STIX_HUB_HOST in $CONFIG_FILE; it must be the hub's address" ;;
+    -*|*[!A-Za-z0-9.:-]*) refuse "bad STIX_HUB_HOST '$(one_line "${STIX_HUB_HOST:0:80}")' in $CONFIG_FILE; it must be the hub's address" ;;
+  esac
+  case "$STIX_HUB_USER" in
+    ''|*[!a-z0-9_-]*) refuse "bad STIX_HUB_USER '$(one_line "${STIX_HUB_USER:0:80}")' in $CONFIG_FILE; it must be an account on the hub, or take the line out" ;;
+  esac
+}
+
 deliver_node() {
   local file="$1" host="$2" err rc target
-  case "$STIX_HUB_HOST" in ''|-*|*[!A-Za-z0-9.:-]*) die "bad STIX_HUB_HOST in $CONFIG_FILE" ;; esac
   case "$STIX_HUB_HOST" in *:*) target="[$STIX_HUB_HOST]" ;; *) target="$STIX_HUB_HOST" ;; esac
-  case "$STIX_HUB_USER" in ''|*[!a-z0-9_-]*) die "bad STIX_HUB_USER in $CONFIG_FILE" ;; esac
   [ -r "$NODE_KEY" ] || die "missing node key $NODE_KEY (run: sudo stix setup $STIX_ROLE)"
   chmod 640 "$file"
   # scp's and ssh's messages are folded into our single error line (one stderr line per failure);
@@ -1895,8 +1976,9 @@ deliver_node() {
       -o BatchMode=yes -o ConnectTimeout=10 \
       -o StrictHostKeyChecking=yes -o UserKnownHostsFile="\"$KNOWN_HOSTS\"" \
       -o GlobalKnownHostsFile=/dev/null -o IdentitiesOnly=yes \
-      "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && return 0
+      "$file" "${STIX_HUB_USER}@${target}:${REMOTE_DIR}/${host}.vitals" 2>&1 >/dev/null) && { note_delivered; return 0; }
   rc=$?
+  note_undelivered
   # A desktop is away from its hub now and then: the next run tries again. Whoever runs this by hand is
   # told, and `stix setup` by the exit status.
   if [ "$STIX_ROLE" = desktop ] && [ "$rc" -eq 255 ] && unreachable "$err"; then
@@ -1930,15 +2012,21 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local uptime_h ips hung current history_old history_count ring
+  local uptime_h ips hung login current history_old history_count ring
 
   load_config
   case "$STIX_ROLE" in
     '')
-      # Not set up: nothing to do. But a node key without a role means the settings were
-      # removed (apt purge, then install again): say so instead of stopping quietly.
-      [ -e "$NODE_KEY" ] && refuse "no STIX_ROLE in $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)"
-      exit 0 ;;
+      # Not set up: nothing to do. But with a node key there were settings. Without the file they were
+      # removed (apt purge, then install again) and setup makes them anew. With it setup refuses, and
+      # this says what setup says (src/setup/node.rs).
+      [ -e "$NODE_KEY" ] || exit 0
+      if [ -e "$CONFIG_FILE" ] || [ -L "$CONFIG_FILE" ]; then
+        refuse "$CONFIG_FILE names no role, but this machine has $NODE_KEY, the key of a server or a desktop; look at the file and put its STIX_ROLE= line right, or move the file away and run setup again"
+      fi
+      refuse "no $CONFIG_FILE, but $NODE_KEY exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop)" ;;
+    hub) ;;
+    *) check_hub ;;
   esac
 
   exec 9>"$LOCK_FILE"
@@ -2002,7 +2090,9 @@ main() {
     printf '%s\n' "$current"
     kv uptime "$uptime_h"
     kv ips "$ips"
-    kv last_login "$(probe_last_login)"
+    login=$(probe_last_login)
+    kv last_login "${login% ssh}"
+    [ "$login" = "${login% ssh}" ] || kv last_login_via ssh
     kv sudo_recent "$(probe_sudo)"
     kv last_upgrade "$(probe_last_upgrade)"
     kv updates_available "$(probe_updates)"

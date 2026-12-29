@@ -40,6 +40,10 @@ version line can only change by changing that line, together with its readers an
 - `ignored_units`, `ignored_units.unread`: the same for `/etc/stix/ignored_units`, on a desktop.
 - `settings`: one such line for `/etc/default/stix`, while that is refused and the journal was told, or
   `none` where there is no file. Gone with the next good run.
+- `delivered`: on a desktop, `<since> <from> <boot id> <uptime>`: when a report was last delivered (before
+  the first one: when the collector first ran), and the moment from which the day counts after which the
+  journal is told that none was. Times in epoch seconds, the uptime in seconds. A line that is none of
+  these begins anew. `delivered.tmp` is the same while it is written.
 - Not a contract: only the collector reads them; they can be deleted (history restarts).
 
 ## Server settings — `/etc/default/stix`
@@ -50,20 +54,22 @@ version line can only change by changing that line, together with its readers an
   `STIX_HUB_HOST=<address>` and may have `STIX_HUB_USER=<user>` (default `vitals` for a node,
   `vitals-desktops` for a desktop). A stix from before the role `desktop` says so and stops.
   Missing file, or one that gives no role: the collector does nothing, unless
-  `/etc/stix/node_key` is there. Then the settings were lost: one line says to run `setup node`
-  again, exit 1.
+  `/etc/stix/node_key` is there. Then the settings were lost, exit 1: one line says to run `setup node`
+  again, or, where the file is there, to put its role right or move it away.
 - A line counts when it starts with `NAME=`, a value in double quotes or without. Of two lines with one
   name the last counts, as in 0.1.5 and before; `stix setup` says so for the role. Every other line is
   passed over: comments, `export NAME`, other names.
 - Refused are a role that is none of the three, such as with a blank after it or in capitals; Windows
   line ends; a file without a role that has a line which was meant to give one, such as
   `export STIX_ROLE=node` or one with a blank in front; a folder, a pipe or a device; and a file that
-  can't be read. The
+  can't be read. The collector alone also refuses a file with a zero byte in it, which setup shows or
+  writes anew, and a node or desktop with a missing or bad `STIX_HUB_HOST`, which setup writes anew, or
+  a bad `STIX_HUB_USER`. The
   collector then prints one line and sends nothing, `stix setup` changes nothing, and the journal
   gets that line once per change of the file. A link to `/dev/null` is a file without a role.
 - Where the file is there and gives no role, but `/etc/stix/node_key` is there too, every
   `stix setup` for this machine shows what the file holds and changes nothing: it was a server's or a
-  desktop's. With the file removed, setup makes a new one.
+  desktop's. With the file moved away, setup makes a new one.
 - `collect_vitals.sh --settings` prints what it read, `role=` and `hub=`, and `roles=<number>` when more than
   one line gives a role; that is how setup reads it.
 

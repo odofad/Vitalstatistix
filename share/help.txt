@@ -64,7 +64,8 @@ first file, and a retired one is removed with one command on the hub.
 
    If other lines of the hub's own ssh settings keep one of these accounts out, such as
    AllowUsers, or let it do more than copy files, it says so at the end and exits with an
-   error. Put that setting right for the account, reload ssh and run setup again.
+   error. So it does when they have no `Subsystem sftp` line, which copying needs. Put that
+   setting right, reload ssh and run setup again.
 
    At the end it prints the hub's host key fingerprint, for example
      SHA256:APnAcjCjVFvplLNrn6WLeoWadKRxTN9qK9K0DNRYWUM
@@ -83,8 +84,10 @@ first file, and a retired one is removed with one command on the hub.
    A desktop (a computer that people work at) is set up the same way, with another word:
      sudo stix setup desktop --hub 10.77.0.1
    It reports to a place of its own on the hub: its key can't read or write a server's file.
-   While it can't reach the hub it says nothing and tries again every 10 minutes. Its last login
-   is the last person at the login screen, whoever came over SSH since.
+   While it can't reach the hub it says nothing and tries again every 10 minutes. After a day
+   without a report delivered its journal has a line, once a day: `journalctl -t stix`.
+   Its last login is the last person at the login screen, whoever came over SSH since. Only when
+   there is no record of one is it the last login of any kind.
    The dashboard doesn't show desktops yet.
 
 4. Set up each machine you watch from, as your normal user (not root):

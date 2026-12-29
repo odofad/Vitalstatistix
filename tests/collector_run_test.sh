@@ -198,7 +198,7 @@ done
 host=$(hostname -s)
 check "where a server and a desktop report" "vitals@10.0.0.1:/files/$host.vitals vitals-desktops@10.0.0.1:/files/$host.vitals other@10.0.0.1:/files/$host.vitals" \
   "$(paste -sd ' ' "$T/sent")"
-check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER in $T/stix" "$(cat "$T/refused")"
+check "an empty account is refused" "collect_vitals: bad STIX_HUB_USER '' in $T/stix; it must be an account on the hub, or take the line out; nothing was sent" "$(cat "$T/refused")"
 
 # What the machine is, by its settings file: a file that 0.1.5 reported with goes on reporting, to the
 # same place. This is how 0.1.5 read it.
@@ -266,16 +266,18 @@ rm "$T/stix"; check "settings: no file" $'role=\nhub=' "$(asked)"
 ln -s /dev/null "$T/stix"; check "settings: a link to /dev/null" $'role=\nhub=' "$(asked)"; rm "$T/stix"
 check "settings: not from the environment" $'role=\nhub=' "$(STIX_ROLE=node STIX_HUB_HOST=a asked)"
 
-# refused WHAT: a run and `--settings` say one and the same line, which in a run ends with "nothing was
-# sent", and nothing goes out. The journal has it
-# from the first of two runs.
+# refused WHAT [run]: a run and `--settings` say one and the same line, which in a run ends with "nothing
+# was sent", and nothing goes out. The journal has it from the first of two runs. With "run" only a run
+# says it, because setup puts that right.
 refused() {
   local run asked
   rm -f "$T/journal" "$T/sent" "$T/state/settings"
-  asked=$(asked) && echo "settings took it"
+  if asked=$(asked); then [ -n "${2:-}" ] || echo "settings took it"; elif [ -n "${2:-}" ]; then echo "settings refused it"; fi
   [ ! -e "$T/journal" ] || echo "a question is in the journal"
   for _ in 1 2; do run=$(STIX_NODE_KEY="$T/node_key" timeout 60 bash "$here/../scripts/collect_vitals.sh" 2>&1) && echo "the run took it"; done
-  [ "$run" = "$asked; nothing was sent" ] || echo "differ: $run / $asked"
+  if [ -z "${2:-}" ]; then [ "$run" = "$asked; nothing was sent" ] || echo "differ: $run / $asked"
+  else case "$run" in *"; nothing was sent") ;; *) echo "doesn't say that nothing was sent" ;; esac
+  fi
   [ "$(wc -l <<<"$run")" -eq 1 ] || echo "more than a line"
   [ ! -e "$T/sent" ] || echo sent
   [ "collect_vitals: $(sed 's/^-t stix -p warning printf %s.n //' "$T/journal")" = "$run" ] || echo "journal: $(cat "$T/journal")"
@@ -300,6 +302,23 @@ stix_role=node\n|gives no role
 \xEF\xBB\xBFSTIX_ROLE=node\n|gives no role
 STIX_ROLE=\nexport STIX_ROLE=node\n|the line 'export
 EOF
+# Where to report to. Setup asks for that itself, so it isn't in its way. Nor is a file that isn't text:
+# it shows that one, or writes it anew.
+while IFS='|' read -r text says; do
+  printf '%b' "$text" > "$T/stix"
+  check "no place to report to: $text" "" "$(refused "$says" run)"
+done <<'EOF'
+STIX_ROLE=node\n|no STIX_HUB_HOST in
+STIX_ROLE=desktop\nSTIX_HUB_HOST=\n|no STIX_HUB_HOST in
+STIX_ROLE=node\nSTIX_HUB_HOST=-oProxyCommand=x\n|bad STIX_HUB_HOST '-oProxyCommand=x' in
+STIX_ROLE=desktop\nSTIX_HUB_HOST=a b\n|bad STIX_HUB_HOST 'a b' in
+STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\nSTIX_HUB_USER=A b\n|bad STIX_HUB_USER 'A b' in
+STIX_ROLE=node\nSTIX_HUB_HOST=10.0\0.0.1\n|is not a text file (it has a zero byte in it); move it away and run setup again
+STIX_ROLE=no\0de\nSTIX_HUB_HOST=10.0.0.1\n|is not a text file
+\0\0\0\0|is not a text file
+EOF
+check "a zero byte: setup gets one line" "1 yes" "$(settings 'export STIX_ROLE=no\0de\n' | awk '/export STIX_ROLE=node. gives no role/ { ok = 1 } END { print NR, ok ? "yes" : "" }')"
+check "and no other" $'role=\nhub=' "$(settings 'STIX_ROLE=no\0de\n')"
 # Changed, and refused once more: told again. Put right: a report goes out.
 echo 'STIX_ROLE=nod' > "$T/stix"; deliver > /dev/null
 check "a changed file is told again" 2 "$(wc -l < "$T/journal")"
@@ -356,7 +375,20 @@ stand_in systemctl "case \"\$1\" in show) exit 1 ;; esac; echo 'cups.service loa
 stand_in dd "case \"\$*\" in *ignored_units*) sleep 30 ;; esac; exec $(type -P dd) \"\$@\""
 check "desktop, a list that hangs: says nothing" "" "$(report)"
 check "desktop, a list that hangs" "failed_units=cups.service" "$(units)"
-rm "$T/web/dd"; mv "$list" "$T/list_before"
+rm "$T/web/dd"
+# As many names as fit, and the last one counts.
+seq -f 'u%g' 9000 > "$list"; echo cups >> "$list"; check "a list of 9001 names fits" yes "$([ "$(stat -c %s "$list")" -lt 65536 ] && echo yes)"
+report; check "desktop, a very long list" $'failed_units=none\nfailed_units_ignored=cups.service' "$(units)"
+# A helper that gets no turn: every unit counts, and the journal hears of it once.
+stand_in tr "case \"\$*\" in *000) kill -STOP \$\$ ;; esac; exec $(type -P tr) \"\$@\""
+: > "$T/journal"
+# shellcheck disable=SC2016  # expanded by the inner shell
+stalled() { STIX_NODE_KEY="$T/node_key" STIX_IGNORED_UNITS="$list" said bash -c '. "$1"; WEB_ENDING_SECONDS=1; main' _ "$here/../scripts/collect_vitals.sh"; }
+check "desktop, a stalled list: says nothing" "" "$(stalled; stalled)"
+check "desktop, a stalled list: every unit counts" "failed_units=cups.service" "$(units)"
+check "desktop, a stalled list: told once" "$list: ignored: could not be read; every failed unit counts" \
+  "$(grep -F ignored_units "$T/journal" | sed 's/.*%s\\n //')"
+rm "$T/web/tr"; mv "$list" "$T/list_before"
 
 # A desktop that can't reach its hub is quiet, a server isn't, and nor is a desktop with another failure.
 fails() { stand_in scp "printf '%s\r\n' $(printf '%q ' "$@") 'scp: Connection closed' >&2; exit 255"; }
@@ -366,7 +398,40 @@ check "desktop, no hub: quiet, with a status of its own" "75 " "$rc $output"
 check "desktop, no hub: nothing is left" "" "$(find "$T/state" -name 'out.*')"
 before=$(grep -c '^history_1_timestamp' "$T/state/history")
 check "desktop, no hub: the sample is kept" 1 "$before"
+# After a day without a report delivered the journal has a line, and one more a day later.
+undelivered() { grep -o 'no report delivered.*' "$T/journal"; }
+kept="$T/state/delivered"
+# days_ago SINCE FROM UP [BOOT]: as it would stand there: a report last delivered that many days ago, by the
+# clock, and the day counted from FROM days ago by the clock and UP seconds ago by the uptime, in this boot
+# or in BOOT.
+days_ago() {
+  local now up; now=$(date +%s); up=$(cut -d. -f1 /proc/uptime)
+  echo "$((now - $1 * 86400)) $((now - $2 * 86400)) ${4:-$(cat /proc/sys/kernel/random/boot_id)} $((up - $3))" > "$kept"
+}
+: > "$T/journal"
+check "desktop, no hub: less than a day" "75 " "$(report; echo "$? $(undelivered)")"
+days_ago 3 0 90000; [ "$(cut -d. -f1 /proc/uptime)" -gt 90100 ] || days_ago 3 2 0 dead-beef
+since="no report delivered to the hub since $(date -d "@$(cut -d' ' -f1 "$kept")" '+%Y-%m-%d %H:%M')"
+check "desktop, no hub for days: told, and only in the journal" "" "$(report)"
+check "desktop, no hub for days: the line" "$since" "$(undelivered)"
+check "desktop, no hub for days: under stix's name" 1 "$(grep -c '^-t stix -p warning printf .* no report delivered' "$T/journal")"
+report; check "desktop, no hub for days: not in the next run" "$since" "$(undelivered)"
+days_ago 3 3 60; : > "$T/journal"; report
+check "desktop, no hub: a clock set ahead by days tells nothing" "" "$(undelivered)"
+days_ago 3 -5 60 dead-beef; report; report
+check "desktop, no hub: a clock set back tells nothing" "" "$(undelivered)"
+days_ago 3 2 0 dead-beef; report; report
+check "desktop, no hub: another boot, by the clock, once" 1 "$(undelivered | wc -l)"
+for bad in '' 'x y z 1' '1 2 3' "$(printf '9%.0s' $(seq 300))"; do
+  : > "$T/journal"; echo "$bad" > "$kept"; report; report
+  check "desktop, no hub: a record that is none begins anew: ${bad:0:20}" " 4" "$(undelivered) $(wc -w < "$kept")"
+done
+rm "$kept"; mkdir "$kept"; check "desktop, no hub: where it can't be kept nothing is told" "" "$(report; undelivered)"; rmdir "$kept"
+days_ago 3 2 0 dead-beef; stand_in scp ':'; report; fails 'ssh: connect to host 10.0.0.1 port 22: No route to host'; : > "$T/journal"; report
+check "desktop: a delivery begins the day anew" "" "$(undelivered)"
+rm "$kept"
 role node; output=$(report); rc=$?
+check "a server keeps no such record" no "$([ -e "$kept" ] && echo yes || echo no)"
 check "server, no hub: one line, as ever" "1 collect_vitals: scp to vitals@10.0.0.1 failed: ssh: connect to host 10.0.0.1 port 22: No route to host" \
   "$rc ${output%%; scp: *}"
 check "server, no hub: one line" 1 "$(wc -l <<<"$output")"
@@ -375,15 +440,24 @@ role desktop; output=$(report); rc=$?
 check "desktop, key refused: one line" "1 1 yes" "$rc $(wc -l <<<"$output") $(grep -q 'Permission denied' <<<"$output" && echo yes)"
 rm "$T/node_key"
 
-# No role: quiet, unless a node key is still there (settings purged, package installed
-# again), which says how to fix it.
+# No role: quiet, unless a node key is still there. Without the file (settings purged, package installed
+# again) setup makes it anew. With it setup refuses, so that isn't what it says.
 printf '' > "$T/stix"
 output=$(STIX_NODE_KEY="$T/nokey" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
 check "no role, no key: quiet" "0 " "$rc $output"
 touch "$T/node_key"
+names="collect_vitals: $T/stix names no role, but this machine has $T/node_key, the key of a server or a desktop; look at the file and put its STIX_ROLE= line right, or move the file away and run setup again; nothing was sent"
+for text in '' '# mine\n' 'STIX_ROLE=\nSTIX_HUB_HOST=10.0.0.1\n'; do
+  printf '%b' "$text" > "$T/stix"
+  output=$(STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+  check "a node key and a file without a role: '$text'" "1 $names" "$rc $output"
+done
+rm "$T/stix"; ln -s /dev/null "$T/stix"
 output=$(STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
-check "no role but a node key: exit 1" 1 "$rc"
-check "no role but a node key: says to run setup" yes "$(grep -q "run 'sudo stix setup node --hub ADDR' again" <<<"$output" && echo yes || echo no)"
+check "a node key and a link to /dev/null" "1 $names" "$rc $output"
+rm "$T/stix"
+output=$(STIX_NODE_KEY="$T/node_key" said bash "$here/../scripts/collect_vitals.sh" 2>&1); rc=$?
+check "a node key and no file: run setup" "1 collect_vitals: no $T/stix, but $T/node_key exists: run 'sudo stix setup node --hub ADDR' again (or setup desktop); nothing was sent" "$rc $output"
 
 [ "$fail" -eq 0 ] && echo "collector_run_test: passed"
 exit "$fail"

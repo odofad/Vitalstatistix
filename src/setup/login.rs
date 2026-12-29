@@ -126,6 +126,8 @@ enum Why {
     GroupNotAllowed,
     /// `DenyUsers` or `DenyGroups`.
     Denied(&'static str),
+    /// No `Subsystem sftp`. sshd refuses sftp and scp then, whatever the forced command.
+    NoSftp,
     /// Other lines of stix's own don't hold. The account is locked in all the same.
     NotOurs(String),
 }
@@ -157,6 +159,10 @@ impl Why {
             Why::NotAllowed => format!("{shut} (AllowUsers or a similar line); add the account there, {again}"),
             Why::GroupNotAllowed => format!("{shut} (AllowGroups); add its group {user} there, {again}"),
             Why::Denied(name) => format!("{shut} ({name}); take it out there, {again}"),
+            Why::NoSftp => format!(
+                "the hub's ssh settings have no `Subsystem sftp` line, and without one {user} can't copy files; add \
+                 `Subsystem sftp internal-sftp` to {SSHD_CONFIG}, above any Match line, {again}"
+            ),
             Why::NotOurs(what) => {
                 format!("{before}: {what}. It is locked in all the same; better take {user} out of that setting")
             }
@@ -259,7 +265,12 @@ impl<'a> Settings<'a> {
             return Some(Why::Denied("DenyGroups"));
         }
         let allowed = self.words("allowgroups");
-        (!allowed.is_empty() && !names_group(&allowed, groups)).then_some(Why::GroupNotAllowed)
+        if !allowed.is_empty() && !names_group(&allowed, groups) {
+            return Some(Why::GroupNotAllowed);
+        }
+        // What it runs doesn't matter, the forced command takes its place. But sshd has to know the name.
+        let sftp = self.lines("subsystem").any(|s| s.split_whitespace().next() == Some("sftp"));
+        (!sftp).then_some(Why::NoSftp)
     }
 }
 
@@ -320,7 +331,7 @@ mod tests {
         let ours: String = ours(account).map(|(n, v)| format!("{} {v}\n", n.to_ascii_lowercase())).collect();
         format!(
             "port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\nmaxauthtries 6\nmaxsessions 10\n\
-             refuseconnection no\npubkeyauthentication yes\nauthenticationmethods any\ngatewayports no\n\
+             refuseconnection no\nsubsystem sftp /usr/lib/openssh/sftp-server\npubkeyauthentication yes\nauthenticationmethods any\ngatewayports no\n\
              pubkeyacceptedalgorithms rsa-sha2-512,ssh-ed25519\nallowstreamlocalforwarding yes\n\
              {ours}{more}"
         )
@@ -389,6 +400,20 @@ mod tests {
         ] {
             assert_eq!(changed(change), Some(Why::NoKeys(want.into())), "{change}");
         }
+    }
+
+    /// The name of the subsystem counts, not what it runs.
+    #[test]
+    fn copying_needs_the_sftp_subsystem() {
+        let says = |line: &str| {
+            let says = sshd_says(&DESKTOPS, "").replace("subsystem sftp /usr/lib/openssh/sftp-server\n", line);
+            Settings(&says).against(&DESKTOPS, &["vitals-desktops"])
+        };
+        assert_eq!(says("subsystem other /bin/true\nsubsystem sftp internal-sftp -l INFO\n"), None);
+        for line in ["", "subsystem SFTP internal-sftp\n", "subsystem other sftp\n"] {
+            assert_eq!(says(line), Some(Why::NoSftp), "{line:?}");
+        }
+        assert!(Why::NoSftp.shuts_out());
     }
 
     /// What has to hold of the lock-down, and what is only said.
@@ -464,6 +489,11 @@ mod tests {
             Why::NotAllowed.says(&DESKTOPS, true),
             "the hub's ssh settings do not let vitals-desktops log in (AllowUsers or a similar line); \
              add the account there, reload ssh, and run setup again"
+        );
+        assert_eq!(
+            Why::NoSftp.says(&SERVERS, true),
+            "the hub's ssh settings have no `Subsystem sftp` line, and without one vitals can't copy files; add \
+             `Subsystem sftp internal-sftp` to /etc/ssh/sshd_config, above any Match line, reload ssh, and run setup again"
         );
         let not_read = Why::NotLockedIn("ChrootDirectory is none".into()).says(&SERVERS, false);
         assert!(not_read.contains("has no line `Include /etc/ssh/sshd_config.d/*.conf`"), "{not_read}");
