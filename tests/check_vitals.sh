@@ -47,25 +47,67 @@ check_file() {
         if (pk == "load_pct" && k != pk && !int_ok(val[k])) bad(k ": " val[k])
         if ((pk in also) && !pct_ok(val[k]) && !oneof(val[k], also[pk])) bad(k ": " val[k])
       }
-      if ("uptime" in val && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
+      if ("uptime" in val && val["uptime"] != "unknown" && val["uptime"] !~ /^[0-9]+d [0-9]+h$/) bad("uptime: " val["uptime"])
       if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
+      # failed_units_ignored: optional; names, none of them in failed_units too.
+      if ("failed_units_ignored" in val) {
+        if (val["failed_units_ignored"] !~ /^[^ ]+( [^ ]+)*$/ || val["failed_units_ignored"] ~ /^(none|unknown)$/) bad("failed_units_ignored: " val["failed_units_ignored"])
+        if (val["failed_units"] == "unknown") bad("failed_units_ignored without failed_units")
+        nu = split(val["failed_units_ignored"], ig, " ")
+        for (i = 1; i <= nu; i++) if (index(" " val["failed_units"] " ", " " ig[i] " ")) bad("failed and ignored: " ig[i])
+      }
       if ("last_login" in val && val["last_login"] != "none" && val["last_login"] != "unknown") {
         split(val["last_login"], ll, " ")
         if (ll[2] != "unknown" && !iso_ok(ll[2])) bad("last_login time: " val["last_login"])
       }
+      # last_login_via: optional; says how that login came.
+      if ("last_login_via" in val && (val["last_login_via"] != "ssh" || val["last_login"] ~ /^(none|unknown)?$/)) bad("last_login_via: " val["last_login_via"])
       if ("failed_logins" in val && !int_ok(val["failed_logins"]) && val["failed_logins"] != "unknown") bad("failed_logins: " val["failed_logins"])
       if ("last_upgrade" in val && !iso_ok(val["last_upgrade"]) && val["last_upgrade"] != "unknown") bad("last_upgrade: " val["last_upgrade"])
       if ("updates_available" in val && !oneof(val["updates_available"], "yes no unknown")) bad("updates_available: " val["updates_available"])
       if ("fail2ban" in val && val["fail2ban"] !~ /^banned [0-9]+$/ && !oneof(val["fail2ban"], "not_present unknown")) bad("fail2ban: " val["fail2ban"])
       if ("smart" in val && !oneof(val["smart"], "healthy warning not_present unknown")) bad("smart: " val["smart"])
 
+      # smart_warning: optional, in a sample too; the words of a drive that warns while none is failing, or empty.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_warning$/) {
+        rd = k; sub(/_warning$/, "", rd)
+        if (val[rd] != "warning") bad(k " without " rd "=warning")
+        if (length(val[k]) > 40 || val[k] !~ /^[A-Za-z0-9 .,:\/()%+-]*$/) bad(k ": " val[k])
+      }
+
+      # smart_last_seen: optional, in a sample too; the last day of a drive that was failing and is gone.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_last_seen$/) {
+        rd = k; sub(/_last_seen$/, "", rd)
+        if (val[rd] != "warning" || ((rd "_warning") in val)) bad(k " needs " rd "=warning, and no " rd "_warning")
+        if (!iso_ok(val[k] "T00:00:00Z")) bad(k ": " val[k])
+      }
+
+      # smart_unsure: optional, in a sample too; one was failing, and a drive without a verdict may be that one.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_unsure$/) {
+        rd = k; sub(/_unsure$/, "", rd)
+        if (val[rd] != "warning" || ((rd "_warning") in val) || ((rd "_last_seen") in val)) bad(k " needs " rd "=warning alone")
+        if (!oneof(val[k], "failing maybe")) bad(k ": " val[k])
+      }
+
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
       # probes_hung: optional; tool names.
       if ("probes_hung" in val && val["probes_hung"] !~ /^[a-z0-9-]+( [a-z0-9-]+)*$/) bad("probes_hung: " val["probes_hung"])
+      # probes_failed: optional; READING:TOOL, READING:TOOL:stopped, or the key of an app. The same in a sample.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?probes_failed$/) {
+        if (val[k] == "none") continue
+        ne = split(val[k], en, " ")
+        if (ne == 0) bad(k " is empty")
+        for (i = 1; i <= ne; i++) {
+          if (en[i] !~ /^([a-z0-9_]+:[a-z0-9-]+(:stopped)?|app_[a-z0-9_]+|apps_dir)$/) bad(k ": " en[i])
+          rd = en[i]; sub(/:.*/, "", rd)
+          if (k == "probes_failed" && rd != "apps_dir" && val[rd] != "unknown") bad(k " names " rd ", which has a value")
+        }
+      }
+      for (k in val) if (k ~ /^history_[0-9]+_fail2ban$/ && val[k] !~ /^banned [0-9]+$/ && !oneof(val[k], "not_present unknown")) bad(k ": " val[k])
       # App health keys (docs/app-health.md): optional, one pair per app.
       if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
       for (k in val) {
@@ -81,6 +123,20 @@ check_file() {
           if (recs[r] == "" || length(recs[r]) > 120 || recs[r] ~ /[^ -~]/) bad(pk " record " r " is empty, too long or not ASCII")
       }
       for (k in val) if (k ~ /^app_[a-z0-9_]+_problems$/ && !(substr(k, 1, length(k) - 9) in val)) bad(k " has no state key")
+
+      # Web pages: optional, web_1_ to web_20_ without a gap; an address, or the note "unknown".
+      for (k in val) if (k ~ /^web_/) {
+        n = k; sub(/^web_/, "", n); sub(/_.*/, "", n)
+        if (k !~ /^web_[1-9][0-9]?_(name|addr|note)$/ || n + 0 > 20) { bad("unknown key " k); continue }
+        if (!(("web_" n "_name") in val) || !(("web_" n "_addr") in val)) bad("web_" n " needs a name and an addr")
+        if (n > 1 && !(("web_" n - 1 "_name") in val)) bad("no web_" n - 1 " before web_" n)
+        if (k ~ /_name$/ && (val[k] == "" || length(val[k]) > 32 || val[k] ~ /[^ -~]/)) bad(k ": " val[k])
+        if (k ~ /_note$/ && !oneof(val[k], "local unknown hand")) bad(k ": " val[k])
+        if (k ~ /_addr$/) {
+          if ((val[k] == "") != (val["web_" n "_note"] == "unknown")) bad(k ": an address, or the note unknown")
+          else if (val[k] != "" && (length(val[k]) > 200 || val[k] !~ /^https?:\/\/[A-Za-z0-9.:\[\]-]+(\/[A-Za-z0-9\/._~-]*)?$/)) bad(k ": " val[k])
+        }
+      }
 
       hc = val["history_count"]
       # Force a number: values from substr() are strings, and "8" > "12" as strings.

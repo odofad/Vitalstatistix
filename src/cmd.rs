@@ -126,6 +126,9 @@ fn start(prog: &str, args: &[&str], with_stdin: bool) -> Result<Child> {
     Command::new(prog)
         .args(args)
         .env("LC_ALL", "C")
+        // The collector's other settings file, for its tests. `stix setup` writes the real one, and must
+        // ask about that one.
+        .env_remove("STIX_CONFIG")
         .stdin(if with_stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -248,7 +251,7 @@ impl Output {
 /// When stdin is not a terminal (stix run from a script), the tool gets an empty
 /// stdin instead of ours, so it cannot swallow the rest of the script. `ssh` and
 /// `sudo` read passwords from the terminal itself, so prompts still work when
-/// there is one (phase 3 report, P3-07).
+/// there is one.
 ///
 /// # Errors
 /// [`ErrorKind::Command`] if the tool cannot start, [`ErrorKind::Timeout`] if it
@@ -292,7 +295,7 @@ pub fn one_line(text: &str) -> String {
 const ONE_LINE_MAX: usize = 300;
 
 /// Most bytes kept from one output stream: the last [`CAPTURE_MAX`], so a tool that floods
-/// its output can't fill memory before its time limit (audit A-M17). The pipe is still
+/// its output can't fill memory before its time limit. The pipe is still
 /// read to the end, so the tool never blocks on it.
 const CAPTURE_MAX: usize = 1024 * 1024;
 
@@ -399,6 +402,20 @@ mod tests {
         assert!(!capture("echo", &["short"], None, SHORT).unwrap().stdout_cut);
     }
 
+    /// In a child, which has it set: a test can't change its own environment safely.
+    #[test]
+    fn a_tool_never_gets_the_other_settings_file() {
+        if std::env::var_os("STIX_CONFIG").is_none() {
+            let name = "cmd::tests::a_tool_never_gets_the_other_settings_file";
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            let out = child.args(["--exact", name]).env("STIX_CONFIG", "/other").output().unwrap();
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+            return;
+        }
+        let r = capture("sh", &["-c", "echo \"${STIX_CONFIG-unset}\""], None, SHORT).unwrap();
+        assert_eq!(r.stdout, "unset\n");
+    }
+
     #[test]
     fn capture_feeds_stdin() {
         let r = capture("cat", &[], Some("hello\n"), SHORT).unwrap();
@@ -413,8 +430,8 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(15));
     }
 
-    /// The tool ends, but something it started lives on and has one of its outputs open. Until now
-    /// stix read on for as long as that lived.
+    /// The tool ends, but something it started lives on and has one of its outputs open. That
+    /// must not keep stix reading for as long as it lives.
     #[test]
     fn an_output_that_stays_open_holds_nothing_up() {
         for kept in ["2>/dev/null", ">/dev/null"] {

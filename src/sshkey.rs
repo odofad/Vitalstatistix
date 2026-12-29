@@ -21,7 +21,7 @@ pub struct PublicKey {
     blob_b64: String,
 }
 
-/// A validated key label, such as `node-sillyserver1`.
+/// A validated key label, such as `node-node01.local`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label(String);
 
@@ -124,6 +124,17 @@ pub fn remove_label(existing: &str, label: &str) -> (String, bool) {
         out.push('\n');
     }
     (out, removed)
+}
+
+/// The label that `key` has in `existing`, empty for a line without one; `None` when it isn't there.
+pub fn label_for<'a>(existing: &'a str, key: &PublicKey) -> Option<&'a str> {
+    let line = existing.lines().find(|line| line.split_whitespace().any(|f| f == key.blob_b64))?;
+    Some(label_of(line).unwrap_or_default())
+}
+
+/// Whether `existing` has a line labelled `label`.
+pub fn has_label(existing: &str, label: &str) -> bool {
+    existing.lines().any(|line| label_of(line) == Some(label))
 }
 
 /// The stix label at the end of an `authorized_keys` line, if it has one.
@@ -246,7 +257,7 @@ mod tests {
 
     #[test]
     fn labels() {
-        for ok in ["node-sillyserver1", "client-a.b_c", "x"] {
+        for ok in ["node-node01.local", "client-a.b_c", "x"] {
             assert!(Label::parse(ok).is_ok(), "{ok}");
         }
         for bad in ["", "-x", ".x", "has space", "semi;colon", "quote'", "node:x", &"a".repeat(65)] {

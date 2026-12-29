@@ -2,7 +2,7 @@
 //!
 //! A server's file holds its last samples, so a client that was away can tell that a disk has
 //! been full for an hour, and doesn't have to say "since I looked". The rules themselves are in
-//! `status.rs`; here they are only asked again for each sample.
+//! `status/rules.rs`; here they are only asked again for each sample.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,12 +17,12 @@ const OR_EARLIER: &str = "<=";
 const DAY: i64 = 24 * 3600;
 /// How many earlier samples are asked: the two hours that the collector keeps. A hand-made file
 /// can hold many more.
-const SAMPLES: u32 = 12;
+pub const SAMPLES: u32 = 12;
 /// The longest time between two samples that still counts as unbroken.
 const MAX_GAP: i64 = status::FRESH_UNDER.as_secs().cast_signed();
 
 /// When something happened, as far as stix knows (UTC epoch seconds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Since {
     pub at: i64,
     /// It was so at `at` already: that was the oldest sample.
@@ -43,26 +43,37 @@ impl Since {
         Some(Self { at: clock::parse_utc_iso(time.unwrap_or(s))?, or_earlier: time.is_some() })
     }
 
-    /// For a narrow column: "since 22:30" or "before 22:30" for up to a day, also across
-    /// midnight. After that a date has to do; "before 12-26" would leave out that day, so "by".
+    /// For a narrow column under "since": "22:30", or "<22:30" for before that, for up to a day,
+    /// also across midnight. After that a date has to do; "<26 Dec" would leave out that day, so
+    /// "by".
     pub fn narrow(self, local: Local, now: i64) -> String {
         match (self.or_earlier, now - self.at < DAY) {
-            (false, true) => format!("since {}", local.time(self.at)),
-            (false, false) => format!("since {}", local.month_day(self.at)),
-            (true, true) => format!("before {}", local.time(self.at)),
-            (true, false) => format!("by {}", local.month_day(self.at)),
+            (false, true) => local.time(self.at),
+            (false, false) => local.day_month(self.at),
+            (true, true) => format!("<{}", local.time(self.at)),
+            (true, false) => format!("by {}", local.day_month(self.at)),
         }
     }
 
-    /// Where there is room: the date and time, or "before" it. For `today`, a time of the same
-    /// day, "before 22:30" is enough.
-    pub fn full(self, local: Local, today: Option<i64>) -> String {
-        let time = local.date_time(self.at);
-        match today {
-            _ if !self.or_earlier => time,
-            Some(now) if local.date(now) == local.date(self.at) => format!("before {}", local.time(self.at)),
-            _ => format!("before {time}"),
+    /// After "since", in a sentence: as [`narrow`](Self::narrow), but for "by 26 Dec".
+    pub fn in_words(self, local: Local, now: i64) -> String {
+        let short = self.narrow(local, now);
+        short.strip_prefix("by ").map(|day| format!("before {day}")).unwrap_or(short)
+    }
+
+    /// Where a screen has room: the date and time, or "before" it. On the day of `now`,
+    /// "before 22:30" is enough.
+    pub fn full(self, local: Local, now: i64) -> String {
+        match self.or_earlier {
+            false => local.day_time(self.at),
+            true if local.day(now) == local.day(self.at) => format!("before {}", local.time(self.at)),
+            true => format!("before {}", local.day_time(self.at)),
         }
+    }
+
+    /// For a file, which is read on other days: `2026-12-26 22:30`, or "before" it.
+    pub fn in_file(self, local: Local) -> String {
+        format!("{}{}", if self.or_earlier { "before " } else { "" }, local.date_time(self.at))
     }
 
     /// This start for a check at `now`, of a problem that was last resolved at `resolved`: it
@@ -85,14 +96,19 @@ impl fmt::Display for Since {
 /// When `p` began, from the samples in its server's file: the earliest of the unbroken run of
 /// samples, ending now, that show it. That is the start only if the sample just before the run
 /// says that the problem wasn't there. If it has no value, or lies more than [`MAX_GAP`] before,
-/// or there is none, the problem may be older. `None` for a kind that the samples say nothing
-/// about.
+/// or there is none, the problem may be older. For a problem that is only still open, because nothing is
+/// known now, the run ends with the newest sample that has a value. `None` for a kind that the samples say
+/// nothing about.
 pub fn start(p: &Problem, v: &Vitals) -> Option<Since> {
     let mut first: Option<i64> = None;
     for n in 0..=v.history_count().min(SAMPLES) {
         let taken = v.sample(n, key::TIMESTAMP).and_then(clock::parse_utc_iso);
         let unbroken = |t: &i64| first.is_none_or(|next| (0..=MAX_GAP).contains(&(next - t)));
-        match taken.filter(unbroken).zip(status::shows(v, n, p.kind, &p.subject)) {
+        let shows = status::shows(v, n, p.kind, &p.subject);
+        if first.is_none() && shows.is_none() {
+            continue;
+        }
+        match taken.filter(unbroken).zip(shows) {
             Some((t, true)) => first = Some(t),
             Some((_, false)) => return first.map(Since::exactly),
             None => break,
@@ -211,6 +227,18 @@ pub(crate) mod tests {
         }
     }
 
+    /// Under cron the third high sample raises CPU, 20 minutes after the first, and the start is
+    /// that first one. So when the line comes the problem is 20 minutes old, not 30.
+    #[test]
+    fn cpu_begins_with_the_first_high_sample() {
+        let load = |samples: &[(i64, &str)]| starts(&file(key::LOAD, samples, &[(key::NPROC, "1")]));
+        assert_eq!(load(&[(0, "3.1"), (10, "2.6"), (20, "0.4")]), [], "two are not enough");
+        let cpu = |ago| [(ProblemKind::Cpu, String::new(), Some(ago))];
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6"), (30, "0.4")]), cpu((20, false)), "18:20 says 18:00");
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6"), (30, "2.1"), (40, "2")]), cpu((30, false)));
+        assert_eq!(load(&[(0, "4.03"), (10, "3.1"), (20, "2.6")]), cpu((20, true)), "nothing older");
+    }
+
     /// A hand-made file can hold hundreds of samples; the collector keeps 12.
     #[test]
     fn only_the_newest_samples_count() {
@@ -226,16 +254,16 @@ pub(crate) mod tests {
         let now = clock::parse_utc_iso("2026-12-26T22:10:00Z").unwrap();
         let ago = |minutes: i64, or_earlier| {
             let s = Since { at: now - minutes * 60, or_earlier };
-            [s.narrow(local, now), s.full(local, Some(now)), s.full(local, None)]
+            [s.narrow(local, now), s.full(local, now), s.in_file(local)]
         };
-        assert_eq!(ago(5, true), ["before 00:05", "before 00:05", "before 2026-12-27 00:05"]);
-        assert_eq!(ago(100, true), ["before 22:30", "before 2026-12-26 22:30", "before 2026-12-26 22:30"], "midnight");
-        assert_eq!(ago(1439, true)[0], "before 00:11", "just under 24 hours");
-        assert_eq!(ago(1440, true)[..2], ["by 12-26", "before 2026-12-26 00:10"], "24 hours");
-        assert_eq!(ago(1441, true)[0], "by 12-26");
-        assert_eq!(ago(5, false), ["since 00:05", "2026-12-27 00:05", "2026-12-27 00:05"]);
-        assert_eq!(ago(100, false), ["since 22:30", "2026-12-26 22:30", "2026-12-26 22:30"], "midnight");
-        assert_eq!([ago(1439, false)[0].as_str(), &ago(1440, false)[0]], ["since 00:11", "since 12-26"], "24 hours");
+        assert_eq!(ago(5, true), ["<00:05", "before 00:05", "before 2026-12-27 00:05"]);
+        assert_eq!(ago(100, true), ["<22:30", "before 26 Dec 2026 22:30", "before 2026-12-26 22:30"], "midnight");
+        assert_eq!(ago(1439, true)[0], "<00:11", "just under 24 hours");
+        assert_eq!(ago(1440, true)[..2], ["by 26 Dec", "before 26 Dec 2026 00:10"], "24 hours");
+        assert_eq!(ago(1441, true)[0], "by 26 Dec");
+        assert_eq!(ago(5, false), ["00:05", "27 Dec 2026 00:05", "2026-12-27 00:05"]);
+        assert_eq!(ago(100, false), ["22:30", "26 Dec 2026 22:30", "2026-12-26 22:30"], "midnight");
+        assert_eq!([ago(1439, false)[0].as_str(), &ago(1440, false)[0]], ["00:11", "26 Dec"], "24 hours");
     }
 
     #[test]

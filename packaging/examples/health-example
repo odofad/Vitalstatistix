@@ -2,7 +2,7 @@ format: app-health/1
 at: 2026-12-18T11:40:00Z
 state: problem
 problem: serve not accepting commits
-problem: zmag-02 drive 314AKTRKFWCC failing
+problem: pool-02 drive EXAMPLE0001 failing
 # Example stix health file (docs/app-health.md). The first line must be exactly
 # "format: app-health/1". Then one "state: ok" or "state: problem" line, and for a
 # problem one "problem:" line per current problem, most serious first (5 at most,

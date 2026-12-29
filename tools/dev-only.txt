@@ -19,6 +19,10 @@ tests/check_vitals.sh
 tests/check_vitals_test.sh
 tests/collector_run_test.sh
 tests/collector_test.sh
+tests/drive_histories.awk
 tests/probe_loop.sh
 tests/signal_reader.sh
+tests/stand_ins.sh
 tests/third-party.sh
+tests/web_pages_test.sh
+tests/sshd_test.sh

@@ -15,11 +15,12 @@ Sections 1–21 use the same numbers and titles as the Magvault rulebook, so a r
 - `clippy.toml`: `too-many-lines-threshold = 100`, `allow-unwrap-in-tests = true`, `allow-expect-in-tests = true`.
 - `[lints.clippy]` in `Cargo.toml`: `too_many_lines`, `unwrap_used`, `fn_params_excessive_bools` set to `warn`.
 - Edition 2021 and `rust-version = "1.89"`, the same as Magvault (ratatui 0.30 needs 1.88). Document both in the README.
-- Stix targets Ubuntu 26.04 (resolute) only. Launchpad builds with resolute's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
+- The hub and servers run Ubuntu 26.04 (resolute) only. Desktops may run 26.04 or the newest interim release, 26.10 (stonking) today. So the package must build and pass its tests on both, and every collector reading must be right on both.
+- The build uses each release's default `rustc` and `cargo`; `rust-version` stays at 1.89 to match Magvault, and is never raised past what resolute ships.
 
 ## 2. Project Structure
 
-Keep it flat while the project is small.
+Keep it flat while the project is small. A module gets a folder when its file has parts that can be read alone, such as one for each role; what they share stays in the file beside it.
 
 ```
 src/
@@ -27,12 +28,17 @@ src/
   error.rs         # ErrorKind and context
   cmd.rs           # running external tools: argument lists, timeouts (§10)
   sshkey.rs        # ed25519 key and label checks for authorized_keys (§16)
-  setup.rs         # stix setup hub|node|client, stix hub add-key|forget
+  setup.rs         # what the setup commands share: questions, name checks, writing files
+  setup/           # hub, keys (hub add-key|forget), account (the hub's two), login (may they log in), join (what all share), node, client
+  smart.rs         # what setup node says about smartmontools' own service
   about.rs         # the About page and `stix about`
   vitals.rs        # parse one .vitals file; key names as constants
+  web.rs           # the web pages a server reports, and what `stix web` prints
   since.rs         # when a problem began, from the samples (§17)
-  status.rs        # fresh/stale/offline, problem rules
-  fetch.rs         # client config and paths, check lock, cache, last good copy
+  status.rs        # fresh/stale/offline, judging all servers, the order of problems
+  status/          # problem (the kinds), rules (about the values in a server's file)
+  config.rs        # what stands where the client's config belongs, and its text
+  fetch.rs         # client config lines and paths, the locks, cache, last good copy
   pull.rs          # sftp from the hub: list and clock probe, then copy by name
   listing.rs       # the hub's folder listing: which files may be copied
   future.rs        # how long each file date in the future has been seen
@@ -41,7 +47,9 @@ src/
   problemlog.rs    # appeared/resolved log, stix-problems/1
   check.rs         # one check: fetch, judge, log; shared by `stix status` and the TUI
   clock.rs         # UTC parsing and local-time display, without a date library
-  tui/             # ratatui dashboard: app, keys, view, pages, run, widgets, mockups, tests
+  signals.rs       # ending properly on TERM, HUP, INT and QUIT
+  tui/             # ratatui dashboard: app, desktops, splash, pulse, keys, frame, view, servers, server_page, pages, run,
+                   # look, marks, words, widgets, mockups, tests
 build.rs           # stamps the commit (STIX_COMMIT) for --version and About
 share/
   help.txt         # the help page, compiled in
@@ -80,7 +88,7 @@ Follow the official Rust Style Guide and API Guidelines:
 
 ## 4. Error Handling
 
-Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only dependency on purpose.
+Standard library only. Do not add `thiserror` or `anyhow` (§11).
 
 - `error.rs` holds an `ErrorKind` enum and a `.ctx()` helper for human context.
 - Callers match on the kind, never on message text.
@@ -109,7 +117,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Every fixture is a real collector output, saved from a run, not hand-written.
 - One focused test that would have caught a real bug beats broad happy-path coverage. A regression test for every bug found on a real machine.
 - Poll instead of fixed sleeps. Test doubles are labelled as such.
-- The collector: `shellcheck` clean, and a run on two resolute machines before a release.
+- The collector: `shellcheck` clean. Before a release it runs on two 26.04 machines and on one with the newest interim release (26.10 today), and its readings are compared with what the machine itself shows.
 
 ## 8. Change & Extensibility
 
@@ -129,7 +137,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 ## 10. Unsafe & External Commands
 
 - No `unsafe`.
-- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `sshd -t`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
+- Allowed external tools: `sftp`, `ssh`, `ping`, `date +%z`, `hostname`, `id` (client); `ssh-keyscan`, `ssh-keygen`, `hostname`, `id` (setup); `systemctl is-failed`, `smartctl --scan` and `-i`, the collector with `--check-web-list` (setup node); the collector with `--settings` (setup hub, node and desktop); `sshd -t` and `-T`, `systemctl try-reload-or-restart ssh`, `useradd`, `install`, `chown` (setup, as root); `kill` (only to stop a timed-out process group). Anything else needs a reason in the plan.
 - No shell: run tools with `std::process::Command` and an argument list. No string building of commands.
 - Every external tool gets a timeout, and is stopped as a process group when it runs past it.
 - Validate hostnames, addresses and paths before passing them to a tool.
@@ -138,10 +146,11 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 
 ## 11. Dependencies
 
-- Ratatui (with its crossterm backend), 0.30, the same as Magvault. Nothing else unless it clearly earns its place.
+- Ratatui (with its crossterm backend), 0.30, the same as Magvault, and no crate that ratatui doesn't already bring.
+- One of those is named in `Cargo.toml` only when stix needs it itself and the standard library can't do it: `signal-hook`, to give the terminal back when a signal ends the dashboard. Its version is the one ratatui brings, so `Cargo.lock` and the vendored crates gain no package.
 - Pin in `Cargo.lock`, and commit it.
 - Review the features enabled for each dependency.
-- Crates are vendored for the Launchpad build (§23).
+- Crates are vendored for the package build, by the package server (§23).
 
 ## 12. Data Integrity
 
@@ -149,10 +158,12 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - A vitals file is used only if its last line is `end=1` and every required key is present; otherwise the last good copy stays.
 - A check that cannot run reports `unknown`, never `healthy` or `0`.
 - App health (`docs/app-health.md`): only root-owned registrations in a root-owned `/etc/stix/apps.d` are read, and health files are read as `nobody`, so an app's file can never show the collector anything a normal user could not read.
+- Web pages (`docs/PLAN.md`, "Collector"): a program's settings are read with the rights of the account that runs it, never as root in its place, and an address counts only when the machine has it. Of what they hold, only the address may be printed, kept or passed on.
 
 ## 13. One Write Path
 
-- Nodes write only their own file on the hub, through the collector. Clients write only their own empty clock probe (`/files/.clock-<host>-<user>`), nothing else. Only `stix hub add-key` and `stix hub forget` write the key list, `/etc/stix/authorized_keys/vitals` (root-owned; the `vitals` account never owns anything it authenticates with). Root never writes through a path the `vitals` account can change.
+- Nodes write only their own file on the hub, through the collector. Clients write only their own empty clock probe (`/files/.clock-<host>-<user>`), nothing else. Only `stix hub add-key` and `stix hub forget` write the key lists, `/etc/stix/authorized_keys/vitals` and `vitals-desktops` (root-owned; neither account ever owns anything it authenticates with). Root never writes through a path that one of these accounts can change.
+- A server's key goes only in the servers' list and a desktop's only in the desktops'; only a client's goes in both.
 
 ## 14. Typed Vocabulary
 
@@ -171,6 +182,7 @@ Standard library only. Do not add `thiserror` or `anyhow`; ratatui is the only d
 - Never log or store a password, and never accept one as an argument. Passwords are typed only into `ssh` and `sudo` prompts.
 - Never log private keys.
 - What a client keeps about the servers is for its user only: the cache folder and the log's folder are mode 700, the problem log and an exported log 600, from the moment they are created (`private.rs`).
+- A time limit in the collector counts the time since boot (`uptime_now`), never bash’s `SECONDS`, which jumps when the clock is set. What a limit is around must be all of it: a helper such as `awk` can stall as well as the tool it reads from.
 - The collector runs no app code: apps report through health files only (`docs/app-health.md`). Health-file text is untrusted: made ASCII, stripped of `|`, `=` and control characters, and cut to 120 characters before it enters a vitals file.
 
 ## 17. File Formats
@@ -197,7 +209,8 @@ Keyboard first, the same keys as Magvault where they overlap:
 | Key | Meaning |
 |-----|---------|
 | Esc | Back / close detail, log, or ping overlay |
-| q | Quit (main screen only) |
+| q | Quit (main screen only, and where the window is too small; there every other key but Ctrl-C is ignored) |
+| Ctrl-C | Quit, from every page, window and the splash; not in the foot line |
 | ↑↓ | Move in the focused list |
 | Tab / ←→ | Switch panes |
 | Enter / d | Open detail |
@@ -209,8 +222,22 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 - One shared set of widgets. Popups sized from their wrapped lines.
 - Every TUI action has a CLI equivalent, or is listed as a gap in `docs/tui-cli-parity.md`. `stix status` prints the current problems and exits non-zero if there are any.
-- Colours: green = fresh/ok, yellow = stale/warning, red = offline/broken. Keep it sparse.
-- Hub state always visible at the top; a key line at the bottom of every screen, with the last and next check on the dashboard.
+- Colours are named for what they are for, only in `look.rs`: text (values and names, the brightest), quiet (labels, hints, units, times), line (borders and rules, never text), accent (where you are, what runs now, the program's name; little of it), good, look (needs a look) and stop (failed or refused; rare), on one ground, and a bar behind the selected row. There is no setting for any of it.
+- `NO_COLOR`, `TERM` and `COLORTERM` decide how many colours the terminal gets: exact, 256, 16 or none. Every screen says the same without colours; there the pane in use has a double border.
+- Marks, only in `marks.rs`, each with its word: ✓ done or checked, ● happening now (in the good colour for a link that is up, `Mark::Live`), ○ not yet, `!` needs a look, ✖ failed or refused, ▶ the selected row, — no value. A state that fits none is a question for the design, not a new mark.
+- A stored value reaches a screen only through the table in `words.rs`.
+- Tables: heads in quiet capitals, columns as wide as their content needs up to a limit, the same in every row. The free text gets the rest; only that and a very long name end in `…`. What a list leaves out is counted (`+2 more`, `3 more below`), and the selected row is always whole on the screen.
+- On a server's page a reading takes its mark from `status::content_problems`, the rule that lists the problem; the page has no limits of its own. Readings from before (the server is offline, can't be read or was left out) are all quiet, marks too, under a line with their time. The state of a server whose files can't be read is ✖ unreadable, never ✓ fresh, unless it is offline. A label is quiet, its value in one column with the others, and what is too long goes on under it (`widgets::flow`).
+- A server's web pages have a pane of their own under both columns, only when there are any, with the time of the report at the right end of its title's line. No entry has a mark but the — of one without an address: it is a directory, never a state. An address never goes on in a second line, and its host is there whole or not at all.
+- Pages cut nothing: they scroll, and where the panes of a page are higher than the screen, the last row counts the lines that don't show. The heads of a table stay.
+- A pane in which nothing can be selected is never the one in use, and has no ▶.
+- An age on a screen comes from `clock::ago`: just now, 1 min ago, 3 h ago, 2 days ago.
+- Dates on screens are 27 Dec 2026, with time 27 Dec 2026 17:22; files, logs, exports and command output keep ISO.
+- Widths are columns as ratatui measures them, never a count of characters. No line is longer than its pane.
+- The splash (`splash.rs`, its drawing alone in `pulse.rs`) is the first screen of the dashboard, never of a command: 3 seconds, or until a key, which does nothing else but Ctrl-C, which quits. It holds nothing up: the first check starts before it. It ticks only what really is done, and never tells of a failure. It counts as seen once it was drawn, not in a window too small for it. Nothing in it blinks or moves but the ticks and the line under them.
+- The header, one line on every page and an empty line under it (`frame.rs`): the program's name, the page, and what is open on it after `>`, on the dashboard the number of serious problems and of warnings instead, for a client that reads desktops of both pages, with the open one's name in bold; then this computer's name, the hub's state, and the last and next check. It claims nothing before the first check ends, and after one that failed the time is that of the last good one. When it is too long, the computer's name is cut first, then the name of what is open.
+- The foot line, one on every page: only keys that do something right now, the likeliest first, six at most, three spaces apart. `frame::next` alone decides which, and a test presses each of them. A message takes the line's place, with its mark, until the next key; one about a check goes when the next check starts; nothing else stands there.
+- Panes have a rounded border with the title in it and the count after the title (`Problems 14`). The border and title of the one in use are in the accent colour; that is the window, while one is open.
 - No mouse required.
 
 ## 21. Checklist Before Merging
@@ -238,10 +265,10 @@ Keyboard first, the same keys as Magvault where they overlap:
 
 ## 23. Packaging & Releases (Stix-only)
 
-- `debian/changelog` is committed before every `dput`, so GitHub always matches the PPA.
-- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`.
-- Every release goes to `ppa:odofad/stable`. The testbed installs it from there and passes its checks before any real machine upgrades.
-- Each upload is tagged (`debian/<version>`).
+- `debian/changelog` is committed before every package build, so git always matches the published package.
+- Crates are vendored into the source package; the build runs `cargo build --release --offline --locked`. The package server vendors them (`cargo vendor --locked`) when it makes the orig tarball; nobody does it by hand for a release.
+- Every release follows "Each release" in `docs/PLAN.md`: the testbed passes its checks on the nightly's build of `dev`, installed from the archive's experimental component; only then does the maintainer start the stable build, by hand, on the owner's package server. It builds the `main` branch for 26.04 and 26.10 and publishes to the archive's stable component only if both succeed. Real machines upgrade after the short check of that exact package.
+- Each release is tagged (`debian/<version>`).
 
 ---
 

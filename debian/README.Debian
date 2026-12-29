@@ -3,9 +3,10 @@ stix for Debian / Ubuntu
 
 After installing the package, configure the machine's role:
 
-  - Hub:    sudo stix setup hub
-  - Node:   sudo stix setup node
-  - Client: stix setup client
+  - Hub:     sudo stix setup hub
+  - Node:    sudo stix setup node
+  - Desktop: sudo stix setup desktop
+  - Client:  stix setup client
 
 Until setup writes /etc/default/stix, the cron job (/etc/cron.d/stix) runs
 and exits quietly. Never run `setup node` on the hub: the hub reports on
@@ -35,11 +36,12 @@ those by hand on a retired node or hub:
      sudo rm -rf /etc/stix
 
 2. On a retired hub, remove collected server status files:
-     sudo rm -rf /var/server-status
+     sudo rm -rf /var/server-status /var/desktop-status
 
-3. On a retired hub, remove the vitals system user first (while its
+3. On a retired hub, remove the two system users first (while their
    lock-down is still in place):
      sudo userdel vitals
+     sudo userdel vitals-desktops
 
 4. Then remove the SSH SFTP lock-down and reload sshd:
      sudo rm -f /etc/ssh/sshd_config.d/stix.conf

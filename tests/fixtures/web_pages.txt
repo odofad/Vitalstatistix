@@ -1,0 +1,85 @@
+# Which addresses and names of web pages are taken: read by tests/web_pages_test.sh for the
+# collector and by src/web.rs for the client, so that both keep to the same form.
+address good http://a
+address good http://a/
+address good http://10.8.0.12
+address good http://10.8.0.12:3000
+address good https://photos.example.org:8443/a/b.c_~-
+address good http://photos.example.org./
+address good http://web-01:1
+address good http://web-01:65535/
+address good http://1a.example.org
+address good http://[::]
+address good http://[::1]:80
+address good https://[fd00::5]:8443/x
+address good http://[FD00:0::0005]
+address good http://[1:2:3:4:5:6:7:8]:80/x
+address good http://a//b
+address good http://169.254.10.20:3000
+address good http://[fe80::1]:3000
+address good http://a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+address bad ftp://a
+address bad //a
+address bad a:80
+address bad javascript:alert(1)
+address bad HTTP://a
+address bad http:a
+address bad http:/a
+address bad http://
+address bad http:///a
+address bad http://:80
+address bad http://-a
+address bad http://a-
+address bad http://a:
+address bad http://a:0
+address bad http://a:65536
+address bad http://a:99999999
+address bad http://a:x
+address bad http://a:80:90
+address bad http://a:80.example.org
+address bad http://a:80-x/
+address bad http://a:80x
+address bad http://ann:x@a
+address bad http://ann@a
+address bad http://a?q
+address bad http://a/?q
+address bad http://a#f
+address bad http://a/#f
+address bad http://a b
+address bad http://a/b c
+address bad http://a/%41
+address bad http://a/b=c
+address bad http://a_b
+address bad http://a[::1]
+address bad http://[::1]a
+address bad http://[::1].example.org
+address bad http://[::1
+address bad http://::1
+address bad http://[]
+address bad http://[a]
+address bad http://[zz::1]
+address bad http://[1:2]
+address bad http://[1::2::3]
+address bad http://[::12345]
+address bad http://[::1.2.3.4]
+address bad http://[::1%eth0]
+address bad http://[[::1]]
+address bad http://1.2.3
+address bad http://999.1.1.1
+address bad http://010.0.0.1
+address bad http://é
+address bad http://a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+name good Forgejo
+name good Photo box 2
+name good Syncthing (ann)
+name good a.very/odd:name? [x] <y>
+name good xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+name bad é
+name bad xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+name bad Photo  box
+name bad Photo box   2
+name bad http://a
+name bad see https://a
+name bad a://b
+name bad ann@web
+name bad a|b

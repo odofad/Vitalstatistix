@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-use crate::clock;
+use crate::clock::{self, HubTime};
 use crate::fetch::{keep_record, read_small, safe_name, Cached};
 use crate::status::{self, Future};
 
@@ -22,13 +22,13 @@ pub fn note(
     cache: &Path,
     servers: &mut [Cached],
     copied: Option<&BTreeSet<String>>,
-    hub_now: SystemTime,
+    hub_now: HubTime,
     now: SystemTime,
 ) {
     let (old, now) = (read(cache), clock::epoch(now));
     let mut text = String::new();
     for s in servers {
-        let dated = clock::epoch(hub_now.checked_sub(s.age).unwrap_or(hub_now) + s.ahead);
+        let dated = clock::epoch(hub_now.0.checked_sub(s.age).unwrap_or(hub_now.0) + s.ahead);
         let is_ahead = status::in_future(s.ahead);
         let known = old.get(&s.name).filter(|(date, first)| *date == dated && (0..=now).contains(first));
         let is_new = is_ahead && copied.is_some_and(|c| c.contains(&s.name));

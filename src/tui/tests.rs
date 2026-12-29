@@ -7,14 +7,15 @@ use std::path::PathBuf;
 use std::time::{Duration, UNIX_EPOCH};
 
 use ratatui::backend::TestBackend;
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
+use super::marks::Mark;
 use super::view::draw;
-use super::widgets::cut;
 use crate::check::Check;
-use crate::clock::{self, Local};
+use crate::clock::{HubTime, Local};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::since::Since;
 use crate::status::{self, HubView, Problem, ProblemKind, ServerView, State};
@@ -46,6 +47,7 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         ahead: Duration::ZERO,
         future: None,
         unreadable: None,
+        broken_ago: None,
         duplicate: None,
         left_out: false,
     }
@@ -55,23 +57,23 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
 fn testbed(hub_error: Option<&str>) -> Check {
     let servers = vec![
         cached(
-            "sillyhub",
-            vitals("healthy-resolute.vitals", &[("ips", "10.77.0.1 192.168.122.10"), ("updates_available", "no")]),
+            "hub01-ex",
+            vitals("healthy-resolute.vitals", &[("ips", "10.0.0.1 10.0.0.20"), ("updates_available", "no")]),
             2,
         ),
         cached(
-            "sillyserver1",
+            "node01.local",
             vitals(
                 "failed-unit.vitals",
                 &[
-                    ("ips", "10.77.0.2 192.168.122.11"),
+                    ("ips", "10.0.0.2 10.0.0.21"),
                     ("last_login", "ubuntu 2026-12-19T13:40:00Z"),
                     ("last_upgrade", "2026-12-18T09:00:00Z"),
                 ],
             ),
             1,
         ),
-        cached("sillyserver2", vitals("healthy-resolute.vitals", &[("ips", "10.77.0.3")]), 20),
+        cached("node02.local", vitals("healthy-resolute.vitals", &[("ips", "10.0.0.3")]), 20),
     ];
     let views: Vec<ServerView<'_>> = servers
         .iter()
@@ -87,7 +89,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
         .collect();
     let hub_failure = hub_error.map(|r| HubError::Unreachable(r.to_string()));
     let detail = hub_failure.as_ref().map(HubError::detail);
-    let problems = status::judge(HubView { address: "10.77.0.1", error: detail.as_deref() }, &views);
+    let problems = status::judge(HubView { address: "10.0.0.1", error: detail.as_deref() }, &views);
     let mut since = BTreeMap::new();
     for p in &problems {
         let (k, s, sub) = p.identity();
@@ -97,27 +99,41 @@ fn testbed(hub_error: Option<&str>) -> Check {
         servers,
         hub_error: hub_failure,
         clock_offset: Some(0),
-        hub_now: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        hub_now: HubTime(UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap())),
         listed: None,
         warnings: Vec::new(),
     };
-    Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()) }
+    Check {
+        fetched,
+        problems,
+        since,
+        at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
+        log_error: None,
+    }
 }
 
 fn app(c: &Check) -> App {
-    let mut a = App::new("10.77.0.1", Local { offset: 7200 }, NOW);
-    a.set_check(c);
+    let mut a = App::new("10.0.0.1", Local { offset: 7200 }, NOW);
+    super::mockups::checked(&mut a, c);
     a
 }
 
-pub(super) fn screen(a: &App, w: u16, h: u16) -> String {
+pub(super) fn drawn(a: &App, w: u16, h: u16) -> Buffer {
     let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
     t.draw(|f| draw(f, a)).unwrap();
-    let buf = t.backend().buffer();
+    t.backend().buffer().clone()
+}
+
+pub(super) fn screen(a: &App, w: u16, h: u16) -> String {
+    let buf = drawn(a, w, h);
     (0..h)
         .map(|y| (0..w).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>().trim_end().to_string())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn said(a: &App) -> Option<&str> {
+    a.message.as_ref().map(|m| m.text.as_str())
 }
 
 pub(super) fn key(c: KeyCode) -> KeyEvent {
@@ -130,32 +146,29 @@ fn dashboard_at_both_mockup_sizes() {
     for (w, h) in [(150, 42), (120, 36)] {
         let s = screen(&a, w, h);
         for want in [
-            "┌ Time ─",
-            "2026-12-19  15:46",
-            "Vitalstatistix  ·  stix ",
-            "● reachable   sillyhub file: fresh 2m ago",
-            "Hub problems: none",
-            "╔ Problems (2) ",
-            "▶ STALE     sillyserver2  no vitals for 20 min",
-            "  UNIT      sillyserver1  stix-fail.service failed",
-            "stix-fail.service failed",
-            "STALE",
-            "no vitals for 20 min",
-            "Current problems only. Resolved ones are logged.",
-            "┌ Servers (3) ─",
-            "▶ sillyserver1  fresh    15:45 · 1m ago",
-            "10.77.0.2  192.168.122.11",
-            "up 0d 0h   last login: ubuntu  2026-12-19 15:40",
-            "last upgrade: 2026-12-18  ·  updates waiting",
-            "sillyserver2  stale    15:26 · 20m ago",
-            " =====",
-            "fresh → stale → offline",
-            "←→ / Tab pane · ↑↓ move",
-            "checked 15:46 · next 15:56",
+            " stix   Servers ! 2   ",
+            "   ● hub reachable   ✓ checked 15:46   next 15:56",
+            "╭─ Hub ─",
+            "│ hub01-ex file  ✓ fresh   2 min ago ",
+            "│ Hub problems   none ",
+            "╭─ Problems 2 ─",
+            "│     KIND   SERVER        PROBLEM  ",
+            "  SINCE │",
+            "│ ▶ ! STALE  node02.local  no vitals for 20 min ",
+            "│   ! UNIT   node01.local  stix-fail.service failed ",
+            "│ Current problems only. Resolved ones are in the log. ",
+            "╭─ Servers 3 ─",
+            "│ ▶ node01.local ✓ fresh    15:45   1 min ago ",
+            "│   Address      10.0.0.2  10.0.0.21 ",
+            "│   Up           0d 0h     Login  ubuntu  19 Dec 15:40 ",
+            "│   Upgraded     18 Dec 2026   ! updates waiting ",
+            "│   node02.local ! stale    15:26   20 min ago ",
+            "\n Enter details   Tab servers   l log   r check now   F1 all keys   q quit",
         ] {
             assert!(s.contains(want), "{w}x{h} lacks {want:?}:\n{s}");
         }
-        assert_eq!(s.contains("since 15:45 ║"), w == 150, "since only in the wide layout");
+        assert!(s.contains(" 15:45 │"), "{w}x{h}: since when, at both sizes:\n{s}");
+        assert!(!s.contains("==="), "{s}");
         let lines: Vec<&str> = s.lines().collect();
         assert_eq!(lines.len(), usize::from(h));
         assert!(lines.iter().all(|l| l.chars().count() <= usize::from(w)));
@@ -166,8 +179,8 @@ fn dashboard_at_both_mockup_sizes() {
 fn unknown_upgrade_date_and_waiting_updates_read_as_two_facts() {
     let a = app(&testbed(None));
     let s = screen(&a, 150, 42);
-    // sillyserver2's fixture has no last upgrade but updates waiting.
-    assert!(s.contains("last upgrade: unknown  ·  updates waiting"), "{s}");
+    // node02.local's fixture has no last upgrade but updates waiting.
+    assert!(s.contains("Upgraded     — unknown     ! updates waiting"), "{s}");
     assert!(!s.contains("unknown  (updates"), "{s}");
 }
 
@@ -175,45 +188,36 @@ fn unknown_upgrade_date_and_waiting_updates_read_as_two_facts() {
 fn servers_freshest_first() {
     let a = app(&testbed(None));
     let names: Vec<&str> = a.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["sillyserver1", "sillyhub", "sillyserver2"]);
+    assert_eq!(names, ["node01.local", "hub01-ex", "node02.local"]);
 }
 
 #[test]
 fn unreachable_hub_shows_its_reason() {
-    let reason = "ssh: connect to host 10.77.0.1 port 22: No route to host; scp: Connection closed";
+    let reason = "ssh: connect to host 10.0.0.1 port 22: No route to host; scp: Connection closed";
     let a = app(&testbed(Some(reason)));
     let s = screen(&a, 150, 42);
-    assert!(s.contains("● unreachable   10.77.0.1"), "{s}");
+    assert!(s.contains("✖ The hub 10.0.0.1 can't be reached. "), "{s}");
     assert!(s.contains("No route to host"), "{s}");
     assert!(s.contains("HUB"), "{s}");
 }
 
-/// The mockups have a stand-in for it.
-#[test]
-fn the_header_has_the_real_version() {
-    let s = screen(&app(&testbed(None)), 150, 42);
-    // A nightly's can be too long for the pane.
-    let start: String = env!("CARGO_PKG_VERSION").chars().take(10).collect();
-    assert!(s.contains(&format!("·  stix {start}")), "{s}");
-}
-
 #[test]
 fn before_the_first_check() {
-    let a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
+    let a = App::new("10.0.0.1", Local { offset: 0 }, NOW);
     let s = screen(&a, 120, 36);
-    assert!(s.contains("○ checking 10.77.0.1"), "{s}");
-    assert!(s.contains("Problems (0)"), "{s}");
+    assert!(s.contains("● checking 10.0.0.1"), "{s}");
+    assert!(s.contains("Problems 0"), "{s}");
 }
 
 /// A first check that was lost isn't running any more.
 #[test]
 fn after_a_lost_first_check() {
-    let mut a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
+    let mut a = App::new("10.0.0.1", Local { offset: 0 }, NOW);
     a.error = Some("the check stopped (src/pull.rs:7): x".into());
     let s = screen(&a, 120, 36);
     assert!(!s.contains("checking"), "{s}");
-    assert_eq!(s.matches("not checked yet").count(), 3, "all three panes: {s}");
-    assert!(s.contains("the check stopped (src/pull.rs:7): x"), "{s}");
+    assert_eq!(s.matches("○ not checked yet").count(), 2, "the Hub box says why: {s}");
+    assert!(s.contains("✖ The check stopped (src/pull.rs:7): x "), "{s}");
 }
 
 #[test]
@@ -244,7 +248,7 @@ fn keys_move_switch_and_quit() {
     assert_eq!(a.on_key(key(KeyCode::Char('r'))), Some(Action::Refresh));
     assert_eq!(a.on_key(key(KeyCode::Char('q'))), Some(Action::Quit));
     let s = screen(&a, 150, 42);
-    assert!(s.contains("▶ UNIT"), "{s}");
+    assert!(s.contains("▶ ! UNIT"), "{s}");
 }
 
 #[test]
@@ -253,9 +257,9 @@ fn selection_follows_the_server_across_checks() {
     let mut a = app(&c);
     a.focus = Pane::Servers;
     a.srv_sel = 2;
-    assert_eq!(a.servers[2].name, "sillyserver2");
+    assert_eq!(a.servers[2].name, "node02.local");
     a.set_check(&c);
-    assert_eq!(a.servers[a.srv_sel].name, "sillyserver2");
+    assert_eq!(a.servers[a.srv_sel].name, "node02.local");
 }
 
 #[test]
@@ -263,11 +267,10 @@ fn ages_tick_between_checks() {
     let mut a = app(&testbed(None));
     a.now = NOW + 17 * 60;
     let s = screen(&a, 150, 42);
-    assert!(s.contains("sillyserver1  stale    15:45 · 18m ago"), "{s}");
-    assert_eq!(clock::ago(18 * 60), "18m");
+    assert!(s.contains("node01.local ! stale    15:45   18 min ago "), "{s}");
 }
 
-/// The state shown for sillyserver1, whose copy is dated `ahead_min` in the future, with or
+/// The state shown for node01.local, whose copy is dated `ahead_min` in the future, with or
 /// without an open CLOCK problem.
 fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_error: Option<&str>) -> State {
     let mut c = testbed(hub_error);
@@ -275,10 +278,10 @@ fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_er
     (s.age, s.ahead, s.left_out) = (Duration::ZERO, Duration::from_secs(ahead_min * MIN), left_out);
     s.future = (ahead_min > 0).then_some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
     if clock_open {
-        c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "worded in any way"));
+        c.problems.push(Problem::new(ProblemKind::Clock, "node01.local", "", "worded in any way"));
     }
     let a = app(&c);
-    a.state(a.servers.iter().find(|s| s.name == "sillyserver1").unwrap())
+    a.state(a.servers.iter().find(|s| s.name == "node01.local").unwrap())
 }
 
 #[test]
@@ -296,20 +299,20 @@ fn a_server_with_a_future_file_is_not_fresh() {
     let s = &mut c.fetched.servers[1];
     (s.age, s.ahead) = (Duration::ZERO, Duration::from_secs(12 * MIN));
     s.future = Some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
-    c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "x"));
+    c.problems.push(Problem::new(ProblemKind::Clock, "node01.local", "", "x"));
     let s = screen(&app(&c), 150, 42);
-    assert!(s.contains("sillyserver1  stale    15:58 · 0s ago"), "its own time, not now: {s}");
+    assert!(s.contains("node01.local ! stale    15:58   in the future "), "its own time, not now: {s}");
 }
 
 #[test]
 fn a_left_out_server_keeps_its_last_state() {
     let mut c = testbed(None);
-    let i = c.fetched.servers.iter().position(|s| s.name == "sillyserver2").unwrap();
+    let i = c.fetched.servers.iter().position(|s| s.name == "node02.local").unwrap();
     c.fetched.servers[i].age = Duration::from_secs(24 * 3600);
     c.fetched.servers[i].left_out = true;
     // testbed() judged it stale, and that problem is still in the list.
     let a = app(&c);
-    let row = a.servers.iter().find(|s| s.name == "sillyserver2").unwrap();
+    let row = a.servers.iter().find(|s| s.name == "node02.local").unwrap();
     assert_eq!(a.state(row), crate::status::State::Stale, "a day old, but not offline");
 }
 
@@ -323,7 +326,7 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
     press(&mut a, &[KeyCode::F(1)]);
     assert_eq!(a.screen, Screen::Help);
     let s = screen(&a, 150, 42);
-    for want in ["Help · stix", "stix in a nutshell", "a About stix", "Esc back"] {
+    for want in ["Servers > Help", "╭─ Help ─", "stix in a nutshell", "a about stix", "Esc back"] {
         assert!(s.contains(want), "help lacks {want:?}:\n{s}");
     }
     press(&mut a, &[KeyCode::Char('a')]);
@@ -349,15 +352,14 @@ fn about_is_one_centred_block() {
         let mut a = app(&testbed(None));
         press(&mut a, &[KeyCode::F(1), KeyCode::Char('a')]);
         let s = screen(&a, w, h);
-        // Inside the border, above the hint line.
-        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 3);
+        // Inside the border, between the header and the foot line.
+        let (inner_w, inner_h) = (usize::from(w) - 2, usize::from(h) - 5);
         let (left, top) = ((inner_w - block) / 2, (inner_h - text.len()) / 2);
-        let rows: Vec<String> = s.lines().skip(1).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
+        let rows: Vec<String> = s.lines().skip(3).map(|l| l.chars().skip(1).take(inner_w).collect()).collect();
         assert!(rows[..top].iter().all(|r| r.trim().is_empty()), "{w}x{h}:\n{s}");
         for (row, line) in rows[top..].iter().zip(&text) {
             assert_eq!(row.trim_end(), format!("{}{line}", " ".repeat(left)).trim_end(), "{w}x{h}");
         }
-        assert!(s.ends_with("Esc back to help"), "{s}");
     }
 }
 
@@ -385,18 +387,18 @@ fn detail_shows_the_selected_server() {
     let mut a = app(&testbed(None));
     a.focus = Pane::Servers;
     press(&mut a, &[KeyCode::Enter]);
-    assert_eq!((a.screen, a.detail.as_deref()), (Screen::Detail, Some("sillyserver1")));
+    assert_eq!((a.screen, a.detail.as_deref()), (Screen::Detail, Some("node01.local")));
     for (w, h) in [(150, 42), (120, 36)] {
         let s = screen(&a, w, h);
         for want in [
-            "Detail · sillyserver1",
-            "hostname       test-a",
-            "state          fresh",
-            "load           0.74  (1 core)",
-            "failed units   stix-fail.service",
-            "last login     ubuntu  2026-12-19 15:40",
-            "Recent sudo (who and when)",
-            "Current problems (1)",
+            "Servers > node01.local ",
+            "│ Hostname        test-a ",
+            "│ State           ✓ fresh ",
+            "│ Load            0.74   1 core ",
+            "│ Failed units    ! stix-fail.service ",
+            "│ Last login      ubuntu   19 Dec 2026 15:40 ",
+            "╭─ Recent sudo ─",
+            "╭─ Problems 1 ─",
             "stix-fail.service failed",
         ] {
             assert!(s.contains(want), "{w}x{h} detail lacks {want:?}:\n{s}");
@@ -408,14 +410,12 @@ fn detail_shows_the_selected_server() {
     a.focus = Pane::Problems;
     a.prob_sel = 0;
     press(&mut a, &[KeyCode::Char('d')]);
-    assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
+    assert_eq!(a.detail.as_deref(), Some("node02.local"));
 }
 
 #[test]
 fn detail_shows_a_home_disk_of_its_own() {
-    for (home, want) in
-        [(None, "16 %"), (Some("100"), "16 %  ·  home disk 100 %"), (Some("unknown"), "16 %  ·  home disk unknown")]
-    {
+    for (home, want) in [(None, ""), (Some("100"), "✖ 100 %"), (Some("unknown"), "— unknown")] {
         let file = if home.is_some() { "separate-home.vitals" } else { "hung-zpool.vitals" };
         let v =
             vitals(file, &[("root_pct", "16"), ("home_pct", home.unwrap_or("0"))][..1 + usize::from(home.is_some())]);
@@ -427,9 +427,8 @@ fn detail_shows_a_home_disk_of_its_own() {
         press(&mut a, &[KeyCode::Enter]);
         for (w, h) in [(120, 36), (150, 42)] {
             let s = screen(&a, w, h);
-            let row = s.lines().find(|l| l.contains("root disk")).unwrap();
-            assert!(row.contains(want), "{w}x{h}: {row}");
-            assert_eq!(row.contains("home disk"), home.is_some());
+            assert!(s.contains("│ Root disk       16 % "), "{w}x{h}: {s}");
+            assert_eq!(s.contains(&format!("│ Home disk       {want} ")), home.is_some(), "{w}x{h}: {s}");
         }
     }
 }
@@ -441,6 +440,7 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     a.log = vec![crate::problemlog::Entry {
         at: Since::parse("2026-12-19T13:46:00Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: ProblemKind::App,
         server: "s".repeat(20),
         subject: "resolve-sync|down".into(),
@@ -448,7 +448,7 @@ fn a_long_name_in_the_log_keeps_its_distance() {
     }];
     a.screen = Screen::Log;
     let s = screen(&a, 120, 36);
-    assert!(s.contains(&format!("RESOLVE-S… {}… down", "s".repeat(14))), "{s}");
+    assert!(s.contains(&format!("  RESOLVE-SYNC  {}  ! APPEARED  down ", "s".repeat(20))), "{s}");
 }
 
 /// A problem that was there in the oldest sample: "before" a time, in the column, the log and
@@ -456,25 +456,30 @@ fn a_long_name_in_the_log_keeps_its_distance() {
 #[test]
 fn before_a_time() {
     let mut c = testbed(None);
-    let unit = Problem::new(ProblemKind::Unit, "sillyserver1", "u.service", "u".repeat(40));
+    let unit = Problem::new(ProblemKind::Unit, "node01.local", "u.service", "u".repeat(60));
     c.problems.push(unit.clone());
     let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
-    for (time, says) in [("<=2026-12-19T13:45:43Z", "before 15:45"), ("<=2026-12-18T13:45:43Z", "by 12-18")] {
+    for (time, says) in [("<=2026-12-19T13:45:43Z", "<15:45"), ("<=2026-12-18T13:45:43Z", "by 18 Dec")] {
         c.since.insert(key(&unit), Since::parse(time).unwrap());
         let a = app(&c);
-        let s = screen(&a, 150, 42);
-        assert!(s.contains(&format!("… {says:>13} ║")), "{s}");
-        assert!(s.contains("       since 15:45 ║"), "{s}");
-        assert!(!screen(&a, 120, 36).contains("before"), "only in the wide layout");
+        for (w, h) in [(120, 36), (150, 42)] {
+            let s = screen(&a, w, h);
+            // The detail goes up to the time, however long that is.
+            assert!(s.contains(&format!("… {says} │")) && s.contains(" 15:45 │"), "{s}");
+        }
     }
-    // With names of up to 9 characters this detail fits beside it, in both layouts.
+    // Of a detail that is too long beside it, the end goes, and with a sign.
     let mut few = c.clone();
     let logins = "14 failed SSH logins in the last hour";
     few.problems = vec![Problem::new(ProblemKind::Logins, "gateway02", "", logins)];
     few.since.insert(key(&few.problems[0]), Since::parse("<=2026-12-19T13:45:43Z").unwrap());
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&app(&few), w, h);
-        assert!(s.contains(logins), "{s}");
+        assert_eq!(
+            (s.contains(logins), s.contains("14 failed SSH logins in the l… <15:45 │")),
+            (w == 150, w == 120),
+            "{s}"
+        );
     }
     let mut a = app(&c);
     a.log = [
@@ -485,35 +490,41 @@ fn before_a_time() {
     .map(|(time, detail)| crate::problemlog::Entry {
         at: Since::parse(time).unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: ProblemKind::Unit,
-        server: "sillyserver1".into(),
+        server: "node01.local".into(),
         subject: "u.service".into(),
         detail: detail.into(),
     })
     .to_vec();
     a.screen = Screen::Log;
-    let line = |time: &str, detail: &str| format!("  {time:<23}  APPEARED  UNIT       sillyserver1    {detail}");
+    let line = |time: &str, detail: &str| format!("│ {time:>24}  UNIT  node01.local  ! APPEARED  {detail}");
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
         for l in [
-            "  date and time            event     kind       server          detail".to_string(),
-            line("before 2026-12-18 22:30", "last night"),
+            "│ WHEN                      KIND  SERVER        WHAT ".to_string(),
+            line("before 18 Dec 2026 22:30", "last night"),
             line("before 13:45", "today"),
-            line("2026-12-19 15:40", "exact"),
+            line("19 Dec 2026 15:40", "exact"),
         ] {
             assert!(s.contains(&l), "{l}: {s}");
         }
     }
-    // An exported log is read on another day.
-    assert!(super::pages::log_text(&a).contains(&line("before 2026-12-19 13:45", "today")));
+    // An export is read on another day, and stays as it was.
+    let text = "stix problem log, exported (local time, newest first)\n\n\
+                \x20 date and time            event     kind       server          detail\n\
+                \x20 before 2026-12-18 22:30  APPEARED  UNIT       node01.local    last night\n\
+                \x20 before 2026-12-19 13:45  APPEARED  UNIT       node01.local    today\n\
+                \x20 2026-12-19 15:40         APPEARED  UNIT       node01.local    exact\n";
+    assert_eq!(super::pages::log_text(&a), text);
 }
 
-/// The tester saw `syncstix healthok`: a name of eight letters filled its column.
+/// Not `syncstix healthok`: a name of eight letters fills its column.
 #[test]
 fn an_apps_name_never_runs_into_its_state() {
     let long = "a".repeat(32);
     for names in [&["demo"][..], &["syncstix"], &["demo", "syncstix"], &["demo", &long]] {
-        let widest = names.iter().map(|n| n.len()).max().unwrap() + " health".len();
+        let widest = names.iter().map(|n| n.len()).max().unwrap();
         let mut extra: Vec<(String, &str)> = names.iter().map(|n| (format!("app_{n}"), "ok")).collect();
         extra.push((format!("app_{}_problems", names[0]), "none"));
         let extra: Vec<(&str, &str)> = extra.iter().map(|(k, v)| (k.as_str(), *v)).collect();
@@ -526,10 +537,11 @@ fn an_apps_name_never_runs_into_its_state() {
         for (w, h) in [(120, 36), (150, 42)] {
             let s = screen(&a, w, h);
             for n in names {
-                let gap = " ".repeat(15.max(widest + 2) - n.len() - " health".len());
-                assert!(s.contains(&format!("  {n} health{gap}ok")), "{w}x{h} {n}:\n{s}");
-                let label = cut(&n.to_uppercase(), 12);
-                assert!(s.contains(&format!("  {label}  ")), "{w}x{h} {label} beside its problem:\n{s}");
+                let gap = " ".repeat(16.max(widest + 2) - n.len());
+                assert!(s.contains(&format!("│ {n}{gap}✓ ok")), "{w}x{h} {n}:\n{s}");
+                // A long one goes on in the next line.
+                let label = &n.to_uppercase()[..n.len().min(12)];
+                assert!(s.contains(&format!("│ ! {label}  ")), "{w}x{h} {label} beside its problem:\n{s}");
             }
         }
     }
@@ -548,12 +560,7 @@ fn detail_says_when_smart_is_not_checked() {
     press(&mut a, &[KeyCode::Enter]);
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        let row = s.lines().find(|l| l.contains("SMART (daily)")).unwrap();
-        assert!(row.contains("SMART (daily)  not checked (no smartctl or SMART disk) "), "{w}x{h}: {row}");
-        // The right column holds a problem on this row and stays in line with the one above.
-        let above = s.lines().find(|l| l.contains("  ZFS  ")).unwrap();
-        let column = |l: &str| l.chars().collect::<String>().rfind("UNIT").map(|i| l[..i].chars().count());
-        assert!(column(row).is_some() && column(row) == column(above), "{w}x{h}:\n{s}");
+        assert!(s.contains("│ SMART           — not checked: no disk smartctl can read "), "{w}x{h}: {s}");
     }
 }
 
@@ -561,7 +568,7 @@ fn detail_says_when_smart_is_not_checked() {
 fn l_opens_the_log_from_the_dashboard_only() {
     for l in ['l', 'L'] {
         let mut a = app(&testbed(None));
-        assert!(screen(&a, 120, 36).contains(" · l log · "), "the key line names it");
+        assert!(screen(&a, 120, 36).contains("   l log   "), "the foot line names it");
         assert_eq!(press(&mut a, &[KeyCode::Char(l)]), [Action::LoadLog], "{l}");
         assert_eq!(a.screen, Screen::Log);
         for other in [Screen::Log, Screen::Detail, Screen::Help, Screen::About] {
@@ -580,13 +587,14 @@ fn log_screen_clear_asks_first() {
     a.log = vec![crate::problemlog::Entry {
         at: Since::parse("2026-12-19T13:45:43Z").unwrap(),
         event: crate::problemlog::Event::Appeared,
+        side: crate::side::Side::Servers,
         kind: crate::status::ProblemKind::Unit,
-        server: "sillyserver1".into(),
+        server: "node01.local".into(),
         subject: "stix-fail.service".into(),
         detail: "stix-fail.service failed".into(),
     }];
     let s = screen(&a, 150, 42);
-    assert!(s.contains("2026-12-19 15:45  APPEARED  UNIT       sillyserver1    stix-fail.service failed"), "{s}");
+    assert!(s.contains("19 Dec 2026 15:45  UNIT  node01.local  ! APPEARED  stix-fail.service failed"), "{s}");
     assert!(press(&mut a, &[KeyCode::Char('c')]).is_empty());
     assert!(screen(&a, 150, 42).contains("Clear the problem log?"));
     assert!(press(&mut a, &[KeyCode::Char('n')]).is_empty(), "anything but y keeps it");
@@ -600,35 +608,35 @@ fn ping_only_a_real_address() {
     let mut a = app(&testbed(None));
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty(), "p works in the Servers pane");
     a.focus = Pane::Servers;
-    assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.77.0.2".parse().unwrap())]);
-    assert!(screen(&a, 150, 42).contains("Ping · sillyserver1 10.77.0.2"));
+    assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.0.0.2".parse().unwrap())]);
+    assert!(screen(&a, 150, 42).contains("╭─ Ping node01.local 10.0.0.2"));
     press(&mut a, &[KeyCode::Char('x')]);
     assert!(a.ping.is_none(), "any key closes");
     a.servers[0].ips = vec!["-oProxyCommand=x".into()];
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
-    assert_eq!(a.message.as_deref(), Some("sillyserver1 reports no address to ping"));
+    assert_eq!(said(&a), Some("node01.local reports no address to ping"));
 }
 
 /// The lines of the Hub box, without its border.
 fn hub_box(a: &App, w: u16, h: u16) -> Vec<String> {
     let s = screen(a, w, h);
     let inner = |l: &str| l.split('│').nth(1).unwrap_or_default().trim().to_string();
-    s.lines().skip(4).take(3).map(inner).collect()
+    s.lines().skip(3).take(3).map(inner).collect()
 }
 
 /// The problems of the hub's machine and what a HUB line says each have a line, and what doesn't
 /// fit is counted.
 #[test]
 fn nothing_is_cut_from_the_hub_box_without_a_sign() {
-    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.77.0.1", subject, detail);
-    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "sillyhub", subject, detail);
+    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.0.0.1", subject, detail);
+    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "hub01-ex", subject, detail);
     let waits = "old reports may look new: .waits in this computer's stix cache is a folder; move it away";
     let mut c = testbed(None);
     c.problems = vec![hub("times", waits), own(ProblemKind::Disk, "", "root disk 93% full")];
     for (w, h) in [(120, 36), (150, 42)] {
         let lines = hub_box(&app(&c), w, h);
-        assert_eq!(lines[1], "Hub problems: DISK root disk 93% full", "{w}");
-        assert!(lines[2].starts_with("old reports may look new: .waits in this computer's stix"), "{w}: {lines:?}");
+        assert_eq!(lines[1], "Hub problems   ✖ DISK root disk 93% full", "{w}");
+        assert!(lines[2].starts_with("✖ old reports may look new: .waits in this c"), "{w}: {lines:?}");
     }
     // Too many for either line.
     c.problems.push(hub("clock", "its clock can't be read; ages use this computer's clock"));
@@ -639,15 +647,42 @@ fn nothing_is_cut_from_the_hub_box_without_a_sign() {
     }
     let mut a = app(&c);
     let lines = hub_box(&a, 120, 36);
-    assert_eq!(lines[1], "Hub problems: DISK root disk 93% full +4 more");
-    assert!(lines[2].starts_with("old reports may look new:") && lines[2].ends_with("… +2 more"), "{lines:?}");
-    // A check that failed needs a line too, so the rest shares one.
-    a.error = Some("could not check: disk full".into());
-    let lines = hub_box(&a, 120, 36);
-    assert_eq!(lines[1..], ["Hub problems: DISK root disk 93% full +7 more", "could not check: disk full"]);
-    a.hub_error = Some(HubError::Unreachable("No route to host".into()));
-    let lines = hub_box(&a, 120, 36);
-    assert_eq!(lines[1..], ["No route to host", "could not check: disk full +5 hub problems"]);
+    assert_eq!(lines[1], "Hub problems   ✖ DISK root disk 93% full  +4 more");
+    assert!(lines[2].starts_with("✖ old reports may look new:") && lines[2].ends_with("…  +2 more"), "{lines:?}");
+    let below = |a: &App| screen(a, 120, 36).lines().position(|l| l.contains("╭─ Problems ")).unwrap();
+    assert_eq!(below(&a), 7, "the box is as high as its lines");
+    a.problems.clear();
+    assert_eq!(below(&a), 6);
+}
+
+/// Without a new answer the Hub box says what is so, that the last reports still show, and what
+/// to do; a long reason goes on in the next line.
+#[test]
+fn the_hub_box_says_why_there_is_no_answer() {
+    let box_of = |a: &App| -> Vec<String> {
+        let s = screen(a, 120, 36);
+        let inner = |l: &str| l.split('│').nth(1).map(|l| l.trim().to_string());
+        s.lines().skip(3).take_while(|l| !l.starts_with('╰')).filter_map(inner).collect()
+    };
+    let mut a = app(&testbed(Some("ssh: connect to host 10.0.0.1 port 22: No route to host; Connection closed")));
+    let hub = [
+        "✖ The hub 10.0.0.1 can't be reached.",
+        "ssh: connect to host 10.0.0.1 port 22: No route to host;",
+        "Connection closed",
+        "The last reports are still shown. F1 says under HUB what",
+        "to do. r checks again.",
+    ];
+    assert_eq!(box_of(&a), hub);
+    a.hub_error = Some(HubError::FolderUnreadable("No such file".into()));
+    assert_eq!(box_of(&a)[..2], ["✖ The hub 10.0.0.1 answers, but its folder can't be read.", "No such file"]);
+    a.error = Some(format!("could not check: {}", "a long story ".repeat(40)));
+    let lines = box_of(&a);
+    assert!(lines[0].starts_with("✖ Could not check: a long story a"), "{lines:?}");
+    assert!(lines.len() == 5 && lines[2].ends_with('…'), "three lines of it: {lines:?}");
+    assert_eq!(lines[3], "The last reports are still shown. F1 says under");
+    a.servers.clear();
+    a.no_file.clear();
+    assert!(!box_of(&a).concat().contains("still shown"), "there is none");
 }
 
 /// The Hub box and the Problems pane agree about the hub.
@@ -656,21 +691,21 @@ fn the_hub_box_says_what_a_hub_line_says() {
     let hub_line = |a: &App| {
         let s = screen(a, 150, 42);
         s.lines()
-            .find_map(|l| l.split_once("Hub problems: ").map(|(_, r)| r.split('│').next().unwrap().trim().to_string()))
+            .find_map(|l| l.split_once("Hub problems   ").map(|(_, r)| r.split('│').next().unwrap().trim().to_string()))
     };
     let mut c = testbed(None);
     assert_eq!(hub_line(&app(&c)).unwrap(), "none");
-    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.77.0.1", "listing", "too many files"));
-    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files");
-    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
-    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full", "its machine first");
+    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.0.0.1", "listing", "too many files"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "✖ too many files");
+    c.problems.push(Problem::new(ProblemKind::Disk, "hub01-ex", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)).unwrap(), "✖ DISK root disk 93% full", "its machine first");
     c.fetched.servers.clear();
-    assert_eq!(hub_line(&app(&c)).unwrap(), "too many files", "without the hub's own file too");
+    assert_eq!(hub_line(&app(&c)).unwrap(), "✖ too many files", "without the hub's own file too");
     // Not reached: the reason stands there in red, so "none" would be wrong.
     let mut c = testbed(Some("No route to host"));
     assert_eq!(hub_line(&app(&c)), None);
-    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
-    assert_eq!(hub_line(&app(&c)).unwrap(), "DISK root disk 93% full");
+    c.problems.push(Problem::new(ProblemKind::Disk, "hub01-ex", "", "root disk 93% full"));
+    assert_eq!(hub_line(&app(&c)), None, "its line in Problems");
 }
 
 /// The testbed with these servers expected, and not there.
@@ -685,15 +720,14 @@ fn a_missing_server_has_a_row_after_the_others() {
     let a = app(&with_missing(&["web03", "backup09"]));
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
-        assert!(s.contains("Servers (3)"), "only those with a file count: {s}");
-        let rows = ["sillyserver2 ", "backup09      no file on the hub", "web03         no file on the hub"];
+        assert!(s.contains("Servers 3 ─"), "only those with a file count: {s}");
+        let rows = ["node02.local ", "backup09     ! no file on the hub", "web03        ! no file on the hub"];
         let pane = usize::from(w) * 53 / 100;
         let lines: Vec<String> = s.lines().map(|l| l.chars().skip(pane).collect()).collect();
         let at = |name: &str| lines.iter().position(|l| l.contains(name));
         assert!(rows.windows(2).all(|r| at(r[0]).unwrap() < at(r[1]).unwrap()), "{s}");
         let row = at("backup09").unwrap();
-        for (n, want) in
-            ["   \u{2013}", "   up \u{2013}   last login: \u{2013}", "   last upgrade: \u{2013}"].iter().enumerate()
+        for (n, want) in ["Address      —  ", "Up           —         Login  —", "Upgraded     —  "].iter().enumerate()
         {
             assert!(lines[row + 1 + n].contains(want), "{s}");
         }
@@ -701,22 +735,20 @@ fn a_missing_server_has_a_row_after_the_others() {
     let none =
         app(&Check { fetched: Fetched { servers: Vec::new(), ..testbed(None).fetched }, ..with_missing(&["web03"]) });
     let s = screen(&none, 150, 42);
-    assert!(s.contains("Servers (0)") && s.contains("web03") && !s.contains("No server files"), "{s}");
+    assert!(s.contains("Servers 0 ─") && s.contains("web03") && !s.contains("No server has"), "{s}");
 }
 
 #[test]
-fn a_missing_server_is_as_yellow_as_its_problem() {
-    let mut t = Terminal::new(TestBackend::new(150, 42)).unwrap();
-    t.draw(|f| draw(f, &app(&with_missing(&["web03"])))).unwrap();
-    let buf = t.backend().buffer();
-    let colour = |text: &str, from: u16| {
+fn a_missing_server_looks_like_its_problem() {
+    let buf = drawn(&app(&with_missing(&["web03"])), 150, 42);
+    let colour = |text: &str| {
         let at =
             |x: u16, y| (0..).zip(text.chars()).all(|(i, c)| x + i < 150 && buf[(x + i, y)].symbol() == c.to_string());
-        (0..42).flat_map(|y| (from..150).map(move |x| (x, y))).find(|&(x, y)| at(x, y)).map(|p| buf[p].fg)
+        (0..42).flat_map(|y| (0..150).map(move |x| (x, y))).find(|&(x, y)| at(x, y)).map(|p| buf[p].fg)
     };
-    let problem = colour("MISSING", 0);
-    assert!(problem.is_some());
-    assert_eq!([colour("web03", 80), colour("no file on the hub", 80)], [problem, problem]);
+    let problem = colour("! MISSING");
+    assert!(problem.is_some() && problem == Mark::Look.style().fg);
+    assert_eq!(colour("! no file on the hub"), problem);
 }
 
 #[test]
@@ -728,7 +760,7 @@ fn a_missing_server_opens_nothing_and_says_why() {
     assert_eq!(a.srv_sel, 3, "the cursor reaches it");
     for k in [KeyCode::Enter, KeyCode::Char('d'), KeyCode::Char('p')] {
         assert!(press(&mut a, &[k]).is_empty());
-        assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "{k:?}");
+        assert_eq!((a.screen, said(&a)), (Screen::Dashboard, why), "{k:?}");
         assert!(a.ping.is_none() && screen(&a, 120, 36).contains("web03 has no file on the hub"));
         press(&mut a, &[KeyCode::Home]);
         assert_eq!(a.message, None, "gone at the next key");
@@ -737,41 +769,55 @@ fn a_missing_server_opens_nothing_and_says_why() {
     a.focus = Pane::Problems;
     press(&mut a, &[KeyCode::Down; 9]);
     press(&mut a, &[KeyCode::Enter]);
-    assert_eq!((a.screen, a.message.as_deref()), (Screen::Dashboard, why), "its line in Problems");
+    assert_eq!((a.screen, said(&a)), (Screen::Dashboard, why), "its line in Problems");
 }
 
-/// Another stix is checking: the bottom line says that this check waits, and the keys work.
+/// Another stix is checking: the header says that this check waits, and the keys work.
 #[test]
 fn a_check_that_waits_says_so_and_takes_keys() {
     let mut a = app(&testbed(None));
     a.check_started();
-    assert!(screen(&a, 120, 36).contains("refreshing …"));
+    assert!(screen(&a, 120, 36).contains("   ● checking\n"));
     a.waits_for_other.store(true, std::sync::atomic::Ordering::Relaxed);
     let s = screen(&a, 120, 36);
-    assert!(s.contains("q quit") && s.contains("waiting for another stix …") && !s.contains("refreshing"), "{s}");
+    assert!(s.contains("q quit") && s.contains("   ● waiting for another stix\n") && !s.contains("checking"), "{s}");
     press(&mut a, &[KeyCode::F(1), KeyCode::Esc]);
     assert_eq!(press(&mut a, &[KeyCode::Char('q')]), [Action::Quit]);
     a.check_started();
-    assert!(screen(&a, 120, 36).contains("refreshing …"), "the next check begins afresh");
+    assert!(screen(&a, 120, 36).contains("   ● checking\n"), "the next check begins afresh");
 }
 
-/// A check can end between the key and the next frame: what the key said must still be drawn.
+/// A check can end between the key and the next frame: what the key said must still be drawn. It
+/// answers the key, so a check that starts leaves it too; the next key takes it, and so does
+/// leaving the page. Only what is about a check goes with the next one.
 #[test]
-fn a_check_that_ends_leaves_the_message_and_one_that_starts_takes_it() {
+fn a_check_leaves_what_a_key_said() {
     let missing = with_missing(&["web03"]);
     let mut a = app(&missing);
     a.focus = Pane::Servers;
     a.check_started();
     press(&mut a, &[KeyCode::Down; 9]);
     press(&mut a, &[KeyCode::Char('p')]);
-    a.set_check(&missing);
-    assert!(screen(&a, 120, 36).contains("web03 has no file on the hub"));
-    a.check_started();
-    assert!(a.refreshing && a.message.is_none(), "so the times of the checks come back by themselves");
+    let says = |a: &App, what: &str| screen(a, 120, 36).lines().last().unwrap().contains(what);
+    for _ in 0..2 {
+        super::mockups::checked(&mut a, &missing);
+        assert!(says(&a, "web03 has no file on the hub"));
+        a.check_started();
+        assert!(says(&a, "web03 has no file on the hub"));
+    }
+    press(&mut a, &[KeyCode::Up]);
+    assert_eq!(a.message, None);
     a.open(Screen::Log);
-    a.message = Some("exported to ~/a.txt".into());
+    a.message = Some(Message::new(Mark::Good, "exported to ~/a.txt"));
     a.check_started();
-    assert!(a.message.is_some(), "a page has no other use for that line");
+    assert!(says(&a, "✓ exported to ~/a.txt"), "on a page too");
+    a.open(Screen::Dashboard);
+    assert_eq!(a.message, None, "with its page");
+    a.message = Some(Message::new(Mark::Look, "a check is running").about_check());
+    a.set_check(&missing);
+    assert!(says(&a, "! a check is running"), "nobody may have seen it yet");
+    a.check_started();
+    assert_eq!(a.message, None);
 }
 
 #[test]

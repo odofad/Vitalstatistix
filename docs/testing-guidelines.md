@@ -13,8 +13,10 @@ cargo test                                  # unit tests, draw tests, the mockup
 shellcheck scripts/*.sh tests/*.sh tools/*.sh
 bash tests/collector_test.sh                # collector functions, 2 to 3 minutes because of its
                                             # wide time limits; run once as root too
+bash tests/web_pages_test.sh                # the search for web pages, with made-up settings (not as root)
 bash tests/check_vitals_test.sh             # the vitals checker against every fixture
 bash tests/collector_run_test.sh            # a full collector run in a temp folder (not as root)
+bash tests/sshd_test.sh                     # what sshd makes of the hub's two accounts (needs openssh-server)
 bash tests/third-party.sh                   # share/third-party.txt matches Cargo.lock
 ```
 
@@ -44,14 +46,18 @@ rule gets a fixture, or a test that edits one, never a hand-written file from sc
 
 ## 4. The testbed
 
-Four Ubuntu 26.04 VMs on `elever`: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
-(.2), `silly_server2` (.3) and `silly_client` (.4), with clean backups to reset from. A test
+Four Ubuntu 26.04 VMs on one VM host: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
+(.2), `silly_server2` (.3) and `silly_client` (.4). They have clean backups, but hold another project's data:
+they are never restored, and their disks are never filled. A round upgrades stix in place and puts
+the installed stable version back (`docs/test-bot.md`). A test
 bot runs the steps in `docs/test-bot.md` against a named commit and writes a report, which goes
 to the `odofad/test-evidence` repo. Each failed step becomes a Forgejo issue
 (`CONTRIBUTING.md`).
 
 A fifth VM, `silly_2610` (.5), runs Ubuntu 26.10 and stands in for desktops on the interim
-release. It is a node or a client, never the hub. It has no graphical login, no real SMART, no
+release. It is a node, a desktop or a client. It holds none of the other
+project's data, so destructive steps run there and only there, on a throwaway hub where they need one
+(`docs/test-bot.md`). It has no graphical login, no real SMART, no
 GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so a
 test there puts back what it changed.
 
@@ -64,6 +70,8 @@ test there puts back what it changed.
 ## 5. Before a release
 
 - Everything in section 1 passes at the release commit.
-- The build is uploaded to `ppa:odofad/stable`, and the package checks in `docs/packaging.md`
-  pass on testbed machines installed from there, including an upgrade from the version before.
-- Only then do real machines upgrade.
+- The nightly has built that code for 26.04 and 26.10 on the owner's package server, and the
+  package checks in `docs/packaging.md` pass on testbed machines that installed it from the
+  archive's experimental component, including an upgrade from the version before.
+- Only then is the stable build started (`docs/PLAN.md`, "Each release"). The package it
+  publishes gets the short check P6-01 (`docs/test-plan.md`) before real machines upgrade.

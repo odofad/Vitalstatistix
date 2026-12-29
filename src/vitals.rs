@@ -23,9 +23,19 @@ pub mod key {
     pub const FAILED_LOGINS: &str = "failed_logins";
     pub const GPU_UTIL: &str = "gpu_util";
     pub const SMART: &str = "smart";
+    /// Optional: `smart` is `warning` because a drive warns, and none is failing. Its words, or empty.
+    pub const SMART_WARNING: &str = "smart_warning";
+    /// Optional: `smart` is `warning` because a drive that was failing is gone. The last day it was there.
+    pub const SMART_LAST_SEEN: &str = "smart_last_seen";
+    /// Optional: `smart` is `warning` because a drive was failing, nobody noted which, and one that is there gives
+    /// no verdict. `failing`, or `maybe` when that has been so for 30 days.
+    pub const SMART_UNSURE: &str = "smart_unsure";
     pub const UPTIME: &str = "uptime";
     pub const IPS: &str = "ips";
     pub const LAST_LOGIN: &str = "last_login";
+    /// Only from a desktop: `ssh` when its last login was one over SSH, not at the screen.
+    pub const LAST_LOGIN_VIA: &str = "last_login_via";
+    pub const FAILED_UNITS_IGNORED: &str = "failed_units_ignored";
     pub const SUDO_RECENT: &str = "sudo_recent";
     pub const LAST_UPGRADE: &str = "last_upgrade";
     pub const UPDATES_AVAILABLE: &str = "updates_available";
@@ -39,6 +49,11 @@ pub mod key {
     pub const MACHINE_ID: &str = "machine_id";
     /// Optional: the tools that didn't answer the collector in time.
     pub const PROBES_HUNG: &str = "probes_hung";
+    /// Optional: the readings that were asked for and got no answer, `READING:TOOL` each, or `none`; in a
+    /// sample only when there are any. Without it nobody can tell why a reading is unknown.
+    pub const PROBES_FAILED: &str = "probes_failed";
+    /// Optional: the web pages, `web_1_name`, `web_1_addr`, `web_1_note` and on (`web.rs`).
+    pub const WEB_PREFIX: &str = "web_";
     pub const APP_PREFIX: &str = "app_";
     pub const PROBLEMS_SUFFIX: &str = "_problems";
 
@@ -77,7 +92,10 @@ pub mod value {
     pub const NOT_PRESENT: &str = "not_present";
     pub const WARNING: &str = "warning";
     pub const UNSAFE: &str = "unsafe";
+    pub const STOPPED: &str = "stopped";
     pub const BANNED_PREFIX: &str = "banned ";
+    pub const LOCAL: &str = "local";
+    pub const BY_HAND: &str = "hand";
     pub const APP_OK: &str = "ok";
     pub const APP_PROBLEM: &str = "problem";
 }
@@ -147,6 +165,10 @@ pub const MAX_APPS: usize = 16;
 pub const MAX_RECORDS: usize = 5;
 /// The most hung tools taken from one file; more than the collector's `PROBE_TOOLS`.
 pub const MAX_HUNG: usize = 16;
+/// The most readings without an answer taken from one sample: more than there are, with the apps.
+const MAX_NO_ANSWERS: usize = 40;
+/// The longest words of a drive that warns (`SMART_WORDS_MAX` in `collect_vitals.sh`).
+const MAX_DRIVE_WORDS: usize = 40;
 /// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;
 
@@ -212,6 +234,31 @@ impl Vitals {
         }
     }
 
+    /// The words of a drive that warns while none is failing, in sample `n`; empty when it has none, or none
+    /// that may be shown. `None` when no drive warns, or one is failing.
+    pub fn drive_warning(&self, n: u32) -> Option<&str> {
+        let words =
+            self.sample(n, key::SMART_WARNING).filter(|_| self.sample(n, key::SMART) == Some(value::WARNING))?;
+        // As the collector's `drive_words`. The words go to every screen and into the log.
+        let plain = |c: char| c.is_ascii_alphanumeric() || " .,:/()%+-".contains(c);
+        Some(if words.len() <= MAX_DRIVE_WORDS && words.chars().all(plain) { words.trim() } else { "" })
+    }
+
+    /// Whether a drive that was failing is gone, by sample `n`: noon UTC of the last day it was there, which is
+    /// that day in nearly every time zone, or `None` when that can't be read.
+    pub fn drive_gone(&self, n: u32) -> Option<Option<i64>> {
+        let day =
+            self.sample(n, key::SMART_LAST_SEEN).filter(|_| self.sample(n, key::SMART) == Some(value::WARNING))?;
+        Some(crate::clock::parse_utc_iso(&format!("{day}T12:00:00Z")))
+    }
+
+    /// Whether it is so because a drive without a verdict can be the one that was failing, in sample `n`, and
+    /// whether that still counts as a failure.
+    pub fn drive_unsure(&self, n: u32) -> Option<bool> {
+        let word = self.sample(n, key::SMART_UNSURE).filter(|_| self.sample(n, key::SMART) == Some(value::WARNING))?;
+        Some(word != "maybe")
+    }
+
     /// How many history samples the file holds.
     pub fn history_count(&self) -> u32 {
         self.get(key::HISTORY_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -230,11 +277,21 @@ impl Vitals {
         out
     }
 
+    /// The readings that got no answer in sample `n`, when the collector tells. Capped, for a hand-made file.
+    pub fn no_answers(&self, n: u32) -> impl Iterator<Item = NoAnswer<'_>> {
+        let list = self.sample(n, key::PROBES_FAILED).filter(|l| *l != value::NONE).unwrap_or_default();
+        list.split_whitespace().take(MAX_NO_ANSWERS).map(|entry| {
+            let mut parts = entry.split(':');
+            let reading = parts.next().unwrap_or_default();
+            NoAnswer { reading, tool: parts.next().unwrap_or(reading), stopped: parts.next() == Some(value::STOPPED) }
+        })
+    }
+
     /// Every registered app in the file, by name.
     ///
     /// The collector's limits apply here too (docs/app-health.md): at most [`MAX_APPS`]
     /// apps and [`MAX_RECORDS`] records each, records cut to [`MAX_RECORD_CHARS`], so a
-    /// hand-made file can't flood every client (audit A-S3).
+    /// hand-made file can't flood every client.
     pub fn apps(&self) -> Vec<AppHealth> {
         self.values
             .iter()
@@ -257,10 +314,33 @@ impl Vitals {
                         .map(|s| s.chars().take(MAX_RECORD_CHARS).collect())
                         .collect(),
                 };
-                Some(AppHealth { name: short.replace('_', "-"), state, records })
+                Some(AppHealth { name: app_name(short), state, records })
             })
             .take(MAX_APPS)
             .collect()
+    }
+}
+
+/// An app's name from its key without `app_`; no name has a `_`.
+fn app_name(short: &str) -> String {
+    short.replace('_', "-")
+}
+
+/// A reading that a tool was asked for and gave no answer about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer<'a> {
+    /// The key of the reading; for an app, its key.
+    pub reading: &'a str,
+    /// For an app, its key too.
+    pub tool: &'a str,
+    /// The service that the tool asks isn't running.
+    pub stopped: bool,
+}
+
+impl NoAnswer<'_> {
+    /// The name of the app that this is about.
+    pub fn app(&self) -> Option<String> {
+        self.reading.strip_prefix(key::APP_PREFIX).map(app_name)
     }
 }
 
@@ -296,7 +376,7 @@ pub fn clean_value(v: &str) -> String {
 /// Characters that would hide or rearrange text on screen: control characters, and
 /// the invisible and direction-changing format characters (zero-width spaces and joiners,
 /// bidi marks, embeddings, overrides and isolates, the byte-order mark). Untrusted text
-/// from a server never carries them to the screen or the log (audit A-S7).
+/// from a server never carries them to the screen or the log.
 pub fn hidden(c: char) -> bool {
     c.is_control()
         || matches!(c,
@@ -307,6 +387,55 @@ pub fn hidden(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drive_that_is_gone() {
+        let with = |smart: &str, day: &str| {
+            let text =
+                healthy().replacen("\nsmart=not_present\n", &format!("\nsmart={smart}\nsmart_last_seen={day}\n"), 1);
+            Vitals::parse(&text).unwrap().drive_gone(0)
+        };
+        assert_eq!(with("warning", "2026-12-28"), Some(crate::clock::parse_utc_iso("2026-12-28T12:00:00Z")));
+        for odd in ["", "yesterday", "2026-13-28", "2026-02-30", "2026-12-28T10:00:00Z", "2026-12-2é"] {
+            assert_eq!(with("warning", odd), Some(None), "{odd}");
+        }
+        assert_eq!(with("healthy", "2026-12-28"), None);
+        assert_eq!(Vitals::parse(&healthy()).unwrap().drive_gone(0), None);
+    }
+
+    #[test]
+    fn a_drive_that_may_be_failing() {
+        let with = |smart: &str, word: &str| {
+            let text =
+                healthy().replacen("\nsmart=not_present\n", &format!("\nsmart={smart}\nsmart_unsure={word}\n"), 1);
+            Vitals::parse(&text).unwrap().drive_unsure(0)
+        };
+        assert_eq!((with("warning", "failing"), with("warning", "maybe")), (Some(true), Some(false)));
+        assert_eq!(with("warning", "what"), Some(true), "a word that isn't known plays nothing down");
+        assert_eq!(with("healthy", "maybe"), None);
+        assert_eq!(Vitals::parse(&healthy()).unwrap().drive_unsure(0), None);
+    }
+
+    /// Only plain words of at most 40 characters, and only beside `smart=warning`.
+    #[test]
+    fn the_words_of_a_drive_that_warns() {
+        let with = |smart: &str, words: &str| {
+            let text =
+                healthy().replacen("\nsmart=not_present\n", &format!("\nsmart={smart}\nsmart_warning={words}\n"), 1);
+            Vitals::parse(&text).unwrap().drive_warning(0).map(str::to_string)
+        };
+        let long = "x".repeat(40);
+        for words in ["power loss expected", "a, b. (c) 1:2/3 +4-5 %", "", &long] {
+            assert_eq!(with("warning", words).as_deref(), Some(words));
+        }
+        for odd in ["a|b", "a;b", "é", "<a>", "\"a\"", "a=b", "a\u{202E}b;", &format!("{long}x"), " "] {
+            assert_eq!(with("warning", odd).as_deref(), Some(""), "{odd}");
+        }
+        for other in ["healthy", "unknown", "not_present"] {
+            assert_eq!(with(other, "power loss expected"), None, "{other}");
+        }
+        assert_eq!(Vitals::parse(&healthy()).unwrap().drive_warning(0), None);
+    }
     use std::fs;
     use std::path::PathBuf;
 
