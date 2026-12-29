@@ -177,7 +177,7 @@ handles one.
 
 **The terminal first.** It works over SSH, on a server without a desktop, and without colours,
 because every state has a mark and a word. The problems are also there as a command,
-`stix status`, so that cron and scripts can use them.
+`stix status`, so that cron and scripts can use them, and the web pages as `stix web`.
 
 **What it doesn't do.** It sends no alerts by itself: for mail, let cron run `stix status` (the
 help shows how). It draws no graphs and keeps no measurements for longer than two hours. It has
