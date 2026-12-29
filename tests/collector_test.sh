@@ -71,17 +71,17 @@ check "zfs no output" unknown "$(parse_zfs </dev/null)"
 
 # --- parse_last_login ---
 last_out='vitals   pts/1        10.8.0.12        2026-12-17T15:10:00+02:00 - 2026-12-17T15:10:01+02:00  (00:00)
-odofad   pts/0        10.8.0.5         2026-12-17T14:22:00+02:00 - 2026-12-17T15:00:00+02:00  (00:37)
+admin    pts/0        10.8.0.5         2026-12-17T14:22:00+02:00 - 2026-12-17T15:00:00+02:00  (00:37)
 reboot   system boot  6.8.0-49-generic 2026-12-16T09:00:00+02:00   still running
 
 wtmp begins 2026-12-01T00:00:00+02:00'
-check "last_login skips vitals, prints time not host" "odofad 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$last_out")"
+check "last_login skips vitals, prints time not host" "admin 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$last_out")"
 console='admin    tty1                          2026-12-17T09:00:00+02:00 - down                      (01:00)'
 check "last_login console (no host column)" "admin 2026-12-17T09:00:00+02:00" "$(parse_last_login <<<"$console")"
 check "last_login only noise" "" "$(parse_last_login <<<$'\nwtmp begins 2026-12-01T00:00:00+02:00')"
 
 sync_row='syncstix pts/2        10.8.0.30        2026-12-17T15:20:00+02:00 - 2026-12-17T15:20:01+02:00  (00:00)'
-check "last_login skips syncstix" "odofad 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$sync_row"$'\n'"$last_out")"
+check "last_login skips syncstix" "admin 2026-12-17T14:22:00+02:00" "$(parse_last_login <<<"$sync_row"$'\n'"$last_out")"
 # A person's login behind more monitor logins than any fixed number of rows: stub tools on
 # the PATH, so nothing is read from this machine.
 stubs=$(mktemp -d)
@@ -97,10 +97,10 @@ ROWS
 EOF
 printf '#!/bin/sh\n' > "$stubs/journalctl"
 chmod +x "$stubs/last" "$stubs/journalctl"
-check "last_login behind 4000 syncstix rows" "odofad 2026-12-17T12:22:00Z" \
+check "last_login behind 4000 syncstix rows" "admin 2026-12-17T12:22:00Z" \
   "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
 printf '#!/bin/sh\nyes "%s"\n' "${last_out#*$'\n'}" > "$stubs/last"
-check "last_login stops reading at the first person" "odofad 2026-12-17T12:22:00Z" \
+check "last_login stops reading at the first person" "admin 2026-12-17T12:22:00Z" \
   "$(set -euo pipefail; PATH="$stubs:$PATH" probe_last_login)"
 
 # --- parse_session_login (the journal; `last` is missing on stock 26.04 and 26.10) ---
@@ -480,7 +480,7 @@ check "registration with max and comments" "ok 5 /run/magvault/health" \
   "$(printf '# magvault\n\nhealth=/run/magvault/health\nmax_age_minutes=5\n' | parse_registration)"
 # The examples shipped in /usr/share/doc/stix/examples parse as they say.
 check "example registration" "ok 15 /run/myapp/health" "$(parse_registration < "$here/../packaging/examples/apps.d-example")"
-check "example health file" "$(printf 'problem\nserve not accepting commits\nzmag-02 drive EXAMPLE0001 failing')" \
+check "example health file" "$(printf 'problem\nserve not accepting commits\npool-02 drive EXAMPLE0001 failing')" \
   "$(parse_health < "$here/../packaging/examples/health-example")"
 check "registration missing health" "bad health= missing" "$(printf 'max_age_minutes=5\n' | parse_registration)"
 check "registration max too small" "bad max_age_minutes must be 2-2880" "$(printf 'health=/a\nmax_age_minutes=1\n' | parse_registration)"

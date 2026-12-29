@@ -16,7 +16,7 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 
 ## Machines: the Silly-VM testbed
 
-Four small Ubuntu Server 26.04.1 VMs on elever, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup, so every test run starts from the same state. Access details for elever are in the testbed notes, kept outside this public repo.
+Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup. **The VMs are not restored from it:** they hold another project's data (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
 |---|---|---|---|---|---|---|
@@ -29,11 +29,11 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node or a client, never the hub, and only the tests that name it use it.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node, a client or (in the DK tests) a desktop, and only the tests that name it use it. It holds none of the other project's data, so it alone takes the destructive steps: stix removed completely and set up afresh, a disk over `/home`, and last a full root disk on a throwaway hub (`docs/test-bot.md`, "Destructive steps on `silly_2610`").
 
 | VM | `hostname -s` | NAT IP | WireGuard | Role |
 |---|---|---|---|---|
-| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client |
+| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client, desktop (DK) |
 
 It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
 
@@ -42,6 +42,8 @@ Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, an
 ## Phase gates
 
 Each gate lists the test IDs that must pass. IDs are stable; reports refer to them.
+
+**Named exception** (accepted by the designer). These need clean 26.04 machines, the release that hubs and servers are supported on: the first setup of a hub and of a server (P3-03, P3-07, P3-08, and the fresh-install parts of P3-02 and of the package checks for them), and phase 2 there. The report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such machines exist. The first setups of a hub and of a server are still run on `silly_2610`, as are those of a client and a desktop (P3-09, DK-25), AD-07 and MU-17's really full disk, and the report says they ran on 26.10, as it does for a hub set up there. One of them that isn't run is **not run**, with its reason, and holds the gate. The exception also covers AD-07 and the really full disk where their safety net can't be set, since the repository's tests and the small file system cover the readings: **not run, accepted by the designer, the safety net couldn't be set**.
 
 ### Phase 1 · Collector and file contract
 
@@ -56,7 +58,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
 | P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
-| P1-10 | No role set | without `/etc/stix/node_key`: exit 0, no output, nothing written; with a node key: exit 1, one stderr line that says to run `sudo stix setup node --hub ADDR` again, nothing written |
+| P1-10 | No role set | an empty `/etc/default/stix`, without `/etc/stix/node_key`: exit 0, no output, nothing written; with a node key: exit 1, one stderr line that says the file names no role and to put its `STIX_ROLE=` line right or move it away, nothing written |
 | P1-11 | Unknown role | exit 1, one stderr line naming the role |
 | P1-12 | Node with no hub host | exit 1, one stderr line |
 | P1-13 | Run as a normal user | `fail2ban` and `smart` are `unknown` when those tools are installed; file still checks out |
@@ -103,7 +105,7 @@ Machines are installed from git with `scripts/install-from-git.sh`, not from the
 | P3-13 | Cron delivers | 21 minutes after setup, each of `sillyhub`, `sillyserver1`, `sillyserver2` has a hub file under 15 minutes old and `history_count` of at least 2 |
 | P3-14 | 24-hour soak | over 24 hours, no hub file goes more than 15 minutes without a new modification time |
 
-**Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
+**Gate:** P3-01 to P3-14 pass. P3-14 needs the VM host and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
 
 ### App health (between phases 3 and 4)
 
@@ -122,7 +124,7 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 | AH-09 | Registration not owned by root | `unknown` / `skipped: registration not owned by root` |
 | AH-10 | Unsafe `apps.d` | with the folder group-writable, `apps_dir=unsafe` and no `app_*` keys |
 
-**Gate:** AH-01 to AH-10 pass. The first real app, Magvault on serval, is tried separately once Magvault writes its health file.
+**Gate:** AH-01 to AH-10 pass. The first real app, Magvault on its own server, is tried separately once Magvault writes its health file.
 
 ### Phase 4 · Client core
 
@@ -178,7 +180,7 @@ DISK, CLOCK, `machine_id` with DUPLICATE, and `stix hub forget` (`docs/PLAN.md`)
 
 **Gate:** SA-01 to SA-06 pass.
 
-### Misuse and robustness (before RTMPRelay)
+### Misuse and robustness (before the first real server)
 
 The two package runs found bugs only where nothing had looked: misuse, the package's life
 cycle, and the command line under strain. This set looks there on purpose. Some pass
@@ -208,7 +210,7 @@ command again; nothing from a file or an argument is executed.
 | MU-14 | Command line under strain | every command with `| head -0`, `> /dev/full` and `< /dev/null`; and odd arguments: `stix status extra`, `stix --version --help`, `stix setup node --hub` (no value), `--hub=` (empty), a 10 000-character argument, non-ASCII text: no crash, a clear line, the documented exit code |
 | MU-15 | Dashboard under strain | in tmux: resized 150x42 → 100x30 → 120x36 while running; 200 key presses as fast as tmux sends them; WireGuard down on the hub for two checks and back: the screen follows each size, shows HUB and then clears it, never freezes, and `q` quits |
 | MU-16 | A node renamed without new setup | `hostnamectl set-hostname` on a node, no setup: a new server appears under the new name if its key still works, the old name goes OFFLINE; the help's "Rename a server" steps then leave one entry |
-| MU-17 | The hub's disk full | on the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
+| MU-17 | The hub's disk full | **Never fill a disk of the four 26.04 VMs.** The small file system of "How to run MU-17", below, is preferred and may run on them; it passes only if it is removed afterwards. A really full root disk runs on `silly_2610` only, last, on a throwaway hub, after a timer is set that removes the fill file ten minutes later. If the timer can't be set, it is **not run, accepted by the designer, the safety net couldn't be set**: the repository's tests and the small file system cover the readings. On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
 | MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: every server keeps its real state, and one line `CLOCK <client>  this client's clock is 120 min ahead of/behind the hub's` appears; after the clock is put right it resolves |
 
 | MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB. With the hub's own file as the server file, the dashboard says `✖ unreadable`, and not `fresh`, for it in the Servers pane and the Hub box while its last good report is under 35 minutes old |
@@ -219,6 +221,42 @@ command again; nothing from a file or an argument is executed.
 | MU-24 | A damaged log (audit A-M5) | `printf 'x\xc3' >> ~/.local/state/stix/problems.log`, two checks: no second header, nothing logged twice; then cause one new problem: its line is on a line of its own and `stix` shows it in the log; a log whose first line is replaced: `stix status` rc 3 naming the file, the file untouched |
 | MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
 | MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`HH:MM` or `<HH:MM` under SINCE); stop the load: it clears on the next report |
+
+**How to run MU-17.** Preferred: fill a small file system mounted at the folders the collector writes, and leave the root disk alone. This may run on the testbed VMs. On the hub:
+
+```
+sudo systemctl stop cron
+sudo truncate -s 200M /root/mu17.img && sudo mkfs.ext4 -q -F -m 0 /root/mu17.img
+sudo mkdir /mnt/mu17 && sudo mount -o loop /root/mu17.img /mnt/mu17
+```
+
+Do the next part once with `DIR=/var/lib/stix`, then once with `DIR=/var/server-status`, one at a time:
+
+```
+sudo cp -a $DIR /mnt/mu17/copy && sudo mount --bind /mnt/mu17/copy $DIR
+sudo dd if=/dev/zero of=/mnt/mu17/fill bs=1M      # ends with "No space left on device"
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+sudo rm /mnt/mu17/fill && sudo systemctl start cron
+# wait one cycle, check that everything has recovered, then:
+sudo systemctl stop cron && sudo umount $DIR && sudo rm -r /mnt/mu17/copy
+```
+
+**Remove it afterwards, also when a step failed** (`umount` of a folder that isn't mounted only says so):
+
+```
+sudo systemctl stop cron
+sudo umount /var/lib/stix; sudo umount /var/server-status
+sudo umount /mnt/mu17 && sudo rmdir /mnt/mu17 && sudo rm /root/mu17.img
+sudo systemctl start cron
+```
+
+It passes only if, after that, `for d in /var/lib/stix /var/server-status /mnt/mu17; do findmnt "$d"; done` prints nothing, `/mnt/mu17` and `/root/mu17.img` are gone, cron is running, and one collector run exits 0 and prints nothing.
+
+- The line names `/var/lib/stix/out.…` in the first round and `/var/server-status/.HOST.tmp` in the second (`HOST` is the hub's name). Each round: one line, `disk full`, rc 1, no `printf: write error`.
+- Mount over `/var/server-status`, not over `files/`: a report is first written beside `files/` and then moved in. `cp -a` onto a subfolder keeps the owners and modes sshd needs (`root:vitals` 750 on the folder, `vitals:vitals` 750 on `files/`); check them with `stat -c '%U:%G %a'`. The root of a new file system has neither, so don't mount it there directly.
+- What this misses: the hub's DISK line, which only reads `/` and `/home`, and whatever else a full root disk breaks outside these two folders (the journal, cron, sshd logins). Reports that nodes deliver during the second round are gone at the unmount; the next cycle brings new ones.
+
+The really full root disk, with the hub's DISK line, runs on `silly_2610` (`docs/test-bot.md`, "Destructive steps on `silly_2610`"); the report says it ran on 26.10.
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
@@ -234,7 +272,7 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (`! CHECK` on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
 | AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
 | AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
-| AD-07 | A `/home` disk fills up (`silly_server2`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-07 | A `/home` disk fills up (`silly_2610`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  silly2610  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
 | AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
 | AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
 | AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
@@ -248,6 +286,8 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-18 | A stix that is stuck (`silly_client`) | with a terminal that takes no more output: one TERM ends stix after about 5.5 seconds, status 143; TERM and then HUP 1.5 seconds later end it within a second of the HUP, status 129; both times the terminal's settings are as before. That the old picture stays and the cursor is hidden until `reset` is a known limit, not a failure |
 | AD-19 | An ignored HUP stays ignored (`silly_client`) | started with HUP ignored, as `nohup` does it: the dashboard goes on after HUP, and TERM ends it as in AD-16 |
 | AD-20 | A signal during `stix status` (`silly_client`) | TERM, HUP, INT and QUIT (from `kill`) and Ctrl-C, each while it copies: it ends within about a second and prints nothing itself, no `sftp` of the check is left, and the exit status is 143, 129, 130, 131 and 130; the cached reports and the problem log are as before, and the next `stix status` works as usual |
+
+**AD-07 runs on `silly_2610` only**, never on the four 26.04 VMs: a disk over `/home` hides every user's home and the ssh keys. From a root session that stays open, a timer that unmounts it ten minutes later is set before mounting (`docs/test-bot.md`, D.7). If the timer can't be set, it is **not run, accepted by the designer, the safety net couldn't be set**. The repository's tests also cover the reading with made-up mount lists and a stand-in `df` (`tests/collector_test.sh`) and the DISK line from a saved report (`src/status.rs`).
 
 A network `/home` is not tested: no machine here has one.
 
@@ -290,6 +330,46 @@ The tester first notes which Syncthing each VM has. The other version is added o
 Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them. They were checked once by hand on real installs on 27 December 2026, read-only: see `Vitalstatistix/2026-12-27_web_pages_real_installs/REPORT.md` in the `odofad/test-evidence` repo.
 
 **Gate:** WP-01 to WP-14 pass. WP-15 to WP-18 belong to the full round.
+
+### Desktops and unknown readings
+
+Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the dashboard's desktops page), and what else changed since 0.1.5 in what a reading says: unknown readings, CHECK after three failed reports, SMART warnings and failing drives that disappear (`docs/PLAN.md`, "Desktops" and "When a reading is unknown"). Run on the state phase 3 leaves, with every machine built from the commit under test. `silly_2610` stands in for the desktop: it is a node, is made a desktop for these tests and is made a node again after them.
+
+| ID | Test | Pass when |
+|---|---|---|
+| DK-01 | `setup hub` makes the desktops' side (`silly_hub`) | run twice: exit 0 both times; `/var/desktop-status` is `root:vitals-desktops` 750, `files` in it `vitals-desktops:vitals-desktops` 750, the key list `vitals-desktops` `root:root` 644; the servers' key list is unchanged |
+| DK-02 | A server becomes a desktop (`silly_2610`, `silly_hub`) | `setup desktop` on a server: exit 1, the three steps, nothing changed; after them its file is in the desktops' folder only, its key in the desktops' list only, and that key is refused for `vitals` |
+| DK-03 | The client reads the desktops (`silly_client`) | without a `desktop_user=` line `stix status --desktops` exits 3 and says to run `setup client`; after it: `no problems (1 desktop, 1 reporting)`, exit 0; `stix status` counts the servers only |
+| DK-04 | A desktop's problem (`silly_2610`, `silly_client`) | a failed unit is in `stix status --desktops` (exit 1) and not in `stix status`; failed logins are no problem on a desktop; `stix web` lists its page as `silly2610 (desktop)` |
+| DK-05 | A desktop's ignored units (`silly_2610`) | a unit on `/etc/stix/ignored_units` is in `failed_units_ignored` and no problem |
+| DK-06 | A desktop switched off with a problem (`silly_2610`, `silly_client`) | not listed, exit 0, named as silent with an open problem; no `resolved` line in the log; its row `last seen`, no green tick |
+| DK-07 | A client that never saw it, and the desktop back (`silly_client`) | a client with an empty log names the silent problem too; when the desktop reports again the problem is listed, and resolves when fixed |
+| DK-08 | One name on both sides (`silly_hub`, `silly_client`) | each side counts its own; `hub forget` asks which, `--desktop` removes the desktop's only |
+| DK-09 | An expected desktop that never reported (`silly_client`) | a row `never reported`, no problem; without `desktop_user=` there is no desktops page |
+| DK-10 | A desktop gone for 30 days (`silly_hub`, `silly_client`) | its row has `! N days`; no problem |
+| DK-11 | A hub that hangs on the desktops (`silly_client`) | the servers show at once and another check doesn't wait; the desktops give up after 15 s with a HUB line |
+| DK-12 | A desktop away from its hub (`silly_2610`) | exit 75 and nothing said; after a day without a delivery, one journal line a day |
+| DK-13 | A login over SSH (`silly_2610`, `silly_client`) | `last_login_via=ssh`; the desktop's page says `over ssh` |
+| DK-14 | A reading that can't be taken (`silly_server1`, `silly_client`) | `unknown`; its problem stays, `reading unknown since`; CHECK at the third report, not before; only a good reading resolves |
+| DK-15 | fail2ban stopped, and switched off (`silly_server1`) | stopped: CHECK at the third report, saying it isn't running; switched off: unknown, no CHECK |
+| DK-16 | A server offline with a problem (`silly_server1`, `silly_hub`, `silly_client`) | only OFFLINE is listed; the other problem stays open in the log and is back without a second `appeared` |
+| DK-17 | A drive that warns (`silly_server1`, `silly_client`) | `! SMART` with the drive's words |
+| DK-18 | A failing drive stops answering, then is gone (`silly_server1`, `silly_client`) | stays a failure while it gives no answer; gone: a yellow `a drive that was failing is gone` with the day it was last seen; back and well: resolved |
+| DK-19 | A drive that answered stops answering (`silly_server1`, `silly_client`) | `smart=unknown`; CHECK at the third report |
+| DK-20 | A problem log that can't be read (`silly_client`) | `stix status` prints the problems, then `could not read the problem log`, exit 3 |
+| DK-21 | The lock-down from outside (`silly_server1`, `silly_2610`, `silly_hub`) | with a server's and a desktop's key: no shell, no forward, no tunnel, no login as the other account, no write into the other's folder |
+| DK-22 | An ssh setting that keeps an account out (`silly_hub`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
+| DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
+| DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
+| DK-25 | A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`) | with stix removed completely and just installed again, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |
+
+**Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
+
+**Not run:** a full `/var`, because the test VMs hold another project's data; the repository's tests cover only the message for a failed write, not a delivery to a full hub. A random comparison of settings files with 0.1.5: the repository's tests compare a fixed list of files.
+
+**DK-25 runs on `silly_2610`** with stix removed completely (`docs/test-bot.md`, "Destructive steps on `silly_2610`"). DK-02 makes a desktop out of a server, which is not the same.
+
+**Gate:** DK-01 to DK-25 pass.
 
 ### Phase 6 · Release (outline)
 

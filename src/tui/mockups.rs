@@ -60,7 +60,7 @@ pub(super) fn sample() -> Check {
     let servers = vec![
         server("hub01", 1, "10.8.0.1", "admin 2026-12-17T07:05:00Z", &[]),
         server(
-            "dl385",
+            "store01",
             2,
             "10.8.0.12 192.168.1.50",
             "admin 2026-12-17T12:22:00Z",
@@ -71,7 +71,7 @@ pub(super) fn sample() -> Check {
                     ("updates_available", "yes"),
                     ("uptime", "14d 3h"),
                     ("app_magvault", "problem"),
-                    ("app_magvault_problems", "zmag-02 drive EXAMPLE0001 failing"),
+                    ("app_magvault_problems", "pool-02 drive EXAMPLE0001 failing"),
                 ][..],
                 &WEB_PAGES,
             ]
@@ -164,11 +164,11 @@ pub(super) fn sample() -> Check {
 fn appeared(kind: ProblemKind, server: &str) -> Since {
     let at = match server {
         // The samples say nothing about an app's records: the check's time.
-        "dl385" if kind == ProblemKind::App => "2026-12-17T15:10:00Z",
+        "store01" if kind == ProblemKind::App => "2026-12-17T15:10:00Z",
         "backup02" => "2026-12-16T10:31:00Z",
         "nas01" => "2026-12-17T14:58:00Z",
         "pve02" => "2026-12-17T15:22:00Z",
-        "dl385" => "2026-12-17T14:50:00Z",
+        "store01" => "2026-12-17T14:50:00Z",
         "media01" => "<=2026-12-17T14:40:00Z",
         "gw02" => "2026-12-17T15:05:00Z",
         _ => "2026-12-17T15:00:00Z",
@@ -286,8 +286,8 @@ fn sample_log() -> Vec<Entry> {
         entry("2026-12-17T13:20:00Z", R, Gpu, "ai01", "", "GPU 91% busy"),
         entry("<=2026-12-17T14:40:00Z", A, Unit, "media01", "jellyfin.service", "jellyfin.service failed"),
         entry("2026-12-17T14:58:00Z", A, Offline, "nas01", "", "no vitals for 36 min"),
-        entry("2026-12-17T14:50:00Z", A, Zfs, "dl385", "", "a ZFS pool is not healthy"),
-        entry("2026-12-17T14:50:00Z", A, Smart, "dl385", "", "a drive reports a SMART failure"),
+        entry("2026-12-17T14:50:00Z", A, Zfs, "store01", "", "a ZFS pool is not healthy"),
+        entry("2026-12-17T14:50:00Z", A, Smart, "store01", "", "a drive reports a SMART failure"),
     ]
 }
 
@@ -316,6 +316,11 @@ pub(super) fn sample_with_desktops() -> App {
 /// A heading, what is drawn under it, and in what size.
 pub(super) type Drawing = (String, App, u16, u16);
 
+/// A server's row. The list is sorted, so its place depends on the names.
+pub(super) fn row_of(a: &App, name: &str) -> usize {
+    a.servers.iter().position(|s| s.name == name).unwrap()
+}
+
 /// Every screen in the file.
 pub(super) fn screens() -> Vec<Drawing> {
     let mut out = Vec::new();
@@ -324,7 +329,7 @@ pub(super) fn screens() -> Vec<Drawing> {
         a.prob_sel = 3;
         out.push((format!("Dashboard, {w}x{h}"), a.clone(), w, h));
         a.focus = Pane::Servers;
-        a.srv_sel = 2;
+        a.srv_sel = row_of(&a, "gw02");
         a.on_key(key(KeyCode::Enter));
         out.push((format!("Server detail (Enter or d), {w}x{h}"), a.clone(), w, h));
         a.on_key(key(KeyCode::Esc));
@@ -338,14 +343,14 @@ pub(super) fn screens() -> Vec<Drawing> {
     }
     let mut a = sample_app();
     a.focus = Pane::Servers;
-    a.srv_sel = 1;
+    a.srv_sel = row_of(&a, "store01");
     a.on_key(key(KeyCode::Enter));
     out.push(("Server detail with an app and hardware problems, 120x36".into(), a.clone(), 120, 36));
     a.detail = Some("nas01".into());
     out.push(("Server detail of an offline server, 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     a.focus = Pane::Servers;
-    a.srv_sel = 2;
+    a.srv_sel = row_of(&a, "gw02");
     a.on_key(key(KeyCode::Char('p')));
     if let Some(p) = &mut a.ping {
         p.done = true;
