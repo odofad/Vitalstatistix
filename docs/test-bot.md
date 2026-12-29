@@ -2206,13 +2206,22 @@ failing; sudo cat /var/lib/stix/smart      # warning: the drives have answered; 
 sudo truncate -s 20M /root/dk31.img && sudo mkfs.ext4 -q -F -m 0 /root/dk31.img
 sudo mkdir /mnt/dk31 && sudo mount -o loop /root/dk31.img /mnt/dk31
 sudo cp -a /var/lib/stix /mnt/dk31/copy && sudo mount --bind /mnt/dk31/copy /var/lib/stix
-notes() { sudo sh -c 'cat /var/lib/stix/answered.smart /var/lib/stix/smart' | sha256sum; }
+notes() { sudo head -v -n 100 /var/lib/stix/answered.smart /var/lib/stix/smart; }
 notes; sudo dd if=/dev/zero of=/mnt/dk31/fill bs=4k; run; notes
 ```
 
-Then `sudo rm /mnt/dk31/fill; bad stixb; old; run; one; sudo dd if=/dev/zero of=/mnt/dk31/fill bs=4k; forget`, and `sudo rm /mnt/dk31/fill; forget`. **Remove it, also when a step failed:** `sudo umount /var/lib/stix; sudo umount /mnt/dk31 && sudo rmdir /mnt/dk31 && sudo rm /root/dk31.img`.
+Then `sudo rm /mnt/dk31/fill; bad stixb; old; run; one; sudo dd if=/dev/zero of=/mnt/dk31/fill bs=4k; forget; notes`, and `sudo rm /mnt/dk31/fill; forget`. **Remove it, also when a step failed:** `sudo umount /var/lib/stix; sudo umount /mnt/dk31 && sudo rmdir /mnt/dk31 && sudo rm /root/dk31.img`.
 
-Pass when the run on the full folder prints exactly one line, `collect_vitals: can't write /var/lib/stix/out.…: disk full`, and `rc=1`, and the two sums are alike (the lines of values that `run` then shows are the old ones); `forget` on the full folder prints `Asking the drives. That can take a minute or more.` and then `collect_vitals: can't write /var/lib/stix/answered.smart: disk full; nothing was forgotten`, `rc=1`; with room it prints that first line, `Forgot 1 failing drive that this machine doesn't see any more.`; and afterwards `findmnt /var/lib/stix` and `findmnt /mnt/dk31` print nothing and `/root/dk31.img` is gone.
+Pass when the run on the full folder prints exactly one line, `collect_vitals: can't write /var/lib/stix/…: disk full` (the file it names can differ), and `rc=1`, and the second `notes` shows both files whole (the lines of values that `run` then shows are the old ones). Small files may still fit, so the number in the `round` line of `answered.smart` may be higher and `smart` may have an `ask` line; nothing else differs, and no line is missing or cut.
+
+`forget` on the full folder prints `Asking the drives. That can take a minute or more.` first, and then either is right, as long as it is true:
+
+| the first `forget` | the second `forget`, with room |
+| --- | --- |
+| `collect_vitals: can't write /var/lib/stix/answered.smart: disk full; nothing was forgotten`, `rc=1`; `notes` still has the line of `/dev/stixb` with `failed` | `Forgot 1 failing drive that this machine doesn't see any more.`, `rc=0` |
+| `Forgot 1 failing drive that this machine doesn't see any more.`, `The next report says so.`, `rc=0` (there was just enough room); `notes` has no line of `/dev/stixb`, and says that `smart` isn't there | `Nothing to forget: no failing drive is gone.`, `rc=0` |
+
+With a message the other way round in the second column, the first one wasn't true: fail. Afterwards `findmnt /var/lib/stix` and `findmnt /mnt/dk31` print nothing and `/root/dk31.img` is gone.
 
 #### K.27 · DK-32 · A state folder that can't be written to (`silly_server1`)
 
