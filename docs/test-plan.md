@@ -208,7 +208,7 @@ command again; nothing from a file or an argument is executed.
 | MU-14 | Command line under strain | every command with `| head -0`, `> /dev/full` and `< /dev/null`; and odd arguments: `stix status extra`, `stix --version --help`, `stix setup node --hub` (no value), `--hub=` (empty), a 10 000-character argument, non-ASCII text: no crash, a clear line, the documented exit code |
 | MU-15 | Dashboard under strain | in tmux: resized 150x42 → 100x30 → 120x36 while running; 200 key presses as fast as tmux sends them; WireGuard down on the hub for two checks and back: the screen follows each size, shows HUB and then clears it, never freezes, and `q` quits |
 | MU-16 | A node renamed without new setup | `hostnamectl set-hostname` on a node, no setup: a new server appears under the new name if its key still works, the old name goes OFFLINE; the help's "Rename a server" steps then leave one entry |
-| MU-17 | The hub's disk full | on the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
+| MU-17 | The hub's disk full | **Filling the root disk: run only on a VM that holds nothing else, or with the owner's yes. Not on the current testbed VMs while they hold the other project's data** ("How to run MU-17", below). On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
 | MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: every server keeps its real state, and one line `CLOCK <client>  this client's clock is 120 min ahead of/behind the hub's` appears; after the clock is put right it resolves |
 
 | MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB. With the hub's own file as the server file, the dashboard says `✖ unreadable`, and not `fresh`, for it in the Servers pane and the Hub box while its last good report is under 35 minutes old |
@@ -219,6 +219,33 @@ command again; nothing from a file or an argument is executed.
 | MU-24 | A damaged log (audit A-M5) | `printf 'x\xc3' >> ~/.local/state/stix/problems.log`, two checks: no second header, nothing logged twice; then cause one new problem: its line is on a line of its own and `stix` shows it in the log; a log whose first line is replaced: `stix status` rc 3 naming the file, the file untouched |
 | MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
 | MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`HH:MM` or `<HH:MM` under SINCE); stop the load: it clears on the next report |
+
+**How to run MU-17.** Preferred: fill a small file system mounted at the folders the collector writes, and leave the root disk alone. On the hub:
+
+```
+sudo systemctl stop cron
+sudo truncate -s 200M /root/mu17.img && sudo mkfs.ext4 -q -F -m 0 /root/mu17.img
+sudo mkdir /mnt/mu17 && sudo mount -o loop /root/mu17.img /mnt/mu17
+```
+
+Do the next part once with `DIR=/var/lib/stix`, then once with `DIR=/var/server-status`, one at a time:
+
+```
+sudo cp -a $DIR /mnt/mu17/copy && sudo mount --bind /mnt/mu17/copy $DIR
+sudo dd if=/dev/zero of=/mnt/mu17/fill bs=1M      # ends with "No space left on device"
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+sudo rm /mnt/mu17/fill && sudo systemctl start cron
+# wait one cycle, check that everything has recovered, then:
+sudo systemctl stop cron && sudo umount $DIR && sudo rm -r /mnt/mu17/copy
+```
+
+Afterwards: `sudo umount /mnt/mu17`, `sudo rmdir /mnt/mu17`, `sudo rm /root/mu17.img`, `sudo systemctl start cron`.
+
+- The line names `/var/lib/stix/out.…` in the first round and `/var/server-status/.HOST.tmp` in the second (`HOST` is the hub's name). Each round: one line, `disk full`, rc 1, no `printf: write error`.
+- Mount over `/var/server-status`, not over `files/`: a report is first written beside `files/` and then moved in. `cp -a` onto a subfolder keeps the owners and modes sshd needs (`root:vitals` 750 on the folder, `vitals:vitals` 750 on `files/`); check them with `stat -c '%U:%G %a'`. The root of a new file system has neither, so don't mount it there directly.
+- What this misses: the hub's DISK line, which only reads `/` and `/home`, and whatever else a full root disk breaks outside these two folders (the journal, cron, sshd logins). Reports that nodes deliver during the second round are gone at the unmount; the next cycle brings new ones.
+
+Where the root disk isn't filled, the report lists that part (the DISK line, and everything else if the small file system wasn't used either) as **not run**, with the reason: it fills the hub's root disk, and the VM holds another project's data.
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
