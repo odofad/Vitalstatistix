@@ -1687,7 +1687,7 @@ Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the mac
 
 ## Desktops and unknown readings
 
-Run only when asked, on the state phase 3 leaves. Build all five VMs from the target commit with `scripts/install-from-git.sh`, the hub first. `silly_2610` must be a node of `silly_hub` (join it as in 3.8 if it isn't); DK-02 makes it the desktop, and "After DK-20" makes it a node again. Start with every server delivering and `stix status` on `silly_client` saying `no problems`; note the server count.
+Run only when asked, on the state phase 3 leaves. Build all five VMs from the target commit with `scripts/install-from-git.sh`, the hub first. `silly_2610` must be a node of `silly_hub` (join it as in 3.8 if it isn't); DK-02 makes it the desktop, and "After DK-22" makes it a node again. Start with every server delivering and `stix status` on `silly_client` saying `no problems`; note the server count.
 
 A file is *reporting* while it is under 15 minutes old on the hub, so several steps wait. `k`, `show` and `start` are those of phase 5.
 
@@ -1940,9 +1940,75 @@ rmdir ~/.local/state/stix/problems.log; mv ~/stix-log.bak-stixtest ~/.local/stat
 
 Pass when `stix status` prints its list or `no problems (…)`, then `stix: could not read the problem log: …`, `rc=3`; the dashboard shows the servers, with the reason.
 
-#### After DK-20
+#### K.19 · DK-21 · The lock-down from outside (`silly_server1`, `silly_2610`, `silly_hub`)
+
+On `silly_server1` set `A=vitals B=vitals-desktops other=desktop-status`, on `silly_2610` `A=vitals-desktops B=vitals other=server-status`. Then on each, with its own key:
+
+```bash
+o="-i /etc/stix/node_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/stix/known_hosts"
+sudo ssh $o $A@10.77.0.1 id </dev/null; echo "rc=$?"
+sudo ssh $o -W localhost:22 $A@10.77.0.1 </dev/null; echo "rc=$?"
+sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -R 0:localhost:22 $A@10.77.0.1; echo "rc=$?"
+sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -w any:any $A@10.77.0.1; echo "rc=$?"
+echo 'ls /files' | sudo sftp -b - $o $B@10.77.0.1; echo "rc=$?"
+echo "put /etc/hostname /../$other/files/t21.vitals" | sudo sftp -b - $o $A@10.77.0.1; echo "rc=$?"
+```
+
+On `silly_hub`, before and after: `ip -o link show type tun`; after: `sudo find /var/server-status /var/desktop-status -name 't21*'`.
+
+Pass when, with both keys: `id` prints `This service allows sftp connections only.`, `rc=1`; `-W` says `stdio forwarding failed`, `rc=255`; `-R` says `remote port forwarding failed`, `rc=255`; `-w` reports that the open failed and the hub has no new `tun` device (quote what it says; `timeout` may end it); the other account answers `Permission denied (publickey)`, `rc=255`; the `put` fails, `rc=1`; and `find` shows nothing.
+
+#### K.20 · DK-22 · An ssh setting that keeps an account out (`silly_hub`)
+
+This can lock you out. **Keep the session you work in open** until the step is over, include your own account (`ubuntu`) in the line, and check every change with `sshd -t` before the reload. If other accounts log in to this hub, such as another project's, add them to both lines. A timer takes the file away after 10 minutes, whatever happens:
+
+```bash
+F=/etc/ssh/sshd_config.d/00-stixtest.conf
+sudo systemd-run --unit=stixtest-undo --on-active=10min sh -c "rm -f $F; systemctl reload ssh"
+echo 'AllowUsers ubuntu vitals' | sudo tee $F && sudo sshd -t && sudo systemctl reload ssh
+```
+
+Open a second login as `ubuntu` to prove that you still get in; if you don't, `sudo rm $F; sudo systemctl reload ssh` in the first. Then `sudo stix setup hub; echo "rc=$?"`, then
+
+```bash
+echo 'AllowUsers ubuntu vitals vitals-desktops' | sudo tee $F && sudo sshd -t && sudo systemctl reload ssh
+sudo stix setup hub; echo "rc=$?"
+sudo rm $F; sudo sshd -t && sudo systemctl reload ssh; sudo systemctl stop stixtest-undo.timer
+```
+
+Pass when the first setup ends `stix: the hub's ssh settings do not let vitals-desktops log in (AllowUsers or a similar line); add the account there, reload ssh, and run setup again`, `rc=1`, and its fingerprint line starts `Host key fingerprint:`, without `Hub ready.`; the second prints `Hub ready. Host key fingerprint: …`, `rc=0`, with no `Warning:` about an account; and after the file is gone a new login works.
+
+#### After DK-22
 
 On `silly_2610`: `sudo rm /etc/default/stix`; on `silly_hub`: `sudo stix hub forget silly2610 --desktop; sudo rm /var/tmp/stixtest-desk.vitals`; on `silly_2610`: `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh`, the printed `add-key` on the hub, and `deliver`. On `silly_client`: `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`, the server count of the start plus `silly2610`, if it wasn't counted then).
+
+#### K.21 · DK-23 · Upgrade from 0.1.5 (`silly_server1`, `silly_client`)
+
+Uses the packages ("Testbed"): `OLD` is 0.1.5 from the stable component, `NEW` the version under test from the experimental one, both as `apt-cache madison stix` lists them. If `NEW` isn't offered, report the step as not run. 0.1.5 refuses a `desktop_user=` line, so the client starts without it and with an empty log.
+
+```bash
+# silly_client
+cp -p ~/.config/stix/config ~/stix-config.bak-stixtest; sed -i '/^desktop_user=\|^expect_desktop=/d' ~/.config/stix/config
+rm -rf ~/.cache/stix ~/.local/state/stix
+# silly_server1 and silly_client
+sudo NEEDRESTART_MODE=l apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold stix="$OLD"; stix --version
+```
+
+On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log > ~/stixtest-before; cat ~/stixtest-before`. Wait 11 minutes. Then on both: `sudo NEEDRESTART_MODE=l apt-get install -y -o Dpkg::Options::=--force-confold stix="$NEW"; stix --version`. On `silly_server1`: `deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log | diff ~/stixtest-before - && echo same`.
+
+Pass when `deliver` gives `rc=0` and nothing else, with a new file on the hub; both `st` list `UNIT  sillyserver1  stix-fail.service failed`, `rc=1`; `diff` prints only `same`, so there is the one `appeared` line with its first time and no `resolved`; and the dashboard's SINCE says that time. **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`; on `silly_client` `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm ~/stixtest-before`. Note that both VMs keep the package.
+
+#### K.22 · DK-24 · A settings file with more lines in it (`silly_server1`)
+
+```bash
+sudo cp -a /etc/default/stix ~/stix.bak-stixtest
+printf 'STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\nexport STIX_ROLE STIX_HUB_HOST\n' | sudo tee /etc/default/stix >/dev/null
+deliver
+sudo stix setup node --hub 10.77.0.1 --no-ssh; echo "rc=$?"
+sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; deliver
+```
+
+Pass when the first `deliver` prints only `rc=0` and the hub's file is new; setup prints `Warning: two STIX_ROLE lines in /etc/default/stix; the last is used`, `rc=0` (setup writes the file anew, which is why it is put back); and the last `deliver` gives `rc=0`.
 
 Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
