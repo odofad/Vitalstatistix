@@ -8,6 +8,8 @@ What changed in each release, for people running stix. The package's own history
 Updating
 - Nothing has to be set up again. Machines with 0.1.5 and with this version work together; the
   web pages of a server show once that server is updated too.
+- From 0.1.4 or older `sudo apt-get upgrade` holds stix back, because `smartmontools` comes along: see
+  "Updating" under 0.1.5, which counts for you too. From 0.1.5 it doesn't.
 - If a script reads the output of `stix status`: the problems have a new order (see "Using it").
 - stix 0.1.5 and older refuse a client config with the `desktop_user=` line that `stix setup client`
   adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
