@@ -41,8 +41,8 @@ check "one_line joins scp errors" "scp: Connection closed; Host key verification
 check "one_line single line unchanged" "timed out after 60 s" "$(one_line 'timed out after 60 s')"
 # scp -q would also hide ssh's own reason for a failure.
 check "deliver keeps ssh's error text (no scp -q)" 0 "$(grep -c 'scp -q' "$here/../scripts/collect_vitals.sh")"
-check "one_line keeps ssh reason" "ssh: connect to host 10.77.0.250 port 22: No route to host; scp: Connection closed" \
-  "$(one_line "$(printf 'ssh: connect to host 10.77.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
+check "one_line keeps ssh reason" "ssh: connect to host 10.0.0.250 port 22: No route to host; scp: Connection closed" \
+  "$(one_line "$(printf 'ssh: connect to host 10.0.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
 banner=$(for _ in $(seq 40); do echo '@ WARNING @'; done; echo 'Host key verification failed.'; echo 'scp: Connection closed')
 check "one_line keeps the end of a long banner" "Host key verification failed.; scp: Connection closed" \
   "$(one_line "$banner" | grep -o 'Host key.*')"

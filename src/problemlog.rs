@@ -609,9 +609,9 @@ mod tests {
 
         let hub = p(
             ProblemKind::Hub,
-            "10.77.0.250",
+            "10.0.0.250",
             "",
-            "unreachable: ssh: connect to host 10.77.0.250 port 22: No route to host",
+            "unreachable: ssh: connect to host 10.0.0.250 port 22: No route to host",
         );
         let shown = crate::status::with_last_shown(vec![hub.clone()], last_open(&path, Side::Servers).unwrap());
         assert_eq!(shown, vec![hub.clone(), offline, app1, app2], "HUB first, then last shown, app order kept");

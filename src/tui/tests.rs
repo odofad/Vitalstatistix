@@ -58,7 +58,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
     let servers = vec![
         cached(
             "hub01-ex",
-            vitals("healthy-resolute.vitals", &[("ips", "10.0.0.1 192.168.122.10"), ("updates_available", "no")]),
+            vitals("healthy-resolute.vitals", &[("ips", "10.0.0.1 10.0.0.20"), ("updates_available", "no")]),
             2,
         ),
         cached(
@@ -66,7 +66,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
             vitals(
                 "failed-unit.vitals",
                 &[
-                    ("ips", "10.0.0.2 192.168.122.11"),
+                    ("ips", "10.0.0.2 10.0.0.21"),
                     ("last_login", "ubuntu 2026-12-19T13:40:00Z"),
                     ("last_upgrade", "2026-12-18T09:00:00Z"),
                 ],
@@ -159,7 +159,7 @@ fn dashboard_at_both_mockup_sizes() {
             "│ Current problems only. Resolved ones are in the log. ",
             "╭─ Servers 3 ─",
             "│ ▶ node01.local ✓ fresh    15:45   1 min ago ",
-            "│   Address      10.0.0.2  192.168.122.11 ",
+            "│   Address      10.0.0.2  10.0.0.21 ",
             "│   Up           0d 0h     Login  ubuntu  19 Dec 15:40 ",
             "│   Upgraded     18 Dec 2026   ! updates waiting ",
             "│   node02.local ! stale    15:26   20 min ago ",

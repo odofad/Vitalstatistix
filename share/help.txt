@@ -72,7 +72,7 @@ first file, and a retired one is removed with one command on the hub.
    Write it down: every node and client will ask you to confirm it.
 
 3. Set up each server:
-     sudo stix setup node --hub 10.77.0.1
+     sudo stix setup node --hub 10.0.0.2
 
    This:
      - shows the hub's fingerprint and asks you to confirm it matches the one from step 2
@@ -82,7 +82,7 @@ first file, and a retired one is removed with one command on the hub.
    From then on, the server reports every 10 minutes by itself.
 
    A desktop (a computer that people work at) is set up the same way, with another word:
-     sudo stix setup desktop --hub 10.77.0.1
+     sudo stix setup desktop --hub 10.0.0.2
    It reports to a place of its own on the hub: its key can't read or write a server's file.
    While it can't reach the hub it says nothing and tries again every 10 minutes. After a day
    without a report delivered its journal has a line, once a day: `journalctl -t stix`.
@@ -93,7 +93,7 @@ first file, and a retired one is removed with one command on the hub.
    had its place for desktops.
 
 4. Set up each machine you watch from, as your normal user (not root):
-     stix setup client --hub 10.77.0.1
+     stix setup client --hub 10.0.0.2
 
    The same fingerprint check and registration. It finishes by fetching every server's file
    once, to prove it works.
