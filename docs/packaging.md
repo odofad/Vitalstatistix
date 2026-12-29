@@ -105,14 +105,13 @@ Some tools the collector uses are not in the list:
 The testbed bot can run these against the package as it ran them against the git build. The
 testbed installs it from the archive's experimental component, before the stable build is
 started (`docs/PLAN.md`, "Each release"). The stable package itself then gets only the short
-check P6-01 (`docs/test-plan.md`). The testbed VMs are not restored for these without the owner's
-yes for that run (`docs/test-bot.md`, the box at the top):
+check P6-01 (`docs/test-plan.md`). No testbed VM is restored for these; what needs a clean
+machine runs on `silly_2610` (`docs/test-bot.md`, "Destructive steps on `silly_2610`"):
 
 1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
    lists 81 crates.
 2. The three files are in place with the modes above; `/etc/default/stix` does not exist on
-   a fresh machine (needs a clean one: otherwise **not run, accepted by the designer, needs a VM
-   that holds nothing else**); the cron job runs and does nothing until setup.
+   a fresh machine (`silly_2610` with stix removed completely); the cron job runs and does nothing until setup.
 3. The phase 3 setup tests (P3-01 is replaced by the build's own tests) and the security
    retest's Part B pass on machines that installed the package.
 4. Upgrading from one package version to the next keeps `/etc/default/stix`, `/etc/stix/`

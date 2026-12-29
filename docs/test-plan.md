@@ -16,7 +16,7 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 
 ## Machines: the Silly-VM testbed
 
-Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup. **The VMs are not restored from it as a matter of course:** they hold another project's data, so a restore happens only with the owner's explicit yes for that run (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
+Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup. **The VMs are not restored from it:** they hold another project's data (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
 |---|---|---|---|---|---|---|
@@ -29,7 +29,7 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node, a client or (in the DK tests) a desktop, never the hub, and only the tests that name it use it.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node, a client or (in the DK tests) a desktop, and only the tests that name it use it. It holds none of the other project's data, so it alone takes the destructive steps: stix removed completely and set up afresh, a disk over `/home`, and last a full root disk on a throwaway hub (`docs/test-bot.md`, "Destructive steps on `silly_2610`").
 
 | VM | `hostname -s` | NAT IP | WireGuard | Role |
 |---|---|---|---|---|
@@ -43,7 +43,7 @@ Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, an
 
 Each gate lists the test IDs that must pass. IDs are stable; reports refer to them.
 
-**Named exception** (accepted by the designer). These need a VM that holds nothing else: the steps that need a clean machine (the first setup of a hub, node, client or desktop: P3-03, P3-07, P3-08, P3-09, DK-25, the fresh-install parts of P3-02 and of the package checks, and phase 2), MU-17's DISK line on a really full root disk, and AD-07. Where they can't be run, the report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such a VM exists.
+**Named exception** (accepted by the designer). Two things can't be proved on `silly_2610` and need clean 26.04 machines: the first setup of a hub on 26.04, the only release a hub is supported on (P3-03, and the fresh-hub parts of P3-02 and of the package checks), and phase 2. The report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such machines exist. The other first setups (P3-07, P3-08, P3-09, DK-25), AD-07 and MU-17's really full disk run on `silly_2610`, and the report says they ran on 26.10, as it does for a hub set up there. One of them that isn't run is **not run**, with its reason, and holds the gate.
 
 ### Phase 1 · Collector and file contract
 
@@ -210,7 +210,7 @@ command again; nothing from a file or an argument is executed.
 | MU-14 | Command line under strain | every command with `| head -0`, `> /dev/full` and `< /dev/null`; and odd arguments: `stix status extra`, `stix --version --help`, `stix setup node --hub` (no value), `--hub=` (empty), a 10 000-character argument, non-ASCII text: no crash, a clear line, the documented exit code |
 | MU-15 | Dashboard under strain | in tmux: resized 150x42 → 100x30 → 120x36 while running; 200 key presses as fast as tmux sends them; WireGuard down on the hub for two checks and back: the screen follows each size, shows HUB and then clears it, never freezes, and `q` quits |
 | MU-16 | A node renamed without new setup | `hostnamectl set-hostname` on a node, no setup: a new server appears under the new name if its key still works, the old name goes OFFLINE; the help's "Rename a server" steps then leave one entry |
-| MU-17 | The hub's disk full | **Filling a real disk: run only on a VM that holds nothing else, or with the owner's yes. Not on the current testbed VMs while they hold the other project's data.** The small file system of "How to run MU-17", below, may run on them; it passes only if it is removed afterwards. On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
+| MU-17 | The hub's disk full | **Never fill a disk of the four 26.04 VMs.** The small file system of "How to run MU-17", below, is preferred and may run on them; it passes only if it is removed afterwards. A really full root disk runs on `silly_2610` only, last, on a throwaway hub. On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
 | MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: every server keeps its real state, and one line `CLOCK <client>  this client's clock is 120 min ahead of/behind the hub's` appears; after the clock is put right it resolves |
 
 | MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB. With the hub's own file as the server file, the dashboard says `✖ unreadable`, and not `fresh`, for it in the Servers pane and the Hub box while its last good report is under 35 minutes old |
@@ -256,7 +256,7 @@ It passes only if, after that, `for d in /var/lib/stix /var/server-status /mnt/m
 - Mount over `/var/server-status`, not over `files/`: a report is first written beside `files/` and then moved in. `cp -a` onto a subfolder keeps the owners and modes sshd needs (`root:vitals` 750 on the folder, `vitals:vitals` 750 on `files/`); check them with `stat -c '%U:%G %a'`. The root of a new file system has neither, so don't mount it there directly.
 - What this misses: the hub's DISK line, which only reads `/` and `/home`, and whatever else a full root disk breaks outside these two folders (the journal, cron, sshd logins). Reports that nodes deliver during the second round are gone at the unmount; the next cycle brings new ones.
 
-Where the root disk isn't filled, the report records the hub's DISK line as **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). If the small file system wasn't run either, the rest of MU-17 is not run and not covered by the exception.
+The really full root disk, with the hub's DISK line, runs on `silly_2610` (`docs/test-bot.md`, "Destructive steps on `silly_2610`"); the report says it ran on 26.10.
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
@@ -272,7 +272,7 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-04 | A tool that never answers (`silly_server1`) | with a stand-in for `zpool` that hangs: the collector exits 0 within 60 s and delivers; the file has `probes_hung=zpool` and `zfs=unknown`, its other readings are as before, and it passes `check_vitals.sh`; the client shows `CHECK  sillyserver1  zpool did not answer in 20 s` (`! CHECK` on the dashboard), no ZFS line, exit 1; after a run without the stand-in it resolves |
 | AD-05 | A tool still stuck from an earlier run (`silly_server1`) | while the process noted in `/var/lib/stix/stuck.zpool` lives, the tool is not started and the file still has `probes_hung=zpool` and `zfs=unknown`; once it is gone, the next run starts the tool again, `probes_hung` is absent and the note is removed |
 | AD-06 | Quick tools are never called hung (`silly_server1`, one core) | `tests/probe_loop.sh 20000`, alone and beside a busy loop: `hung 0, wrong 0` both times |
-| AD-07 | A `/home` disk fills up (`silly_server2`) | **Held on every testbed VM** ("AD-07 is held", below). with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  sillyserver2  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
+| AD-07 | A `/home` disk fills up (`silly_2610`) | with a local file system of its own on `/home`: `home_pct` is `df`'s figure and no DISK line while there is room; at 90 % or more `DISK  silly2610  home disk N% full`, `✖ DISK` on the dashboard like the root disk's, and `home` as the subject in the log; with room again it resolves |
 | AD-08 | No `/home` disk (`silly_server1`) | no `home_pct` line in the file and no DISK line for it |
 | AD-09 | Wrong passwords (`silly_hub`, from `silly_client`) | five wrong passwords, three of them in one connection, raise the hub's `failed_logins` by 5; the client shows `LOGINS  sillyhub  N failed SSH logins in the last hour` |
 | AD-10 | Attempts with only a key (`silly_hub`, from `silly_client`) | each of three connections with a key the hub doesn't know raises `failed_logins` by 1 |
@@ -287,7 +287,7 @@ MISSING, CHECK, a `/home` disk of its own, the wider count of failed logins and 
 | AD-19 | An ignored HUP stays ignored (`silly_client`) | started with HUP ignored, as `nohup` does it: the dashboard goes on after HUP, and TERM ends it as in AD-16 |
 | AD-20 | A signal during `stix status` (`silly_client`) | TERM, HUP, INT and QUIT (from `kill`) and Ctrl-C, each while it copies: it ends within about a second and prints nothing itself, no `sftp` of the check is left, and the exit status is 143, 129, 130, 131 and 130; the cached reports and the problem log are as before, and the next `stix status` works as usual |
 
-**AD-07 is held on every testbed VM**, `silly_2610` too. A disk mounted over `/home` hides every user's home, which could disturb the other project's work, and hides the login user's ssh keys, so a tester could be locked out of a VM that has no backup. It runs only on a VM that holds nothing else and has console access, or with the owner's yes. Until then it is **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). The repository's tests cover the reading with made-up mount lists and a stand-in `df` (`tests/collector_test.sh`: when `/home` is a disk of its own, and the value) and the DISK line from a saved report (`src/status.rs`: the text, the 90 % limit and `home` as the subject). They fill no real disk.
+**AD-07 runs on `silly_2610` only**, with its console open from the VM host before the disk is mounted: a disk over `/home` hides every user's home and the ssh keys. It is never run on the four 26.04 VMs. The repository's tests also cover the reading with made-up mount lists and a stand-in `df` (`tests/collector_test.sh`) and the DISK line from a saved report (`src/status.rs`).
 
 A network `/home` is not tested: no machine here has one.
 
@@ -361,13 +361,13 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-22 | An ssh setting that keeps an account out (`silly_hub`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
 | DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
 | DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
-| DK-25 | A first desktop on a clean machine (a fresh VM, `silly_hub`, `silly_client`) | on a fresh install with stix just installed, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |
+| DK-25 | A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`) | with stix removed completely and just installed again, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |
 
 **Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
 
 **Not run:** a full `/var`, because the test VMs hold another project's data; the repository's tests cover only the message for a failed write, not a delivery to a full hub. A random comparison of settings files with 0.1.5: the repository's tests compare a fixed list of files.
 
-**DK-25 is held** until there is a clean VM: it is **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). DK-02 makes a desktop out of a server, which is not the same.
+**DK-25 runs on `silly_2610`** with stix removed completely (`docs/test-bot.md`, "Destructive steps on `silly_2610`"). DK-02 makes a desktop out of a server, which is not the same.
 
 **Gate:** DK-01 to DK-25 pass.
 

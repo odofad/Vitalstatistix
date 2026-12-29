@@ -1,10 +1,14 @@
 # Test Bot Instructions
 
-> **⚠ HOLD: no restore of the testbed VMs without the owner's explicit yes for that run.**
+> **⚠ HOLD: the four 26.04 VMs are never restored, and their disks are never filled.**
 >
-> The VMs hold another project's data. No `silly-restore`, no `virsh snapshot-revert`, no converting a `*_clean.qcow2` back, no other reset or reinstall of a VM. A yes covers one run; ask again for the next.
+> `silly_hub`, `silly_server1`, `silly_server2` and `silly_client` hold another project's data. No `silly-restore`, no `virsh snapshot-revert`, no converting a `*_clean.qcow2` back and no reinstall, on these or on `silly_2610`. No step fills one of their disks or mounts over `/home`.
 >
-> **Without a yes:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run"). A step that needs a clean machine (the first setup of a hub, node, client or desktop) is reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
+> **On the four:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run").
+>
+> **On `silly_2610` only**, which holds none of that data: stix may be removed completely and set up afresh, and the destructive steps may run ("Destructive steps on `silly_2610`"). It has no backup.
+>
+> What 26.10 can't prove, the first setup of a hub on 26.04 and phase 2 on clean 26.04 machines, is reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
 
 Step-by-step instructions for the test bot that runs the machine tests in `docs/test-plan.md`. Follow them in order, record exact output, and write one report per run.
 
@@ -17,8 +21,8 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 5. **Leave machines usable.** Back up any file you change (`<file>.bak-stixtest`), restore it in the clean-up step, and list everything you left behind in the report.
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
-8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
-9. **On the VM host, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. The VM host has other work too: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups is the one disk change that can be allowed, and only with the owner's yes for that run (the box at the top). No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `silly_2610`" says what may be done there), or needs a password you were not given.
+9. **On the VM host, touch only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. The console of `silly_2610` may be used for the steps that need it. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
@@ -34,13 +38,13 @@ ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
 
 The `ubuntu` user has passwordless sudo on every VM.
 
-A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node or a client, never as the hub. Reach it from the build machine, not with the key above:
+A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node, a desktop or a client; it is a hub only as the throwaway hub of "Destructive steps on `silly_2610`". Reach it from the build machine, not with the key above:
 
 ```bash
 ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
 ```
 
-It doesn't start by itself with its host. It has no clean backup, so no restore covers it: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
+It doesn't start by itself with its host. It holds none of the other project's data and has no clean backup: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
 
 **Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources. The README says how to add the archive with its key and the stable component; for the experimental one, ask. Take it out again when the round ends ("After every run"). Then:
 
@@ -53,7 +57,7 @@ Install only `stix` from there, no general upgrade. If `apt-cache policy` doesn'
 
 ## Before every run
 
-**1. Do not reset the VMs** (the box at the top). A round upgrades stix in place on the VMs as they are, so an earlier round's settings and history are still there: note anything a result may owe to them. Only with the owner's yes for this run: follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
+**1. Do not reset the VMs** (the box at the top). A round upgrades stix in place on the VMs as they are, so an earlier round's settings and history are still there: note anything a result may owe to them.
 
 **2. Note what each VM the run uses has, before changing it (on the VM).**
 
@@ -115,6 +119,74 @@ Put the installed stable version back on every VM the run used, in this order.
 Where the VM had a git build, build the noted commit again. Where it had no stix at all, leave what the run installed, say so in the report and ask the owner. After P6-01 the release it checked is the installed stable version: leave it.
 
 **What this leaves.** The program, collector and cron line of the old version. It is not a clean machine: a downgrade removes no data, so the settings, keys, `/var/lib/stix`, the problem log and the hub's files stay, and so does what the newer version added, such as the `vitals-desktops` account, its folder and its part of `stix.conf` on the hub. Say so in the report.
+
+## Destructive steps on `silly_2610`
+
+The only VM on which these may run. It has no backup, so each step says how to undo it, and nothing here restores, reverts or reinstalls a VM. Run them in this order:
+
+1. **The normal 26.10 steps first:** every step that names `silly_2610`, with AD-07 (D.7) after the others.
+2. **Then the first-time setups.**
+3. **Then a throwaway hub,** and on it, last of all, the full disk.
+
+Before 2 and 3, open the console of `silly_2610` from the VM host (`virsh -c qemu:///system console silly_2610`) and log in there; if you can't, don't run them. Check that `hostname -s` says `silly2610` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
+
+```bash
+sudo cp -an /etc/stix /root/stix-etc.before-destructive
+sudo cp -an /etc/default/stix /root/stix-default.before-destructive
+cp -an ~/.config/stix ~/stix-client.before-destructive      # where it is there
+```
+
+**Remove stix completely** (`silly_2610` only):
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get purge -y stix
+sudo rm -rf /usr/bin/stix /usr/lib/stix /etc/cron.d/stix /etc/default/stix /var/lib/stix /etc/stix
+rm -rf ~/.config/stix ~/.cache/stix ~/.local/state/stix
+```
+
+Then on `silly_hub`: `sudo stix hub forget silly2610 --server` (or `--desktop`, whichever it was). Where it has been the throwaway hub, remove that too:
+
+```bash
+sudo userdel -r vitals; sudo userdel -r vitals-desktops
+sudo rm -f /etc/ssh/sshd_config.d/stix.conf; sudo sshd -t && sudo systemctl reload ssh
+sudo rm -rf /var/server-status /var/desktop-status
+```
+
+**First-time setups.** Remove stix completely before each, install the version under test ("Testbed"), and report each as run on 26.10:
+
+- Before any setup: with the package, `/etc/default/stix` does not exist (package check 2); with a git build it is 0 bytes (P3-02).
+- P3-07 (3.7) and then P3-08 (3.8), on `silly_2610` in place of the server named there, `silly2610` in the names. 3.7 needs `root` there to have a key that the hub's `ubuntu` accepts ("Admin access", phase 3).
+- DK-25 (K.23).
+- P3-09 (3.9), as `ubuntu`, which needs the same kind of key.
+
+**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
+
+**The full disk (MU-17), last.** On the throwaway hub, with the console open, as a login there may fail while the disk is full. First leave a little room:
+
+```bash
+A=$(df --output=avail -B1 / | tail -n 1); sudo fallocate -l $((A - 300000000)) /var/tmp/stixtest-fill.0; df -P /
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; stix status; echo "rc=$?"
+```
+
+`df` shows 90 % or more and `stix status` lists `DISK  silly2610  root disk N% full`. Then fill the rest and run the collector:
+
+```bash
+sudo sh -c 'n=0; for s in 1GiB 100MiB 10MiB 1MiB 4KiB; do while n=$((n+1)) && fallocate -l $s /var/tmp/stixtest-fill.$n 2>/dev/null; do :; done; done'
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+```
+
+Pass as MU-17 says. **Undo at once, also after a failure:** `sudo rm -f /var/tmp/stixtest-fill.*; sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; stix status` (`rc=0`, no DISK line).
+
+**Put `silly_2610` back.** Remove stix completely, the hub part too. Then, where it had the package:
+
+```bash
+sudo NEEDRESTART_MODE=l apt-get update -qq && sudo NEEDRESTART_MODE=l apt-get install -y stix=V
+sudo rm -rf /etc/stix; sudo cp -a /root/stix-etc.before-destructive /etc/stix
+sudo cp -a /root/stix-default.before-destructive /etc/default/stix
+[ -d ~/stix-client.before-destructive ] && mkdir -p ~/.config && cp -a ~/stix-client.before-destructive ~/.config/stix
+```
+
+On `silly_hub`, `sudo stix hub add-key '<key>' node-silly2610` (`desktop-silly2610` if it was a desktop), where `<key>` is what `sudo cut -d' ' -f1,2 /etc/stix/node_key.pub` prints on `silly_2610`. Then run the collector there (only `rc=0`), check that `stix status` on `silly_client` lists it, and remove the three saved copies. Where it had a git build, build that commit again; where it had no stix, leave it removed. Either way say in the report what is not as before: packages that came along, and the journal.
 
 ## Phase 1 · Collector and file contract
 
@@ -215,7 +287,7 @@ Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures 
 
 Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
 
-This phase needs clean machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node. Without the owner's yes for a restore for this run (the box at the top), report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With it, restore, then on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
+This phase needs clean 26.04 machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node, and no VM may be restored. Report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With such machines: on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
 
 To copy public keys onto the hub, run these on the VM host once the keys exist (each adds one `restrict` line):
 
@@ -298,7 +370,7 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 
 Run only when asked, with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
 
-The first setups need clean machines: with the owner's yes for this run (the box at the top), restore and run every step. Without it, upgrade in place and run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. Report 3.3, 3.7, 3.8, 3.9 and the "0 bytes" part of 3.2 as **not run, accepted by the designer, needs a VM that holds nothing else**; in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
+No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. The first setups run on `silly_2610` ("Destructive steps on `silly_2610`"): 3.3 on the throwaway hub, 3.7 to 3.9 there. 3.3 on 26.04, and on 26.04 the "0 bytes" part of 3.2 on the hub, are **not run, accepted by the designer, needs a VM that holds nothing else**; in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
 
 **Toolchain (each VM):**
 
@@ -363,7 +435,7 @@ Pass when `rc=0`, the output says `stix.conf already in place`, and both checksu
 
 #### 3.5 · P3-05 · `sshd -t` failure is rolled back (`silly_hub`)
 
-Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` and report it. Restoring the hub from its clean backup needs the owner's yes (the box at the top).
+Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` and report it. The hub is not restored from its backup.
 
 ```bash
 sudo sh -c '
@@ -676,7 +748,7 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 | B.5 | SEC-08 | after a `sudo` command on `silly_server1` and a delivery, `sudo_recent` in its hub file holds `<user> <UTC time>` records and no `COMMAND`, no `/usr/bin` path |
 | B.6 | SEC-09 | for the record, on `silly_server1` (no pass or fail): whether `/usr/lib/update-notifier/apt-check` exists, `updates_available` in the file, and the output of `sudo smartctl --scan` and `sudo smartctl --scan-open` |
 
-**Part C · Fresh setup.** With the owner's yes for this run (the box at the top): restore all four VMs, build from the target commit, and run the phase 3 setup tests P3-01 to P3-14 as written (they now use the new paths). Without it: upgrade in place and run the steps that phase 3 lists for that case; the rest are **not run, accepted by the designer, needs a VM that holds nothing else**. Skip the 24-hour soak either way.
+**Part C · Fresh setup.** No VM is restored. Upgrade the four in place and run the steps that phase 3 lists for them; run the first setups on `silly_2610` as phase 3 says. Skip the 24-hour soak.
 
 Write `<YYYY-MM-DD>_security_<commit>/REPORT.md`, one column per part.
 
@@ -731,12 +803,9 @@ Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on t
 
 ## Release regression and misuse
 
-Run only when asked. **No restore without the owner's explicit yes for this run** (the box at the
-top). With it: restore all four VMs from the clean backups (`silly-restore`, then put back the build
-machine's key through the VM host; retry SSH for up to a minute after "started"). Without it: upgrade
-in place, and report the steps that need a clean machine as **not run, accepted by the designer, needs
-a VM that holds nothing else**. Either way, build the target commit from git with
-`scripts/install-from-git.sh` on all four.
+Run only when asked. No VM is restored (the box at the top): upgrade in place and build the target
+commit from git with `scripts/install-from-git.sh` on all four. What needs a clean machine or a full
+disk runs on `silly_2610` ("Destructive steps on `silly_2610`").
 
 **Part 1 · Regression.** Run, in order and without the 24-hour soak, the sections above:
 Phase 1 (collector), Phase 3 (setup from git), App health, Phase 4, the Security fix
@@ -761,11 +830,9 @@ exit code. Rules for this part:
   straight after (rmdir, chmod 640, `mv` back, restore the log from a copy taken first).
 - MU-17 and MU-18 change the hub's disk and the client's clock: undo them straight after,
   and check NTP is synchronized again.
-- MU-17: fill a real disk only on a VM that holds nothing else, or with the owner's yes; never on the
-  current testbed VMs while they hold the other project's data. The small file system in "How to run
-  MU-17" (`docs/test-plan.md`) may run on them, and it passes only if it is removed afterwards. Report
-  the hub's DISK line on a full root disk as **not run, accepted by the designer, needs a VM that holds
-  nothing else**.
+- MU-17: never fill a disk of the four 26.04 VMs. The small file system in "How to run MU-17"
+  (`docs/test-plan.md`) is preferred and may run on them; it passes only if it is removed
+  afterwards. A really full root disk runs on `silly_2610` only, last ("Destructive steps on `silly_2610`").
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.
 
 Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then Part 2
@@ -774,7 +841,7 @@ user.
 
 ## Additions after 0.1.4
 
-Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; after a restore that the owner allowed, join it again as in 3.8.
+Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; if it is not a node of the hub, join it as in 3.8.
 
 Use `st` and `plog` from phase 4 on `silly_client`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
 
@@ -867,11 +934,11 @@ kill $B
 
 Pass when both last lines start `20000 calls: hung 0, wrong 0`. Record the `slow` and `longest` figures; beside the busy loop a slow call is not a failure.
 
-#### D.7 · AD-07 · A `/home` disk fills up (`silly_server2`)
+#### D.7 · AD-07 · A `/home` disk fills up (`silly_2610`)
 
-> **Held on every testbed VM, `silly_2610` too.** A disk mounted over `/home` hides every user's home, which could disturb the other project's work, and hides the login user's ssh keys, so you could be locked out of a VM that has no backup. Run it only on a VM that holds nothing else and has console access, or with the owner's yes. Otherwise skip the whole step and report it as **not run, accepted by the designer, needs a VM that holds nothing else**.
+> **On `silly_2610` only**, never on the four 26.04 VMs: a disk mounted over `/home` hides every user's home and ssh keys. Before the first command, open its console from the VM host and log in there ("Destructive steps on `silly_2610`"): while it is mounted, that may be the only way in. If you can't, don't run the step and report it as **not run**, with that reason. `silly_2610` is a node of `silly_hub` for it.
 
-The disk is a file, mounted over `/home`. Your key is copied first, or no new login would work while it is mounted. Run each block in one session. `/etc/fstab` stays as it is, so a restart undoes the mount.
+The disk is a file, mounted over `/home`. Your key is copied first, or no new login would work while it is mounted. Run each block in one session. `/etc/fstab` stays as it is, so a restart (`sudo reboot`, from the console if need be) undoes the mount.
 
 ```bash
 cd /; I=/var/tmp/stixtest-home.img; M=$(mktemp -d)
@@ -881,9 +948,9 @@ sudo mount -o loop $I /home
 deliver; df -P /home
 ```
 
-On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/sillyserver2.vitals`. On `silly_client`: `st`. Then on `silly_server2`: `sudo fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `sudo rm /home/stixtest-fill; deliver`, and `st; plog`.
+On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/silly2610.vitals`. On `silly_client`: `st`. Then on `silly_2610`: `sudo fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `sudo rm /home/stixtest-fill; deliver`, and `st; plog`.
 
-Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  sillyserver2  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
+Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  silly2610  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
 
 **Put back:** `cd /; sudo umount /home && rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. The old contents are there again and the file has no `home_pct` line.
 
@@ -2059,11 +2126,9 @@ sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; delive
 
 Pass when the first `deliver` prints only `rc=0` and the hub's file is new; setup prints `Warning: two STIX_ROLE lines in /etc/default/stix; the last is used`, `rc=0` (setup writes the file anew, which is why it is put back); and the last `deliver` gives `rc=0`.
 
-#### K.23 · DK-25 · A first desktop on a clean machine (a fresh VM, `silly_hub`, `silly_client`)
+#### K.23 · DK-25 · A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`)
 
-> **Held until there is a clean VM.** None of the testbed VMs will do: report it as **not run, accepted by the designer, needs a VM that holds nothing else**. Don't remove stix's settings from a used VM to stand in for one.
-
-The new VM runs a fresh Ubuntu 26.04 or 26.10, has joined the testbed's network and has a name that the hub doesn't know; `H` is its `hostname -s`. The hub is set up. Note the desktop count of `std` on `silly_client` first. Install the version under test on the new VM ("Testbed"), then on it:
+One of the first-time setups of "Destructive steps on `silly_2610`": never on the four 26.04 VMs. The new VM below is `silly_2610` with stix removed completely and forgotten on the hub, and `H` is `silly2610`. The hub is `silly_hub`, set up. Note the desktop count of `std` on `silly_client` first. Install the version under test ("Testbed"), then on `silly_2610`:
 
 ```bash
 ls /etc/default/stix /etc/stix
@@ -2073,7 +2138,7 @@ cat /etc/default/stix; sudo stat -c '%n %a' /etc/stix/node_key /etc/stix/known_h
 
 Run the printed `sudo stix hub add-key '...' desktop-H` line on `silly_hub`, then on the new VM `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, on `silly_hub` `sudo ls /var/server-status/files /var/desktop-status/files`, and on `silly_client` `std; st`.
 
-Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST=10.77.0.1`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `silly_hub` `sudo stix hub forget H --desktop`.
+Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST=10.77.0.1`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `silly_hub` `sudo stix hub forget H --desktop`; `silly_2610` itself is put back at the end of "Destructive steps on `silly_2610`".
 
 Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
@@ -2120,7 +2185,8 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 ## Commit
 - silly_hub: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
 - silly_server1: ...
-- Restore: <none, stix upgraded in place | the owner's yes and the time it was restored and checked>
+- Restore: none; stix upgraded in place
+- Destructive steps on silly_2610: <which ran, and what is not as before>
 - stix before the run, and put back: <version per VM>
 
 ## Results
