@@ -107,6 +107,26 @@ fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     if let Some(e) = &app.error {
         return failure(app, w, &capital(e), None, "F1 says under Troubleshooting what to do. r checks again.");
     }
+    let mut lines = hub_itself(app, w);
+    lines.extend(app.log_error.iter().flat_map(|e| bad_log(e, w)));
+    lines
+}
+
+/// A check that did its work, but for the problem log.
+pub fn bad_log(error: &str, w: usize) -> Vec<Line<'static>> {
+    let room = w.saturating_sub(2 + marks::WIDTH);
+    let below = " ".repeat(1 + marks::WIDTH);
+    let said = wrap(&format!("The check is done, but stix {error}"), room, REASON_ROWS).into_iter().enumerate();
+    let said = said.map(|(i, text)| {
+        let text = if i == 0 { Mark::Look.with(&text) } else { Mark::Look.goes_on(&text) };
+        Line::from(vec![Span::raw(" "), text])
+    });
+    let help = wrap("F1 says under Troubleshooting what to do.", room, REASON_ROWS);
+    said.chain(help.into_iter().map(|text| Line::from(quiet(&format!("{below}{text}"))))).collect()
+}
+
+/// What there is to say about the hub.
+fn hub_itself(app: &App, w: usize) -> Vec<Line<'static>> {
     if let Some(first) = app.waiting() {
         let checking = Mark::Now.with(&format!("checking {} …", app.hub));
         return vec![match first {

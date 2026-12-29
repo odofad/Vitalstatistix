@@ -350,9 +350,13 @@ SMART - a drive says it is failing, or warns, or was failing and is gone
   be, such as its temperature, often in its own words after it. Look at its cooling and its power.
   "a drive that was failing is gone": the server doesn't see that drive any more; its page says when it
   was last seen. If you didn't take it out, look at its cable and its power, or replace it. This ends
-  when the drive is back and well, when a new one is there, or after 30 days. If you took it out for
-  good, end it on the server with `sudo rm /var/lib/stix/answered.smart`. A failing drive that no
-  longer answers stays "a drive reports a SMART failure"; that file ends it too.
+  when the drive is back and well, when a new one is there, or after 30 days. Each failing drive needs
+  a new one of its own: when one larger drive replaces two, one line stays. If the drive was replaced
+  or removed on purpose, this ends it, on that server:
+    sudo /usr/lib/stix/collect_vitals.sh --forget-drives
+  It says what it forgot. A drive that is still there and failing stays a problem, also when it gives
+  no answer any more. After the update from 0.1.5 this line can be there when all drives are fine: that
+  version saw a failing drive and didn't note which. If you know that it was replaced, end it like that.
 
 DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),

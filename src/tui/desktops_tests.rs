@@ -299,6 +299,30 @@ fn a_new_client_and_a_silent_desktop_with_a_full_disk() {
     assert!(s.contains("Root disk       ✖ 95 %") && !s.contains("no problems"), "{s}");
 }
 
+/// The check worked, and says so; only the problem log didn't.
+#[test]
+fn a_bad_problem_log_is_no_failed_check() {
+    let mut a = sample_with_desktops();
+    let why = "could not read the problem log: /home/x/.local/state/stix/problems.log is a folder; move it away";
+    a.log_error = Some(why.into());
+    for page in ['1', '2'] {
+        press(&mut a, &[KeyCode::Char(page)]);
+        for (w, h) in SIZES {
+            let s = screen(&a, w, h);
+            assert!(s.contains("! The check is done, but stix could not read the "), "{s}");
+            assert!(s.contains("✓ checked ") && s.contains("● hub reachable"), "{s}");
+            assert!(!s.contains("check failed") && !s.contains("still shown"), "{s}");
+        }
+    }
+    let found =
+        Desktops { log_error: Some(crate::error::Error::new(crate::error::ErrorKind::Io, why)), ..sample_desktops() };
+    a.log_error = None;
+    a.set_desktops(&found);
+    assert!(screen(&a, 120, 36).contains("! The check is done, but stix could not read"));
+    a.set_desktops(&sample_desktops());
+    assert!(!screen(&a, 120, 36).contains("The check is done"), "it is over");
+}
+
 /// Nobody has said that all is well: no tick, and no "nothing needs attention".
 #[test]
 fn before_any_desktop_has_reported() {

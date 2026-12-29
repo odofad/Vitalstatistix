@@ -74,8 +74,10 @@ WEB_FILE_MAX=65536
 APP_READ_SECONDS=5
 SMART_MAX_AGE_MIN=1440
 HISTORY_FILE_MAX=1000000
-DRIVE_GONE_MAX=$((30 * 24 * 3600))
+DRIVE_GONE_DAYS=30
 SMART_WORDS_MAX=40
+# How long --forget-drives waits for a run that is busy.
+FORGET_WAIT_SECONDS=60
 # Every probe's tool is stopped after this many seconds, and killed PROBE_GRACE seconds later
 # if it ignores that. The client's text names the seconds: PROBE_SECONDS in
 # src/status/rules.rs, to be changed together. A tool that hangs would otherwise hold up this run and every later one.
@@ -442,7 +444,6 @@ those_answered() {
 
 # Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
 # because an admin can remove a mark. Only stix writes that file, so whatever else is there is left alone.
-# A kept SMART result of `warning` means that a drive was failing, and not which one: `?` stands for it.
 answered_before() {
   local reading samples="$STATE_DIR/history"
   ! has_answered history || return 0
@@ -461,10 +462,6 @@ answered_before() {
       }
       END { for (key in newest) if (newest[key] ~ /^([0-9]+|healthy|not_healthy|banned [0-9]+)$/) print key }
     ' "$samples" 2>/dev/null)
-  if ! has_answered smart && [ -f "$STATE_DIR/smart" ] && [ ! -L "$STATE_DIR/smart" ] \
-    && [ "$(head -c 100 "$STATE_DIR/smart" 2>/dev/null)" = warning ]; then
-    those_answered smart "$(printf -- '-\tfailed %s\t?' "$(date -u -r "$STATE_DIR/smart" +%F)")"
-  fi
   answered history
 }
 
@@ -714,86 +711,133 @@ drive_names() { # LINKS ARGUMENT...
 
 # What is known of the drives, on stdin, -> what that means for the server. Lines with tabs; first those of
 # answered.smart, each behind an `m`:
-#   SINCE STATE NAME...    a drive by all its names. SINCE: `-` while it is listed, else when it was first missed.
-#                          STATE: `ok` or `failed DAY` by its last verdict, with the last day it was listed, or
-#                          `seen` when it never gave one. The name `?` is one that an older stix saw failing.
+#   round NUMBER DAY       the last round, and the day of it. Rounds are counted, because a clock can be wrong.
+#   CAME MISSED DAYS STATE NAME...    a drive by all its names.
+#     CAME    the round in which it was new here; 0 when it isn't new any more, because it stands for another one
+#     MISSED  `-` while it is listed, else the first round without it
+#     DAYS    on how many days a round has missed it
+#     STATE   `ok`, or `failed SINCE DAY` by its last verdict: the round in which that began, and the last day it was
+#             listed; `out SINCE DAY` for a failing one with another in its place; without a verdict ever `none`, when
+#             it said that it has no SMART, `odd` when it said a word that isn't known, or `seen`
+#   The name `?` is a drive that was failing, and nobody knows which.
 # then those of this round, each behind a `d`: VERDICT NAME... with a verdict of parse_smart_health, or `hung`.
 # Prints the result, whether to `keep` it for the day or `ask` again in the next run, and the new lines.
 #
-# A failing drive often gets worse: it gives no answer, loses its links, or is gone. So only a verdict ends what
-# it said last. A drive that isn't known and has no answer, when a failing one is missing, is taken for that one.
-# One that is gone is remembered for DRIVE_GONE_MAX seconds, and a new drive that gives a verdict replaces it.
+# Every failing drive that isn't listed must be accounted for by a drive of its own: one that is new since the
+# failing began, and has given a verdict. Until then it is gone, for DRIVE_GONE_DAYS at most. But a drive often
+# gives no answer and loses its links before it is gone. So one without a lasting name, that came when a failing
+# one went and never gave a verdict, is taken for that one.
 judge_drives() {
-  awk -F'\t' -v now="$EPOCHSECONDS" -v today="$(date -u +%F)" -v max="$DRIVE_GONE_MAX" '
+  awk -F'\t' -v today="$(date -u +%F)" -v max="$DRIVE_GONE_DAYS" '
     function add(d, name) { if (!(name in owner)) { owner[name] = d; names[d] = names[d] "\t" name } }
-    function missed(s) { return s ~ /^[0-9]+$/ && s + 0 <= now + 0 ? s : now }
-    function recent(s) { return now - s <= max }
-    function failing(d) { return state[d] ~ /^failed/ }
+    function told(d) { return state[d] == "ok" || state[d] == "failed" }
+    function away(d) { return !(d in here) && !(d in dropped) }
+    # Whether a drive went when `c` came, so that perhaps only its name changed: a known good one, or one that
+    # never answered. Of a failing one without a name, those of the first round may be it.
+    function went(d, c) {
+      return away(d) && missed[d] == came[c] && (state[d] == "ok" || state[d] ~ /^(odd|seen)$/ && !(lost && came[d] <= since[lost]))
+    }
 
+    $1 == "m" && $2 == "round" { round = $3 + 0; last = $4; next }
     $1 == "m" {
-      if ($2 !~ /^(-|[0-9]+)$/ || $3 !~ /^(ok|seen|failed [0-9-]+)$/ || $4 == "") next
-      if ($4 == "?") { old = 1; old_since = $2; old_state = $3; next }
-      n++; since[n] = $2; state[n] = $3
-      if ($3 != "seen") told = 1
-      for (i = 4; i <= NF; i++) add(n, $i)
+      if ($2 !~ /^[0-9]+$/ || $3 !~ /^(-|[0-9]+)$/ || $5 !~ /^(ok|none|odd|seen|(failed|out) [0-9]+ [0-9-]+)$/ || $6 == "") next
+      n++; came[n] = $2 + 0; missed[n] = $3; days[n] = $4 + 0
+      split($5, word, " "); state[n] = word[1]; since[n] = word[2] + 0; day[n] = word[3]
+      if ($6 == "?") { names[n] = "\t?"; lost = n } else for (i = 6; i <= NF; i++) add(n, $i)
     }
     $1 == "d" {
       d = 0
       for (i = 3; i <= NF && !d; i++) if ($i in owner) d = owner[$i]
-      if (!d) { d = ++n; state[d] = "seen"; unknown[d] = 1 }
+      if (!d) { d = ++n; state[d] = "seen"; came[d] = round + 1; missed[d] = "-" }
       for (i = 3; i <= NF; i++) add(d, $i)
-      here[d] = 1; since[d] = "-"; listed++
-      if ($2 == "ok" || $2 == "failed" || $2 ~ /^warns/) {
-        answers++
-        if (state[d] == "seen") replaced = 1
-        state[d] = $2 == "failed" ? "failed " today : "ok"
-        if ($2 == "failed") fails = 1
-        else if ($2 == "ok") healthy = 1
+      if (state[d] == "out") state[d] = "failed"
+      if (missed[d] != "-" && !told(d)) came[d] = round + 1
+      here[d] = 1; missed[d] = "-"; days[d] = 0; nameless[d] = $3 ~ /^\//
+      if ($2 == "failed") {
+        # The first verdict of a drive that was there then: this is the one without a name.
+        if (lost && !told(d) && came[d] <= since[lost]) dropped[lost] = 1
+        if (state[d] != "failed") since[d] = round + 1
+        state[d] = "failed"; day[d] = today; fails = 1
+      } else if ($2 == "ok" || $2 ~ /^warns/) {
+        state[d] = "ok"
+        if ($2 == "ok") healthy = 1
         else if (warns == "" || warns == "warns") warns = $2
-        next
+      } else if (state[d] == "failed") {
+        fails = ask = 1; day[d] = today
+      } else {
+        if ($2 == "hung" || $2 == "unclear" || $2 == "" && state[d] ~ /^(ok|odd)$/) ask = 1
+        if (state[d] != "ok") state[d] = $2 == "none" ? "none" : $2 == "unclear" || state[d] == "odd" ? "odd" : "seen"
       }
-      if (failing(d)) { remembered = 1; state[d] = "failed " today; next }
-      if ($2 == "hung" || $2 == "unclear" || $2 == "" && state[d] == "ok") ask = 1
-      if ($2 == "unclear") state[d] = "ok"
-      if (d in unknown) nameless[d] = $3 ~ /^\//
     }
     END {
-      for (d = 1; d <= n; d++) if (!(d in here) && failing(d))
-        for (c in nameless) if (since[d] == "-" || nameless[c]) {
-          here[d] = taken[c] = remembered = 1; since[d] = "-"; state[d] = "failed " today
-        }
-      if (old && !fails && !(listed && answers == listed) && !(told && replaced)) {
-        old_since = missed(old_since)
-        if (recent(old_since)) { remembered = 1; lines = old_since "\t" old_state "\t?\n" }
+      round++
+      for (d = 1; d <= n; d++) if (away(d)) {
+        if (missed[d] == "-") missed[d] = round
+        if (last != today && ++days[d] > max) dropped[d] = 1
       }
-      for (d = 1; d <= n; d++) {
-        if (d in taken) continue
-        if (!(d in here)) {
-          since[d] = missed(since[d])
-          if (!recent(since[d])) continue
-          if (failing(d) && replaced) state[d] = "ok"
-          if (failing(d) && substr(state[d], 8) > gone) gone = substr(state[d], 8)
-        }
-        lines = lines since[d] "\t" state[d] names[d] "\n"
+      # One that only changed its name is not new.
+      for (c = 1; c <= n; c++) while ((c in here) && told(c) && came[c]) {
+        old = 0
+        for (d = 1; d <= n; d++) if (went(d, c) && (!old || state[d] == "ok")) old = d
+        if (!old) break
+        dropped[old] = 1; came[c] = state[old] == "ok" ? 0 : came[old]
       }
-      if (remembered) ask = 1
-      if (fails || remembered) print "warning"
+      # The failing ones that are not listed. Those that began last come first: for them the fewest are new enough.
+      while (1) {
+        f = 0
+        for (d = 1; d <= n; d++) if (away(d) && state[d] == "failed" && !(d in judged) && (!f || since[d] > since[f])) f = d
+        if (!f) break
+        judged[f] = 1; other = maybe = silent = 0
+        for (c = 1; c <= n; c++) if (c in here) {
+          if (told(c)) { if (came[c] > since[f]) other = c }
+          else if (came[c] >= missed[f]) {
+            if (nameless[c] || f == lost) maybe = 1
+            if (state[c] != "none") silent = 1
+          }
+        }
+        if (maybe) { fails = ask = 1; day[f] = today; if (f != lost) days[f] = 0 }
+        else if (other && !silent) { came[other] = 0; if (f == lost) dropped[f] = 1; else state[f] = "out" }
+        else if (day[f] > gone) gone = day[f]
+      }
+      if (fails) print "warning"
       else if (ask) print "unknown"
       else if (gone != "") print "warning\tgone " gone
       else if (warns != "") print "warning\t" warns
       else if (healthy) print "healthy"
       else print "not_present"
       print ask ? "ask" : "keep"
-      printf "%s", lines
+      print "round\t" round "\t" today
+      for (d = 1; d <= n; d++) if (!(d in dropped))
+        print came[d] "\t" missed[d] "\t" days[d] "\t" state[d] (state[d] ~ /^(failed|out)$/ ? " " since[d] " " day[d] : "") names[d]
     }'
 }
 
 # Whether every drive of a round, as `judge_drives` reads them, was listed the last time too.
 same_drives() {
   awk -F'\t' '
-    $1 == "m" && $2 == "-" { for (i = 4; i <= NF; i++) known[$i] }
+    $1 == "m" && $3 == "-" { for (i = 6; i <= NF; i++) known[$i] }
     $1 == "d" { found = 0; for (i = 3; i <= NF; i++) if ($i in known) found = 1; if (!found) other = 1 }
     END { exit other }'
+}
+
+# The lines of answered.smart, on stdin, without the failing drives that are gone. Before them, for each of those a
+# line `forgot`, or `maybe NAME` when that drive is listed, has no lasting name and never answered: it stays. And for
+# each other one that never answered `silent NAME`, when one is forgotten that has no name.
+without_gone() {
+  awk -F'\t' '
+    { line[NR] = $0 }
+    $1 == "round" { next }
+    $2 == "-" && $4 ~ /^(none|odd|seen)$/ { came[$5] = $1; quiet[$5] = $4 }
+    $2 != "-" && $4 ~ /^failed / { gone[NR] = $2; if ($5 == "?") lost = 1 }
+    END {
+      for (i in gone) {
+        name = ""
+        for (c in came) if (c ~ /^\// && came[c] + 0 >= gone[i] + 0 && line[i] !~ /\t\?$/) name = c
+        if (name != "") { print "maybe " name; delete gone[i] } else print "forgot"
+      }
+      if (lost) for (c in quiet) if (quiet[c] != "none") print "silent " c
+      for (i = 1; i <= NR; i++) if (!(i in gone)) print line[i]
+    }'
 }
 
 # Old history block on stdin -> the same samples one step older, at most
@@ -1174,7 +1218,7 @@ judged_failed() {
 # `unknown`, unless a drive that answered has failed, or one that doesn't was failing, and that result is not
 # kept: the next run asks again. So does an error from a drive that has given a verdict before. One that never
 # did may have none to give, whatever the error says, and the others decide. `answered.smart` holds the drives
-# (see judge_drives). Without that file, as after an upgrade, the kept result doesn't count.
+# (see judge_drives). Without it, as after an upgrade, the kept result doesn't count (see drive_marks).
 #
 # `warning` has a second line when no drive is failing: `warns` and the words of a drive that warns, or `gone` and
 # the last day of one that was failing. While one is gone each run looks whether another drive is there.
@@ -1183,11 +1227,13 @@ probe_smart() {
   local -a args names
   command -v smartctl >/dev/null 2>&1 || { echo not_present; return; }
   is_root || { echo unknown; return; }
-  seen=$(marks smart | sed 's/^/m\t/')
-  if has_answered smart && [[ "$seen" != *$'\t?'* ]] && [ -f "$result" ] \
-    && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
+  seen=$(drive_marks | sed 's/^/m\t/')
+  if marked_drives && [ -f "$result" ] && [ -z "$(find "$result" -mmin +"$SMART_MAX_AGE_MIN" 2>/dev/null)" ]; then
     kept=$(head -n 2 "$result")
-    [[ "$kept" == *$'\ngone '* ]] || { printf '%s\n' "$kept"; return; }
+    if [[ "$kept" != *$'\ngone '* ]]; then
+      [[ "$seen" == *$'\t?'* ]] || { printf '%s\n' "$kept"; return; }
+      kept=""
+    fi
   fi
   drives=$(MUST_SUCCEED=1 run smartctl --scan) || { no_answer smart smartctl; echo unknown; return; }
   drives=$(sed 's/#.*//; /^[ \t]*$/d' <<<"$drives")
@@ -1212,6 +1258,57 @@ probe_smart() {
   [ "$verdict" != unknown ] || no_answer smart smartctl
   [ "${names[1]}" != keep ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
   printf '%s\n' "$verdict"
+}
+
+# Whether answered.smart holds what judge_drives wrote.
+marked_drives() { grep -qE $'^round\t[0-9]+\t' <<<"$(marks smart)"; }
+
+# What it holds. Without that, a kept result of `warning` means that a drive was failing, and not which one: `?`
+# stands for it, since the round that comes now. So it is after an upgrade from a version that didn't note the
+# drives, and when the file was damaged or deleted.
+drive_marks() {
+  local result="$STATE_DIR/smart" kept day
+  if marked_drives; then marks smart; return; fi
+  if [ -L "$result" ] || [ ! -f "$result" ]; then return 0; fi
+  kept=$(head -c 100 "$result" 2>/dev/null) || return 0
+  case "$kept" in
+    warning|warning$'\ngone '*) ;;
+    *) return 0 ;;
+  esac
+  day="${kept#warning}"; day="${day#$'\ngone '}"
+  [[ "$day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || day=$(date -u -r "$result" +%F)
+  printf '0\t0\t0\tfailed 1 %s\t?\n' "$day"
+}
+
+# `--forget-drives`: the way to end "a drive that was failing is gone", by an admin who replaced it or took it out.
+# One that is listed is not forgotten. The kept result goes first: with it alone the drive would be back (see
+# drive_marks), and without it the next run asks the drives.
+forget_drives() {
+  local lines said name forgot=0
+  is_root || die "run it as root: sudo $0 --forget-drives"
+  [ -d "$STATE_DIR" ] || { echo "No drive is noted here."; return; }
+  exec 9>"$LOCK_FILE"
+  flock -w "$FORGET_WAIT_SECONDS" 9 || die "another run is busy; try again in a minute"
+  lines=$(drive_marks | without_gone)
+  said=$(grep -E '^(forgot$|maybe |silent )' <<<"$lines" || true)
+  lines=$(grep -vE '^(forgot$|maybe |silent )' <<<"$lines" || true)
+  forgot=$(grep -c '^forgot$' <<<"$said" || true)
+  if [ "$forgot" -gt 0 ]; then
+    rm -f "$STATE_DIR/smart" 2>/dev/null || die "can't remove $STATE_DIR/smart; nothing was forgotten"
+    those_answered smart "$lines"
+    [ "$(marks smart)" = "$(sort -u <<<"$lines" | sed '/^$/d')" ] || die "can't write $STATE_DIR/answered.smart; nothing was forgotten"
+    echo "Forgot $forgot failing drive$([ "$forgot" -eq 1 ] || echo s) that this machine doesn't see any more. The next report says so."
+  else
+    echo "Nothing to forget: no failing drive is gone."
+  fi
+  while read -r said name; do
+    case "$name" in /*) ;; *) name="$DRIVE_LINKS/$name" ;; esac
+    case "$said" in
+      maybe) echo "$name gives no answer and may be the drive that was failing, so that stays a problem: sudo smartctl -H $name" ;;
+      silent) echo "$name gives no answer. If it was the failing one, look at it: sudo smartctl -H $name" ;;
+    esac
+  done <<<"$said"
+  if grep -qE $'^[0-9]+\t-\t[0-9]+\tfailed ' <<<"$lines"; then echo "A drive that is here is failing. That stays a problem."; fi
 }
 
 # The drives of a --scan as a round without verdicts.
@@ -2533,6 +2630,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     --check-web-list) check_list web_list web_list_faults "$WEB_LIST" ;;
     --check-ignored-units) check_list unit_list unit_list_faults "$UNIT_LIST" ;;
     --settings) say_settings ;;
+    --forget-drives) forget_drives ;;
     *) main "$@" ;;
   esac
 fi
