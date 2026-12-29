@@ -47,7 +47,7 @@ The file is the only interface between the collector and the client, so it is fr
 | Key | Format | Example |
 | --- | --- | --- |
 | schema | format version | `1` |
-| hostname | short hostname | `dl385` |
+| hostname | short hostname | `store01` |
 | timestamp | UTC ISO | `2026-12-17T17:30:00Z` |
 | load, nproc | 1-min load average, core count | `0.42`, `4` |
 | load\_pct | load ÷ cores × 100 (was `cpu_pct`) | `11` |
@@ -57,7 +57,7 @@ The file is the only interface between the collector and the client, so it is fr
 | ips | space-separated, `wg*` address first, or `unknown` | `10.8.0.12 192.168.1.50` |
 | zfs | `healthy`, `not_healthy`, `not_present`, `unknown` | `healthy` |
 | failed\_units | space-separated, `none`, or `unknown` when `systemctl` fails or prints something else than a list | `none` |
-| last\_login | `user` + UTC ISO, or `none`; from `last`, or where that isn't installed (stock 26.04 and 26.10) from the journal: logind's new sessions, on the console, a desktop or over SSH, and sshd's accepted logins; the accounts stix and syncstix use don't count; `unknown` when neither can be read, or `journalctl` fails and gave no login. On a desktop first the last person at the login screen (see Collector) | `odofad 2026-12-17T12:22:00Z` |
+| last\_login | `user` + UTC ISO, or `none`; from `last`, or where that isn't installed (stock 26.04 and 26.10) from the journal: logind's new sessions, on the console, a desktop or over SSH, and sshd's accepted logins; the accounts stix and syncstix use don't count; `unknown` when neither can be read, or `journalctl` fails and gave no login. On a desktop first the last person at the login screen (see Collector) | `admin 2026-12-17T12:22:00Z` |
 | last\_login\_via | optional, only from a desktop: `ssh` when `last_login` is a login over SSH, because there is no record of one at the login screen; the client writes "over ssh" after it | `ssh` |
 | failed\_units\_ignored | space-separated names of a desktop's failed units that its own list ignores; none of them is in `failed_units`; only when there are any; optional | `cups.service` |
 | failed\_logins | failed SSH logins in the last 60 min: every wrong password (also when the right one follows), and 1 for a connection that named a user and ended without a login or a wrong password, such as one with only a wrong key or a user who doesn’t exist; not a port scan. Only lines from a process of root’s. Never less than 0.1.4 counted, with one exception: at sshd’s `LogLevel VERBOSE`, keys refused before one that fits no longer count. `unknown` when the journal can’t be read | `0` |
