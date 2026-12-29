@@ -1,5 +1,11 @@
 # Test Bot Instructions
 
+> **⚠ HOLD: no restore of the testbed VMs without the owner's explicit yes for that run.**
+>
+> The VMs hold another project's data. No `silly-restore`, no `virsh snapshot-revert`, no converting a `*_clean.qcow2` back, no other reset or reinstall of a VM. A yes covers one run; ask again for the next.
+>
+> **Without a yes:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run"). A step that needs a clean machine (the first setup of a hub, node, client or desktop) is reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
+
 Step-by-step instructions for the test bot that runs the machine tests in `docs/test-plan.md`. Follow them in order, record exact output, and write one report per run.
 
 ## Rules
@@ -12,7 +18,7 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
-9. **On the VM host, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. The VM host has other work too: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+9. **On the VM host, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. The VM host has other work too: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups is the one disk change that can be allowed, and only with the owner's yes for that run (the box at the top). No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
@@ -34,9 +40,9 @@ A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by th
 ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
 ```
 
-It doesn't start by itself with its host. It has no clean backup and is not part of the reset below: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
+It doesn't start by itself with its host. It has no clean backup, so no restore covers it: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
 
-**Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources. The README says how to add the archive with its key and the stable component; for the experimental one, ask. A reset takes it away again, so add it after the reset. Then:
+**Packages of stix.** Most phases build stix from git. A test of the package installs it from the experimental component of the owner's archive, added beside the stable one in the VM's package sources. The README says how to add the archive with its key and the stable component; for the experimental one, ask. Take it out again when the round ends ("After every run"). Then:
 
 ```bash
 sudo NEEDRESTART_MODE=l apt-get update -qq; apt-cache policy stix      # which version, from which component
@@ -47,9 +53,22 @@ Install only `stix` from there, no general upgrade. If `apt-cache policy` doesn'
 
 ## Before every run
 
-**1. Reset the VMs (on the VM host).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
+**1. Do not reset the VMs** (the box at the top). A round upgrades stix in place on the VMs as they are, so an earlier round's settings and history are still there: note anything a result may owe to them. Only with the owner's yes for this run: follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
 
-**2. Check the network (on the VM host).**
+**2. Note what each VM the run uses has, before changing it (on the VM).**
+
+```bash
+dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' stix; stix --version
+sudo NEEDRESTART_MODE=l apt-get update -qq; apt-cache madison stix
+[ -f /etc/default/stix ] && sudo cp -an /etc/default/stix ~/stix-default.before-round
+[ -f ~/.config/stix/config ] && cp -an ~/.config/stix/config ~/stix-config.before-round
+```
+
+Write the version in the report. If the installed package version isn't in the `madison` list, it couldn't be put back: ask the owner before upgrading. If a `before-round` file is there already, an earlier round didn't finish: ask before going on.
+
+Then upgrade in place. A round that tests the package installs it over what is there ("Testbed"). A round that builds from git can't build over the package (`install-from-git.sh` refuses): first `sudo NEEDRESTART_MODE=l apt-get remove -y stix`, which keeps the settings. Never `purge`, never `autoremove`.
+
+**3. Check the network (on the VM host).**
 
 ```bash
 virsh -c qemu:///system list --all
@@ -58,7 +77,7 @@ ssh -i $K ubuntu@192.168.122.10 'for i in 2 3 4; do ping -c2 -W2 10.77.0.$i; don
 
 Every ping must answer. If one does not, run `sudo systemctl restart wg-quick@wg0` on that VM once, then report if it still fails.
 
-**3. Prepare each VM the run uses (on the VM).**
+**4. Prepare each VM the run uses (on the VM).**
 
 ```bash
 lsb_release -ds; uname -r; hostname -s; date -Is
@@ -79,11 +98,29 @@ F=/var/server-status/files/$H.vitals
 run() { sudo bash scripts/collect_vitals.sh; echo "rc=$?"; }
 ```
 
+## After every run
+
+Put the installed stable version back on every VM the run used, in this order.
+
+1. Put the client's config back (`cp -a ~/stix-config.before-round ~/.config/stix/config`): 0.1.5 and older don't start with a `desktop_user=` or `expect_desktop=` line. A node that the run made a desktop is made a node again first ("After DK-22"): they don't know that role.
+2. Where the VM had the package, with `V` the version noted before the run:
+
+   ```bash
+   sudo NEEDRESTART_MODE=l apt-get update -qq
+   sudo NEEDRESTART_MODE=l apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold stix=V; stix --version
+   ```
+
+3. Put back `/etc/default/stix` where the run changed it (`sudo cp -a ~/stix-default.before-round /etc/default/stix`), take out the experimental component that the run added, run the collector once (`sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, expect only `rc=0`) and `stix status` on the client. Then remove the two `before-round` files.
+
+Where the VM had a git build, build the noted commit again. Where it had no stix at all, leave what the run installed, say so in the report and ask the owner. After P6-01 the release it checked is the installed stable version: leave it.
+
+**What this leaves.** The program, collector and cron line of the old version. It is not a clean machine: a downgrade removes no data, so the settings, keys, `/var/lib/stix`, the problem log and the hub's files stay, and so does what the newer version added, such as the `vitals-desktops` account, its folder and its part of `stix.conf` on the hub. Say so in the report.
+
 ## Phase 1 · Collector and file contract
 
 Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). Each VM acts as its own hub in this phase.
 
-**Set up (once per machine):**
+**Set up (once per machine):** on a machine that is set up already, cron delivers every 10 minutes between your runs; where one lands in a step, run the step again.
 
 ```bash
 [ -f /etc/default/stix ] && sudo cp -a /etc/default/stix /etc/default/stix.bak-stixtest
@@ -178,7 +215,7 @@ Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures 
 
 Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
 
-Start from reset VMs ("Before every run"), then on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
+This phase needs clean machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node. Without the owner's yes for a restore for this run (the box at the top), report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With it, restore, then on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
 
 To copy public keys onto the hub, run these on the VM host once the keys exist (each adds one `restrict` line):
 
@@ -259,7 +296,9 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 
 ## Phase 3 · Setup commands, built from git
 
-Run only when asked. Start from reset VMs ("Before every run"), with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
+Run only when asked, with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
+
+The first setups need clean machines: with the owner's yes for this run (the box at the top), restore and run every step. Without it, upgrade in place and run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. Report 3.3, 3.7, 3.8, 3.9 and the "0 bytes" part of 3.2 as **not run, accepted by the designer, needs a VM that holds nothing else**; in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
 
 **Toolchain (each VM):**
 
@@ -269,12 +308,12 @@ sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc
 
 On `silly_client` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
 
-**Admin access for the SSH steps (on the VM host).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys, and the next reset removes them.
+**Admin access for the SSH steps (on the VM host).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys. A key that is there already is used, never overwritten. When the round ends, remove only the lines this run added to the hub's `~/.ssh/authorized_keys`, and list the keys that were made in the report.
 
 ```bash
 K=~/.ssh/silly_vms_ed25519
-ssh -i $K ubuntu@192.168.122.11 'sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519 <<<y >/dev/null; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
-ssh -i $K ubuntu@192.168.122.13 'ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 <<<y >/dev/null; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
+ssh -i $K ubuntu@192.168.122.11 'sudo test -f /root/.ssh/id_ed25519 || sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
+ssh -i $K ubuntu@192.168.122.13 'test -f ~/.ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
 ```
 
 #### 3.1 · P3-01 · Rust checks (`silly_client`)
@@ -324,7 +363,7 @@ Pass when `rc=0`, the output says `stix.conf already in place`, and both checksu
 
 #### 3.5 · P3-05 · `sshd -t` failure is rolled back (`silly_hub`)
 
-Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` or restore the hub from its clean backup, and report it.
+Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` and report it. Restoring the hub from its clean backup needs the owner's yes (the box at the top).
 
 ```bash
 sudo sh -c '
@@ -637,13 +676,13 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 | B.5 | SEC-08 | after a `sudo` command on `silly_server1` and a delivery, `sudo_recent` in its hub file holds `<user> <UTC time>` records and no `COMMAND`, no `/usr/bin` path |
 | B.6 | SEC-09 | for the record, on `silly_server1` (no pass or fail): whether `/usr/lib/update-notifier/apt-check` exists, `updates_available` in the file, and the output of `sudo smartctl --scan` and `sudo smartctl --scan-open` |
 
-**Part C · Fresh setup.** Reset all four VMs ("Before every run"), build from the target commit, and run the phase 3 setup tests P3-01 to P3-14 as written (they now use the new paths). Skip the 24-hour soak.
+**Part C · Fresh setup.** With the owner's yes for this run (the box at the top): restore all four VMs, build from the target commit, and run the phase 3 setup tests P3-01 to P3-14 as written (they now use the new paths). Without it: upgrade in place and run the steps that phase 3 lists for that case; the rest are **not run, accepted by the designer, needs a VM that holds nothing else**. Skip the 24-hour soak either way.
 
 Write `<YYYY-MM-DD>_security_<commit>/REPORT.md`, one column per part.
 
 ## Phase 5 · Dashboard
 
-Run only when asked. No reset: start from the fresh setup the security retest left (all four VMs at the phase 3 state, cron running). Rebuild `silly_client`, `silly_server1` and `silly_server2` from the target commit with `scripts/install-from-git.sh` (the build now downloads ratatui's crates, so the VMs need internet); the hub keeps its install. On `silly_client`, `sudo NEEDRESTART_MODE=l apt-get install -y tmux`.
+Run only when asked. No reset: start from the setup the security retest left (all four VMs at the phase 3 state, cron running). Rebuild `silly_client`, `silly_server1` and `silly_server2` from the target commit with `scripts/install-from-git.sh` (the build now downloads ratatui's crates, so the VMs need internet); the hub keeps its install. On `silly_client`, `sudo NEEDRESTART_MODE=l apt-get install -y tmux`.
 
 Drive the dashboard in tmux on `silly_client` and read it as text:
 
@@ -692,9 +731,12 @@ Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on t
 
 ## Release regression and misuse
 
-Run only when asked. Reset all four VMs from the clean backups (`silly-restore`, then put
-back the build machine's key through the VM host; retry SSH for up to a minute after "started"). Build
-the target commit from git with `scripts/install-from-git.sh` on all four.
+Run only when asked. **No restore without the owner's explicit yes for this run** (the box at the
+top). With it: restore all four VMs from the clean backups (`silly-restore`, then put back the build
+machine's key through the VM host; retry SSH for up to a minute after "started"). Without it: upgrade
+in place, and report the steps that need a clean machine as **not run, accepted by the designer, needs
+a VM that holds nothing else**. Either way, build the target commit from git with
+`scripts/install-from-git.sh` on all four.
 
 **Part 1 · Regression.** Run, in order and without the 24-hour soak, the sections above:
 Phase 1 (collector), Phase 3 (setup from git), App health, Phase 4, the Security fix
@@ -709,7 +751,7 @@ exit code. Rules for this part:
 
 - Look for crashes everywhere: `echo rc=$?` after every command, and search all output for
   `panicked` and `rc=101`.
-- Put every machine right after each test (the documented fix, or a restore) and say how.
+- Put every machine right after each test (the documented fix, or the saved file put back) and say how.
 - MU-09: check `/tmp/pwned` on the node afterwards; it must not exist. For the unknown role and for
   the directory, judge the message of `setup node` on three points, each on its own: it names the
   file, it says what is wrong, it says what to do next. One that is missing is a FAIL.
@@ -719,10 +761,11 @@ exit code. Rules for this part:
   straight after (rmdir, chmod 640, `mv` back, restore the log from a copy taken first).
 - MU-17 and MU-18 change the hub's disk and the client's clock: undo them straight after,
   and check NTP is synchronized again.
-- MU-17's fill of the hub's root disk: run only on a VM that holds nothing else, or with the
-  owner's yes. Never on the current testbed VMs while they hold the other project's data. Use the
-  small file system in "How to run MU-17" (`docs/test-plan.md`), and list what is not run as
-  **not run**, with that reason.
+- MU-17: fill a real disk only on a VM that holds nothing else, or with the owner's yes; never on the
+  current testbed VMs while they hold the other project's data. The small file system in "How to run
+  MU-17" (`docs/test-plan.md`) may run on them, and it passes only if it is removed afterwards. Report
+  the hub's DISK line on a full root disk as **not run, accepted by the designer, needs a VM that holds
+  nothing else**.
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.
 
 Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then Part 2
@@ -731,7 +774,7 @@ user.
 
 ## Additions after 0.1.4
 
-Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; after a reset of the hub, join it again as in 3.8.
+Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; after a restore that the owner allowed, join it again as in 3.8.
 
 Use `st` and `plog` from phase 4 on `silly_client`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
 
@@ -2000,7 +2043,7 @@ sudo NEEDRESTART_MODE=l apt-get install -y --allow-downgrades -o Dpkg::Options::
 
 On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log > ~/stixtest-before; cat ~/stixtest-before`. Wait 11 minutes. Then on both: `sudo NEEDRESTART_MODE=l apt-get install -y -o Dpkg::Options::=--force-confold stix="$NEW"; stix --version`. On `silly_server1`: `deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log | diff ~/stixtest-before - && echo same`.
 
-Pass when `deliver` gives `rc=0` and nothing else, with a new file on the hub; both `st` list `UNIT  sillyserver1  stix-fail.service failed`, `rc=1`; `diff` prints only `same`, so there is the one `appeared` line with its first time and no `resolved`; and the dashboard's SINCE says that time. **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`; on `silly_client` `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm ~/stixtest-before`. Note that both VMs keep the package.
+Pass when `deliver` gives `rc=0` and nothing else, with a new file on the hub; both `st` list `UNIT  sillyserver1  stix-fail.service failed`, `rc=1`; `diff` prints only `same`, so there is the one `appeared` line with its first time and no `resolved`; and the dashboard's SINCE says that time. **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`; on `silly_client` `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm ~/stixtest-before`. Both VMs keep the package until "After every run".
 
 #### K.22 · DK-24 · A settings file with more lines in it (`silly_server1`)
 
@@ -2059,7 +2102,8 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 ## Commit
 - silly_hub: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
 - silly_server1: ...
-- Clean backups restored and checked: <yes, time>
+- Restore: <none, stix upgraded in place | the owner's yes and the time it was restored and checked>
+- stix before the run, and put back: <version per VM>
 
 ## Results
 | ID | Test | silly_hub | silly_server1 |
@@ -2078,7 +2122,7 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 <file list and the check_vitals.sh output>
 
 ## Left on the machines
-<users, folders, files, keys, config changes still in place on each VM; the next run restores the clean backups>
+<users, folders, files, keys, config changes still in place on each VM; the next run finds them there>
 ```
 
-Mark a test **PASS**, **FAIL**, **SKIP** (with the reason, e.g. "no ZFS on this machine") or **PENDING** (phase 3's soak, until it ends). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional.
+Mark a test **PASS**, **FAIL**, **SKIP** (with the reason, e.g. "no ZFS on this machine") or **PENDING** (phase 3's soak, until it ends). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional. What is **not run** under the named exception (`docs/test-plan.md`) is written with exactly those words and does not hold the gate.
