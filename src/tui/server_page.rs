@@ -312,7 +312,9 @@ fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
     l.extend(row("Failed units", units, w));
     l.extend(row("SMART", smart, w));
     if v.drive_gone(0).is_some() {
-        l.extend(way_out(w));
+        l.extend(way_out("if the drive was replaced or removed on purpose:", w));
+    } else if v.drive_unsure(0).is_some() {
+        l.extend(way_out("if no listed drive is failing:", w));
     }
     l.extend(row("Updates", vec![last, says(key::UPDATES_AVAILABLE)], w));
     if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
@@ -321,11 +323,10 @@ fn health(app: &App, v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'stat
     l
 }
 
-/// How to end what a drive left behind that somebody took out. The command stands there whole or not at all.
-fn way_out(w: usize) -> Vec<Line<'static>> {
+/// How to end what a drive left behind that somebody took out, and when to. The command stands there whole or not at all.
+fn way_out(when: &str, w: usize) -> Vec<Line<'static>> {
     const COMMAND: &str = "sudo /usr/lib/stix/collect_vitals.sh --forget-drives";
-    const WHEN: &str = "if the drive was replaced or removed on purpose:";
-    let lines = if width(COMMAND) + 2 <= w { [WHEN, COMMAND] } else { [WHEN, "F1 says under SMART how to end it"] };
+    let lines = if width(COMMAND) + 2 <= w { [when, COMMAND] } else { [when, "F1 says under SMART how to end it"] };
     lines.iter().map(|text| Line::from(quiet(&format!(" {text}")))).collect()
 }
 
@@ -334,6 +335,7 @@ fn drives(app: &App, v: &Vitals) -> Vec<Part> {
     let (says, more) = match (v.drive_gone(0), v.drive_warning(0)) {
         (Some(day), _) => (status::DRIVE_GONE, day.map(|t| format!("last seen {}", app.local.day(t)))),
         (None, Some(words)) => (status::DRIVE_WARNS, Some(words.to_string()).filter(|w| !w.is_empty())),
+        (None, None) if v.drive_unsure(0) == Some(false) => (status::DRIVE_UNSURE, None),
         (None, None) => return vec![vec![words::says(key::SMART, v.get(key::SMART))]],
     };
     [vec![Mark::Look.with(says)]].into_iter().chain(more.map(|m| vec![plain(&m)])).collect()
