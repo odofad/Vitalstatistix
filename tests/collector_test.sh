@@ -1176,6 +1176,53 @@ check "forget: a run is busy" "collect_vitals: another run is busy; try again in
 exec 8>&-
 check "forget: a run was busy: nothing was forgotten" "$gone" "$(now_smart)"
 
+# --- a full state folder ---
+# A limit on the size of files stands in for it, because a really full one needs root: a file can be made there
+# and removed, and nothing can be written to it.
+# full COMMAND...: what it prints and says with that limit.
+full() { (trap '' XFSZ; ulimit -f 0; "$@") 2>&1; }
+two_silent() { HUNG_FILE="$hang/hung" no_answer zfs zpool; HUNG_FILE="$hang/hung" no_answer smart smartctl; }
+echo old > "$hang/hung"
+check "full: notes" ", notes gone" "$(full two_silent), notes $([ -e "$hang/hung" ] && echo there || echo gone)"
+check "full: no notes" "" "$(HUNG_FILE="$hang/hung" full no_answer zfs zpool; ls "$hang/hung" 2>/dev/null)"
+stub smartctl 'sleep 60'; : > "$hang/hung"
+check "full: a probe that hangs" "unknown, notes gone" "$(LIMIT=1 full probe smart), notes $([ -e "$hang/hung" ] && echo there || echo gone)"
+rm -f "$hang"/stuck.*
+echo x > "$hang/list"
+check "full: a list with a fault" "" "$(STATE_DIR="$hang" full note_list "$hang/list" some_list cat 'bad|1|x')"
+check "full: a list with a fault: nothing is left" "" "$(cd "$hang" && ls -d out.* some_list 2>/dev/null)"
+rm "$hang/list"
+# Marks that fit in part: those that were there stay, whole.
+before=$'round\t1\t2026-01-01\n1\t-\t0\tok\tONE'
+printf '%s\n' "$before" > "$hang/answered.smart"
+check "full after 1 KB: the marks are as before" "failed, $before" "$(
+  (trap '' XFSZ; ulimit -f 1; STATE_DIR="$hang"; those_answered smart "$(seq 1000)" && echo written || echo failed) 2>&1), $(cat "$hang/answered.smart")"
+check "full after 1 KB: nothing else is left" "" "$(ls "$hang/answered.smart.tmp" 2>/dev/null)"
+state() { (cd "$hang" && head -n 99 smart answered.smart 2>&1); }
+new_server ONE=ok TWO=ok; disks ONE=ok TWO=fails; touch -d '2 days ago' "$hang/smart"; before=$(state)
+check "full: a drive begins to fail" "warning" "$(full now_smart)"
+check "full: a drive begins to fail: all is as before" "$before" "$(state)"
+check "full: it still fails when there is room" "warning" "$(now_smart)"
+disks ONE=ok
+check "full: and then it is gone" "$gone" "$(next_day)"
+new_server ONE=ok TWO=fails; disks ONE=ok; touch -d '2 days ago' "$hang/smart"
+check "full: a failing drive is gone" "$gone" "$(full now_smart)"
+check "full: a failing drive is gone, and there is room" "$gone" "$(now_smart)"
+before=$(state)
+full_disk() { [ "$1" != -f ] || shift; case "$*" in *--output=avail*) printf 'Avail Inodes IFree\n0 9 9\n' ;; *) command df "$@" ;; esac; }
+stub df "$(declare -f full_disk | sed 's/^full_disk ()/full_disk()/; s/command df/exec \/usr\/bin\/df/'); full_disk \"\$@\""
+# shellcheck disable=SC2030,SC2031  # each with its own PATH
+full_forget() { (is_root() { true; }; PATH="$hang:$PATH" DRIVE_LINKS="$hang/links" STATE_DIR="$hang" LOCK_FILE="$hang/lock" FORGET_WAIT_SECONDS=1; forget_drives); }
+no_room="collect_vitals: can't write $hang/answered.smart: disk full; nothing was forgotten"
+check "full: forget" "$no_room" "$(full full_forget)"
+check "full: forget: all is as before" "$before" "$(state)"
+rm "$hang/df"
+# There is room for the marks and not for the result: a folder in the way of its new file.
+new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; disks ONE=ok TWO=fails; mkdir "$hang/smart.tmp"
+check "the result can't be kept" "warning" "$(now_smart 2>&1)"
+check "the result can't be kept: an older one is no answer in the next run" "warning" "$(now_smart 2>&1)"
+rmdir "$hang/smart.tmp"
+
 # --- random histories (tests/drive_histories.awk) ---
 # histories SEED N [upgraded]: how often the report looks well while a failing drive is unaccounted for.
 histories() {

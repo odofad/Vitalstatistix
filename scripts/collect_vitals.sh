@@ -407,9 +407,14 @@ run() {
   local rc=0 name="${TOOL_NAME:-${1##*/}}"
   guarded "$name" "${TOOL_SUBJECT:-}" "$PROBE_SECONDS" "$@" || rc=$?
   # Not when the file is gone: this can be a tool that nobody waited for, after the run.
-  [ "$OUTCOME" != hung ] || [ ! -e "$HUNG_FILE" ] || printf '%s\n' "$name" >> "$HUNG_FILE" || true
+  [ "$OUTCOME" != hung ] || note "$name"
   [ -z "$OUTCOME" ] && [ "$rc" -ne 137 ] && { [ -z "${MUST_SUCCEED:-}" ] || [ "$rc" -eq 0 ]; }
 }
+
+# note LINE: adds it to the run's notes, if there are any. Notes that can't be written, as on a full disk, go:
+# without them the report doesn't say which probes failed, and with half of them it would say too little.
+# The run itself tells of the disk.
+note() { [ ! -e "$HUNG_FILE" ] || { printf '%s\n' "$1" >> "$HUNG_FILE"; } 2>/dev/null || rm -f "$HUNG_FILE" 2>/dev/null || true; }
 
 # no_answer READING TOOL [THERE]: notes that TOOL was asked for READING and gave none, for probes_failed.
 # An `unknown` that isn't noted means that there was nothing to ask. THERE is empty where the tool is
@@ -417,7 +422,7 @@ run() {
 no_answer() {
   [ -e "$HUNG_FILE" ] || return 0
   if [ -z "${3-yes}" ] && ! grep -qxF -e "$2" "$HUNG_FILE"; then return 0; fi
-  printf '%s:%s\n' "$1" "$2" >> "$HUNG_FILE" || true
+  note "$1:$2"
 }
 
 # Whether the tool of READING has ever given a value here: then there is something to check on this machine,
@@ -434,12 +439,13 @@ marks() {
 # one_answered READING ID: whether this is one of those lines. It never leaves this machine.
 one_answered() { grep -qxF -e "$2" <<<"$(marks "$1")"; }
 # those_answered READING LINES: these lines and no others from now on. Written only when that changes something,
-# and anything else in the place of the file goes.
+# and anything else in the place of the file goes. Fails when they can't be written; then the file is as it was.
 those_answered() {
   local file="$STATE_DIR/answered.$1" lines
   lines=$(sort -u <<<"$2" | sed '/^$/d')
   if [ -f "$file" ] && [ ! -L "$file" ] && [ "$(marks "$1")" = "$lines" ]; then return 0; fi
-  { rm -f "$file.tmp" && printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -fT "$file.tmp" "$file"; } 2>/dev/null || true
+  { rm -f "$file.tmp" && printf '%s' "${lines:+$lines$'\n'}" > "$file.tmp" && mv -fT "$file.tmp" "$file"; } 2>/dev/null \
+    || { rm -f "$file.tmp" 2>/dev/null || true; return 1; }
 }
 
 # Once, after an upgrade from a version that didn't keep this: the newest value in the samples counts. Once,
@@ -1046,7 +1052,7 @@ nvidia_use() { # LINES
   done
   if [ -n "$best" ] || has_answered gpu_util; then
     [ -n "$there" ] || known+=$(marks gpu_util)
-    those_answered gpu_util "$known"
+    those_answered gpu_util "$known" || true
   fi
   [ -n "$lost" ] || echo "${best:-$mute}"
 }
@@ -1253,10 +1259,14 @@ probe_smart() {
     round+=$'\n'"d"$'\t'"$verdict"$(printf '\t%s' "${names[@]}")
   done <<<"$drives"
   mapfile -t names < <(printf '%s\n' "$seen$round" | judge_drives)
-  those_answered smart "$(printf '%s\n' "${names[@]:2}")"
   verdict="${names[0]/$'\t'/$'\n'}"
   [ "$verdict" != unknown ] || no_answer smart smartctl
-  [ "${names[1]}" != keep ] || { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; }
+  # The result only with its marks: without those of a failing drive, nobody would miss it later. And no older
+  # result beside newer marks, where the new one can't be written: then the next run asks again.
+  if those_answered smart "$(printf '%s\n' "${names[@]:2}")" && [ "${names[1]}" = keep ]; then
+    { printf '%s\n' "$verdict" > "$result.tmp" && mv -f "$result.tmp" "$result"; } 2>/dev/null \
+      || rm -f "$result.tmp" "$result" 2>/dev/null || true
+  fi
   printf '%s\n' "$verdict"
 }
 
@@ -1281,8 +1291,8 @@ drive_marks() {
 }
 
 # `--forget-drives`: the way to end "a drive that was failing is gone", by an admin who replaced it or took it out.
-# One that is listed is not forgotten. The kept result goes first: with it alone the drive would be back (see
-# drive_marks), and without it the next run asks the drives.
+# One that is listed is not forgotten. The marks come first: where they can't be written, as on a full disk, all
+# stays as it was. Then the kept result goes, so that the next run asks the drives.
 forget_drives() {
   local lines said name forgot=0
   is_root || die "run it as root: sudo $0 --forget-drives"
@@ -1294,9 +1304,9 @@ forget_drives() {
   lines=$(grep -vE '^(forgot$|maybe |silent )' <<<"$lines" || true)
   forgot=$(grep -c '^forgot$' <<<"$said" || true)
   if [ "$forgot" -gt 0 ]; then
-    rm -f "$STATE_DIR/smart" 2>/dev/null || die "can't remove $STATE_DIR/smart; nothing was forgotten"
-    those_answered smart "$lines"
-    [ "$(marks smart)" = "$(sort -u <<<"$lines" | sed '/^$/d')" ] || die "can't write $STATE_DIR/answered.smart; nothing was forgotten"
+    those_answered smart "$lines" \
+      || die "can't write $STATE_DIR/answered.smart: $(write_reason "$STATE_DIR"); nothing was forgotten"
+    rm -f "$STATE_DIR/smart" 2>/dev/null || die "can't remove $STATE_DIR/smart; the problem stays until that file is gone"
     echo "Forgot $forgot failing drive$([ "$forgot" -eq 1 ] || echo s) that this machine doesn't see any more. The next report says so."
   else
     echo "Nothing to forget: no failing drive is gone."
@@ -1487,7 +1497,7 @@ probe_apps() {
   [ -e "$APPS_DIR" ] || return 0
   if ! trusted "$(file_facts "$APPS_DIR")" directory; then
     kv apps_dir unsafe
-    [ ! -e "$HUNG_FILE" ] || echo apps_dir >> "$HUNG_FILE" || true
+    note apps_dir
     return 0
   fi
   for reg in "$APPS_DIR"/*; do
@@ -1503,7 +1513,7 @@ probe_apps() {
     fi
     state="${line%%$'\t'*}"
     records="${line#*$'\t'}"
-    [ "$state" != unknown ] || [ ! -e "$HUNG_FILE" ] || echo "$key" >> "$HUNG_FILE" || true
+    [ "$state" != unknown ] || note "$key"
     kv "$key" "$state"
     kv "${key}_problems" "$records"
   done
@@ -2068,7 +2078,7 @@ note_list() {
   if [ -f "$file" ] && [ ! -L "$file" ]; then IFS= read -r last < "$file" || true; fi
   [ "$now" != "$last" ] || return 0
   tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 0
-  if ! printf '%s\n' "$now" > "$tmp" || ! mv -fT "$tmp" "$file"; then rm -f "$tmp"; return 0; fi
+  { printf '%s\n' "$now" > "$tmp" && mv -fT "$tmp" "$file"; } 2>/dev/null || { rm -f "$tmp"; return 0; }
   faults=$(printf '%s\n' "$4" | "$3" | awk 'NR <= 5 { out = out (NR > 1 ? "; " : "") $0 } END { if (NR > 5) out = out "; and " NR - 5 " more"; print out }')
   [ -z "$faults" ] || web_run journal 2 systemd-cat -t stix -p warning printf '%s\n' "$list: $faults" > /dev/null || true
 }
@@ -2527,7 +2537,8 @@ main() {
   exec 9>"$LOCK_FILE"
   flock -n 9 || exit 0
 
-  mkdir -p "$STATE_DIR" && chmod 700 "$STATE_DIR"
+  mkdir -p "$STATE_DIR" 2>/dev/null || die "can't make $STATE_DIR: $(write_reason "${STATE_DIR%/*}")"
+  chmod 700 "$STATE_DIR"
   # Left by a run that was killed; the lock says that none is busy now.
   # A folder with such a name is no reason to stop.
   # The settings are good, so what `refuse` told of them is over.
