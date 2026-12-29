@@ -719,6 +719,10 @@ exit code. Rules for this part:
   straight after (rmdir, chmod 640, `mv` back, restore the log from a copy taken first).
 - MU-17 and MU-18 change the hub's disk and the client's clock: undo them straight after,
   and check NTP is synchronized again.
+- MU-17's fill of the hub's root disk: run only on a VM that holds nothing else, or with the
+  owner's yes. Never on the current testbed VMs while they hold the other project's data. Use the
+  small file system in "How to run MU-17" (`docs/test-plan.md`), and list what is not run as
+  **not run**, with that reason.
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.
 
 Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then Part 2
