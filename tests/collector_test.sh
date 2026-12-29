@@ -28,12 +28,29 @@ check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/ap
   "$(kv sudo_recent $'a COMMAND=/usr/bin/apt\nb\x07')"
 
 # --- disk_reason (a full disk gives one plain line, not bash's "printf: write error") ---
-check "disk full: no blocks" "disk full" "$(printf ' Avail Inodes IFree\n     0 655360 600000\n' | disk_reason)"
-check "disk full: a few KB left" "disk full" "$(printf ' Avail Inodes IFree\n     4 655360 600000\n' | disk_reason)"
-check "disk full: no inodes" "disk full" "$(printf ' Avail Inodes IFree\n 90000 655360      0\n' | disk_reason)"
-check "space left" "write error" "$(printf ' Avail Inodes IFree\n 90000 655360 600000\n' | disk_reason)"
-check "no inode counts (btrfs) with space" "write error" "$(printf ' Avail Inodes IFree\n 90000      0      0\n' | disk_reason)"
-check "no df output" "write error" "$(printf '' | disk_reason)"
+check "disk full: no blocks" "disk full" "$(disk_reason <<<'0 4096 655360 600000')"
+check "disk full: a few KB left" "disk full" "$(disk_reason <<<'1 4096 655360 600000')"
+check "disk full: just under 64 KB" "disk full" "$(disk_reason <<<'127 512 655360 600000')"
+check "64 KB left" "write error" "$(disk_reason <<<'128 512 655360 600000')"
+check "disk full: no inodes" "disk full" "$(disk_reason <<<'90000 4096 655360 0')"
+check "space left" "write error" "$(disk_reason <<<'90000 4096 655360 600000')"
+check "no inode counts (btrfs) with space" "write error" "$(disk_reason <<<'90000 4096 0 0')"
+check "no answer about the disk" "write error" "$(disk_reason < /dev/null)"
+check "an odd answer about the disk" "write error" "$(disk_reason <<<'0 ? 0 0')"
+
+# --- parse_used (df's percentage) ---
+used() { parse_used <<<"$1" || echo none; }
+check "used: rounded up" 43 "$(used '13683406 7833829 7829733')"
+check "used: exactly" 25 "$(used '100 75 75')"
+check "used: a little is one percent" 1 "$(used '1000000 999999 999999')"
+check "used: root's share counts as neither" 53 "$(used '100 52 43')"
+check "used: nothing left but root's share" 100 "$(used '100 5 0')"
+check "used: nothing" 0 "$(used '100 100 95')"
+check "used: overdrawn" "100 100" "$(used '100 5 -3') $(used '100 5 18446744073709551613')"
+check "used: no blocks" none "$(used '0 0 0')"
+check "used: more digits than bash can count" "52 100" \
+  "$(used '18446744073709551614 9000000000000000000 9000000000000000000') $(used '18446744073709551614 5 0')"
+for odd in "" "100" "100 5" "100 5 5 5" "? 5 5" "100 -5 5" "10 50 5" "10 11 5"; do check "used: odd: $odd" none "$(used "$odd")"; done
 
 # --- one_line (scp's own error makes no second stderr line) ---
 check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
@@ -563,6 +580,8 @@ rm -rf "$T"
 # Open to others: as root, a health file and the tools that read it are opened as nobody.
 hang=$(mktemp -d); chmod 755 "$hang"
 stub() { printf '#!/bin/sh\n%s\n' "$2" > "$hang/$1"; chmod 755 "$hang/$1"; }
+# A stand-in for `stat -f` alone, which asks about a file system. No reading may use df, so that never answers.
+stub_statfs() { stub stat "[ \"\$1\" = -f ] || exec '$(type -P stat)' \"\$@\"; $1"; stub df 'sleep 60'; }
 # probe NAME: its value with the stubs, as root. The limit is long, so that a busy machine
 # never cuts off an answer. LIMIT is 1 where nothing is to answer, and 4 where one tool hangs
 # and another answers, or leaves a trace first.
@@ -666,15 +685,15 @@ for sig in TERM KILL HUP; do
     "$(quick probe failed_units), named $(HUNG_FILE="$hang/hung" probes_hung), $(cat "$hang/signalled")"
 done
 rm "$hang/hung"; stub systemctl 'echo a.service failed; sleep 60'
-# A write that fails while df hangs: the reason is less exact, but the run ends.
-stub df 'sleep 60'
+# A write that fails while the disk gives no answer: the reason is less exact, but the run ends.
+stub_statfs 'sleep 60'
 # shellcheck disable=SC2031
-check "a reason for a failed write without df" "write error" "$(PATH="$hang:$PATH" PROBE_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang" quick write_reason /tmp)"
+check "a reason for a failed write without an answer" "write error" "$(PATH="$hang:$PATH" PROBE_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang" quick write_reason /tmp)"
 # shellcheck disable=SC2016  # quick runs it
-check "the last words of a run without df" "collect_vitals: can't write /tmp/x: write error" "$(quick eval '(
+check "the last words of a run without an answer" "collect_vitals: can't write /tmp/x: write error" "$(quick eval '(
   PATH="$hang:$PATH" PROBE_SECONDS=1 PROBE_GRACE=1 STATE_DIR="$hang/none" HUNG_FILE="" WRITING=/tmp/x
   exec 3>&1; trap on_exit EXIT; exit 1)')"
-rm "$hang/df"
+rm "$hang/stat"
 # The shell that waits is killed while the tool can't be: what is left holds none of its
 # caller's files, such as cron's pipe.
 check "nobody keeps the caller's stderr" "closed" "$(
@@ -750,33 +769,49 @@ bash -c 'sleep 2 & echo $! > "$1"; exec sleep 60' sh "$hang/zombie.pid" & holder
 sleep 4  # it ends only once bash, which would collect it, has become `sleep`
 check "start time: a zombie is gone" "Z, " "$(awk '{ print $3 }' "/proc/$(cat "$hang/zombie.pid")/stat"), $(started "$(cat "$hang/zombie.pid")")"
 kill "$holder"
-stub df 'echo x; echo "/dev/a 1 1 1 42% /"; sleep 60'
+stub_statfs 'echo "100 58 58"; sleep 60'
 check "hung tool: root_pct" unknown "$(LIMIT=1 quick probe root_pct)"
-stub df 'echo Filesystem; echo "/dev/a 1 1 1 42% /"'
+stub_statfs 'echo "100 58 58"'
 check "root_pct" 42 "$(probe root_pct)"
+stub_statfs 'echo "100 58 58"; exit 1'; check "root_pct: an error after an answer" 42 "$(probe root_pct)"
+rm "$hang/stat"
+# With the machine's own stat, and a df that hangs. Of the disks that df can name, the number is df's. Something else
+# may write there meanwhile, so df is asked before and after.
+real_df=$(type -P df)
+as_df() { "$real_df" -P "$1" 2>/dev/null | awk 'NR == 2 { sub(/%/, "", $5); print $5 }'; }
+check "root_pct: a df that hangs doesn't matter" "a number" "$(quick probe root_pct | sed -E 's/^[0-9]+$/a number/')"
+while read -r place; do
+  before=$(as_df "$place")
+  # shellcheck disable=SC2031  # PATH is for this call only
+  found=$(PATH="$hang:$PATH" PROBE_SECONDS=20 STATE_DIR="$hang" used_pct "$place" root_pct)
+  after=$(as_df "$place")
+  case "$before" in ''|-) before=unknown after=unknown ;; esac
+  case "$found" in "$before"|"$after") found="as df" ;; esac
+  check "used_pct $place" "as df" "$found"
+done < <(printf '%s\n' / /dev/shm "$hang"; awk '$1 ~ /^\/dev\// && $2 !~ /\\/ && $3 !~ /^fuse/ { print $2 }' /proc/mounts | head -n 20)
 # /home: a value only when it is a local file system of its own. Mount lists as the kernel
 # writes them, with optional fields before the dash.
 root_mount='26 1 8:2 / / rw,relatime shared:1 - ext4 /dev/sda2 rw'
-# home_is MOUNT_LINES [FSTAB_LINES]: the value, and what df was asked for.
+# home_is MOUNT_LINES [FSTAB_LINES]: the value, and what was asked.
 home_is() (
   printf '%s\n' "$1" > "$hang/mountinfo"; printf '%s\n' "${2:-}" > "$hang/fstab"; rm -f "$hang/calls"
   echo "$(MOUNTINFO="$hang/mountinfo" FSTAB="$hang/fstab" probe home_pct), $(cat "$hang/calls" 2>/dev/null)"
 )
-stub df "echo \"\$*\" >> '$hang/calls'; echo Filesystem; echo '/dev/a 1 1 1 93% /home'"
+stub_statfs "echo \"\$4\" >> '$hang/calls'; echo 100 7 7"
 own="$root_mount"$'\n''30 26 8:3 / /home rw shared:2 master:1 - ext4 /dev/sda3 rw'
 check "home: on the root file system" ", " "$(home_is "$root_mount")"
-check "home: of its own" "93, -P /home" "$(home_is "$own")"
+check "home: of its own" "93, /home" "$(home_is "$own")"
 check "home: another folder of the root disk" ", " "$(home_is "$root_mount"$'\n''30 26 8:2 /data/home /home rw - ext4 /dev/sda2 rw')"
-check "home: a folder of another disk" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:17 /home /home rw - ext4 /dev/sdb1 rw')"
+check "home: a folder of another disk" "93, /home" "$(home_is "$root_mount"$'\n''30 26 8:17 /home /home rw - ext4 /dev/sdb1 rw')"
 check "home: a btrfs subvolume beside the root" ", " \
   "$(home_is '26 1 0:25 /@ / rw - btrfs /dev/sda2 rw'$'\n''30 26 0:25 /@home /home rw - btrfs /dev/sda2 rw')"
-check "home: a ZFS dataset" "93, -P /home" \
+check "home: a ZFS dataset" "93, /home" \
   "$(home_is '26 1 0:25 / / rw - zfs rpool/ROOT rw'$'\n''30 26 0:30 / /home rw - zfs rpool/home rw')"
 for remote in "nfs4 nas:/home" "cifs //nas/home" "fuse.sshfs nas:/home" "fuse.x /dev/fuse" "autofs systemd-1" "tmpfs tmpfs"; do
   check "home: ${remote%% *} is not asked" ", " "$(home_is "$root_mount"$'\n'"30 26 0:50 / /home rw - $remote rw")"
 done
-check "home: a FUSE file system on a disk (ntfs)" "93, -P /home" "$(home_is "$root_mount"$'\n''30 26 8:3 / /home rw - fuseblk /dev/sda3 rw')"
-check "home: automounted, and mounted now" "93, -P /home" \
+check "home: a FUSE file system on a disk (ntfs)" "93, /home" "$(home_is "$root_mount"$'\n''30 26 8:3 / /home rw - fuseblk /dev/sda3 rw')"
+check "home: automounted, and mounted now" "93, /home" \
   "$(home_is "$root_mount"$'\n''29 26 0:50 / /home rw - autofs systemd-1 rw'$'\n''30 29 8:3 / /home rw - ext4 /dev/sda3 rw')"
 check "home: covered by a later network mount" ", " "$(home_is "$own"$'\n''31 30 0:51 / /home rw - nfs4 nas:/home rw')"
 check "home: only a folder in it is mounted" ", " "$(home_is "$root_mount"$'\n''30 26 8:3 / /home/work rw - ext4 /dev/sda3 rw')"
@@ -788,15 +823,14 @@ for source in "# UUID=1-2 /home ext4 defaults" "UUID=1-2 /home ext4 noauto,user"
   "nas:/home /home nfs defaults" "/data/home /home none bind"; do
   check "home: none expected: $source" ", " "$(home_is "$root_mount" "$source")"
 done
-stub df 'echo Filesystem; echo "- 0 0 0 - /home"'
+stub_statfs 'echo "0 0 0"'
 check "home: no number" "unknown, " "$(home_is "$own")"
-stub df "echo \"\$*\" >> '$hang/calls'; case \"\$*\" in */home) sleep 60 ;; *) echo x; echo '/dev/a 1 1 1 42% /' ;; esac"
-check "home: hung, beside the root" "unknown, -P /home; 42" "$(LIMIT=4 home_is "$own"); $(probe root_pct)"
-# A stuck df for /home leaves the root's value alone, and isn't started again.
+stub_statfs "echo \"\$4\" >> '$hang/calls'; case \"\$4\" in /home) sleep 60 ;; *) echo 100 58 58 ;; esac"
+check "home: hung, beside the root" "unknown, /home; 42" "$(LIMIT=4 home_is "$own"); $(probe root_pct)"
+# A stuck answer for /home leaves the root's value alone, and isn't started again.
 echo "$boot $$ $start home" > "$hang/stuck.df"
 check "home: stuck, beside the root" "unknown, ; 42" "$(home_is "$own"); $(probe root_pct)"
-rm "$hang/stuck.df"
-rm "$hang/df"
+rm "$hang/stuck.df" "$hang/stat" "$hang/df"
 # More than a pipe holds, read to the end.
 # shellcheck disable=SC2016  # the stub's own variables
 stub journalctl 'i=0; while [ $i -lt 4000 ]; do echo "2026-12-27T03:46:22+02:00 h sshd-session[$i]: Failed password for root from 10.0.0.1 port $i"; i=$((i+1)); done'
@@ -1270,17 +1304,22 @@ new_server ONE=ok TWO=fails; disks ONE=ok; touch -d '2 days ago' "$hang/smart"
 check "full: a failing drive is gone" "$gone" "$(full now_smart)"
 check "full: a failing drive is gone, and there is room" "$gone" "$(now_smart)"
 before=$(state)
-full_disk() { [ "$1" != -f ] || shift; case "$*" in *--output=avail*) printf 'Avail Inodes IFree\n0 9 9\n' ;; *) command df "$@" ;; esac; }
-stub df "$(declare -f full_disk | sed 's/^full_disk ()/full_disk()/; s/command df/exec \/usr\/bin\/df/'); full_disk \"\$@\""
+stub_statfs 'echo 0 4096 9 9'
 no_room="collect_vitals: can't write $hang/answered.smart: disk full; nothing was forgotten"
 check "full: forget" "$no_room" "$(full forget)"
 check "full: forget: all is as before" "$before" "$(state)"
-rm "$hang/df"
+rm "$hang/stat" "$hang/df"
 # There is room for the marks and not for the result: a folder in the way of its new file.
 new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; disks ONE=ok TWO=fails; mkdir "$hang/smart.tmp"
 check "the result can't be kept" "warning" "$(now_smart 2>&1)"
 check "the result can't be kept: an older one is no answer in the next run" "warning" "$(now_smart 2>&1)"
 rmdir "$hang/smart.tmp"
+# And the other way round: room for the result, and not for the marks. Then neither changes.
+new_server ONE=ok TWO=ok; disks ONE=ok TWO=fails; touch -d '2 days ago' "$hang/smart"; before=$(state); mkdir "$hang/answered.smart.tmp"
+check "the marks can't be kept" "warning" "$(now_smart 2>&1)"
+check "the marks can't be kept: nor is the result" "$before" "$(state)"
+check "the marks can't be kept: the next run asks again" "warning" "$(now_smart 2>&1)"
+rmdir "$hang/answered.smart.tmp"
 
 # --- random histories (tests/drive_histories.awk) ---
 # histories SEED N [upgraded]: how often the report looks well while a failing drive is unaccounted for.
@@ -1474,9 +1513,9 @@ drives a=PASSED
 echo "$(boot_id) $$ $(started $$) /dev/a -d sat" > "$hang/stuck.smartctl"
 check "a stuck drive stays named" "smartctl" "$(LIMIT=4 hung smart)"
 rm "$hang/stuck.smartctl"
-stub df 'sleep 60'
-check "df is named" "df" "$(LIMIT=4 hung root_pct)"
-rm "$hang/df"
+stub_statfs 'sleep 60'
+check "a disk without an answer is named" "df" "$(LIMIT=4 hung root_pct)"
+rm "$hang/stat" "$hang/df"
 # Killed by something else (out of memory) long before the limit: no value, but no hang.
 # shellcheck disable=SC2016  # the stub's own process id
 stub zpool 'kill -KILL $$'
@@ -1498,10 +1537,11 @@ mkdir -p "$hang/there" "$hang/pci/a" "$hang/pci/b"; : > "$hang/pci/empty"
 here_is="$hang/there" gone="$hang/not_there"
 stub zpool 'echo "all pools are healthy"'; stub systemctl 'exit 0'; stub ip 'exit 0'; stub nvidia-smi 'echo "00000000:01:00.0, 12"'
 check "all answered: nothing is noted" "" "$(silent zfs failed_units ips gpu root_pct)"
-for tool in zpool systemctl ip df; do stub "$tool" 'exit 1'; done
+for tool in zpool systemctl ip; do stub "$tool" 'exit 1'; done
+stub_statfs 'exit 1'
 check "each reading with its tool, once" "zfs:zpool failed_units:systemctl root_pct:df ips:ip" \
   "$(ZFS_MODULE=$here_is ZFS_NODE=$here_is SYSTEMD_RUN=$here_is silent zfs failed_units root_pct ips zfs)"
-rm "$hang/df"
+rm "$hang/stat" "$hang/df"
 # never PROBE...: as silent, on a machine where no tool has answered before.
 never() { rm -f "$hang"/answered.*; silent "$@"; }
 # A tool without what it is for has nothing to say, unless it hangs, or it has answered here before.
