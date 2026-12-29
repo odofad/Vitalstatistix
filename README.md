@@ -7,7 +7,49 @@ that went quiet.
 It is for people who look after their own servers, at home or in a small company, and want to
 know what is wrong without running a monitoring system for it.
 
-This is `stix status` with four things wrong:
+This is the dashboard, `stix`: every server on the right, and on the left only what is wrong with
+them.
+
+```text
+ stix   Servers ✖ 5 ! 10                                      laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.1                              │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05  │
+╭─ Problems 15 ────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│     KIND      SERVER    PROBLEM                        SINCE ││                                                      │
+│   ✖ OFFLINE   backup02  no vitals for 15 h            16 Dec ││   gw02         ✓ fresh    17:30   2 min ago          │
+│   ✖ OFFLINE   nas01     no vitals for 47 min           16:58 ││   Address      10.8.0.20  203.0.113.7                │
+│   ✖ ZFS       store01   a ZFS pool is not healthy      16:50 ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│ ▶ ✖ SMART     store01   a drive reports a SMART failu… 16:50 ││   Upgraded     14 Dec 2026                           │
+│   ✖ DISK      media01   root disk 93% full            <16:40 ││                                                      │
+│   ! MISSING   web03     no file on the hub             17:00 ││   store01      ✓ fresh    17:30   2 min ago          │
+│   ! STALE     pve02     no vitals for 26 min           17:22 ││   Address      10.8.0.12  192.168.1.50               │
+│   ! UNIT      media01   jellyfin.service failed       <16:40 ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│   ! MAGVAULT  store01   pool-02 drive EXAMPLE0001 fai… 17:10 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ! LOGINS    gw02      14 failed SSH logins in the l… 17:05 ││                                                      │
+│   ! FAIL2BAN  gw02      3 addresses banned             17:05 ││   build01      ✓ fresh    17:29   3 min ago          │
+│   ! CLOCK     build01   clock 7 min ahead of the hub's 17:00 ││   Address      10.8.0.31                             │
+│   ! CPU       build01   load 19.5 on 8 cores           17:00 ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
+│   ! MEM       build01   memory 93% used                17:00 ││   Upgraded     14 Dec 2026                           │
+│   ! GPU       ai01      GPU 91% busy                   17:00 ││                                                      │
+│                                                              ││   media01      ✓ fresh    17:29   3 min ago          │
+│                                                              ││   Address      10.8.0.40  192.168.1.60               │
+│                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
+│                                                              ││   Address      10.8.0.55                             │
+│                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││   4 more below                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Enter details   Tab servers   l log   r check now   F1 all keys   q quit
+```
+
+`stix status` gives the problems as text. Here it is on a smaller setup with four things wrong:
 
 ```text
 ZFS     db01     a ZFS pool is not healthy
@@ -17,8 +59,7 @@ LOGINS  gw02     14 failed SSH logins in the last hour
 4 problems (5 servers)
 ```
 
-When all is well it prints `no problems (5 servers)`. The dashboard, `stix`, shows the same
-problems beside a list of every server.
+When all is well it prints `no problems (5 servers)`.
 
 The hub and the servers run Ubuntu 26.04 (resolute); desktops run 26.04 or 26.10 (stonking).
 Open source, Apache 2.0.
