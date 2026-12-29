@@ -31,6 +31,8 @@ version line can only change by changing that line, together with its readers an
   `unsure failing` or `unsure maybe`, when a listed drive without a verdict can be the one that was failing;
   `ask` when this result is over and only says that a drive was failing, so the next run asks the drives. After
   `gone` and `unsure` each run also looks whether another drive is there.
+  The file isn't there while a drive that used to answer gives no answer, unless the kept result already said
+  `warning`, because a drive was failing: that stays, with `ask`.
 - `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
   error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
   use, its place on the PCI bus. `answered.smart` is there once the drives were asked. Its fields have tabs between

@@ -367,7 +367,8 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-28 | The command with the failing drive still there (`silly_server1`, `silly_client`) | nothing forgotten, also when the drive gives no answer; as a normal user exit 1, "run it as root" |
 | DK-29 | After 0.1.5 had seen a failing drive, all drives well (`silly_server1`, `silly_client`) | yellow `a drive that was failing is gone`; the command ends it |
 | DK-30 | The same with a listed drive that gives no verdict (`silly_server1`, `silly_client`) | red with `smart_unsure=failing`; after 30 days yellow `a listed drive may be failing`; the command ends it and names the drive |
-| DK-31 | A full state folder with a tool that gives no answer (`silly_server1`) | one line, `disk full`; the drive notes unchanged; `--forget-drives` forgets nothing and says why; on a small file system that is removed afterwards |
+| DK-31 | A full state folder with a tool that gives no answer (`silly_server1`) | one line, `disk full`; the drive notes stay whole (the round number and `ask` may change); what `--forget-drives` says is true: it forgot, or `nothing was forgotten`, and a second run bears that out; on a small file system that is removed afterwards |
+| DK-32 | A state folder that can't be written to (`silly_server1`) | one line naming the folder and `Read-only file system`, exit 1; on a read-only `tmpfs` over the folder, unmounted afterwards |
 
 **Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (the collector tests make up such histories).
 
@@ -375,7 +376,7 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 
 **DK-25 runs on `silly_2610`** with stix removed completely (`docs/test-bot.md`, "Destructive steps on `silly_2610`"). DK-02 makes a desktop out of a server, which is not the same.
 
-**Gate:** DK-01 to DK-31 pass.
+**Gate:** DK-01 to DK-32 pass.
 
 ### Phase 6 · Release (outline)
 
