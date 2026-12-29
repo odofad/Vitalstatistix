@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.5 is the latest release; what is new on `dev2` is for 0.1.6, now 0.1.6-rc.1). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5 is the latest release; 0.1.6-rc.1 has been in `dev` since 29 December 2026, at `fd76c55`. What is added on `dev2` is for 0.1.6 too, and reaches the experimental component only as the next candidate, `0.1.6-rc.2`: see "Packaging and releasing"). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -482,6 +482,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.5 on Launchpad: published in `ppa:odofad/stable` on 28 December 2026, for 26.04 and 26.10
 - [x] 0.1.5: the short check of the stable package (P6-01), with the upgrade from 0.1.4, on 26.04 and 26.10. Passed 2026-12-28 (`Vitalstatistix/2026-12-28_stable_0.1.5/REPORT.md` in the `odofad/test-evidence` repo)
 - [ ] 0.1.5: the tag `debian/0.1.5-1`
+- [ ] 0.1.6~rc1: in `dev` since 29 December 2026 (`fd76c55`); the nightly build and the testbed's checks of it are still to be recorded
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
