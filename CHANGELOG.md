@@ -97,7 +97,11 @@ Watching
   warning: specified temperature exceeded". When it goes on to fail, the same problem turns serious.
 - A drive that was failing and then gives no answer is still a SMART failure, where it could look
   "healthy". When the server doesn't see it any more, that is a warning, "a drive that was failing is
-  gone", until it is back and well, a new drive is there, or 30 days have passed.
+  gone", until it is back and well, a new drive is there, or 30 days have passed. Each failing drive
+  needs a new one of its own. If you took it out on purpose, `sudo /usr/lib/stix/collect_vitals.sh
+  --forget-drives` on that server ends it. The server's page says so too.
+- If 0.1.5 saw a failing drive, that isn't lost with the update: it stays a SMART problem until it is known
+  that every drive is well, and then "a drive that was failing is gone".
 - While not every computer has this version, a client with 0.1.5 shows both of these warnings as a
   SMART failure.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:

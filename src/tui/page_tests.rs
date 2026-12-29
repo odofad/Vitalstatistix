@@ -96,6 +96,14 @@ fn a_reading_has_the_mark_of_its_problem() {
             "│ SMART           ! a drive that was failing is gone ",
         ),
         (vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")], "  last seen 14 Dec 2026 "),
+        (
+            vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")],
+            "│ if the drive was replaced or removed on purpose: ",
+        ),
+        (
+            vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")],
+            "│ sudo /usr/lib/stix/collect_vitals.sh --forget-drives ",
+        ),
         (vec![("app_demo", "problem"), ("app_demo_problems", "down")], "│ demo            ! problem   down "),
         // Once over the limit is no problem yet; half an hour is.
         (vec![("mem_used_pct", "93")], "│ Memory used     93 % "),

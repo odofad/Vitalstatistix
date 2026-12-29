@@ -30,10 +30,14 @@ version line can only change by changing that line, together with its readers an
   When one that was failing is gone: `gone` and the last day it was there.
 - `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
   error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
-  use, its place on the PCI bus. `answered.smart` has one for each drive, and is there once the drives were asked. Its fields
-  have tabs between them: `-` while the drive is listed, else when it was first missed (seconds since 1970; dropped
-  after 30 days); `ok`, `failed DAY` with the last day it was listed, or `seen` when it never gave a verdict; then
-  its names, those in `/dev/disk/by-id` where there are any. `?` is a drive that 0.1.5 saw failing. The others
+  use, its place on the PCI bus. `answered.smart` is there once the drives were asked. Its fields
+  have tabs between them. One line is `round`, the number of the last round and its day. Each other line is a drive:
+  the round in which it was new (0 when it isn't new any more); `-` while it is listed, else the first round without
+  it; on how many days since a round has missed it (dropped after 30); its state; then its names, those in
+  `/dev/disk/by-id` where there are any. The state is `ok`, or `failed ROUND DAY` with the round in which that began
+  and the last day it was listed, or `out ROUND DAY` for a failing one with another in its place; without a verdict
+  ever `none` (it has no SMART), `odd` (it said a word that isn't known) or `seen`. The name `?` is a drive that was
+  failing before the marks were kept. `collect_vitals.sh --forget-drives` takes out the failing ones that are gone. The others
   are empty. The one for `zfs` goes when there are no pools any more. An admin
   can delete one, for what is no longer in use. `answered.history`: they have been filled once from
   the samples of an older version.
