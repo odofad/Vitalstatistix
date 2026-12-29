@@ -440,6 +440,7 @@ check "smart lines: healthy" "smart=healthy" "$(smart_lines healthy)"
 check "smart lines: failing" "smart=warning" "$(smart_lines warning)"
 check "smart lines: words" "smart=warning smart_warning=power loss expected" "$(smart_lines $'warning\nwarns power loss expected' | paste -sd' ')"
 check "smart lines: gone" "smart=warning smart_last_seen=2026-12-28" "$(smart_lines $'warning\ngone 2026-12-28' | paste -sd' ')"
+check "smart lines: one may be failing" "smart=warning smart_unsure=maybe" "$(smart_lines $'warning\nunsure maybe' | paste -sd' ')"
 check "smart lines: no words" "smart=warning smart_warning=" "$(smart_lines $'warning\nwarns' | paste -sd' ')"
 check "smart, a verdict after a remark" ok \
   "$(parse_smart_health <<<"${no_verdict[4]}"$'\n''SMART overall-health self-assessment test result: PASSED')"
@@ -916,7 +917,7 @@ check "smart: no drive has ever told" "not_present, kept not_present, noted " "$
 odd_drives "$good" "$fails" first
 check "smart: a drive fails" "warning, kept warning, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
-check "smart: a day later it only gives errors" "warning, kept warning, noted " "$(one_smart)"
+check "smart: a day later it only gives errors" $'warning, kept warning\nask, noted ' "$(one_smart)"
 odd_drives "$good" "SMART Health Status: Something new [asc=c, ascq=1]" first
 check "smart: a word that nobody knows" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
 hot="SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]"
@@ -996,14 +997,14 @@ disks() {
   local d letters=abcdef n=0 scan="" answers="" says name
   rm -rf "$hang/links" "$hang"/stuck.*; mkdir "$hang/links"; : > "$hang/hung"
   for d in "$@"; do
-    case "${d#*=}" in ok) says="$good" ;; fails) says="$fails" ;; lost) says="$lost" ;; none) says="${no_smart[0]}" ;;
+    case "${d#*=}" in ok) says="$good" ;; fails) says="$fails" ;; lost) says="$lost" ;; hung) says=hung ;; none) says="${no_smart[0]}" ;;
       type) says="${no_smart[1]}" ;; hot) says="$hot" ;; odd) says="SMART Health Status: Something new [asc=c, ascq=1]" ;; esac
     name="${d%%=*}"
     [ "$name" = - ] || for name in ${name//+/ }; do ln -s "../../sd${letters:n:1}" "$hang/links/$name"; done
     printf '%s\n' "$says" > "$hang/says.${letters:n:1}"
     scan+="echo '/dev/sd${letters:n:1} -d scsi # x';"; n=$((n + 1))
   done
-  answers="d=\"\$2\"; cat '$hang'/says.\"\${d#/dev/sd}\""
+  answers="d=\"\$2\"; ! grep -qx hung '$hang'/says.\"\${d#/dev/sd}\" || sleep 60; cat '$hang'/says.\"\${d#/dev/sd}\""
   stub smartctl "case \"\$*\" in --scan) $scan exit ;; esac; echo x >> '$hang/asked'; $answers"
 }
 today=$(date -u +%F)
@@ -1092,6 +1093,14 @@ disks ONE=ok FOUR=ok FIVE=ok
 check "two failing drives are out, and two new ones are there" "healthy" "$(now_smart)"
 disks ONE=ok FOUR=ok FIVE=ok TWO=lost
 check "a failing drive that was replaced is back without an answer" "warning" "$(next_day)"
+new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null
+for worse in lost none; do
+  disks ONE=ok TWO=$worse
+  check "a failing drive that was gone is back without a verdict: $worse" "warning" "$(now_smart)"
+  check "a failing drive that was gone is back without a verdict: the next time too: $worse" "warning" "$(now_smart)"
+done
+rm "$hang/answered.smart"
+check "a failing drive is back without a verdict, and the marks are lost" "warning,unsure failing" "$(now_smart)"
 # The clock says 1970 until the network has set it.
 new_server ONE=ok TWO=fails; disks ONE=ok
 # shellcheck disable=SC2329  # judge_drives asks it
@@ -1105,22 +1114,40 @@ disks ONE=ok TWO=ok THREE=ok
 check "upgrade: it is gone, and a new one is there" "healthy" "$(now_smart)"
 check "upgrade: it was failing, and is" "warning" "$(upgraded warning ONE=ok TWO=fails)"
 check "upgrade: now it is known which" "- failed TWO,- ok ONE" "$(drives_noted)"
-for worse in lost none; do
-  check "upgrade: it was failing, and is $worse" "warning" "$(upgraded warning ONE=ok TWO=$worse)"
-  check "upgrade: the next time too: $worse" "warning" "$(next_day)"
+red="warning,unsure failing" open="warning,unsure maybe"
+# unsure_days N: the marks as if a listed drive without a verdict could have been the one on so many days before today.
+unsure_days() { sed -i -E "s/^[0-9]+(\t0\t0\tfailed .*\t\?)$/$1\1/; s/^(round\t[0-9]+\t).*/\12026-01-01/" "$hang/answered.smart"; }
+for worse in lost none odd; do
+  check "upgrade: it was failing, and is $worse" "$red" "$(upgraded warning ONE=ok TWO=$worse)"
+  check "upgrade: the next time too: $worse" "$red" "$(now_smart)"
+  check "upgrade: and the next day: $worse" "$red" "$(next_day)"
   disks ONE=ok TWO=$worse SPARE=ok
-  check "upgrade: with a spare too: $worse" "warning" "$(now_smart)"
+  check "upgrade: with a spare too: $worse" "$red" "$(now_smart)"
   disks ONE=ok TWO=ok
   check "upgrade: then the old ones are well: $worse" "$gone" "$(now_smart)"
   upgraded warning ONE=ok TWO=$worse > /dev/null; disks ONE=ok
   check "upgrade: then it is taken out: $worse" "$gone" "$(now_smart)"
   upgraded warning ONE=ok TWO=$worse > /dev/null; disks ONE=ok THREE=ok
   check "upgrade: then it is replaced: $worse" "healthy" "$(now_smart)"
+  upgraded warning ONE=ok TWO=$worse > /dev/null; unsure_days 29
+  check "upgrade: the 30th day: $worse" "$red" "$(now_smart)"
+  unsure_days 30
+  check "upgrade: the 31st day: $worse" "$open" "$(now_smart)"
+  unsure_days 400
+  check "upgrade: more than a year later: $worse" "$open" "$(next_day)"
+  disks ONE=ok
+  check "upgrade: then it is taken out after all: $worse" "$gone" "$(next_day)"
 done
+upgraded warning ONE=ok STICK=none > /dev/null; unsure_days 30; now_smart > /dev/null
+check "upgrade: a stick, after 30 days: asked once a day" "$open, asked no" "$(now_smart), asked $(cat "$hang/asked" 2>/dev/null || echo no)"
+disks ONE=ok STICK=none TWO=fails
+check "upgrade: a stick, after 30 days, and a drive begins to fail" "warning" "$(now_smart)"
+LIMIT=4 upgraded warning ONE=ok TWO=hung > /dev/null; unsure_days 30
+check "upgrade: a drive hangs, after 30 days" "$open" "$(LIMIT=4 now_smart)"
 check "upgrade: it was failing, and no drive is left" "$gone" "$(upgraded warning)"
-upgraded warning ONE=ok TWO=lost > /dev/null
+upgraded warning ONE=ok TWO=ok > /dev/null
 sed -i -E "s/^(0\t0\t)[0-9]+/\130/; s/^(round\t[0-9]+\t).*/\12026-01-01/" "$hang/answered.smart"
-check "upgrade: 31 days later" "healthy" "$(now_smart)"
+check "upgrade: it is gone for 31 days" "healthy" "$(next_day)"
 check "upgrade: all was well" "healthy" "$(upgraded healthy ONE=ok TWO=none)"
 check "upgrade: a drive warned" "healthy" "$(upgraded $'warning\nwarns' ONE=ok TWO=none)"
 # The marks are lost: the kept result still says that one was failing.
@@ -1128,7 +1155,7 @@ for how in emptied damaged deleted; do
   for worse in ok lost; do
     new_server ONE=ok TWO=fails; disks ONE=ok TWO=$worse
     case "$how" in emptied) : > "$hang/answered.smart" ;; damaged) echo x > "$hang/answered.smart" ;; *) rm "$hang/answered.smart" ;; esac
-    check "the marks are $how while a drive was failing, and it is $worse" "$([ "$worse" = ok ] && echo "$gone" || echo warning)" "$(now_smart)"
+    check "the marks are $how while a drive was failing, and it is $worse" "$([ "$worse" = ok ] && echo "$gone" || echo "$red")" "$(now_smart)"
   done
   new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; sed -i 's/^gone .*/gone 2026-11-30/' "$hang/smart"
   case "$how" in emptied) : > "$hang/answered.smart" ;; damaged) echo x > "$hang/answered.smart" ;; *) rm "$hang/answered.smart" ;; esac
@@ -1136,23 +1163,35 @@ for how in emptied damaged deleted; do
 done
 
 # --- --forget-drives ---
-forget() { (is_root() { true; }; DRIVE_LINKS="$hang/links" STATE_DIR="$hang" LOCK_FILE="$hang/lock" FORGET_WAIT_SECONDS=1; forget_drives) 2>&1 | paste -sd'|'; }
-forgot_one="Forgot 1 failing drive that this machine doesn't see any more. The next report says so."
+# shellcheck disable=SC2030,SC2031,SC2329  # it has its own PATH; forget_drives calls is_root
+forget_here() (
+  is_root() { true; }
+  PATH="$hang:$PATH" PROBE_SECONDS=20 DRIVE_LINKS="$hang/links" STATE_DIR="$hang" LOCK_FILE="$hang/lock" FORGET_WAIT_SECONDS=1
+  forget_drives
+)
+forget() { forget_here 2>&1 | paste -sd'|'; }
+next="The next report says so."
+forgot_one="Forgot 1 failing drive that this machine doesn't see any more.|$next"
+forgot_it="Forgot that a drive was failing of which no name was noted.|$next"
 nothing="Nothing to forget: no failing drive is gone."
-ended() { # WHAT: it is forgotten, for good
-  check "forget: $1" "$forgot_one" "$(forget)"
-  check "forget: $1: all is well at once" "healthy" "$(now_smart)"
-  check "forget: $1: and the next day" "healthy" "$(next_day)"
-  check "forget: $1: there is nothing more to forget" "$nothing" "$(forget)"
+no_verdict_of() { echo "$hang/links/$1 gives no verdict. If it was the failing one, look at it: sudo smartctl -H $hang/links/$1"; }
+ended() { # WHAT [SAID [THEN]]: it is forgotten, for good
+  local rest="${2:-}"
+  check "forget: $1" "${2:-$forgot_one}" "$(forget)"
+  check "forget: $1: all is well at once" "${3:-healthy}" "$(now_smart)"
+  check "forget: $1: and the next day" "${3:-healthy}" "$(next_day)"
+  check "forget: $1: there is nothing more to forget" "$nothing${rest#"${rest%%|/*}"}" "$(forget)"
 }
 new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; ended "one that is gone"
 new_server ONE=ok TWO=fails; disks OTHER=ok; next_day > /dev/null; ended "one that is gone, and another name"
-new_server ONE=ok TWO=fails; disks ONE=ok STICK=none; next_day > /dev/null; ended "one that is gone, and a stick"
-upgraded warning ONE=ok TWO=ok > /dev/null; ended "after an upgrade"
-upgraded warning ONE=ok TWO=ok > /dev/null; rm "$hang/answered.smart"; ended "after an upgrade, and the marks are deleted"
-new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; : > "$hang/answered.smart"; ended "the marks were emptied"
+new_server ONE=ok TWO=fails; disks ONE=ok STICK=none; next_day > /dev/null; ended "one that is gone, and a stick" "$forgot_one|$(no_verdict_of STICK)"
+new_server ONE=ok TWO=fails; disks ONE=ok; ended "one that was taken out a minute ago"
+new_server ONE=ok TWO=fails; disks ONE=ok NEW=lost; next_day > /dev/null; ended "one that is gone, and one without an answer" "$forgot_one|$(no_verdict_of NEW)"
+upgraded warning ONE=ok TWO=ok > /dev/null; ended "after an upgrade" "$forgot_it"
+upgraded warning ONE=ok TWO=ok > /dev/null; rm "$hang/answered.smart"; ended "after an upgrade, and the marks are deleted" "$forgot_it"
+new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; : > "$hang/answered.smart"; ended "the marks were emptied" "$forgot_it"
 new_server ONE=ok TWO=fails THREE=fails; disks ONE=ok; next_day > /dev/null
-check "forget: two" "Forgot 2 failing drives that this machine doesn't see any more. The next report says so." "$(forget)"
+check "forget: two" "Forgot 2 failing drives that this machine doesn't see any more.|$next" "$(forget)"
 check "forget: two: all is well" "healthy" "$(now_smart)"
 new_server ONE=ok TWO=fails THREE=fails; disks ONE=ok TWO=fails; next_day > /dev/null
 here_too="A drive that is here is failing. That stays a problem."
@@ -1163,11 +1202,25 @@ for worse in lost none; do
   check "forget: a failing one that is $worse" "$nothing|$here_too" "$(forget)"
   check "forget: a failing one that is $worse stays" "warning" "$(now_smart)"
   disks ONE=ok -=$worse; now_smart > /dev/null
-  check "forget: a failing one that is $worse, without its name" "$nothing|/dev/sdb -d scsi gives no answer and may be the drive that was failing, so that stays a problem: sudo smartctl -H /dev/sdb -d scsi" "$(forget)"
+  check "forget: a failing one that is $worse, without its name" "$nothing|/dev/sdb -d scsi gives no verdict and may be the drive that was failing, so that stays a problem: sudo smartctl -H /dev/sdb -d scsi" "$(forget)"
   check "forget: a failing one that is $worse, without its name, stays" "warning" "$(now_smart)"
 done
-upgraded warning ONE=ok TWO=lost > /dev/null
-check "forget: after an upgrade, and one gives no answer" "$forgot_one|$hang/links/TWO gives no answer. If it was the failing one, look at it: sudo smartctl -H $hang/links/TWO" "$(forget)"
+for worse in lost none odd; do
+  # A word that nobody knows is a CHECK of its own.
+  then=healthy; [ "$worse" != odd ] || then=unknown
+  upgraded warning ONE=ok TWO=$worse > /dev/null; ended "after an upgrade, and one is $worse" "$forgot_it|$(no_verdict_of TWO)" "$then"
+  disks ONE=ok TWO=fails
+  check "forget: and then that one says that it is failing: $worse" "warning" "$(next_day)"
+  check "forget: and that is not forgotten: $worse" "$nothing|$here_too" "$(forget)"
+  rm -f "$hang"/answered.*; echo warning > "$hang/smart"; disks ONE=ok TWO=$worse
+  ended "after an upgrade, before the first report, and one is $worse" "$forgot_it|$(no_verdict_of TWO)" "$then"
+  new_server ONE=ok TWO=$worse; echo warning > "$hang/smart"; : > "$hang/answered.smart"
+  ended "the marks were emptied, and one is $worse" "$forgot_it|$(no_verdict_of TWO)" "$then"
+done
+upgraded warning ONE=ok TWO=fails > /dev/null
+check "forget: after an upgrade, and it is failing" "$nothing|$here_too" "$(forget)"
+stub smartctl 'exit 2'
+check "forget: no list of the drives" "collect_vitals: smartctl gives no list of the drives; nothing was forgotten" "$(forget)"
 new_server ONE=ok; check "forget: nothing" "$nothing" "$(forget)"
 check "forget: only as root" "collect_vitals: run it as root: sudo $0 --forget-drives" "$( (is_root() { false; }; forget_drives) 2>&1)"
 new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null
@@ -1175,6 +1228,51 @@ exec 8>"$hang/lock"; flock -n 8
 check "forget: a run is busy" "collect_vitals: another run is busy; try again in a minute" "$(forget)"
 exec 8>&-
 check "forget: a run was busy: nothing was forgotten" "$gone" "$(now_smart)"
+
+# --- a full state folder ---
+# A limit on the size of files stands in for it, because a really full one needs root: a file can be made there
+# and removed, and nothing can be written to it.
+# full COMMAND...: what it prints and says with that limit.
+full() { (trap '' XFSZ; ulimit -f 0; "$@") 2>&1; }
+two_silent() { HUNG_FILE="$hang/hung" no_answer zfs zpool; HUNG_FILE="$hang/hung" no_answer smart smartctl; }
+echo old > "$hang/hung"
+check "full: notes" ", notes gone" "$(full two_silent), notes $([ -e "$hang/hung" ] && echo there || echo gone)"
+check "full: no notes" "" "$(HUNG_FILE="$hang/hung" full no_answer zfs zpool; ls "$hang/hung" 2>/dev/null)"
+stub smartctl 'sleep 60'; : > "$hang/hung"
+check "full: a probe that hangs" "unknown, notes gone" "$(LIMIT=1 full probe smart), notes $([ -e "$hang/hung" ] && echo there || echo gone)"
+rm -f "$hang"/stuck.*
+echo x > "$hang/list"
+check "full: a list with a fault" "" "$(STATE_DIR="$hang" full note_list "$hang/list" some_list cat 'bad|1|x')"
+check "full: a list with a fault: nothing is left" "" "$(cd "$hang" && ls -d out.* some_list 2>/dev/null)"
+rm "$hang/list"
+# Marks that fit in part: those that were there stay, whole.
+before=$'round\t1\t2026-01-01\n1\t-\t0\tok\tONE'
+printf '%s\n' "$before" > "$hang/answered.smart"
+check "full after 1 KB: the marks are as before" "failed, $before" "$(
+  (trap '' XFSZ; ulimit -f 1; STATE_DIR="$hang"; those_answered smart "$(seq 1000)" && echo written || echo failed) 2>&1), $(cat "$hang/answered.smart")"
+check "full after 1 KB: nothing else is left" "" "$(ls "$hang/answered.smart.tmp" 2>/dev/null)"
+state() { (cd "$hang" && head -n 99 smart answered.smart 2>&1); }
+new_server ONE=ok TWO=ok; disks ONE=ok TWO=fails; touch -d '2 days ago' "$hang/smart"; before=$(state)
+check "full: a drive begins to fail" "warning" "$(full now_smart)"
+check "full: a drive begins to fail: all is as before" "$before" "$(state)"
+check "full: it still fails when there is room" "warning" "$(now_smart)"
+disks ONE=ok
+check "full: and then it is gone" "$gone" "$(next_day)"
+new_server ONE=ok TWO=fails; disks ONE=ok; touch -d '2 days ago' "$hang/smart"
+check "full: a failing drive is gone" "$gone" "$(full now_smart)"
+check "full: a failing drive is gone, and there is room" "$gone" "$(now_smart)"
+before=$(state)
+full_disk() { [ "$1" != -f ] || shift; case "$*" in *--output=avail*) printf 'Avail Inodes IFree\n0 9 9\n' ;; *) command df "$@" ;; esac; }
+stub df "$(declare -f full_disk | sed 's/^full_disk ()/full_disk()/; s/command df/exec \/usr\/bin\/df/'); full_disk \"\$@\""
+no_room="collect_vitals: can't write $hang/answered.smart: disk full; nothing was forgotten"
+check "full: forget" "$no_room" "$(full forget_here)"
+check "full: forget: all is as before" "$before" "$(state)"
+rm "$hang/df"
+# There is room for the marks and not for the result: a folder in the way of its new file.
+new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null; disks ONE=ok TWO=fails; mkdir "$hang/smart.tmp"
+check "the result can't be kept" "warning" "$(now_smart 2>&1)"
+check "the result can't be kept: an older one is no answer in the next run" "warning" "$(now_smart 2>&1)"
+rmdir "$hang/smart.tmp"
 
 # --- random histories (tests/drive_histories.awk) ---
 # histories SEED N [upgraded]: how often the report looks well while a failing drive is unaccounted for.

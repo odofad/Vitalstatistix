@@ -104,6 +104,20 @@ fn a_reading_has_the_mark_of_its_problem() {
             vec![("smart", "warning"), ("smart_last_seen", "2026-12-14")],
             "│ sudo /usr/lib/stix/collect_vitals.sh --forget-drives ",
         ),
+        (
+            vec![("smart", "warning"), ("smart_unsure", "failing")],
+            "│ SMART           ✖ a drive is failing   checked daily ",
+        ),
+        (vec![("smart", "warning"), ("smart_unsure", "maybe")], "│ SMART           ! a listed drive may be failing "),
+        (vec![("smart", "warning"), ("smart_unsure", "failing")], "│ if no listed drive is failing: "),
+        (
+            vec![("smart", "warning"), ("smart_unsure", "failing")],
+            "│ sudo /usr/lib/stix/collect_vitals.sh --forget-drives ",
+        ),
+        (
+            vec![("smart", "warning"), ("smart_unsure", "maybe")],
+            "│ sudo /usr/lib/stix/collect_vitals.sh --forget-drives ",
+        ),
         (vec![("app_demo", "problem"), ("app_demo_problems", "down")], "│ demo            ! problem   down "),
         // Once over the limit is no problem yet; half an hour is.
         (vec![("mem_used_pct", "93")], "│ Memory used     93 % "),
