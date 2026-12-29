@@ -12,11 +12,11 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub, or needs a password you were not given.
-9. **On elever, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. elever is also the Magvault server: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+9. **On the VM host, touch only the four `silly_*` VMs** and their files in `/var/lib/libvirt/images/`. The VM host has other work too: never touch another VM, ZFS pool, service or file there. Restoring the `silly_*` disks from their clean backups (below) is the one allowed disk change. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
-The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from elever; reach each VM with:
+The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from the VM host; reach each VM with:
 
 ```bash
 K=~/.ssh/silly_vms_ed25519
@@ -28,7 +28,7 @@ ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
 
 The `ubuntu` user has passwordless sudo on every VM.
 
-A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node or a client, never as the hub. Reach it from claude-vm, not with the key above:
+A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node or a client, never as the hub. Reach it from the build machine, not with the key above:
 
 ```bash
 ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
@@ -47,9 +47,9 @@ Install only `stix` from there, no general upgrade. If `apt-cache policy` doesn'
 
 ## Before every run
 
-**1. Reset the VMs (on elever).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
+**1. Reset the VMs (on the VM host).** Every run starts from the clean backups, so results do not depend on an earlier run. Follow "Restore all four VMs" in the testbed notes exactly: check `SHA256SUMS` first, shut the VMs down gracefully, wait for "shut off", convert each `*_clean.qcow2` back, fix owner and mode, start them. Do not detach the seed ISOs or redefine the VMs. If a checksum fails or a VM will not shut off, stop and report.
 
-**2. Check the network (on elever).**
+**2. Check the network (on the VM host).**
 
 ```bash
 virsh -c qemu:///system list --all
@@ -180,7 +180,7 @@ Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_cl
 
 Start from reset VMs ("Before every run"), then on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
 
-To copy public keys onto the hub, run these on elever once the keys exist (each adds one `restrict` line):
+To copy public keys onto the hub, run these on the VM host once the keys exist (each adds one `restrict` line):
 
 ```bash
 ssh -i $K ubuntu@192.168.122.11 'sudo cat /etc/stix/node_key.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
@@ -219,7 +219,7 @@ ssh-keyscan -t ed25519 HUB 2>/dev/null | sudo tee /etc/stix/known_hosts
 sudo ssh-keygen -lf /etc/stix/known_hosts   # must match the hub fingerprint above
 ```
 
-For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key, made on `silly_client` as `ubuntu` with `mkdir -p ~/.config/stix && ssh-keygen -q -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` (the elever commands above do both).
+For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key, made on `silly_client` as `ubuntu` with `mkdir -p ~/.config/stix && ssh-keygen -q -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` (the VM host commands above do both).
 
 Set `NK="sudo ssh -i /etc/stix/node_key -o BatchMode=yes -o UserKnownHostsFile=/etc/stix/known_hosts"` on the node.
 
@@ -269,7 +269,7 @@ sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc
 
 On `silly_client` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
 
-**Admin access for the SSH steps (on elever).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys, and the next reset removes them.
+**Admin access for the SSH steps (on the VM host).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys, and the next reset removes them.
 
 ```bash
 K=~/.ssh/silly_vms_ed25519
@@ -382,7 +382,7 @@ FP=<fingerprint from 3.3>
 sudo stix setup node --hub 10.77.0.1 --fingerprint "$FP" --no-ssh; echo "rc=$?"
 ```
 
-Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from elever: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
+Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from the VM host: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
 
 Pass when every `rc=0`, the hub prints `Added the key for node-sillyserver2`, and `OK`.
 
@@ -434,7 +434,7 @@ Pass when `sillyhub`, `sillyserver1` and `sillyserver2` each show `age` under `9
 
 #### 3.14 · P3-14 · 24-hour soak (`silly_hub`)
 
-Start a logger (test scaffolding) right after 3.13. Leave elever and all four VMs running, and do **not** run "Before every run" when you come back.
+Start a logger (test scaffolding) right after 3.13. Leave the VM host and all four VMs running, and do **not** run "Before every run" when you come back.
 
 ```bash
 echo '*/5 * * * * root stat -c "\%n \%Y" /var/server-status/files/*.vitals >> /var/tmp/stix-soak.log' | sudo tee /etc/cron.d/stix-soak
@@ -693,7 +693,7 @@ Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on t
 ## Release regression and misuse
 
 Run only when asked. Reset all four VMs from the clean backups (`silly-restore`, then put
-back claude-vm's key through elever; retry SSH for up to a minute after "started"). Build
+back the build machine's key through the VM host; retry SSH for up to a minute after "started"). Build
 the target commit from git with `scripts/install-from-git.sh` on all four.
 
 **Part 1 · Regression.** Run, in order and without the 24-hour soak, the sections above:

@@ -16,7 +16,7 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 
 ## Machines: the Silly-VM testbed
 
-Four small Ubuntu Server 26.04.1 VMs on elever, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup, so every test run starts from the same state. Access details for elever are in the testbed notes, kept outside this public repo.
+Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup, so every test run starts from the same state. Access details for that host are in the testbed notes, kept outside this public repo.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
 |---|---|---|---|---|---|---|
@@ -103,7 +103,7 @@ Machines are installed from git with `scripts/install-from-git.sh`, not from the
 | P3-13 | Cron delivers | 21 minutes after setup, each of `sillyhub`, `sillyserver1`, `sillyserver2` has a hub file under 15 minutes old and `history_count` of at least 2 |
 | P3-14 | 24-hour soak | over 24 hours, no hub file goes more than 15 minutes without a new modification time |
 
-**Gate:** P3-01 to P3-14 pass. P3-14 needs elever and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
+**Gate:** P3-01 to P3-14 pass. P3-14 needs the VM host and the VMs left running for 24 hours. After the stdin fix found in the first run, P3-01, P3-02, P3-07, P3-09 and P3-11 are rerun on the fixed commit.
 
 ### App health (between phases 3 and 4)
 
@@ -122,7 +122,7 @@ Run after the phase 3 soak ends: it reinstalls the collector on `silly_server1`.
 | AH-09 | Registration not owned by root | `unknown` / `skipped: registration not owned by root` |
 | AH-10 | Unsafe `apps.d` | with the folder group-writable, `apps_dir=unsafe` and no `app_*` keys |
 
-**Gate:** AH-01 to AH-10 pass. The first real app, Magvault on serval, is tried separately once Magvault writes its health file.
+**Gate:** AH-01 to AH-10 pass. The first real app, Magvault on its own server, is tried separately once Magvault writes its health file.
 
 ### Phase 4 · Client core
 
@@ -178,7 +178,7 @@ DISK, CLOCK, `machine_id` with DUPLICATE, and `stix hub forget` (`docs/PLAN.md`)
 
 **Gate:** SA-01 to SA-06 pass.
 
-### Misuse and robustness (before RTMPRelay)
+### Misuse and robustness (before the first real server)
 
 The two package runs found bugs only where nothing had looked: misuse, the package's life
 cycle, and the command line under strain. This set looks there on purpose. Some pass
