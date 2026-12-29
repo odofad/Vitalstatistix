@@ -362,14 +362,20 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
 | DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
 | DK-25 | A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`) | with stix removed completely and just installed again, `setup desktop` makes a key, saves the hub's host key and `STIX_ROLE=desktop`, and prints the `add-key` line; after it the collector delivers, the file is in the desktops' folder only and the client counts one desktop more |
+| DK-26 | A failing drive is gone, then forgotten (`silly_server1`, `silly_client`) | yellow `a drive that was failing is gone` with the command on the server's page; `--forget-drives` ends it, and it stays ended |
+| DK-27 | The command right after a failing drive is pulled (`silly_server1`, `silly_client`) | it asks the drives first and forgets the one just taken out |
+| DK-28 | The command with the failing drive still there (`silly_server1`, `silly_client`) | nothing forgotten, also when the drive gives no answer; as a normal user exit 1, "run it as root" |
+| DK-29 | After 0.1.5 had seen a failing drive, all drives well (`silly_server1`, `silly_client`) | yellow `a drive that was failing is gone`; the command ends it |
+| DK-30 | The same with a listed drive that gives no verdict (`silly_server1`, `silly_client`) | red with `smart_unsure=failing`; after 30 days yellow `a listed drive may be failing`; the command ends it and names the drive |
+| DK-31 | A full state folder with a tool that gives no answer (`silly_server1`) | one line, `disk full`; the drive notes unchanged; `--forget-drives` forgets nothing and says why; on a small file system that is removed afterwards |
 
-**Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
+**Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (the collector tests make up such histories).
 
 **Not run:** a full `/var`, because the test VMs hold another project's data; the repository's tests cover only the message for a failed write, not a delivery to a full hub. A random comparison of settings files with 0.1.5: the repository's tests compare a fixed list of files.
 
 **DK-25 runs on `silly_2610`** with stix removed completely (`docs/test-bot.md`, "Destructive steps on `silly_2610`"). DK-02 makes a desktop out of a server, which is not the same.
 
-**Gate:** DK-01 to DK-25 pass.
+**Gate:** DK-01 to DK-31 pass.
 
 ### Phase 6 · Release (outline)
 

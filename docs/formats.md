@@ -14,10 +14,10 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `home_pct`, `smart_warning`, `smart_last_seen`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `home_pct`, `smart_warning`, `smart_last_seen`, `smart_unsure`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`,
-  `smart_warning` and `smart_last_seen` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
+  `smart_warning`, `smart_last_seen` and `smart_unsure` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
 - **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
 
@@ -25,22 +25,25 @@ version line can only change by changing that line, together with its readers an
 
 - `history`: the last samples as `history_<N>_<key>=value` lines, the ring the next file
   carries. Root only (folder mode 700).
-- `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
-  again after 24 hours. When a drive only warns, a second line: `warns`, a space and the drive's words, if any.
-  When one that was failing is gone: `gone` and the last day it was there.
+- `smart`: the last SMART result, read again after 24 hours. First line `healthy`, `warning` or `not_present`. A
+  `warning` without a drive that is known to be failing has a second line: `warns`, a space and the drive's words,
+  if any, when one only warns; `gone` and the last day it was there, when one that was failing is gone;
+  `unsure failing` or `unsure maybe`, when a listed drive without a verdict can be the one that was failing;
+  `ask` when this result is over and only says that a drive was failing, so the next run asks the drives. After
+  `gone` and `unsure` each run also looks whether another drive is there.
 - `answered.<reading>`: `zfs`, `gpu_util`, `fail2ban` or `smart` has had a value on this machine, so an
   error from its tool is a failure. `answered.gpu_util` has a line for each NVIDIA card that has told its
-  use, its place on the PCI bus. `answered.smart` is there once the drives were asked. Its fields
-  have tabs between them. One line is `round`, the number of the last round and its day. Each other line is a drive:
-  the round in which it was new (0 when it isn't new any more); `-` while it is listed, else the first round without
-  it; on how many days since a round has missed it (dropped after 30); its state; then its names, those in
-  `/dev/disk/by-id` where there are any. The state is `ok`, or `failed ROUND DAY` with the round in which that began
-  and the last day it was listed, or `out ROUND DAY` for a failing one with another in its place; without a verdict
-  ever `none` (it has no SMART), `odd` (it said a word that isn't known) or `seen`. The name `?` is a drive that was
-  failing before the marks were kept. `collect_vitals.sh --forget-drives` takes out the failing ones that are gone. The others
-  are empty. The one for `zfs` goes when there are no pools any more. An admin
-  can delete one, for what is no longer in use. `answered.history`: they have been filled once from
-  the samples of an older version.
+  use, its place on the PCI bus. `answered.smart` is there once the drives were asked. Its fields have tabs between
+  them. One line `round`, the number of the last round and its day. One line for each drive: the round in which it
+  was new (0: not new any more); `-` while it is listed, else the first round without it; on how many days a round
+  has missed it (dropped after 30); `ok`, `failed` or `out` (a failing one with another in its place) with the
+  round in which that began and the last day it was listed, or, without a verdict ever, `none` (no SMART), `odd`
+  (a word that isn't known) or `seen`; then its names, those in `/dev/disk/by-id` where there are any. The name
+  `?` is a drive that was failing and was never noted by name (after 0.1.5, or with lost marks); its first field
+  is the number of days on which a listed drive could be it. The other files are empty. The one for `zfs` goes
+  when there are no pools any more. An admin can delete one, for what is no longer in use; for `answered.smart`
+  that no longer ends a drive problem, `collect_vitals.sh --forget-drives` does. `answered.history`: they have
+  been filled once from the samples of an older version.
 - `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
   one per line (`probes_hung`), with the readings that got no answer (`probes_failed`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
@@ -199,7 +202,7 @@ version line can only change by changing that line, together with its readers an
   so there is no second state file.
 - The lines are in the order things were noticed. An `appeared` time comes from the samples in the
   server's file where they tell it (docs/PLAN.md), so it can be earlier than the line before it.
-  A SMART problem that goes from a drive that fails to one that only warns or is gone, or back, stays one problem: it gets
+  A SMART problem that goes from a drive that fails to one that only warns, is gone or may be failing, or back, stays one problem: it gets
   one more `appeared` line, with the new text and the start that it had.
   A line whose time can't be read is skipped, like any other foreign line.
 - stix 0.1.4 and older read a `<=` line as an open problem too, but show no "since" for it, and
