@@ -84,6 +84,13 @@ check_file() {
         if (!iso_ok(val[k] "T00:00:00Z")) bad(k ": " val[k])
       }
 
+      # smart_unsure: optional, in a sample too; one was failing, and a drive without a verdict may be that one.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?smart_unsure$/) {
+        rd = k; sub(/_unsure$/, "", rd)
+        if (val[rd] != "warning" || ((rd "_warning") in val) || ((rd "_last_seen") in val)) bad(k " needs " rd "=warning alone")
+        if (!oneof(val[k], "failing maybe")) bad(k ": " val[k])
+      }
+
       # machine_id: optional; 32 lowercase hex digits or unknown.
       if ("machine_id" in val && val["machine_id"] != "unknown" && val["machine_id"] !~ /^[0-9a-f]+$/) bad("machine_id: " val["machine_id"])
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")

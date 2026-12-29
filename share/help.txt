@@ -354,9 +354,13 @@ SMART - a drive says it is failing, or warns, or was failing and is gone
   a new one of its own: when one larger drive replaces two, one line stays. If the drive was replaced
   or removed on purpose, this ends it, on that server:
     sudo /usr/lib/stix/collect_vitals.sh --forget-drives
-  It says what it forgot. A drive that is still there and failing stays a problem, also when it gives
-  no answer any more. After the update from 0.1.5 this line can be there when all drives are fine: that
-  version saw a failing drive and didn't note which. If you know that it was replaced, end it like that.
+  It asks the drives first, then says what it forgot and names each drive that gives no verdict. A drive
+  that has said itself that it is failing, and is still there, stays a problem.
+  After the update from 0.1.5 a server can show "a drive is failing" when all its drives are fine: that
+  version saw a failing drive and didn't note which. It could be any drive that gives no verdict, and a
+  USB stick never gives one. After 30 days it says "a listed drive may be failing", for as long as that
+  drive is there. Look at each drive, and if none is failing, end it with the same command. When a drive
+  says later that it is failing, the problem is back.
 
 DISK - the root disk, or the home disk, is 90 % full or more
   Find what grew: `sudo du -xhd1 / | sort -h`. Old logs (`sudo journalctl --vacuum-size=500M`),
@@ -377,8 +381,8 @@ CHECK - a check on the server hung, or keeps failing (one line per tool)
   names it. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
   When something is no longer in use here on purpose, such as a graphics card that a virtual machine
   has now, or ZFS, remove the tool, or tell stix to forget that it ever worked, with
-  `sudo rm /var/lib/stix/answered.gpu_util` (for ZFS answered.zfs, for fail2ban answered.fail2ban,
-  for a drive answered.smart).
+  `sudo rm /var/lib/stix/answered.gpu_util` (for ZFS answered.zfs, for fail2ban answered.fail2ban).
+  For a drive that was failing, use the command under SMART.
   With a program's name in place of a tool, the file with its health can't be read; the server's
   page says why.
 

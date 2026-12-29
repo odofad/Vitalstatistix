@@ -27,6 +27,9 @@ pub mod key {
     pub const SMART_WARNING: &str = "smart_warning";
     /// Optional: `smart` is `warning` because a drive that was failing is gone. The last day it was there.
     pub const SMART_LAST_SEEN: &str = "smart_last_seen";
+    /// Optional: `smart` is `warning` because a drive was failing, nobody noted which, and one that is there gives
+    /// no verdict. `failing`, or `maybe` when that has been so for 30 days.
+    pub const SMART_UNSURE: &str = "smart_unsure";
     pub const UPTIME: &str = "uptime";
     pub const IPS: &str = "ips";
     pub const LAST_LOGIN: &str = "last_login";
@@ -249,6 +252,13 @@ impl Vitals {
         Some(crate::clock::parse_utc_iso(&format!("{day}T12:00:00Z")))
     }
 
+    /// Whether it is so because a drive without a verdict can be the one that was failing, in sample `n`, and
+    /// whether that still counts as a failure.
+    pub fn drive_unsure(&self, n: u32) -> Option<bool> {
+        let word = self.sample(n, key::SMART_UNSURE).filter(|_| self.sample(n, key::SMART) == Some(value::WARNING))?;
+        Some(word != "maybe")
+    }
+
     /// How many history samples the file holds.
     pub fn history_count(&self) -> u32 {
         self.get(key::HISTORY_COUNT).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -391,6 +401,19 @@ mod tests {
         }
         assert_eq!(with("healthy", "2026-12-28"), None);
         assert_eq!(Vitals::parse(&healthy()).unwrap().drive_gone(0), None);
+    }
+
+    #[test]
+    fn a_drive_that_may_be_failing() {
+        let with = |smart: &str, word: &str| {
+            let text =
+                healthy().replacen("\nsmart=not_present\n", &format!("\nsmart={smart}\nsmart_unsure={word}\n"), 1);
+            Vitals::parse(&text).unwrap().drive_unsure(0)
+        };
+        assert_eq!((with("warning", "failing"), with("warning", "maybe")), (Some(true), Some(false)));
+        assert_eq!(with("warning", "what"), Some(true), "a word that isn't known plays nothing down");
+        assert_eq!(with("healthy", "maybe"), None);
+        assert_eq!(Vitals::parse(&healthy()).unwrap().drive_unsure(0), None);
     }
 
     /// Only plain words of at most 40 characters, and only beside `smart=warning`.
