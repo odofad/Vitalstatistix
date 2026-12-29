@@ -66,7 +66,7 @@ pub enum Action {
 /// The ping overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ping {
-    /// `sillyserver1 10.77.0.2`
+    /// `node01.local 10.0.0.2`
     pub target: String,
     /// The output, once ping has finished.
     pub lines: Vec<String>,

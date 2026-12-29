@@ -216,10 +216,10 @@ pub(super) mod tests {
 
     /// Settings that were a server's and name no role any more, as the collector reads them.
     pub(in super::super) const NO_ROLE: [&str; 5] = [
-        "\0STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n",
-        "readonly STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n",
-        "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\nSTIX_ROLE=\n",
-        "STIX_HUB_HOST=10.77.0.1\n",
+        "\0STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\n",
+        "readonly STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\n",
+        "STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\nSTIX_ROLE=\n",
+        "STIX_HUB_HOST=10.0.0.1\n",
         "",
     ];
 
@@ -235,7 +235,7 @@ pub(super) mod tests {
         let collector = format!(
             r#"case "$1" in
 --settings) {} ;;
-'') printf 'ips=10.77.0.1 10.0.0.1\nend=1\n' > "$R/var/server-status/files/thishub.vitals" ;;
+'') printf 'ips=10.0.0.1 10.0.0.2\nend=1\n' > "$R/var/server-status/files/thishub.vitals" ;;
 esac"#,
             real_collector(&on)
         );
@@ -303,9 +303,9 @@ collect_vitals.sh
 collect_vitals.sh --check-web-list
 hostname -s
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-sshd -T -C user=vitals,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=22
+sshd -T -C user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=22
 id -Gn vitals
-sshd -T -C user=vitals-desktops,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=22
+sshd -T -C user=vitals-desktops,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=22
 id -Gn vitals-desktops
 ";
 
@@ -450,7 +450,7 @@ id -Gn vitals-desktops
         make_hub(&on).unwrap();
         let asked: Vec<String> = calls(&on).lines().filter(|l| l.contains("sshd -T")).map(str::to_string).collect();
         assert_eq!(asked.len(), 4, "{asked:?}");
-        assert!(asked[1].ends_with("user=vitals,host=10.77.0.1,addr=10.77.0.1,laddr=10.77.0.1,lport=2222"));
+        assert!(asked[1].ends_with("user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=2222"));
         fs::remove_dir_all(&on.root).unwrap();
     }
 
@@ -554,15 +554,15 @@ id -Gn vitals-desktops
         fs::remove_file(on.at("/var/desktop-status/mine")).unwrap();
 
         calls(&on);
-        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n").unwrap();
+        fs::write(on.at(DEFAULT_FILE), "STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\n").unwrap();
         let why = make_hub(&on).unwrap_err().to_string();
-        assert!(why.contains("a server reporting to 10.77.0.1"), "{why}");
+        assert!(why.contains("a server reporting to 10.0.0.1"), "{why}");
         assert_eq!(calls(&on), "collect_vitals.sh --settings\n", "nothing was done");
         // Nor is a file written over that was meant to give a role. Of two roles the last one counts.
         for (text_there, says) in [
             ("export STIX_ROLE=node\n", "'export STIX_ROLE=node' gives no role"),
             ("STIX_ROLE=node\r\n", "Windows line ends"),
-            ("STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n", "a server reporting to 10.77.0.1"),
+            ("STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\n", "a server reporting to 10.0.0.1"),
         ] {
             fs::write(on.at(DEFAULT_FILE), text_there).unwrap();
             let why = make_hub(&on).unwrap_err().to_string();

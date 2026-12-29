@@ -136,21 +136,21 @@ mod tests {
         for (old, new) in [
             (
                 "# the hub at home, not the one at work\nhub=10.77.0.9\nuser=x\n\n# web\nexpect=web02\n  expect=web01 \n#end",
-                "# the hub at home, not the one at work\nhub=10.77.0.1\nuser=vitals\n\n# web\nexpect=web02\n  expect=web01 \n#end",
+                "# the hub at home, not the one at work\nhub=10.0.0.1\nuser=vitals\n\n# web\nexpect=web02\n  expect=web01 \n#end",
             ),
-            ("expect=a\n\n\tuser=x\t\n#hub=old\n  hub=b  \n", "expect=a\n\n\tuser=vitals\t\n#hub=old\n  hub=10.77.0.1  \n"),
+            ("expect=a\n\n\tuser=x\t\n#hub=old\n  hub=b  \n", "expect=a\n\n\tuser=vitals\t\n#hub=old\n  hub=10.0.0.1  \n"),
             // What isn't there goes to the end, on a line of its own.
-            ("# mine\nexpect=a", "# mine\nexpect=a\nhub=10.77.0.1\nuser=vitals\n"),
-            ("user=vitals\n# mine\n", "user=vitals\n# mine\nhub=10.77.0.1\n"),
-            ("hub=b", "hub=10.77.0.1\nuser=vitals\n"),
+            ("# mine\nexpect=a", "# mine\nexpect=a\nhub=10.0.0.1\nuser=vitals\n"),
+            ("user=vitals\n# mine\n", "user=vitals\n# mine\nhub=10.0.0.1\n"),
+            ("hub=b", "hub=10.0.0.1\nuser=vitals\n"),
             // Two of them: neither says something else than the other.
-            ("hub=b\n# or\nhub=c\nuser=x\n", "hub=10.77.0.1\n# or\nhub=10.77.0.1\nuser=vitals\n"),
-            ("hub=b\r\nuser=x\r\n#c\r\n", "hub=10.77.0.1\r\nuser=vitals\r\n#c\r\n"),
+            ("hub=b\n# or\nhub=c\nuser=x\n", "hub=10.0.0.1\n# or\nhub=10.0.0.1\nuser=vitals\n"),
+            ("hub=b\r\nuser=x\r\n#c\r\n", "hub=10.0.0.1\r\nuser=vitals\r\n#c\r\n"),
         ] {
-            assert_eq!(render_client_config(old, "10.77.0.1", Desktops::AsBefore), new);
-            assert_eq!(render_client_config(new, "10.77.0.1", Desktops::AsBefore), new, "again changes nothing");
+            assert_eq!(render_client_config(old, "10.0.0.1", Desktops::AsBefore), new);
+            assert_eq!(render_client_config(new, "10.0.0.1", Desktops::AsBefore), new, "again changes nothing");
             let read = fetch::parse_config(new).unwrap();
-            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.77.0.1", SERVERS.user));
+            assert_eq!((read.hub.as_str(), read.user.as_str()), ("10.0.0.1", SERVERS.user));
             assert_eq!(read.expect, fetch::parse_config(&(old.to_string() + "\nhub=a")).unwrap().expect);
         }
     }

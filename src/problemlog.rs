@@ -517,8 +517,8 @@ mod tests {
         let back = Entry::from_line(&e.to_line()).unwrap();
         assert_eq!(back.subject, "magvault|drive x failing");
         assert_eq!(Entry::from_line(&back.to_line()).unwrap(), back);
-        let empty = entry(Since::exactly(60), Event::Resolved, ProblemKind::Hub, "10.77.0.1", "", "unreachable");
-        assert_eq!(empty.to_line(), "1970-01-01T00:01:00Z\tresolved\tHUB\t10.77.0.1\t-\tunreachable");
+        let empty = entry(Since::exactly(60), Event::Resolved, ProblemKind::Hub, "10.0.0.1", "", "unreachable");
+        assert_eq!(empty.to_line(), "1970-01-01T00:01:00Z\tresolved\tHUB\t10.0.0.1\t-\tunreachable");
         assert_eq!(Entry::from_line(&empty.to_line()).unwrap(), empty);
         assert_eq!(Entry::from_line(HEADER), None);
         for bad in ["1970-01-01T00:01:00Z\tappeared\tNOPE\ts\t-\td", "t\tappeared\tHUB\ts\t-\td"] {

@@ -499,7 +499,7 @@ mod tests {
 
     fn dashboard() -> (App, Paths) {
         let paths = Paths::under(&std::env::temp_dir().join("stix-run-none"), None, None);
-        (App { refreshing: true, ..App::new("10.77.0.1", Local { offset: 0 }, 0) }, paths)
+        (App { refreshing: true, ..App::new("10.0.0.1", Local { offset: 0 }, 0) }, paths)
     }
 
     /// The check's thread died: "refreshing" must not stay for ever and keep the next check away.
