@@ -29,11 +29,11 @@ All four have 1 vCPU, 1 GiB RAM and a virtio disk, and no ZFS, GPU or fail2ban. 
 
 `/etc/hostname` holds the underscored VM name, but `hostname -s` drops the underscores, so the vitals files are `sillyhub.vitals` and so on. That is expected.
 
-A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node or a client, never the hub, and only the tests that name it use it.
+A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in for desktops. It is a node, a client or (in the DK tests) a desktop, never the hub, and only the tests that name it use it.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Role |
 |---|---|---|---|---|
-| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client |
+| `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client, desktop (DK) |
 
 It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
 
@@ -56,7 +56,7 @@ Each gate lists the test IDs that must pass. IDs are stable; reports refer to th
 | P1-07 | History builds up | three runs give `history_count` 0, 1, 2; each `history_1_timestamp` equals the previous run's `timestamp` |
 | P1-08 | History stops at 12 | after 14 runs, `history_count=12` and no `history_13_*` |
 | P1-09 | One run at a time | two runs started together: one writes, the other exits 0 at once |
-| P1-10 | No role set | without `/etc/stix/node_key`: exit 0, no output, nothing written; with a node key: exit 1, one stderr line that says to run `sudo stix setup node --hub ADDR` again, nothing written |
+| P1-10 | No role set | an empty `/etc/default/stix`, without `/etc/stix/node_key`: exit 0, no output, nothing written; with a node key: exit 1, one stderr line that says the file names no role and to put its `STIX_ROLE=` line right or move it away, nothing written |
 | P1-11 | Unknown role | exit 1, one stderr line naming the role |
 | P1-12 | Node with no hub host | exit 1, one stderr line |
 | P1-13 | Run as a normal user | `fail2ban` and `smart` are `unknown` when those tools are installed; file still checks out |
@@ -290,6 +290,37 @@ The tester first notes which Syncthing each VM has. The other version is added o
 Real settings of Forgejo, Jellyfin and Open WebUI have no step yet: the testbed has no machine for them. They were checked once by hand on real installs on 27 December 2026, read-only: see `Vitalstatistix/2026-12-27_web_pages_real_installs/REPORT.md` in the `odofad/test-evidence` repo.
 
 **Gate:** WP-01 to WP-14 pass. WP-15 to WP-18 belong to the full round.
+
+### Desktops and unknown readings
+
+Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the dashboard's desktops page), and what else changed since 0.1.5 in what a reading says: unknown readings, CHECK after three failed reports, SMART warnings and failing drives that disappear (`docs/PLAN.md`, "Desktops" and "When a reading is unknown"). Run on the state phase 3 leaves, with every machine built from the commit under test. `silly_2610` stands in for the desktop: it is a node, is made a desktop for these tests and is made a node again after them.
+
+| ID | Test | Pass when |
+|---|---|---|
+| DK-01 | `setup hub` makes the desktops' side (`silly_hub`) | run twice: exit 0 both times; `/var/desktop-status` is `root:vitals-desktops` 750, `files` in it `vitals-desktops:vitals-desktops` 750, the key list `vitals-desktops` `root:root` 644; the servers' key list is unchanged |
+| DK-02 | A server becomes a desktop (`silly_2610`, `silly_hub`) | `setup desktop` on a server: exit 1, the three steps, nothing changed; after them its file is in the desktops' folder only, its key in the desktops' list only, and that key is refused for `vitals` |
+| DK-03 | The client reads the desktops (`silly_client`) | without a `desktop_user=` line `stix status --desktops` exits 3 and says to run `setup client`; after it: `no problems (1 desktop, 1 reporting)`, exit 0; `stix status` counts the servers only |
+| DK-04 | A desktop's problem (`silly_2610`, `silly_client`) | a failed unit is in `stix status --desktops` (exit 1) and not in `stix status`; failed logins are no problem on a desktop; `stix web` lists its page as `silly2610 (desktop)` |
+| DK-05 | A desktop's ignored units (`silly_2610`) | a unit on `/etc/stix/ignored_units` is in `failed_units_ignored` and no problem |
+| DK-06 | A desktop switched off with a problem (`silly_2610`, `silly_client`) | not listed, exit 0, named as silent with an open problem; no `resolved` line in the log; its row `last seen`, no green tick |
+| DK-07 | A client that never saw it, and the desktop back (`silly_client`) | a client with an empty log names the silent problem too; when the desktop reports again the problem is listed, and resolves when fixed |
+| DK-08 | One name on both sides (`silly_hub`, `silly_client`) | each side counts its own; `hub forget` asks which, `--desktop` removes the desktop's only |
+| DK-09 | An expected desktop that never reported (`silly_client`) | a row `never reported`, no problem; without `desktop_user=` there is no desktops page |
+| DK-10 | A desktop gone for 30 days (`silly_hub`, `silly_client`) | its row has `! N days`; no problem |
+| DK-11 | A hub that hangs on the desktops (`silly_client`) | the servers show at once and another check doesn't wait; the desktops give up after 15 s with a HUB line |
+| DK-12 | A desktop away from its hub (`silly_2610`) | exit 75 and nothing said; after a day without a delivery, one journal line a day |
+| DK-13 | A login over SSH (`silly_2610`, `silly_client`) | `last_login_via=ssh`; the desktop's page says `over ssh` |
+| DK-14 | A reading that can't be taken (`silly_server1`, `silly_client`) | `unknown`; its problem stays, `reading unknown since`; CHECK at the third report, not before; only a good reading resolves |
+| DK-15 | fail2ban stopped, and switched off (`silly_server1`) | stopped: CHECK at the third report, saying it isn't running; switched off: unknown, no CHECK |
+| DK-16 | A server offline with a problem (`silly_server1`, `silly_hub`, `silly_client`) | only OFFLINE is listed; the other problem stays open in the log and is back without a second `appeared` |
+| DK-17 | A drive that warns (`silly_server1`, `silly_client`) | `! SMART` with the drive's words |
+| DK-18 | A failing drive stops answering, then is gone (`silly_server1`, `silly_client`) | stays a failure while it gives no answer; gone: a yellow `a drive that was failing is gone` with the day it was last seen; back and well: resolved |
+| DK-19 | A drive that answered stops answering (`silly_server1`, `silly_client`) | `smart=unknown`; CHECK at the third report |
+| DK-20 | A problem log that can't be read (`silly_client`) | `stix status` prints the problems, then `could not read the problem log`, exit 3 |
+
+**Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
+
+**Gate:** DK-01 to DK-20 pass.
 
 ### Phase 6 · Release (outline)
 
