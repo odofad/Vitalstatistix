@@ -5,126 +5,115 @@ What changed in each release, for people running stix. The package's own history
 
 ## Unreleased
 
+This will be 0.1.6: desktops, the web pages of your servers, a new look, and readings that say "unknown"
+where they used to say "fine".
+
 Updating
-- Nothing has to be set up again. Machines with 0.1.5 and with this version work together; the
-  web pages of a server show once that server is updated too.
+- Nothing has to be set up again, and machines with 0.1.5 and with this version work together. Update
+  the clients first, then the servers and the hub: a client with 0.1.5 shows the new SMART warnings
+  (see "Drives") as a SMART failure.
+- What is new about a server, such as its web pages, shows once that server is updated.
 - From 0.1.4 or older `sudo apt-get upgrade` holds stix back, because `smartmontools` comes along: see
   "Updating" under 0.1.5, which counts for you too. From 0.1.5 it doesn't.
 - If a script reads the output of `stix status`: the problems have a new order (see "Using it").
-- stix 0.1.5 and older refuse a client config with the `desktop_user=` line that `stix setup client`
-  adds for desktops (see "Desktops"), or with an `expect_desktop=` line, and then don't start. Take
-  them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
+- Before you go back to 0.1.5 or older, take the `desktop_user=` and `expect_desktop=` lines out of your
+  client config (see "Desktops"), or stix doesn't start. A desktop can't go back: 0.1.5 doesn't know
+  that role.
+- If a machine stops reporting after the upgrade, check `/etc/default/stix` on it (see "Setting up").
 
-Desktops
-- The dashboard has a page for them: `2` opens it and `1` the servers again, also from the log. It
-  lists the problems of the desktops that are reporting, and every desktop with when it was last seen.
-  "! 1 problem" marks one that had a problem then, "! 36 days" one that nobody has seen for 30 days
-  or more, and "never reported" one that you expect (`expect_desktop=NAME`). While none
-  is reporting it says so, and not that there are no problems. Nor is there a green tick while a desktop
-  that is off had a problem when it was last seen: "○ 1 silent with a problem". A client that reads no
-  desktops looks as before.
+Desktops (new)
+- `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a server,
+  but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read or write a
+  server's file, nor a server's key a desktop's.
+- A hub that is set up already works on as it is. When you want desktops: run `sudo stix setup hub` on
+  it again, which adds the second account and leaves the first alone, then `stix setup client` again on
+  each client that is to see them.
+- The dashboard has a page for them: `2` opens it and `1` the servers again, also from the log. It lists
+  the problems of the desktops that are reporting, and every desktop with when it was last seen.
+  "! 1 problem" marks one that had a problem then, "! 36 days" one that nobody has seen for 30 days or
+  more, and "never reported" one that you expect (`expect_desktop=NAME`). While none is reporting it
+  says so, and not that there are no problems. Nor is there a green tick while a desktop that is off had
+  a problem when it was last seen: "○ 1 silent with a problem". A client that reads no desktops looks as
+  before.
 - What was wrong with a desktop that is off comes from its last report, so a computer that never saw it
   report shows that too.
 - `stix status --desktops` prints the desktops' problems, with exit codes like those of `stix status`,
   which stays about the servers. A desktop that is off or away is no problem. What was wrong with it
-  stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't
-  count on a desktop. `stix web` lists the desktops' web pages too.
+  stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't count
+  on a desktop. `stix web` lists the desktops' web pages too.
 - Nothing about the servers waits for the desktops. When the hub doesn't answer for the desktops, stix
   gives up on them after 15 seconds and tries again at the next check, and another `stix status` or
   dashboard shows its servers meanwhile.
 - However often desktops come and go, they take at most half of a problem log that is shortened.
-- `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
-  server, but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read
-  or write a server's file, nor a server's key a desktop's.
-- A hub that is set up already works on as it is. When you want desktops: run
-  `sudo stix setup hub` on it again, which adds the second account and leaves the first alone,
-  then `stix setup client` again on each client that is to see them.
-- `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it
-  asks for `--server` or `--desktop`.
-- A desktop that can't reach the hub sends no mail and tries again 10 minutes later. Any other
-  failure, such as a refused key, is still told. After a day without a report delivered its own journal
-  says so (`journalctl -t stix`), once a day.
+- A desktop that can't reach the hub sends no mail and tries again 10 minutes later. Any other failure,
+  such as a refused key, is still told. After a day without a report delivered its own journal says so
+  (`journalctl -t stix`), once a day.
 - A desktop's last login is the last person at its login screen. Only when there is no record of one is
   it the last login of any kind, and one over SSH is marked as such in the report.
 - `/etc/stix/ignored_units` on a desktop names failed services that are no problem there, one a line
   (F1, Files and places). The report still names them.
-- A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
-  another kind, and gives the command that takes it out there.
-- `sudo stix setup hub` ends with an error, with everything in place, when the hub's own ssh settings
-  keep one of the two accounts out, such as `AllowUsers`, or let it do more than copy files into its
-  folder, or have no `Subsystem sftp` line, which copying needs. It names the setting. Other settings
-  that differ from stix's own are a warning. Where sshd listens on several ports, port 22 has to let
-  them in, because stix uses that one. It ends with an error too when it can't read what sshd says
-  about an account, and so can't tell.
-- `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
-- If a machine stops reporting after the upgrade, check `/etc/default/stix` on it. A file that 0.1.5
-  reported with still works. One whose role can't be read, such as with `export` in front, is no longer
-  passed over in silence: the collector says what is wrong, also in the journal, and setup changes
-  nothing. Nor does it when the file names no role at all on a machine that has the key of a server
-  or a desktop: it shows the file. The collector says the same then, and no longer to run setup. A
-  missing or bad `STIX_HUB_HOST` is told like the others, and goes to the journal too. A folder or something
-  else in the place of that file, one that isn't text and one that can't be read each have a message
-  of their own.
-- A folder with the name of the hub's own report is an error on the hub. The report went into it, and
-  nothing said so.
-- `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name
-  the steps to change over.
+- `stix hub forget NAME` removes a desktop too. When a server and a desktop have the same name it asks
+  for `--server` or `--desktop`.
 
-Watching
-- `stix setup client` run again leaves your `expect=` lines and comments where they are, and
-  changes only `hub=`, `user=` and `desktop_user=`.
-- "<15:46" beside a problem means what "before 15:46" did: it was there at 15:46 already, and stix
-  can't tell how long.
-- Every server reports which programs on it have a web page, and at which address: Forgejo,
-  Jellyfin, Syncthing, CUPS and Open WebUI. The page of a server (Enter) shows them, and
-  `stix web` prints them for all servers or for one. It is a list to look things up in, never a problem,
-  and stix never opens an address. An admin can add, correct and hide entries in
-  `/etc/stix/web_addresses` on the server (F1, Files and places). An address is shown when the
-  server has it itself, and Syncthing with the name of its account. Everyone who can read the
-  reports sees the names and addresses, but nothing else from the programs' settings.
-- CPU, MEM and GPU no longer say "for 30 min", which was often wrong: they show after 20 minutes.
-  The dashboard and the log say since when. `stix status`, and so a mail from cron, no longer
-  says how long. A problem that is open during the update stays the same one.
-- A machine with one core has "1 core" in its CPU line, where it said "1 cores".
-- When a tool on a server fails, its reading is now "unknown". Failed units and sudo use said
-  "none" then, failed logins 0, fail2ban "none banned", updates "none waiting", and the addresses
-  were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
+Web pages (new)
+- Every server reports which programs on it have a web page, and at which address: Forgejo, Jellyfin,
+  Syncthing, CUPS and Open WebUI. The page of a server (Enter) shows them, and `stix web` prints them
+  for all servers or for one. It is a list to look things up in, never a problem, and stix never opens
+  an address. An admin can add, correct and hide entries in `/etc/stix/web_addresses` on the server
+  (F1, Files and places). An address is shown when the server has it itself, and Syncthing with the
+  name of its account. Everyone who can read the reports sees the names and addresses, but nothing else
+  from the programs' settings.
 
-- Readings that said "fine" when they could not be taken are "unknown" now: SMART when a drive can't be
-  read any more that could be read before, and then it is asked again in the next run and not a day later;
-  the last logins, failed logins and sudo use when a journal file can't be read that could have newer
-  ones; fail2ban when its answer isn't whole; and the GPU when a card doesn't tell its use any more.
+Drives
 - A SAS drive that says it is going to fail is a SMART problem now. Only the words of other drives were
   understood before.
-- A SAS drive that only warns, of its temperature for example, is a SMART warning (!): "a drive reports a
+- New warning (!) for a SAS drive that only warns, of its temperature for example: "a drive reports a
   warning: specified temperature exceeded". When it goes on to fail, the same problem turns serious.
 - A drive that was failing and then gives no answer is still a SMART failure, where it could look
-  "healthy". When the server doesn't see it any more, that is a warning, "a drive that was failing is
-  gone", until it is back and well, a new drive is there, or 30 days have passed. Each failing drive
+  "healthy". When the server doesn't see it any more, that is a warning (!), "a drive that was failing
+  is gone", until it is back and well, a new drive is there, or 30 days have passed. Each failing drive
   needs a new one of its own. If you took it out on purpose, `sudo /usr/lib/stix/collect_vitals.sh
   --forget-drives` on that server ends it. The server's page says so too.
-- If 0.1.5 saw a failing drive, that isn't lost with the update. When every drive gives a good verdict it
-  becomes "a drive that was failing is gone". While one gives none, as a USB stick does, it stays a SMART
-  failure for 30 days, and from then on the warning "a listed drive may be failing", for as long as that
-  drive is there. Look at your drives, and if none is failing, end it with the command that the server's
-  page shows: `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`.
-- On Ubuntu 26.10 the root disk stays watched when a network mount is dead. With 0.1.5 one dead mount
-  holds up the report there and leaves the root disk's figure unknown.
-- On a full disk the collector says one clear line, "can't write ...: disk full", also when a tool gives no
-  answer in the same run, and leaves its notes on the drives as they were.
-- While not every computer has this version, a client with 0.1.5 shows both of these warnings as a
-  SMART failure.
-- A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
-  "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
-  check any more, such as after a tool was removed.
-- A tool that fails for about 20 minutes is a CHECK now, "zpool gave no answer", like one that hangs. So
-  is a fail2ban that isn't running, unless it is switched off, and an app whose health can't be read.
-  A tool that has nothing to check is none, such as the ZFS tools in a container, or a graphics tool
-  whose driver isn't loaded or whose card doesn't tell its use.
-  This needs the new version on the server.
+- A failing drive that 0.1.5 saw isn't lost with the update. When every drive gives a good verdict it
+  becomes "a drive that was failing is gone". While one gives none, as a USB stick does, it stays a
+  SMART failure for 30 days, and from then on the warning "a listed drive may be failing", for as long
+  as that drive is there. Look at your drives, and if none is failing, end it with the command that the
+  server's page shows: `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`.
+
+Watching
+These need the new version on the server.
+- A reading that could not be taken is "unknown", where it said that all was well. Failed units and sudo
+  use said "none" when their tool failed, failed logins 0, fail2ban "none banned", updates "none
+  waiting", and the addresses were empty. So too SMART when a drive that could be read before can't be
+  any more (it is asked again in the next run, not a day later), logins and sudo use when a journal file
+  that could have newer ones can't be read, fail2ban when its answer isn't whole, and the GPU when a
+  card doesn't tell its use any more. A server without a journal, or without systemd, shows "unknown"
+  there from now on.
+- A tool that fails for about 20 minutes is a CHECK, "zpool gave no answer", like one that hangs. So is
+  a fail2ban that isn't running, unless it is switched off, and an app whose health can't be read. A
+  tool that has nothing to check is none, such as the ZFS tools in a container, or a graphics tool whose
+  driver isn't loaded or whose card doesn't tell its use.
+- On Ubuntu 26.10 one dead network mount held up the report and left the root disk's figure unknown.
+  The root disk stays watched now.
+- On a full disk the collector says one clear line, "can't write ...: disk full", also when a tool gives
+  no answer in the same run, and leaves its notes on the drives as they were.
+- A machine with one core has "1 core" in its CPU line, where it said "1 cores".
+
+Problems and the log
+- A problem no longer goes away because its reading is unknown. It stays, counts, and says so: "reading
+  unknown since 14:20". Only a report that all is well ends it, or that there is nothing to check any
+  more, such as after a tool was removed.
 - The log no longer says that the problems of a server are resolved when it goes offline. They aren't
   listed while it is, and show again when it reports, unless they are solved.
+- CPU, MEM and GPU no longer say "for 30 min", which was often wrong: they show after 20 minutes. The
+  dashboard and the log say since when. `stix status`, and so a mail from cron, no longer says how long.
+  A problem that is open during the update stays the same one.
+- "<15:46" beside a problem means what "before 15:46" did: it was there at 15:46 already, and stix can't
+  tell how long.
 - FAIL2BAN has the time at which it began from the server's own reports, as the others do.
+- A problem log that can't be read or written no longer hides the problems. They are shown, and then
+  "could not read the problem log: ..." or "could not write the problem log: ...". The dashboard says
+  that the check is done, but for that.
 
 Using it
 - The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
@@ -160,9 +149,6 @@ Using it
 - When something is in the way of stix's own lock file, "could not check" says what: "it is a
   folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
   program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
-- A problem log that can't be read or written no longer hides the problems. They are shown, and then
-  "could not read the problem log: ..." or "could not write the problem log: ...". The dashboard says
-  that the check is done, but for that.
 - Every page has the same top line: where you are, with the number of serious problems and of
   warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
   last checked and checks next. After a check that failed it shows the time of the last good one.
@@ -179,7 +165,33 @@ Using it
   of what you typed until `reset`.
 - `stix status` that is ended by Ctrl-C or `kill` stops its copying too. Before, that could go on
   for up to 90 seconds. Its output and exit codes are the same.
+- The dashboard could say "a check is running; press c again in a moment" when none was. It no longer
+  does.
 - The About screen has no logo any more; `stix about` keeps it.
+
+Setting up
+- `sudo stix setup hub` now checks the hub's own ssh settings at the end. It ends with an error, with
+  everything in place, when they keep one of the two accounts out, such as `AllowUsers`, or let it do
+  more than copy files into its folder, or have no `Subsystem sftp` line, which copying needs. It names
+  the setting. It ends with an error too when it can't read what sshd says about an account, and so
+  can't tell. Other settings that differ from stix's own are a warning. Where sshd listens on several
+  ports, port 22 has to let them in, because stix uses that one.
+- `stix setup client` run again leaves your `expect=` lines and comments where they are, and changes
+  only `hub=`, `user=` and `desktop_user=`.
+- A key is a server's, a desktop's or a client's. `stix hub add-key` refuses one that the hub has as
+  another kind, and gives the command that takes it out there.
+- `stix hub forget` takes a name such as `node-red` when `--server` or `--desktop` is added.
+- `setup desktop` refuses on a server, and `setup node` on a desktop: they change nothing, and name the
+  steps to change over.
+- An `/etc/default/stix` that 0.1.5 reported with still works. One whose role can't be read, such as
+  with `export` in front, is no longer passed over in silence: the collector says what is wrong, also in
+  the journal, and setup changes nothing. Nor does it when the file names no role at all on a machine
+  that has the key of a server or a desktop: it shows the file. The collector says the same then, and no
+  longer to run setup. A missing or bad `STIX_HUB_HOST` is told like the others, and goes to the journal
+  too. A folder or something else in the place of that file, one that isn't text and one that can't be
+  read each have a message of their own.
+- A folder with the name of the hub's own report is an error on the hub. The report went into it, and
+  nothing said so.
 
 Package
 - `stix setup node` says how to switch off the service that comes with smartmontools, where it is
