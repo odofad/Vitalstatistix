@@ -149,8 +149,10 @@ hung_in() {
   rm -f "$T/bin"/* "$T/pid"
   make_tool "$T/bin/$tool" "case \"\$*\" in $when) echo \$\$ > '$T/pid'; trap '' TERM; sleep 60 & wait; sleep 60 ;; esac"
   # Job control, so that the run is a group of its own that heeds INT, as in a terminal.
+  # The search for web pages gets more than its ten seconds: on a busy machine they can be over before the tool.
   set -m
-  PATH="$T/bin:$PATH" bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!
+  # shellcheck disable=SC2016  # expanded by the inner shell
+  PATH="$T/bin:$PATH" bash -c '. "$1"; WEB_SECONDS=100; main' _ "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!
   set +m
   # It gets there or ends. How soon says nothing: 5 seconds at rest, and 25 on a busy machine.
   for _ in $(seq 1200); do if [ -s "$T/pid" ] || ! kill -0 "$run" 2>/dev/null; then break; fi; sleep 0.1; done
