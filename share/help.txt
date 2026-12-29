@@ -155,8 +155,10 @@ both pages with their problems, and each keeps its place. A client that reads no
 such page.
 
   Problems   as for the servers, but only of desktops that are reporting. A line at the bottom names
-             the others that had a problem when they were last seen. While no desktop is reporting it
-             says that, and the top line "none reporting", because nobody knows of any problem then.
+             the others that had a problem when they were last seen. While there are such ones there is
+             no green tick, and the top line says "1 silent with a problem" when no other desktop has
+             one. While no desktop is reporting it says that, and the top line "none reporting",
+             because nobody knows of any problem then.
 
   Desktops   every desktop, the most recently heard from first. A desktop that is switched off or
              away is no problem, so line 1 says "reporting" (heard from in the last 15 minutes) or
@@ -298,8 +300,9 @@ HUB - the hub can't be reached
   One is only in the desktops' list, and says nothing about the servers:
     desktops could not be read: ...          "Permission denied (publickey)": this machine's key
                                              is not in the hub's list for desktops. Run
-                                             `stix setup client` again. "the servers took all the
-                                             time of this check": the next one tries again
+                                             `stix setup client` again. "sftp did not finish
+                                             within 15 s": the hub didn't answer for them; the
+                                             next check tries again
 
 OFFLINE - no report for more than 35 minutes
   Is the server on and connected? If it is, run its collector by hand to see why:
@@ -525,8 +528,10 @@ be reached. Then it exits with:
 problem: the last line says how many report, such as `no problems (4 desktops, 2 reporting)`, or
 `No desktop is reporting now. (4 desktops, 0 reporting)`, which exits with 0 as well. What was
 wrong with one that doesn't report isn't listed, but stays open in the problem log until it reports
-again. How busy a desktop is and who logs in there is never a problem. `stix status` itself is about
-the servers only. When it says that this client reads no desktops, run `stix setup client` again.
+again. When no other desktop has a problem, or none is reporting, the last line names those, and it
+still exits with 0. How busy a desktop is and who logs in there is never a problem. `stix status`
+itself is about the servers only. When it says that this client reads no desktops, run
+`stix setup client` again.
 
 ## stix web
 

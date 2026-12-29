@@ -289,7 +289,10 @@ fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Checking>) {
         app.refreshing = false;
         app.local = Local { offset: clock::local_offset() };
         match said {
-            Ok(Ok(Found::Servers(c))) => app.set_check(&c),
+            Ok(Ok(Found::Servers(c))) => {
+                app.set_check(&c);
+                app.error = c.log_error.as_ref().map(ToString::to_string);
+            }
             Ok(Ok(Found::Desktops(_))) => {}
             Ok(Err(e)) => {
                 app.error = Some(format!("could not check: {e}"));
@@ -299,7 +302,12 @@ fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Checking>) {
         }
     } else {
         match said {
-            Ok(Ok(Found::Desktops(Ok(found)))) => app.set_desktops(&found),
+            Ok(Ok(Found::Desktops(Ok(found)))) => {
+                app.set_desktops(&found);
+                if let (Some(e), Some(page)) = (&found.log_error, &mut app.desktops) {
+                    page.error = Some(e.to_string());
+                }
+            }
             Ok(Ok(Found::Desktops(Err(e))) | Err(e)) => desktops_failed(app, &e.to_string()),
             Ok(Ok(Found::Servers(_))) => {}
             // What it had to tell is there: only its end, or the panic that ended it, comes after.

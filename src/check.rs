@@ -5,11 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use crate::clock::{self, HubTime};
 use crate::desktops::Rest;
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, Cached, Config, Fetched, Paths};
 use crate::problemlog;
 use crate::setup;
@@ -30,6 +30,8 @@ pub struct Check {
     pub since: Starts,
     /// When the check ran.
     pub at: SystemTime,
+    /// Why this check could not be written to the problem log. What it found is as good.
+    pub log_error: Option<Error>,
 }
 
 /// The client's paths for this user, from `HOME` and the XDG variables.
@@ -106,11 +108,12 @@ pub fn run_within<'a>(
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
 ) -> Result<(Check, Rest<'a>)> {
-    // One check at a time: the dashboard and a cron `stix status` share the cache and log.
-    let lock = fetch::lock(paths, limits, waiting)?;
-    let (began, now) = (Instant::now(), SystemTime::now());
-    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(limits.copying), copies_read)?, now)?;
-    let rest = Rest::new(cfg, paths, limits, began, check.fetched.hub_error.clone(), lock);
+    // One check at a time: the dashboard and a cron `stix status` share the cache and log. It ends here,
+    // so that another one never waits for the desktops' part of this one.
+    let _lock = fetch::lock(paths, limits, waiting)?;
+    let now = SystemTime::now();
+    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?, now)?;
+    let rest = Rest::new(cfg, paths, limits, check.fetched.hub_error.clone());
     Ok((check, rest))
 }
 
@@ -118,10 +121,15 @@ pub fn run_within<'a>(
 fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
     let Found { listed: mut problems, silent } = found(cfg, paths, &fetched)?;
     let open: Vec<Problem> = problems.iter().chain(&silent).cloned().collect();
-    problemlog::record(&paths.log, Side::Servers, &open, &starts(&fetched, &problems), now)?;
+    let log_error = recorded(problemlog::record(&paths.log, Side::Servers, &open, &starts(&fetched, &problems), now));
     let since = problemlog::open_since(&paths.log, Side::Servers)?;
     status::serious_first(&mut problems);
-    Ok(Check { fetched, problems, since, at: now })
+    Ok(Check { fetched, problems, since, at: now, log_error })
+}
+
+/// Why these events could not be written to the problem log, if so.
+pub fn recorded(done: Result<Vec<problemlog::Entry>>) -> Option<Error> {
+    done.ctx(|| "the problem log can't be written".into()).err()
 }
 
 /// When the problems of these machines began, by the samples in their files. A sample carries its

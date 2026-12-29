@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::clock::HubTime;
 use crate::cmd;
 use crate::error::{Ctx, ErrorKind, Result};
-use crate::fetch::{read_vitals, remove_if_there, ssh_options, Config, HubError, Paths, REMOTE_DIR, SUFFIX};
+use crate::fetch::{read_vitals, remove_if_there, ssh_options, Config, HubError, Limits, Paths, REMOTE_DIR, SUFFIX};
 use crate::listing::{Known, Plan, CUT_OFF};
 use crate::setup;
 use crate::vitals::{ParseError, MAX_FILE};
@@ -35,8 +35,8 @@ pub enum Pulled {
     Failed(HubError),
 }
 
-/// Two `sftp` sessions within one `limit`, [`cmd::NETWORK`] at most, so a file's size is known before
-/// it is copied: any key holder can make a file of any size.
+/// Two `sftp` sessions within one limit, [`cmd::NETWORK`] at most, so a file's size is known before
+/// it is copied: any key holder can make a file of any size. The first can have a shorter one of its own.
 /// 1. list the folder with sizes, write the clock probe and read its time back (the hub's clock);
 /// 2. copy, by name, only the files [`Plan`] wants.
 ///
@@ -47,7 +47,7 @@ pub enum Pulled {
 ///
 /// # Errors
 /// Local file problems, or sftp not installed; a hub that can't be read is [`Pulled::Failed`].
-pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limit: Duration, known: &Known) -> Result<Pulled> {
+pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limits: &Limits, known: &Known) -> Result<Pulled> {
     let target = format!("{}@{}", cfg.user, setup::scp_host(&cfg.hub));
     let batch_file = incoming.join(".batch");
     let sftp = |run: Run, batch: &str, limit: Duration| {
@@ -58,7 +58,7 @@ pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limit: Duration, known
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         cmd::capture("sftp", &args, None, limit)
     };
-    pull_with(sftp, REMOTE_DIR, incoming, limit, known)
+    pull_with(sftp, REMOTE_DIR, incoming, limits, known)
 }
 
 /// sftp's own options for one run. No -q: it would also hide ssh's reason for a failed
@@ -76,7 +76,7 @@ fn pull_with(
     sftp: impl Fn(Run, &str, Duration) -> Result<cmd::Ran>,
     dir: &str,
     incoming: &Path,
-    limit: Duration,
+    limits: &Limits,
     known: &Known,
 ) -> Result<Pulled> {
     let start = Instant::now();
@@ -90,7 +90,7 @@ fn pull_with(
         src = q(&probe_src),
         back = q(&probe_back)
     );
-    let r = match sftp(Run::List, &batch, limit) {
+    let r = match sftp(Run::List, &batch, limits.listing.min(limits.copying)) {
         Ok(r) => r,
         Err(e) if e.kind() == ErrorKind::Timeout => return Ok(Pulled::Failed(HubError::Unreachable(e.to_string()))),
         Err(e) => return Err(e),
@@ -109,7 +109,7 @@ fn pull_with(
     let mut unfinished = false;
     if !batch.is_empty() {
         let copying_from = SystemTime::now();
-        match sftp(Run::Copy, &batch, limit.saturating_sub(start.elapsed())) {
+        match sftp(Run::Copy, &batch, limits.copying.saturating_sub(start.elapsed())) {
             Ok(r) => {
                 if let Some(why) = failure(&r) {
                     return Ok(Pulled::Failed(why));
@@ -193,6 +193,7 @@ mod tests {
 
     const SFTP_SERVER: &str = "/usr/lib/openssh/sftp-server";
     const LIMIT: Duration = Duration::from_secs(20);
+    const LIMITS: Limits = Limits { listing: LIMIT, copying: LIMIT, margin: LIMIT };
 
     fn healthy() -> String {
         fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/healthy-resolute.vitals"))
@@ -257,7 +258,7 @@ mod tests {
         fs::write(hub.join("-dash.vitals"), "x").unwrap();
         fs::write(hub.join("a b.vitals"), "x").unwrap();
         let dir = hub.to_string_lossy().into_owned();
-        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, &LIMITS, &Known::new()).unwrap();
         let Pulled::Listed { plan, hub_now, unfinished } = p else { panic!("listed") };
         assert!(hub_now.is_some() && !unfinished);
         assert_eq!(vitals_in(&inc), ["good.vitals"]);
@@ -293,7 +294,7 @@ mod tests {
                 cmd::capture("sh", &args.iter().map(String::as_str).collect::<Vec<_>>(), None, limit)
             };
             let start = Instant::now();
-            let p = pull_with(sftp, &hub.to_string_lossy(), &inc, LIMIT, &Known::new()).unwrap();
+            let p = pull_with(sftp, &hub.to_string_lossy(), &inc, &LIMITS, &Known::new()).unwrap();
             assert!(start.elapsed() < Duration::from_secs(40), "{kept}: {:?}", start.elapsed());
             let Pulled::Listed { plan, hub_now, unfinished } = p else { panic!("listed") };
             assert!(hub_now.is_some() && !unfinished && !plan.cut, "{kept}");
@@ -322,7 +323,7 @@ mod tests {
             return; // root can read it all the same
         }
         let dir = hub.to_string_lossy().into_owned();
-        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, &inc, &LIMITS, &Known::new()).unwrap();
         assert!(matches!(p, Pulled::Listed { hub_now: None, unfinished: false, .. }), "listed, its clock unknown");
         let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
         let f = fetch::take_in(p, &paths, &inc, now).unwrap();
@@ -352,7 +353,7 @@ mod tests {
             fs::write(inc.join("b.vitals"), &healthy()[..200]).unwrap();
             Err(Error::new(ErrorKind::Timeout, "sftp did not finish within 90 s"))
         };
-        let p = pull_with(sftp, "/files", &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(sftp, "/files", &inc, &LIMITS, &Known::new()).unwrap();
         assert!(matches!(p, Pulled::Listed { unfinished: true, .. }), "not an unreachable hub");
         assert_eq!(vitals_in(&inc), ["a.vitals"], "the half-copied file is gone");
         let Pulled::Listed { plan, .. } = p else { panic!("listed") };
@@ -362,6 +363,30 @@ mod tests {
         let batches = batches.into_inner();
         assert!(!batches[1].0.contains('*') && batches[1].0.lines().count() == 3, "{}", batches[1].0);
         assert!(batches[1].1 < LIMIT, "both runs share one limit");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A hub that hangs is given up at the end of the listing's own time, which counts for the copying.
+    #[test]
+    fn a_listing_that_doesnt_come_is_the_end() {
+        let (d, _, inc) = folders("hangs");
+        let limits = Limits { listing: Duration::from_secs(5), ..LIMITS };
+        for hangs in [true, false] {
+            let runs = RefCell::new(Vec::new());
+            let sftp = |run, _: &str, limit: Duration| {
+                runs.borrow_mut().push((run, limit));
+                match hangs {
+                    true => Err(Error::new(ErrorKind::Timeout, "sftp did not finish within 5 s")),
+                    false => Ok(ran(0, &listing(&["a"]))),
+                }
+            };
+            let p = pull_with(sftp, "/files", &inc, &limits, &Known::new()).unwrap();
+            assert_eq!(matches!(p, Pulled::Failed(HubError::Unreachable(_))), hangs);
+            let runs = runs.into_inner();
+            assert_eq!(runs[0], (Run::List, limits.listing));
+            assert_eq!(runs.len(), if hangs { 1 } else { 2 });
+            assert!(hangs || runs[1].1 > limits.listing && runs[1].1 < limits.copying, "{runs:?}");
+        }
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -381,7 +406,7 @@ mod tests {
             }
             Err(Error::new(ErrorKind::Timeout, "late"))
         };
-        pull_with(sftp, "/files", &inc, LIMIT, &Known::new()).unwrap();
+        pull_with(sftp, "/files", &inc, &LIMITS, &Known::new()).unwrap();
         assert!(vitals_in(&inc).is_empty());
         fs::remove_dir_all(&d).unwrap();
     }
@@ -393,14 +418,14 @@ mod tests {
             for (code, unreachable) in [(255, true), (1, false)] {
                 let sftp =
                     |run, _: &str, _| Ok(if run == failing_run { ran(code, "") } else { ran(0, &listing(&["a"])) });
-                let Pulled::Failed(why) = pull_with(sftp, "/files", &inc, LIMIT, &Known::new()).unwrap() else {
+                let Pulled::Failed(why) = pull_with(sftp, "/files", &inc, &LIMITS, &Known::new()).unwrap() else {
                     panic!("failed")
                 };
                 assert_eq!(matches!(why, HubError::Unreachable(_)), unreachable, "{failing_run:?} {code}");
             }
         }
         let late = |_, _: &str, _| Err(Error::new(ErrorKind::Timeout, "late"));
-        let p = pull_with(late, "/files", &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(late, "/files", &inc, &LIMITS, &Known::new()).unwrap();
         assert!(matches!(p, Pulled::Failed(HubError::Unreachable(_))), "the listing itself ran out of time");
         fs::remove_dir_all(&d).unwrap();
     }
@@ -414,7 +439,7 @@ mod tests {
             Ok(ran(0, "sftp> ls -ln /files\n"))
         };
         assert!(matches!(
-            pull_with(sftp, "/files", &inc, LIMIT, &Known::new()).unwrap(),
+            pull_with(sftp, "/files", &inc, &LIMITS, &Known::new()).unwrap(),
             Pulled::Listed { unfinished: false, .. }
         ));
         assert_eq!(runs.into_inner(), 1);
@@ -452,7 +477,7 @@ mod tests {
             *written.borrow_mut() = fs::metadata(inc.join("b.vitals")).unwrap().len();
             r
         };
-        let p = pull_with(sftp, &hub.to_string_lossy(), &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(sftp, &hub.to_string_lossy(), &inc, &LIMITS, &Known::new()).unwrap();
         let written = written.into_inner();
         assert!(written > MAX_FILE as u64 && written < 4_000_000, "about 1 MB/s: {written}");
         assert_eq!(vitals_in(&inc), ["a.vitals"]);
@@ -481,7 +506,7 @@ mod tests {
             }
             Ok(ran(0, &listing(&["a"])))
         };
-        let p = pull_with(sftp, "/files", &inc, LIMIT, &Known::new()).unwrap();
+        let p = pull_with(sftp, "/files", &inc, &LIMITS, &Known::new()).unwrap();
         assert!(vitals_in(&inc).is_empty());
         let Pulled::Listed { plan, .. } = p else { panic!("listed") };
         assert_eq!(plan.take[0].refused.as_deref(), Some("file larger than 65536 bytes"));
@@ -517,7 +542,7 @@ mod tests {
             Ok(ran(0, ""))
         };
         let known = fetch::known_servers(&paths.cache).unwrap();
-        let p = pull_with(sftp, "/files", &inc, LIMIT, &known).unwrap();
+        let p = pull_with(sftp, "/files", &inc, &LIMITS, &known).unwrap();
         let fetched = fetch::take_in(p, &paths, &inc, SystemTime::now()).unwrap();
         fs::remove_dir_all(&inc).unwrap();
         (copied.into_inner(), fetched)

@@ -180,7 +180,11 @@ version line can only change by changing that line, together with its readers an
 - **Version:** the first line, `# stix-problems/1`. A file with another first line is refused
   (a newer version: "upgrade stix"; anything else: "move it away"), never read as empty.
 - Shortened when it grows past 1 MB: the header, the `appeared` line of every open problem,
-  then the newest lines.
+  then the newest lines, about 512 KB, of which at most half are the desktops'.
+- A last line without its newline is being written, or was cut off, and doesn't count.
+- Written under a lock of its own, `problems.log.lock` beside it (see "Check lock"), held only while the
+  file is read and written. After 10 seconds stix says that the one that has it hangs. Its name differs
+  from the check lock's, because XDG_STATE_HOME and XDG_CACHE_HOME can be the same folder.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`; `<=2026-12-19T13:46:00Z`
   means then or earlier, on `appeared` lines only), `appeared` or `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
   APP always has one, so there `-` is its name), detail. A line about a desktop, or about the desktops'
@@ -217,7 +221,7 @@ check.
   seconds, the second by this client's clock. The line stays until a file with another date is
   copied. No file when there are none. It makes the server OFFLINE after 35 minutes with the
   same date. A missing or damaged line, or a first sight in the future, starts that afresh.
-- `desktops/`: the same files and folders for the desktops, but for the lock.
+- `desktops/`: the same files and folders for the desktops, their lock too.
 - `.incoming.<pid>/`: the fetch in progress, by the process that does it.
 - Not a contract: deleting the cache only costs one check's worth of history.
 
@@ -229,8 +233,11 @@ check.
 
 ## Check lock — `~/.cache/stix/.lock`
 
-- Held by `stix status`, the dashboard's check and the log's Clear, so only one runs at a
+- Held by `stix status`, `stix web`, the dashboard's check and the log's Clear, so only one runs at a
   time per user. Not a contract.
+- `desktops/.lock` there is the same for the desktops' part, which begins only after the check lock is
+  let go of. The problem log's lock is a third file of that form. It is the only one that is taken
+  while another is held, and always last, so no two stix can wait for each other.
 - 32 bytes, one line: the process id of the check that last took the lock, and when it did, in
   nanoseconds since 1970. Only another stix that waits reads it, to see whether the check changed.
 - Never written through a link: a symbolic or hard link in its place is removed first. A folder

@@ -146,11 +146,14 @@ fn status(side: Side) -> Result<ExitCode> {
         if side == Side::Servers {
             let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
             cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
+            // What was found is said all the same. The desktops' part couldn't write to the log either.
+            check.log_error.map_or(Ok(()), Err)?;
             let _ = rest.desktops();
             return Ok(check.problems.is_empty());
         }
         let Some(found) = rest.desktops().transpose()? else { return Ok(true) };
         cmd::out(&found.report(local))?;
+        found.log_error.map_or(Ok(()), Err)?;
         Ok(found.problems.is_empty())
     })?;
     Ok(if clean { ExitCode::SUCCESS } else { ExitCode::from(1) })
@@ -160,7 +163,8 @@ fn status(side: Side) -> Result<ExitCode> {
 /// is judged or recorded, and no problem changes the exit code. Exit 1 when there is none of that name,
 /// and when the hub gave nothing of a side: then its part of the list is from the last reports.
 fn web(only: Option<&str>) -> Result<ExitCode> {
-    let found = stoppable(|cfg, paths| fetch::reports(cfg, paths, &fetch::LIMITS))?;
+    let (found, desktops) =
+        stoppable(|cfg, paths| Ok((fetch::reports(cfg, paths, &fetch::LIMITS)?, cfg.desktops.is_some())))?;
     if let Some(e) = &found.hub_error {
         cmd::err_line(&format!("stix: hub {}; the web pages are those of the last reports", e.detail()));
     } else if let Some(why) = &found.desktops_error {
@@ -170,12 +174,18 @@ fn web(only: Option<&str>) -> Result<ExitCode> {
         ));
     }
     if let Some(name) = only.filter(|name| !found.reports.iter().any(|r| r.name == *name)) {
-        cmd::err_line(&format!("stix: no readable report from a machine named {}", cmd::one_line(name)));
+        cmd::err_line(&nothing_from(name, desktops));
         return Ok(ExitCode::from(1));
     }
     cmd::out(&web::report(&found.reports, only, clock::Local { offset: clock::local_offset() }))?;
     let whole = found.hub_error.is_none() && found.desktops_error.is_none();
     Ok(if whole { ExitCode::SUCCESS } else { ExitCode::from(1) })
+}
+
+/// What `stix web NAME` says when there is no such machine, on a client that reads desktops too or not.
+fn nothing_from(name: &str, desktops: bool) -> String {
+    let machine = if desktops { "machine" } else { "server" };
+    format!("stix: no readable report from a {machine} named {}", cmd::one_line(name))
 }
 
 /// The work of a command that copies from the hub. A signal ends it as ever, but stops its copying
@@ -212,6 +222,12 @@ mod tests {
             assert_eq!(e.kind(), ErrorKind::Usage, "{a:?}");
             assert!(e.to_string().contains(want), "{a:?}: {e}");
         }
+    }
+
+    #[test]
+    fn web_speaks_of_machines_only_where_desktops_are_read() {
+        assert_eq!(nothing_from("nosuch", false), "stix: no readable report from a server named nosuch");
+        assert_eq!(nothing_from("nosuch", true), "stix: no readable report from a machine named nosuch");
     }
 
     /// Not a test of its own: `stix status`, for the one below.

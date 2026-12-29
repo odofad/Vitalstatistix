@@ -157,7 +157,7 @@ pub(super) fn sample() -> Check {
     let listed = Some(listed);
     let (offset, hub_now) = (Some(0), HubTime(now()));
     let fetched = Fetched { servers, hub_error: None, clock_offset: offset, hub_now, listed, warnings: Vec::new() };
-    Check { fetched, problems, since, at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0)) }
+    Check { fetched, problems, since, at: now(), log_error: None }
 }
 
 /// When each server's problems appeared.
@@ -261,7 +261,7 @@ pub(super) fn sample_desktops() -> Desktops {
     let listed = Some(servers.iter().map(|c| c.name.clone()).collect());
     let hub_now = HubTime(now());
     let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now, listed, warnings: Vec::new() };
-    Desktops { rows, problems, silent, since, fetched, at: now() }
+    Desktops { rows, problems, silent, since, fetched, at: now(), log_error: None }
 }
 
 fn now() -> std::time::SystemTime {
@@ -418,6 +418,9 @@ fn desktops_screens() -> Vec<Drawing> {
     let mut a = sample_with_desktops();
     a.set_desktops(&Desktops { silent: Vec::new(), ..found.clone() });
     out.push(("Desktops page without problems, 120x36".into(), a, 120, 36));
+    let mut a = sample_with_desktops();
+    a.set_desktops(&found);
+    out.push(("Desktops page while only a silent one had a problem, 120x36".into(), a, 120, 36));
     found.rows.retain(|d| !matches!(d.seen, Seen::Reporting(_)));
     found.fetched.servers.retain(|c| found.rows.iter().any(|d| d.name == c.name));
     let mut a = sample_with_desktops();
@@ -430,7 +433,15 @@ fn desktops_screens() -> Vec<Drawing> {
     let nobody = Fetched { servers: Vec::new(), listed: Some(BTreeSet::new()), ..sample_desktops().fetched };
     let none = || Vec::new();
     let (since, at) = (BTreeMap::new(), now());
-    a.set_desktops(&Desktops { rows: Vec::new(), problems: none(), silent: none(), since, fetched: nobody, at });
+    a.set_desktops(&Desktops {
+        rows: Vec::new(),
+        problems: none(),
+        silent: none(),
+        since,
+        fetched: nobody,
+        at,
+        log_error: None,
+    });
     a.on_key(key(KeyCode::Char('2')));
     out.push(("Desktops page before any desktop has reported, 120x36".into(), a, 120, 36));
     out
@@ -479,7 +490,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   heard from first, then the expected ones that never reported. Silence is no problem: \"reporting\" is
   blue and \"last seen\" grey. In yellow at the end of that line: how many problems it had then, and the
   days once they are 30. A green tick only while one is
-  reporting; else \"— none yet\" or \"— none reporting\" in the header and a grey line in Problems. The
+  reporting and no silent one had a problem (\"○ 1 silent with a problem\"); else \"— none yet\" or \"— none reporting\" in the header and a grey line in Problems. The
   readings of a silent one are grey, without that line. The header has both pages with their counts, the open one bold; each keeps its
   selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.

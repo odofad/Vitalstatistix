@@ -301,6 +301,11 @@ fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
         (n, _) if n == all => format!("All {all} {machine}s reported in the last {minutes} minutes."),
         (n, _) => format!("{n} of {all} {machine}s reported in the last {minutes} minutes."),
     };
+    if app.error.is_none() && app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty()) {
+        // The lines at the bottom name the others.
+        let first = "No problems on desktops that are reporting.";
+        return [first, "", &machines, "Resolved problems are in the log."].map(foot_line).to_vec();
+    }
     let first = match app.error {
         None => Mark::Good.with("Nothing needs attention"),
         Some(_) => Mark::Look.with("The last check that worked found no problems"),

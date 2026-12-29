@@ -1,17 +1,18 @@
-//! The desktops' part of a check (docs/PLAN.md, "Desktops"): it comes after the servers', within the
-//! same time and under the same lock, and goes by the same rules about what is in a report.
+//! The desktops' part of a check (docs/PLAN.md, "Desktops"): it comes after the servers', under a
+//! lock of its own and with less patience for a hub that hangs, and goes by the same rules about what is in
+//! a report.
 //!
 //! What differs is what silence means. People switch a desktop off and carry it about, so one that
 //! doesn't report is no problem. What was wrong with it is not known to be solved either: those
 //! problems are not listed, but they stay open in the log until it reports again.
 
-use std::fs::File;
+use std::collections::BTreeSet;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::check;
 use crate::clock;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::fetch::{self, Cached, Config, Fetched, HubError, Limits, Paths, Warning};
 use crate::problemlog;
 use crate::side::Side;
@@ -22,16 +23,17 @@ use crate::vitals::{key, Vitals};
 /// Not heard from for this long, a desktop gets a mark: perhaps it is gone for good.
 pub const LONG_AGO: Duration = Duration::from_secs(30 * 24 * 3600);
 
-/// The part of a check that is still to come once the servers are known. It has the check's lock until
-/// it is dropped.
+/// How many silent desktops `stix status --desktops` names.
+const NAMES: usize = 5;
+
+/// The part of a check that is still to come once the servers are known. Nothing is held for it: the
+/// servers' part of another check never waits for the desktops.
 pub struct Rest<'a> {
     cfg: Option<&'a Config>,
     paths: &'a Paths,
     limits: &'a Limits,
-    began: Instant,
     /// Why the servers' part got nothing from the hub.
     hub_error: Option<HubError>,
-    _lock: File,
 }
 
 /// What this client knows about the desktops after a check.
@@ -48,6 +50,8 @@ pub struct Desktops {
     pub fetched: Fetched,
     /// When the check ran.
     pub at: SystemTime,
+    /// Why this could not be written to the problem log.
+    pub log_error: Option<Error>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,30 +76,25 @@ pub enum Seen {
 }
 
 impl<'a> Rest<'a> {
-    pub fn new(
-        cfg: &'a Config,
-        paths: &'a Paths,
-        limits: &'a Limits,
-        began: Instant,
-        hub_error: Option<HubError>,
-        lock: File,
-    ) -> Self {
-        Self { cfg: cfg.desktops.as_deref(), paths, limits, began, hub_error, _lock: lock }
+    pub fn new(cfg: &'a Config, paths: &'a Paths, limits: &'a Limits, hub_error: Option<HubError>) -> Self {
+        Self { cfg: cfg.desktops.as_deref(), paths, limits, hub_error }
     }
 
     /// Fetches and judges the desktops, and records their problems; `None` when this client reads none.
     ///
     /// # Errors
-    /// Local file problems; what the hub doesn't give is a HUB problem, not an error.
+    /// Local file problems, or another stix that hangs; what the hub doesn't give is a HUB problem, not
+    /// an error.
     pub fn desktops(self) -> Option<Result<Desktops>> {
         Some(self.check(self.cfg?))
     }
 
     fn check(&self, cfg: &Config) -> Result<Desktops> {
-        let paths = self.paths.of_desktops();
+        let (paths, limits) = (self.paths.of_desktops(), self.limits.of_desktops());
+        // Until it is recorded: two of these must not write what they found in the wrong order.
+        let _lock = fetch::lock(&paths, &limits, &|_| ())?;
         let now = SystemTime::now();
-        let time = self.limits.left(self.began, self.hub_error.as_ref());
-        let fetched = fetch::refresh(cfg, &paths, now, time, &|| ())?;
+        let fetched = fetch::refresh(cfg, &paths, now, limits.after(self.hub_error.as_ref()), &|| ())?;
         // The servers' part has that in the log already.
         let hub_away = matches!(self.hub_error, Some(HubError::Unreachable(_)));
         judged(cfg, &paths.log, fetched, now, !hub_away)
@@ -108,13 +107,15 @@ fn judged(cfg: &Config, log: &Path, fetched: Fetched, now: SystemTime, record: b
     let Judged { rows, mut listed, silent } = judge(cfg, &fetched, &last, now);
     listed.extend(folder(cfg, &fetched));
     status::sort_stable(&mut listed);
+    let mut log_error = None;
     if record {
         let open: Vec<Problem> = listed.iter().chain(&silent).cloned().collect();
-        problemlog::record(log, Side::Desktops, &open, &check::starts(&fetched, &listed), now)?;
+        let starts = check::starts(&fetched, &listed);
+        log_error = check::recorded(problemlog::record(log, Side::Desktops, &open, &starts, now));
     }
     status::serious_first(&mut listed);
     let since = problemlog::open_since(log, Side::Desktops)?;
-    Ok(Desktops { rows, problems: listed, silent, since, fetched, at: now })
+    Ok(Desktops { rows, problems: listed, silent, since, fetched, at: now, log_error })
 }
 
 /// Why no desktop tells anything now. That none has a problem is then not known.
@@ -147,9 +148,18 @@ impl Desktops {
     /// What `stix status --desktops` prints.
     pub fn report(&self, local: clock::Local) -> String {
         let quiet = self.fetched.listed.as_ref().and_then(|files| Quiet::of(files.len(), self.reporting()));
-        match (quiet, self.counted()) {
-            (Some(quiet), Some(counted)) if self.problems.is_empty() => format!("{} ({counted})\n", quiet.says()),
-            (_, counted) => status::report(&self.problems, counted.as_deref(), local, clock::epoch(self.at)),
+        let silent: BTreeSet<&str> = self.silent.iter().map(|p| p.server.as_str()).collect();
+        let says = quiet.map_or("no problems on reporting desktops", Quiet::says);
+        match self.counted() {
+            Some(counted) if self.problems.is_empty() && !silent.is_empty() => {
+                let names: Vec<&str> = silent.iter().copied().take(NAMES).collect();
+                let more = silent.len() - names.len();
+                let more = if more > 0 { format!("  +{more} more") } else { String::new() };
+                let (says, n, names) = (says.trim_end_matches('.'), silent.len(), names.join(", "));
+                format!("{says}; {n} silent with an open problem: {names}{more} ({counted})\n")
+            }
+            Some(counted) if self.problems.is_empty() && quiet.is_some() => format!("{says} ({counted})\n"),
+            counted => status::report(&self.problems, counted.as_deref(), local, clock::epoch(self.at)),
         }
     }
 
@@ -383,6 +393,67 @@ mod tests {
         assert!(away.report(UTC).ends_with("desktops could not be read: gone\n"), "{away:?}");
     }
 
+    /// With the log and the cache in one folder no lock may be another's: stix would wait for itself. A log
+    /// that can't be written takes nothing away from what was found.
+    #[test]
+    fn a_check_with_one_folder_for_all_and_one_without_its_log() {
+        let dir = std::env::temp_dir().join(format!("stix-one-folder-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, Some(dir.join("all")), Some(dir.join("all")));
+        assert_eq!(paths.log.parent(), Some(paths.cache.as_path()));
+        let limits = Limits { margin: Duration::from_secs(1), listing: Duration::from_secs(2), ..fetch::LIMITS };
+        let cfg = parse_config("hub=host.invalid\ndesktop_user=vitals-desktops\n").unwrap();
+        let run = || check::run_within(&cfg, &paths, &limits, &|_| panic!("it waits for itself"), &|| ());
+        let (check, rest) = match run() {
+            Ok(found) => found,
+            Err(e) => {
+                assert_eq!(e.kind(), crate::error::ErrorKind::Command, "no sftp here: {e}");
+                return;
+            }
+        };
+        assert!(check.log_error.is_none() && check.problems[0].kind == ProblemKind::Hub, "{check:?}");
+        assert!(rest.desktops().unwrap().unwrap().log_error.is_none());
+        fs::remove_file(&paths.log).unwrap();
+        let place = paths.log.with_extension("log.lock");
+        fs::remove_file(&place).unwrap();
+        fs::create_dir(&place).unwrap();
+        let (check, _) = run().unwrap();
+        assert_eq!(check.problems[0].kind, ProblemKind::Hub);
+        let why = check.log_error.unwrap().to_string();
+        assert!(
+            why.starts_with("the problem log can't be written: locking ") && why.contains("it is a folder"),
+            "{why}"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// One that reports has no problem, and others had one when they were last seen.
+    #[test]
+    fn status_names_the_silent_ones_with_a_problem() {
+        let names = ["pc1", "pc2", "pc3", "pc4", "pc5", "pc6", "pc7"];
+        for (n, want) in [(1, "1 silent with an open problem: pc1"), (2, "2 silent with an open problem: pc1, pc2")] {
+            let mut hub = Hub::new("named", "");
+            names[..n].iter().for_each(|name| hub.put(name, report(0, &[("root_pct", "95")]), 0));
+            hub.check(1);
+            hub.put("on", report(30, &[]), 30);
+            let says = hub.check(31).report(UTC);
+            assert_eq!(says, format!("no problems on reporting desktops; {want} ({} desktops, 1 reporting)\n", n + 1));
+        }
+        let mut hub = Hub::new("named", "");
+        names.iter().for_each(|name| hub.put(name, report(0, &[("root_pct", "95")]), 0));
+        hub.check(1);
+        hub.put("on", report(30, &[]), 30);
+        assert!(hub
+            .check(31)
+            .report(UTC)
+            .contains("7 silent with an open problem: pc1, pc2, pc3, pc4, pc5  +2 more ("));
+        let away = hub.check(60).report(UTC);
+        assert!(away.starts_with("No desktop is reporting now; 7 silent with an open problem: pc1, pc2, "), "{away}");
+        // With a problem of one that reports it is the list, as ever.
+        hub.put("on", report(62, &[("root_pct", "95")]), 62);
+        assert_eq!(hub.check(63).report(UTC), "DISK  on  root disk 95% full\n1 problem (8 desktops, 1 reporting)\n");
+    }
+
     /// Switched off with a problem: it is no longer listed, but nothing says that it is solved, until the
     /// desktop is back and reports without it.
     #[test]
@@ -397,7 +468,8 @@ mod tests {
             let found = hub.check(minute);
             assert_eq!(lines(&found), [""; 0], "never STALE or OFFLINE either");
             assert_eq!(found.rows, [row("pc1", last(0), 2, long_ago)]);
-            assert_eq!(found.report(UTC), "No desktop is reporting now. (1 desktop, 0 reporting)\n");
+            let says = "No desktop is reporting now; 1 silent with an open problem: pc1 (1 desktop, 0 reporting)\n";
+            assert_eq!(found.report(UTC), says);
             assert_eq!(hub.log().len(), 2, "nothing new in the log");
         }
         let back = 31 * DAY;

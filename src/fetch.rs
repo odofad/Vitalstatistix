@@ -339,7 +339,7 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache. The copying ends within the time; before it,
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within the limits; before it,
 /// `copies_read` is told that the copies in the cache are read.
 pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, time: Time, copies_read: &dyn Fn()) -> Result<Fetched> {
     private::dir(&paths.cache)?;
@@ -354,12 +354,12 @@ pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, time: Time, copies_
     Ok(fetched)
 }
 
-/// How long the copying may take, or why the hub isn't to be asked at all.
-pub type Time = std::result::Result<Duration, HubError>;
+/// The limits of the copying, or why the hub isn't to be asked at all.
+pub type Time = std::result::Result<Limits, HubError>;
 
 fn pull_in(time: Time, cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Result<Pulled> {
     match time {
-        Ok(limit) => pull(cfg, paths, incoming, limit, known),
+        Ok(limits) => pull(cfg, paths, incoming, &limits, known),
         Err(why) => Ok(Pulled::Failed(why)),
     }
 }
@@ -375,7 +375,7 @@ pub struct Report {
 }
 
 /// The newest reports, for a command that only shows something of them: no check. It copies like
-/// [`refresh`], under the same lock and limits, but leaves the cache and all its records as they
+/// [`refresh`], under the same locks and limits, but leaves the cache and all its records as they
 /// are, so nothing here counts for UNREADABLE, the order of copying or any other rule of a check. A
 /// file that didn't come or can't be read is taken from the cache; so are all with the hub
 /// unreachable, and then the reason comes too.
@@ -384,11 +384,14 @@ pub struct Report {
 /// Local file problems, or another stix that hangs. Those about the desktops' copies only say why
 /// there are none of them.
 pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<Reports> {
-    let _lock = lock(paths, limits, &|_| ())?;
-    let began = Instant::now();
-    let (mut reports, hub_error) = reports_of(cfg, paths, Ok(limits.copying))?;
-    let desktops = cfg.desktops.as_deref();
-    let desktops = desktops.map(|own| reports_of(own, &paths.of_desktops(), limits.left(began, hub_error.as_ref())));
+    let servers = lock(paths, limits, &|_| ())?;
+    let (mut reports, hub_error) = reports_of(cfg, paths, Ok(*limits))?;
+    drop(servers);
+    let desktops = cfg.desktops.as_deref().map(|own| {
+        let (paths, limits) = (paths.of_desktops(), limits.of_desktops());
+        let _lock = lock(&paths, &limits, &|_| ())?;
+        reports_of(own, &paths, limits.after(hub_error.as_ref()))
+    });
     let desktops_error = match desktops {
         None => None,
         Some(Ok((more, why))) => {
@@ -572,16 +575,19 @@ fn clear_folder(dir: &Path) -> Result<()> {
     }
 }
 
-/// The time limits of a check.
+/// The time limits of a check, of the servers or of the desktops.
+#[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// For the copying, from the moment that the check has the lock.
+    /// For the first sftp run, which lists. A hub that hangs doesn't get past it.
+    pub listing: Duration,
+    /// For both runs together, from the moment that the check has the lock.
     pub copying: Duration,
     /// What a check may take beside its tools: this computer's own disk can be slow.
     pub margin: Duration,
 }
 
 /// Those of every check but in tests.
-pub const LIMITS: Limits = Limits { copying: cmd::NETWORK, margin: Duration::from_secs(30) };
+pub const LIMITS: Limits = Limits { listing: cmd::NETWORK, copying: cmd::NETWORK, margin: Duration::from_secs(30) };
 
 impl Limits {
     /// The longest that the tools of a check that is all right can take. Each of its two sftp runs
@@ -590,16 +596,18 @@ impl Limits {
         self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
     }
 
-    /// What the servers' part of a check that began then has left of the time for the desktops. Both
-    /// parts together take no longer than [`Limits::longest_hold`], which was there first: the desktops
-    /// get what their own two runs may need after the limit less.
-    pub fn left(&self, began: Instant, servers: Option<&HubError>) -> Time {
-        if let Some(why @ HubError::Unreachable(_)) = servers {
-            return Err(why.clone()); // It is the same hub.
-        }
-        match self.copying.saturating_sub(began.elapsed()).saturating_sub(cmd::GRACE * 2 * 2) {
-            Duration::ZERO => Err(HubError::FolderUnreadable("the servers took all the time of this check".into())),
-            left => Ok(left),
+    /// Those of the desktops' part. It gives up at the first sign that the hub hangs: no listing after 15
+    /// seconds, of which ssh gives a connection 10. The copying has as long as that of the servers, because
+    /// a slow link is no fault of the desktops.
+    pub fn of_desktops(&self) -> Self {
+        Self { listing: self.listing.min(Duration::from_secs(15)), ..*self }
+    }
+
+    /// These, for the desktops' part after a servers' part that ended so.
+    pub fn after(self, servers: Option<&HubError>) -> Time {
+        match servers {
+            Some(why @ HubError::Unreachable(_)) => Err(why.clone()), // It is the same hub.
+            _ => Ok(self),
         }
     }
 
@@ -610,7 +618,8 @@ impl Limits {
     }
 }
 
-/// Holds the client's check lock until dropped: one check at a time per user.
+/// Holds the client's check lock until dropped: one check at a time per user. The desktops' part has
+/// its own, in their cache.
 /// `waiting` is told when another stix has it, and when that is over. As long as others take
 /// turns, this one waits for its own; the lock has no queue.
 ///
@@ -622,24 +631,28 @@ impl Limits {
 /// The lock file can't be created or locked, or one check of another stix holds it for
 /// [`Limits::hangs_after`].
 pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+    lock_file(&paths.cache.join(LOCK), limits.hangs_after(), waiting)
+}
+
+/// [`lock`] on this file, which may be held for that long.
+pub fn lock_file(file: &Path, hangs_after: Duration, waiting: &dyn Fn(bool)) -> Result<fs::File> {
     let mut held: Option<(Vec<u8>, Instant)> = None;
     loop {
-        if let Some(lock) = try_lock(paths)? {
+        if let Some(lock) = try_lock_file(file)? {
             if held.is_some() {
                 waiting(false);
             }
             note_check(&lock);
             return Ok(lock);
         }
-        let file = paths.cache.join(LOCK);
-        let line = checks_line(&file);
+        let line = checks_line(file);
         if held.is_none() {
             waiting(true);
         }
         match &held {
             Some((same, since)) if *same == line => {
-                if since.elapsed() >= limits.hangs_after() {
-                    return Err(hangs(holder_of(&file), limits.hangs_after()));
+                if since.elapsed() >= hangs_after {
+                    return Err(hangs(holder_of(file), hangs_after));
                 }
             }
             _ => held = Some((line, Instant::now())),
@@ -701,13 +714,19 @@ fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
 /// # Errors
 /// The lock file can't be created or locked for another reason.
 pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
-    private::dir(&paths.cache)?;
-    let path = paths.cache.join(LOCK);
+    try_lock_file(&paths.cache.join(LOCK))
+}
+
+/// [`try_lock`] on this file. Its folder is stix's own.
+fn try_lock_file(path: &Path) -> Result<Option<fs::File>> {
+    if let Some(folder) = path.parent() {
+        private::dir(folder)?;
+    }
     let mut why = "";
     // Things come and go between two looks when many stix start at once, but not for a second.
     for n in 0..100 {
         thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
-        match look_at_lock(&path).ctx(|| format!("locking {}", path.display()))? {
+        match look_at_lock(path).ctx(|| format!("locking {}", path.display()))? {
             Look::Ours(file) => return Ok(Some(file)),
             Look::Theirs => return Ok(None),
             Look::Again => why = "it is replaced all the time",
@@ -732,7 +751,7 @@ enum Look {
     FolderHeld,
 }
 
-/// Takes the lock `<cache>/.lock` if it is free, and creates the file if there is none. Never
+/// Takes the lock on this file if it is free, and creates the file if there is none. Never
 /// through a link of either kind: a line is written into it, and what a link leads to is someone's
 /// file. Until the lock is known to be ours, nothing is written.
 ///
@@ -1438,13 +1457,14 @@ pub mod tests {
     }
 
     /// 2 s for the copying, so 6 s for the longest check that is all right, and 7 s until it hangs.
-    const SHORT: Limits = Limits { copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
+    const SHORT: Limits =
+        Limits { listing: Duration::from_secs(2), copying: Duration::from_secs(2), margin: Duration::from_secs(1) };
     /// What a busy builder may be late. A wait that begins again takes 7 s more.
     const SLACK: Duration = Duration::from_secs(5);
 
     #[test]
     fn no_healthy_check_is_said_to_hang() {
-        for limits in [LIMITS, SHORT] {
+        for limits in [LIMITS, SHORT, LIMITS.of_desktops()] {
             // Both runs of sftp share one limit; each has its leftovers and its kill after that.
             let healthy = limits.copying + 2 * (cmd::GRACE + cmd::GRACE);
             assert_eq!(limits.longest_hold(), healthy);
@@ -1452,6 +1472,11 @@ pub mod tests {
         }
         assert_eq!(LIMITS.copying, cmd::NETWORK);
         assert_eq!(LIMITS.hangs_after(), Duration::from_secs(124));
+        // The servers may list for as long as they copy; the desktops' part gives up on a hub that hangs.
+        assert_eq!(LIMITS.listing, LIMITS.copying);
+        let desktops = LIMITS.of_desktops();
+        assert_eq!((desktops.listing, desktops.copying), (Duration::from_secs(15), LIMITS.copying));
+        assert_eq!(SHORT.of_desktops().listing, SHORT.listing, "never longer than the servers' part");
     }
 
     fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {
@@ -1480,6 +1505,35 @@ pub mod tests {
             Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
         }
         ends.join().unwrap();
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// The desktops' part of one check, here one that never ends, holds up no other check's servers, nor
+    /// `stix web`'s, nor Clear. Only another desktops' part waits for it, and not for ever.
+    #[test]
+    fn the_servers_never_wait_for_the_desktops() {
+        let (d, paths, held) = with_lock("lock-desktops");
+        drop(held);
+        let desktops = lock(&paths.of_desktops(), &SHORT, &|_| panic!("free")).unwrap();
+        let cfg = parse_config("hub=host.invalid\ndesktop_user=vitals-desktops\n").unwrap();
+        let start = Instant::now();
+        let check = crate::check::run_within(&cfg, &paths, &SHORT, &|_| panic!("it waits"), &|| ());
+        let (_, rest) = match check {
+            Ok(found) => found,
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}");
+                return;
+            }
+        };
+        // What is still to come holds nothing either.
+        drop(try_lock(&paths).unwrap().expect("free for the next check"));
+        assert!(start.elapsed() < SHORT.hangs_after());
+        let e = rest.desktops().unwrap().unwrap_err();
+        assert!(e.to_string().starts_with("another stix hangs"), "{e}");
+        let found = reports(&cfg, &paths, &SHORT).unwrap();
+        assert!(found.desktops_error.is_some_and(|why| why.starts_with("another stix hangs")));
+        assert!(start.elapsed() < 2 * SHORT.hangs_after() + 2 * SHORT.longest_hold() + SLACK);
+        drop(desktops);
         fs::remove_dir_all(&d).unwrap();
     }
 
@@ -1926,8 +1980,7 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(refresh(&cfg, &paths, SystemTime::now(), Ok(Duration::from_secs(20)), &|| ())
-            .map_or(true, |f| f.hub_error.is_some()));
+        assert!(refresh(&cfg, &paths, SystemTime::now(), Ok(LIMITS), &|| ()).map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
         fs::remove_dir_all(&d).unwrap();
     }
