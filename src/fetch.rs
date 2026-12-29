@@ -630,19 +630,19 @@ impl Limits {
 /// # Errors
 /// The lock file can't be created or locked, or one check of another stix holds it for
 /// [`Limits::hangs_after`].
-pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<Lock> {
     lock_file(&paths.cache.join(LOCK), limits.hangs_after(), waiting)
 }
 
 /// [`lock`] on this file, which may be held for that long.
-pub fn lock_file(file: &Path, hangs_after: Duration, waiting: &dyn Fn(bool)) -> Result<fs::File> {
+pub fn lock_file(file: &Path, hangs_after: Duration, waiting: &dyn Fn(bool)) -> Result<Lock> {
     let mut held: Option<(Vec<u8>, Instant)> = None;
     loop {
         if let Some(lock) = try_lock_file(file)? {
             if held.is_some() {
                 waiting(false);
             }
-            note_check(&lock);
+            note_check(&lock.0);
             return Ok(lock);
         }
         let line = checks_line(file);
@@ -713,12 +713,12 @@ fn lock_holder(locks: &str, dev: u64, inode: u64) -> Option<u32> {
 ///
 /// # Errors
 /// The lock file can't be created or locked for another reason.
-pub fn try_lock(paths: &Paths) -> Result<Option<fs::File>> {
+pub fn try_lock(paths: &Paths) -> Result<Option<Lock>> {
     try_lock_file(&paths.cache.join(LOCK))
 }
 
 /// [`try_lock`] on this file. Its folder is stix's own.
-fn try_lock_file(path: &Path) -> Result<Option<fs::File>> {
+fn try_lock_file(path: &Path) -> Result<Option<Lock>> {
     if let Some(folder) = path.parent() {
         private::dir(folder)?;
     }
@@ -727,7 +727,7 @@ fn try_lock_file(path: &Path) -> Result<Option<fs::File>> {
     for n in 0..100 {
         thread::sleep(Duration::from_millis(10 * u64::from(n > 0)));
         match look_at_lock(path).ctx(|| format!("locking {}", path.display()))? {
-            Look::Ours(file) => return Ok(Some(file)),
+            Look::Ours(lock) => return Ok(Some(lock)),
             Look::Theirs => return Ok(None),
             Look::Again => why = "it is replaced all the time",
             Look::FolderHeld => {
@@ -738,12 +738,34 @@ fn try_lock_file(path: &Path) -> Result<Option<fs::File>> {
     Err(Error::new(ErrorKind::Io, format!("locking {}: {why}", path.display())))
 }
 
+/// A lock on a file or folder, until dropped. It is given back then, and not only closed: a program that this
+/// process is starting at that moment has the file open too, until it runs, and would keep the lock that long.
+#[derive(Debug)]
+pub struct Lock(fs::File);
+
+impl Lock {
+    /// The file again when another has the lock on it.
+    fn on(file: fs::File) -> io::Result<std::result::Result<Self, fs::File>> {
+        match file.try_lock() {
+            Ok(()) => Ok(Ok(Self(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(Err(file)),
+            Err(fs::TryLockError::Error(e)) => Err(e),
+        }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// The check lock's file in the cache.
 const LOCK: &str = ".lock";
 
 /// What one look at the lock file gives.
 enum Look {
-    Ours(fs::File),
+    Ours(Lock),
     Theirs,
     /// Something changed meanwhile, or was put right.
     Again,
@@ -773,24 +795,23 @@ fn look_at_lock(path: &Path) -> io::Result<Look> {
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::AlreadyExists) => return Ok(Look::Again),
         file => file?,
     };
-    let ours = locked(file.try_lock())?;
+    let tried = Lock::on(file)?;
+    let file = tried.as_ref().map_or_else(|theirs| theirs, |ours| &ours.0);
     // Before the look below. After it the name here could go, and a second one would pass for the
     // only one.
     let names = file.metadata()?.nlink();
     // A link that came since the look leads to another file, and another stix can have put a new
     // file there.
-    if !is_at(path, &file) {
+    if !is_at(path, file) {
         return Ok(Look::Again);
     }
-    if !ours {
-        return Ok(Look::Theirs);
-    }
+    let Ok(ours) = tried else { return Ok(Look::Theirs) };
     if names > 1 {
         // A hard link: the file has another name, and someone may need what is in it.
         gone(fs::remove_file(path))?;
         return Ok(Look::Again);
     }
-    Ok(Look::Ours(file))
+    Ok(Look::Ours(ours))
 }
 
 /// Whether this is something that makes room for the lock file, such as a link or a pipe.
@@ -803,22 +824,11 @@ fn makes_room(there: &fs::Metadata) -> bool {
 /// another stix made and holds.
 fn clear_lock_place(path: &Path) -> io::Result<Look> {
     let folder = fs::File::open(path.parent().unwrap_or(path))?;
-    if !locked(folder.try_lock())? {
-        return Ok(Look::FolderHeld);
-    }
+    let Ok(_lock) = Lock::on(folder)? else { return Ok(Look::FolderHeld) };
     if fs::symlink_metadata(path).is_ok_and(|there| makes_room(&there)) {
         gone(fs::remove_file(path))?;
     }
     Ok(Look::Again)
-}
-
-/// Whether the lock was free.
-fn locked(tried: std::result::Result<(), fs::TryLockError>) -> io::Result<bool> {
-    match tried {
-        Ok(()) => Ok(true),
-        Err(fs::TryLockError::WouldBlock) => Ok(false),
-        Err(fs::TryLockError::Error(e)) => Err(e),
-    }
 }
 
 /// A removal, where it is fine that the file had gone already.
@@ -1191,7 +1201,7 @@ pub mod tests {
     use crate::listing::Entry;
     use std::cmp::Reverse;
     use std::fs::File;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Barrier;
 
     fn healthy() -> String {
@@ -1479,7 +1489,7 @@ pub mod tests {
         assert_eq!(SHORT.of_desktops().listing, SHORT.listing, "never longer than the servers' part");
     }
 
-    fn with_lock(tag: &str) -> (PathBuf, Paths, fs::File) {
+    fn with_lock(tag: &str) -> (PathBuf, Paths, Lock) {
         let d = tmp(tag);
         let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
         let held = lock(&paths, &SHORT, &|_| panic!("free")).unwrap();
@@ -1561,7 +1571,7 @@ pub mod tests {
                 for _ in 0..2 {
                     thread::sleep(Duration::from_secs(4));
                     // The next check, with no moment at which the lock is free.
-                    note_check(&held);
+                    note_check(&held.0);
                 }
                 thread::sleep(Duration::from_secs(1));
                 drop(held);
@@ -1692,6 +1702,28 @@ pub mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
+    /// A program that is just being started has every open file of this process for a moment, the lock's too.
+    #[test]
+    fn a_program_that_starts_does_not_keep_the_lock() {
+        let d = tmp("starting");
+        let paths = Paths { cache: d.join("cache"), ..Paths::under(&d, None, None) };
+        let done = AtomicBool::new(false);
+        let kept = thread::scope(|s| {
+            for _ in 0..3 {
+                s.spawn(|| {
+                    while !done.load(Ordering::SeqCst) {
+                        assert!(std::process::Command::new("true").status().unwrap().success());
+                    }
+                });
+            }
+            let kept = (0..3000).filter(|_| try_lock(&paths).unwrap().is_none()).count();
+            done.store(true, Ordering::SeqCst);
+            kept
+        });
+        assert_eq!(kept, 0, "times that the lock was still held after its end");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
     /// What keeps stix from its lock for good is named, and stays.
     #[test]
     fn what_is_in_the_locks_way_is_named() {
@@ -1708,15 +1740,13 @@ pub mod tests {
         fs::remove_dir_all(&at).unwrap();
         // Another program has locked the cache folder, and a link is where the lock belongs.
         std::os::unix::fs::symlink("elsewhere", &at).unwrap();
-        let other = fs::File::open(&paths.cache).unwrap();
-        other.lock().unwrap();
+        let other = Lock::on(fs::File::open(&paths.cache).unwrap()).unwrap().unwrap();
         assert!(why().ends_with("because another program locks its folder"), "{}", why());
         assert!(at.is_symlink());
         drop(other);
         assert!(try_lock(&paths).unwrap().is_some());
         // Without anything in the way, a lock on the folder is no matter.
-        let other = fs::File::open(&paths.cache).unwrap();
-        other.lock().unwrap();
+        let _other = Lock::on(fs::File::open(&paths.cache).unwrap()).unwrap().unwrap();
         assert!(try_lock(&paths).unwrap().is_some());
         fs::remove_dir_all(&d).unwrap();
     }

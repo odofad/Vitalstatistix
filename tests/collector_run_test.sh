@@ -152,7 +152,8 @@ hung_in() {
   set -m
   PATH="$T/bin:$PATH" bash "$here/../scripts/collect_vitals.sh" >/dev/null 2>&1 & run=$!
   set +m
-  for _ in $(seq 100); do [ -s "$T/pid" ] && break; sleep 0.1; done
+  # It gets there or ends. How soon says nothing: 5 seconds at rest, and 25 on a busy machine.
+  for _ in $(seq 1200); do if [ -s "$T/pid" ] || ! kill -0 "$run" 2>/dev/null; then break; fi; sleep 0.1; done
   pid=$(cat "$T/pid") || { echo "never ran"; kill -KILL -- "-$run"; return; }
   sleep 0.3
   to="$run"; [ "$signal" != INT ] || to="-$run"

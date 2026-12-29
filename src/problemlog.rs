@@ -10,7 +10,7 @@
 //! so no second state file can drift out of step with it.
 
 use std::collections::{btree_map, BTreeMap};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -193,7 +193,7 @@ pub fn entries(path: &Path) -> Result<Vec<Entry>> {
 /// being written. What it says about one side changes only under that side's check lock.
 ///
 /// Its name is not that of a check lock: the log and the cache can be in one folder.
-fn lock(log: &Path) -> Result<File> {
+fn lock(log: &Path) -> Result<fetch::Lock> {
     fetch::lock_file(&log.with_extension("log.lock"), BUSY, &|_| ())
 }
 

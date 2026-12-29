@@ -21,8 +21,9 @@ const ANSWER: Duration = if cfg!(test) { Duration::from_secs(5) } else { cmd::SH
 const LOCKS: [&str; 4] = ["AuthorizedKeysFile", "ChrootDirectory", "ForceCommand", "PasswordAuthentication"];
 
 /// What `sshd -T` always has a line for, of all that is looked at here. An answer without one of them is in words
-/// that stix doesn't know. The others have no line where they aren't set.
-const ALWAYS: [&str; 18] = [
+/// that stix doesn't know. The others have no line where they aren't set, and `RefuseConnection` has none before
+/// OpenSSH 9.9.
+const ALWAYS: [&str; 17] = [
     "Port",
     "ListenAddress",
     "MaxAuthTries",
@@ -35,7 +36,6 @@ const ALWAYS: [&str; 18] = [
     "AllowTcpForwarding",
     "DisableForwarding",
     "AllowStreamLocalForwarding",
-    "RefuseConnection",
     "ForceCommand",
     "ChrootDirectory",
     "PubkeyAcceptedAlgorithms",
@@ -397,7 +397,15 @@ mod tests {
 
     /// An answer in the words of OpenSSH 10.5, which writes the names as its manual does.
     fn in_capitals(says: &str) -> String {
-        let not_always = ["AuthorizedKeysFile", "Subsystem", "AllowUsers", "DenyUsers", "AllowGroups", "DenyGroups"];
+        let not_always = [
+            "RefuseConnection",
+            "AuthorizedKeysFile",
+            "Subsystem",
+            "AllowUsers",
+            "DenyUsers",
+            "AllowGroups",
+            "DenyGroups",
+        ];
         let names = || ALWAYS.into_iter().chain(not_always);
         let line = |l: &str| {
             let (name, value) = l.split_once(' ').unwrap();
@@ -500,9 +508,10 @@ PubkeyAuthOptions none
         }
         let all = judged("").unwrap().says(&SERVERS, false);
         let want = "stix can't read what sshd says about vitals: there is nothing about Port, ListenAddress, MaxAuthTries \
-                    and 15 more, so stix can't tell whether the account is locked in; this sshd may be newer than stix: \
+                    and 14 more, so stix can't tell whether the account is locked in; this sshd may be newer than stix: \
                     update stix, and run setup again";
         assert_eq!(all, want);
+        assert_eq!(judged(&sshd_says(&DESKTOPS, "").replace("refuseconnection no\n", "")), None, "before 9.9");
         // `AuthorizedKeysFile none` has no line.
         let no_list = sshd_says(&DESKTOPS, "").replace("authorizedkeysfile /etc/stix/authorized_keys/%u\n", "");
         assert_eq!(judged(&no_list), Some(Why::NotLockedIn("AuthorizedKeysFile is not set".into())));

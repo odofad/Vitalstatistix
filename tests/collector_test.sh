@@ -32,6 +32,8 @@ check "disk full: no blocks" "disk full" "$(disk_reason <<<'0 4096 655360 600000
 check "disk full: a few KB left" "disk full" "$(disk_reason <<<'1 4096 655360 600000')"
 check "disk full: just under 64 KB" "disk full" "$(disk_reason <<<'127 512 655360 600000')"
 check "64 KB left" "write error" "$(disk_reason <<<'128 512 655360 600000')"
+check "disk full: less than nothing left" "disk full, disk full" \
+  "$(disk_reason <<<'-3 4096 655360 600000'), $(disk_reason <<<'18446744073709551613 4096 655360 600000')"
 check "disk full: no inodes" "disk full" "$(disk_reason <<<'90000 4096 655360 0')"
 check "space left" "write error" "$(disk_reason <<<'90000 4096 655360 600000')"
 check "no inode counts (btrfs) with space" "write error" "$(disk_reason <<<'90000 4096 0 0')"

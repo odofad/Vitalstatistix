@@ -128,9 +128,9 @@ statfs() { TOOL_NAME="df" run stat -f -c "$1" "$2"; }
 
 # "AVAILABLE BLOCKSIZE INODES FREE" on stdin -> why a write there failed: "disk full" with under
 # 64 KB left (a vitals file may not fit), or no inodes left on a filesystem that counts them; else
-# "write error".
+# "write error". Less than nothing available shows as an enormous number in some versions of stat.
 disk_reason() {
-  awk 'NR == 1 && /^-?[0-9]+ [0-9]+ [0-9]+ [0-9]+$/ { full = ($1 * $2 < 65536 || ($3 > 0 && $4 == 0)) }
+  awk 'NR == 1 && /^-?[0-9]+ [0-9]+ [0-9]+ [0-9]+$/ { full = ($1 * $2 < 65536 || $1 >= 2 ^ 63 || ($3 > 0 && $4 == 0)) }
        END { print (full ? "disk full" : "write error") }'
 }
 
