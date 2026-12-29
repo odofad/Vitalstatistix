@@ -257,7 +257,7 @@ mod tests {
         let (conf, log) = (home.join(".config/stix"), home.join(".local/state/stix/problems.log"));
         std::fs::create_dir_all(&conf).unwrap();
         std::fs::create_dir_all(&log).unwrap();
-        std::fs::write(conf.join("config"), "hub=10.77.0.1\nuser=vitals\n").unwrap();
+        std::fs::write(conf.join("config"), "hub=10.0.0.1\nuser=vitals\n").unwrap();
         std::fs::write(home.join("sftp"), "#!/bin/sh\necho 'no route' >&2; exit 255\n").unwrap();
         assert!(std::process::Command::new("chmod").arg("755").arg(home.join("sftp")).status().unwrap().success());
         let ran = std::process::Command::new(std::env::current_exe().unwrap())
@@ -270,7 +270,7 @@ mod tests {
             .output()
             .unwrap();
         let (out, err) = (String::from_utf8(ran.stdout).unwrap(), String::from_utf8(ran.stderr).unwrap());
-        assert!(out.contains("HUB  10.77.0.1  unreachable: "), "{out}");
+        assert!(out.contains("HUB  10.0.0.1  unreachable: "), "{out}");
         assert!(err.contains("stix: could not read the problem log: "), "{err}");
         assert!(!err.contains("could not check"), "{err}");
         let said = std::fs::read_to_string(conf.join("said")).unwrap();
@@ -290,7 +290,7 @@ mod tests {
             let home = std::env::temp_dir().join(format!("stix-status-{name}-{}", std::process::id()));
             let conf = home.join(".config/stix");
             std::fs::create_dir_all(&conf).unwrap();
-            std::fs::write(conf.join("config"), "hub=10.77.0.1\nuser=vitals\n").unwrap();
+            std::fs::write(conf.join("config"), "hub=10.0.0.1\nuser=vitals\n").unwrap();
             // It starts one more, as sftp starts ssh.
             let sftp = "#!/bin/sh\nsleep 60 &\necho $$ $! > \"$HOME/new\"; mv \"$HOME/new\" \"$HOME/ids\"; wait\n";
             std::fs::write(home.join("sftp"), sftp).unwrap();

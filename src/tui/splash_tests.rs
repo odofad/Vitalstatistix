@@ -23,7 +23,7 @@ const SIZES: [(u16, u16); 2] = [(120, 36), (150, 42)];
 
 /// As at the start: nothing is known yet.
 fn starting() -> App {
-    App { refreshing: true, ..App::new("10.77.0.1", Local { offset: 0 }, 0) }
+    App { refreshing: true, ..App::new("10.0.0.1", Local { offset: 0 }, 0) }
 }
 
 fn drawn(app: &App, art: Art, w: u16, h: u16) -> Buffer {

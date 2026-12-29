@@ -1236,8 +1236,8 @@ pub mod tests {
     #[test]
     fn config_parsing() {
         assert_eq!(
-            parse_config("hub=10.77.0.1\nuser=vitals\n").unwrap(),
-            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new(), desktops: None }
+            parse_config("hub=10.0.0.1\nuser=vitals\n").unwrap(),
+            Config { hub: "10.0.0.1".into(), user: "vitals".into(), expect: BTreeSet::new(), desktops: None }
         );
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
@@ -2066,7 +2066,7 @@ pub mod tests {
         for bad in ["", ".hidden", "-x", "a b", "a/b", "a;b"] {
             assert!(!safe_name(bad), "{bad}");
         }
-        assert!(safe_name("sillyserver1") && safe_name("store01.lan"));
+        assert!(safe_name("node01.local") && safe_name("store01.lan"));
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
         assert!(vitals_names(&d.join(INCOMING)).unwrap().is_empty());

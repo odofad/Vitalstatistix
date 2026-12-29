@@ -57,23 +57,23 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
 fn testbed(hub_error: Option<&str>) -> Check {
     let servers = vec![
         cached(
-            "sillyhub",
-            vitals("healthy-resolute.vitals", &[("ips", "10.77.0.1 192.168.122.10"), ("updates_available", "no")]),
+            "hub01-ex",
+            vitals("healthy-resolute.vitals", &[("ips", "10.0.0.1 192.168.122.10"), ("updates_available", "no")]),
             2,
         ),
         cached(
-            "sillyserver1",
+            "node01.local",
             vitals(
                 "failed-unit.vitals",
                 &[
-                    ("ips", "10.77.0.2 192.168.122.11"),
+                    ("ips", "10.0.0.2 192.168.122.11"),
                     ("last_login", "ubuntu 2026-12-19T13:40:00Z"),
                     ("last_upgrade", "2026-12-18T09:00:00Z"),
                 ],
             ),
             1,
         ),
-        cached("sillyserver2", vitals("healthy-resolute.vitals", &[("ips", "10.77.0.3")]), 20),
+        cached("node02.local", vitals("healthy-resolute.vitals", &[("ips", "10.0.0.3")]), 20),
     ];
     let views: Vec<ServerView<'_>> = servers
         .iter()
@@ -89,7 +89,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
         .collect();
     let hub_failure = hub_error.map(|r| HubError::Unreachable(r.to_string()));
     let detail = hub_failure.as_ref().map(HubError::detail);
-    let problems = status::judge(HubView { address: "10.77.0.1", error: detail.as_deref() }, &views);
+    let problems = status::judge(HubView { address: "10.0.0.1", error: detail.as_deref() }, &views);
     let mut since = BTreeMap::new();
     for p in &problems {
         let (k, s, sub) = p.identity();
@@ -113,7 +113,7 @@ fn testbed(hub_error: Option<&str>) -> Check {
 }
 
 fn app(c: &Check) -> App {
-    let mut a = App::new("10.77.0.1", Local { offset: 7200 }, NOW);
+    let mut a = App::new("10.0.0.1", Local { offset: 7200 }, NOW);
     super::mockups::checked(&mut a, c);
     a
 }
@@ -149,20 +149,20 @@ fn dashboard_at_both_mockup_sizes() {
             " stix   Servers ! 2   ",
             "   ● hub reachable   ✓ checked 15:46   next 15:56",
             "╭─ Hub ─",
-            "│ sillyhub file  ✓ fresh   2 min ago ",
+            "│ hub01-ex file  ✓ fresh   2 min ago ",
             "│ Hub problems   none ",
             "╭─ Problems 2 ─",
             "│     KIND   SERVER        PROBLEM  ",
             "  SINCE │",
-            "│ ▶ ! STALE  sillyserver2  no vitals for 20 min ",
-            "│   ! UNIT   sillyserver1  stix-fail.service failed ",
+            "│ ▶ ! STALE  node02.local  no vitals for 20 min ",
+            "│   ! UNIT   node01.local  stix-fail.service failed ",
             "│ Current problems only. Resolved ones are in the log. ",
             "╭─ Servers 3 ─",
-            "│ ▶ sillyserver1 ✓ fresh    15:45   1 min ago ",
-            "│   Address      10.77.0.2  192.168.122.11 ",
+            "│ ▶ node01.local ✓ fresh    15:45   1 min ago ",
+            "│   Address      10.0.0.2  192.168.122.11 ",
             "│   Up           0d 0h     Login  ubuntu  19 Dec 15:40 ",
             "│   Upgraded     18 Dec 2026   ! updates waiting ",
-            "│   sillyserver2 ! stale    15:26   20 min ago ",
+            "│   node02.local ! stale    15:26   20 min ago ",
             "\n Enter details   Tab servers   l log   r check now   F1 all keys   q quit",
         ] {
             assert!(s.contains(want), "{w}x{h} lacks {want:?}:\n{s}");
@@ -179,7 +179,7 @@ fn dashboard_at_both_mockup_sizes() {
 fn unknown_upgrade_date_and_waiting_updates_read_as_two_facts() {
     let a = app(&testbed(None));
     let s = screen(&a, 150, 42);
-    // sillyserver2's fixture has no last upgrade but updates waiting.
+    // node02.local's fixture has no last upgrade but updates waiting.
     assert!(s.contains("Upgraded     — unknown     ! updates waiting"), "{s}");
     assert!(!s.contains("unknown  (updates"), "{s}");
 }
@@ -188,31 +188,31 @@ fn unknown_upgrade_date_and_waiting_updates_read_as_two_facts() {
 fn servers_freshest_first() {
     let a = app(&testbed(None));
     let names: Vec<&str> = a.servers.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names, ["sillyserver1", "sillyhub", "sillyserver2"]);
+    assert_eq!(names, ["node01.local", "hub01-ex", "node02.local"]);
 }
 
 #[test]
 fn unreachable_hub_shows_its_reason() {
-    let reason = "ssh: connect to host 10.77.0.1 port 22: No route to host; scp: Connection closed";
+    let reason = "ssh: connect to host 10.0.0.1 port 22: No route to host; scp: Connection closed";
     let a = app(&testbed(Some(reason)));
     let s = screen(&a, 150, 42);
-    assert!(s.contains("✖ The hub 10.77.0.1 can't be reached. "), "{s}");
+    assert!(s.contains("✖ The hub 10.0.0.1 can't be reached. "), "{s}");
     assert!(s.contains("No route to host"), "{s}");
     assert!(s.contains("HUB"), "{s}");
 }
 
 #[test]
 fn before_the_first_check() {
-    let a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
+    let a = App::new("10.0.0.1", Local { offset: 0 }, NOW);
     let s = screen(&a, 120, 36);
-    assert!(s.contains("● checking 10.77.0.1"), "{s}");
+    assert!(s.contains("● checking 10.0.0.1"), "{s}");
     assert!(s.contains("Problems 0"), "{s}");
 }
 
 /// A first check that was lost isn't running any more.
 #[test]
 fn after_a_lost_first_check() {
-    let mut a = App::new("10.77.0.1", Local { offset: 0 }, NOW);
+    let mut a = App::new("10.0.0.1", Local { offset: 0 }, NOW);
     a.error = Some("the check stopped (src/pull.rs:7): x".into());
     let s = screen(&a, 120, 36);
     assert!(!s.contains("checking"), "{s}");
@@ -257,9 +257,9 @@ fn selection_follows_the_server_across_checks() {
     let mut a = app(&c);
     a.focus = Pane::Servers;
     a.srv_sel = 2;
-    assert_eq!(a.servers[2].name, "sillyserver2");
+    assert_eq!(a.servers[2].name, "node02.local");
     a.set_check(&c);
-    assert_eq!(a.servers[a.srv_sel].name, "sillyserver2");
+    assert_eq!(a.servers[a.srv_sel].name, "node02.local");
 }
 
 #[test]
@@ -267,10 +267,10 @@ fn ages_tick_between_checks() {
     let mut a = app(&testbed(None));
     a.now = NOW + 17 * 60;
     let s = screen(&a, 150, 42);
-    assert!(s.contains("sillyserver1 ! stale    15:45   18 min ago "), "{s}");
+    assert!(s.contains("node01.local ! stale    15:45   18 min ago "), "{s}");
 }
 
-/// The state shown for sillyserver1, whose copy is dated `ahead_min` in the future, with or
+/// The state shown for node01.local, whose copy is dated `ahead_min` in the future, with or
 /// without an open CLOCK problem.
 fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_error: Option<&str>) -> State {
     let mut c = testbed(hub_error);
@@ -278,10 +278,10 @@ fn state_of_future_file(ahead_min: u64, clock_open: bool, left_out: bool, hub_er
     (s.age, s.ahead, s.left_out) = (Duration::ZERO, Duration::from_secs(ahead_min * MIN), left_out);
     s.future = (ahead_min > 0).then_some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
     if clock_open {
-        c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "worded in any way"));
+        c.problems.push(Problem::new(ProblemKind::Clock, "node01.local", "", "worded in any way"));
     }
     let a = app(&c);
-    a.state(a.servers.iter().find(|s| s.name == "sillyserver1").unwrap())
+    a.state(a.servers.iter().find(|s| s.name == "node01.local").unwrap())
 }
 
 #[test]
@@ -299,20 +299,20 @@ fn a_server_with_a_future_file_is_not_fresh() {
     let s = &mut c.fetched.servers[1];
     (s.age, s.ahead) = (Duration::ZERO, Duration::from_secs(12 * MIN));
     s.future = Some(status::Future { ahead: s.ahead, seen_for: Duration::ZERO });
-    c.problems.push(Problem::new(ProblemKind::Clock, "sillyserver1", "", "x"));
+    c.problems.push(Problem::new(ProblemKind::Clock, "node01.local", "", "x"));
     let s = screen(&app(&c), 150, 42);
-    assert!(s.contains("sillyserver1 ! stale    15:58   in the future "), "its own time, not now: {s}");
+    assert!(s.contains("node01.local ! stale    15:58   in the future "), "its own time, not now: {s}");
 }
 
 #[test]
 fn a_left_out_server_keeps_its_last_state() {
     let mut c = testbed(None);
-    let i = c.fetched.servers.iter().position(|s| s.name == "sillyserver2").unwrap();
+    let i = c.fetched.servers.iter().position(|s| s.name == "node02.local").unwrap();
     c.fetched.servers[i].age = Duration::from_secs(24 * 3600);
     c.fetched.servers[i].left_out = true;
     // testbed() judged it stale, and that problem is still in the list.
     let a = app(&c);
-    let row = a.servers.iter().find(|s| s.name == "sillyserver2").unwrap();
+    let row = a.servers.iter().find(|s| s.name == "node02.local").unwrap();
     assert_eq!(a.state(row), crate::status::State::Stale, "a day old, but not offline");
 }
 
@@ -387,11 +387,11 @@ fn detail_shows_the_selected_server() {
     let mut a = app(&testbed(None));
     a.focus = Pane::Servers;
     press(&mut a, &[KeyCode::Enter]);
-    assert_eq!((a.screen, a.detail.as_deref()), (Screen::Detail, Some("sillyserver1")));
+    assert_eq!((a.screen, a.detail.as_deref()), (Screen::Detail, Some("node01.local")));
     for (w, h) in [(150, 42), (120, 36)] {
         let s = screen(&a, w, h);
         for want in [
-            "Servers > sillyserver1 ",
+            "Servers > node01.local ",
             "│ Hostname        test-a ",
             "│ State           ✓ fresh ",
             "│ Load            0.74   1 core ",
@@ -410,7 +410,7 @@ fn detail_shows_the_selected_server() {
     a.focus = Pane::Problems;
     a.prob_sel = 0;
     press(&mut a, &[KeyCode::Char('d')]);
-    assert_eq!(a.detail.as_deref(), Some("sillyserver2"));
+    assert_eq!(a.detail.as_deref(), Some("node02.local"));
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn a_long_name_in_the_log_keeps_its_distance() {
 #[test]
 fn before_a_time() {
     let mut c = testbed(None);
-    let unit = Problem::new(ProblemKind::Unit, "sillyserver1", "u.service", "u".repeat(60));
+    let unit = Problem::new(ProblemKind::Unit, "node01.local", "u.service", "u".repeat(60));
     c.problems.push(unit.clone());
     let key = |p: &Problem| (p.kind, p.server.clone(), p.subject.clone());
     for (time, says) in [("<=2026-12-19T13:45:43Z", "<15:45"), ("<=2026-12-18T13:45:43Z", "by 18 Dec")] {
@@ -492,13 +492,13 @@ fn before_a_time() {
         event: crate::problemlog::Event::Appeared,
         side: crate::side::Side::Servers,
         kind: ProblemKind::Unit,
-        server: "sillyserver1".into(),
+        server: "node01.local".into(),
         subject: "u.service".into(),
         detail: detail.into(),
     })
     .to_vec();
     a.screen = Screen::Log;
-    let line = |time: &str, detail: &str| format!("│ {time:>24}  UNIT  sillyserver1  ! APPEARED  {detail}");
+    let line = |time: &str, detail: &str| format!("│ {time:>24}  UNIT  node01.local  ! APPEARED  {detail}");
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
         for l in [
@@ -513,9 +513,9 @@ fn before_a_time() {
     // An export is read on another day, and stays as it was.
     let text = "stix problem log, exported (local time, newest first)\n\n\
                 \x20 date and time            event     kind       server          detail\n\
-                \x20 before 2026-12-18 22:30  APPEARED  UNIT       sillyserver1    last night\n\
-                \x20 before 2026-12-19 13:45  APPEARED  UNIT       sillyserver1    today\n\
-                \x20 2026-12-19 15:40         APPEARED  UNIT       sillyserver1    exact\n";
+                \x20 before 2026-12-18 22:30  APPEARED  UNIT       node01.local    last night\n\
+                \x20 before 2026-12-19 13:45  APPEARED  UNIT       node01.local    today\n\
+                \x20 2026-12-19 15:40         APPEARED  UNIT       node01.local    exact\n";
     assert_eq!(super::pages::log_text(&a), text);
 }
 
@@ -589,12 +589,12 @@ fn log_screen_clear_asks_first() {
         event: crate::problemlog::Event::Appeared,
         side: crate::side::Side::Servers,
         kind: crate::status::ProblemKind::Unit,
-        server: "sillyserver1".into(),
+        server: "node01.local".into(),
         subject: "stix-fail.service".into(),
         detail: "stix-fail.service failed".into(),
     }];
     let s = screen(&a, 150, 42);
-    assert!(s.contains("19 Dec 2026 15:45  UNIT  sillyserver1  ! APPEARED  stix-fail.service failed"), "{s}");
+    assert!(s.contains("19 Dec 2026 15:45  UNIT  node01.local  ! APPEARED  stix-fail.service failed"), "{s}");
     assert!(press(&mut a, &[KeyCode::Char('c')]).is_empty());
     assert!(screen(&a, 150, 42).contains("Clear the problem log?"));
     assert!(press(&mut a, &[KeyCode::Char('n')]).is_empty(), "anything but y keeps it");
@@ -608,13 +608,13 @@ fn ping_only_a_real_address() {
     let mut a = app(&testbed(None));
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty(), "p works in the Servers pane");
     a.focus = Pane::Servers;
-    assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.77.0.2".parse().unwrap())]);
-    assert!(screen(&a, 150, 42).contains("╭─ Ping sillyserver1 10.77.0.2"));
+    assert_eq!(press(&mut a, &[KeyCode::Char('p')]), [Action::Ping("10.0.0.2".parse().unwrap())]);
+    assert!(screen(&a, 150, 42).contains("╭─ Ping node01.local 10.0.0.2"));
     press(&mut a, &[KeyCode::Char('x')]);
     assert!(a.ping.is_none(), "any key closes");
     a.servers[0].ips = vec!["-oProxyCommand=x".into()];
     assert!(press(&mut a, &[KeyCode::Char('p')]).is_empty());
-    assert_eq!(said(&a), Some("sillyserver1 reports no address to ping"));
+    assert_eq!(said(&a), Some("node01.local reports no address to ping"));
 }
 
 /// The lines of the Hub box, without its border.
@@ -628,8 +628,8 @@ fn hub_box(a: &App, w: u16, h: u16) -> Vec<String> {
 /// fit is counted.
 #[test]
 fn nothing_is_cut_from_the_hub_box_without_a_sign() {
-    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.77.0.1", subject, detail);
-    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "sillyhub", subject, detail);
+    let hub = |subject: &str, detail: &str| Problem::new(ProblemKind::Hub, "10.0.0.1", subject, detail);
+    let own = |kind, subject: &str, detail: &str| Problem::new(kind, "hub01-ex", subject, detail);
     let waits = "old reports may look new: .waits in this computer's stix cache is a folder; move it away";
     let mut c = testbed(None);
     c.problems = vec![hub("times", waits), own(ProblemKind::Disk, "", "root disk 93% full")];
@@ -664,17 +664,17 @@ fn the_hub_box_says_why_there_is_no_answer() {
         let inner = |l: &str| l.split('│').nth(1).map(|l| l.trim().to_string());
         s.lines().skip(3).take_while(|l| !l.starts_with('╰')).filter_map(inner).collect()
     };
-    let mut a = app(&testbed(Some("ssh: connect to host 10.77.0.1 port 22: No route to host; Connection closed")));
+    let mut a = app(&testbed(Some("ssh: connect to host 10.0.0.1 port 22: No route to host; Connection closed")));
     let hub = [
-        "✖ The hub 10.77.0.1 can't be reached.",
-        "ssh: connect to host 10.77.0.1 port 22: No route to host;",
+        "✖ The hub 10.0.0.1 can't be reached.",
+        "ssh: connect to host 10.0.0.1 port 22: No route to host;",
         "Connection closed",
         "The last reports are still shown. F1 says under HUB what",
         "to do. r checks again.",
     ];
     assert_eq!(box_of(&a), hub);
     a.hub_error = Some(HubError::FolderUnreadable("No such file".into()));
-    assert_eq!(box_of(&a)[..2], ["✖ The hub 10.77.0.1 answers, but its folder can't be read.", "No such file"]);
+    assert_eq!(box_of(&a)[..2], ["✖ The hub 10.0.0.1 answers, but its folder can't be read.", "No such file"]);
     a.error = Some(format!("could not check: {}", "a long story ".repeat(40)));
     let lines = box_of(&a);
     assert!(lines[0].starts_with("✖ Could not check: a long story a"), "{lines:?}");
@@ -695,16 +695,16 @@ fn the_hub_box_says_what_a_hub_line_says() {
     };
     let mut c = testbed(None);
     assert_eq!(hub_line(&app(&c)).unwrap(), "none");
-    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.77.0.1", "listing", "too many files"));
+    c.problems.insert(0, Problem::new(ProblemKind::Hub, "10.0.0.1", "listing", "too many files"));
     assert_eq!(hub_line(&app(&c)).unwrap(), "✖ too many files");
-    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    c.problems.push(Problem::new(ProblemKind::Disk, "hub01-ex", "", "root disk 93% full"));
     assert_eq!(hub_line(&app(&c)).unwrap(), "✖ DISK root disk 93% full", "its machine first");
     c.fetched.servers.clear();
     assert_eq!(hub_line(&app(&c)).unwrap(), "✖ too many files", "without the hub's own file too");
     // Not reached: the reason stands there in red, so "none" would be wrong.
     let mut c = testbed(Some("No route to host"));
     assert_eq!(hub_line(&app(&c)), None);
-    c.problems.push(Problem::new(ProblemKind::Disk, "sillyhub", "", "root disk 93% full"));
+    c.problems.push(Problem::new(ProblemKind::Disk, "hub01-ex", "", "root disk 93% full"));
     assert_eq!(hub_line(&app(&c)), None, "its line in Problems");
 }
 
@@ -721,7 +721,7 @@ fn a_missing_server_has_a_row_after_the_others() {
     for (w, h) in [(120, 36), (150, 42)] {
         let s = screen(&a, w, h);
         assert!(s.contains("Servers 3 ─"), "only those with a file count: {s}");
-        let rows = ["sillyserver2 ", "backup09     ! no file on the hub", "web03        ! no file on the hub"];
+        let rows = ["node02.local ", "backup09     ! no file on the hub", "web03        ! no file on the hub"];
         let pane = usize::from(w) * 53 / 100;
         let lines: Vec<String> = s.lines().map(|l| l.chars().skip(pane).collect()).collect();
         let at = |name: &str| lines.iter().position(|l| l.contains(name));

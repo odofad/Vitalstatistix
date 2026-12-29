@@ -300,7 +300,7 @@ mod tests {
         ServerView { name, vitals: Some(v), age: 3 * MIN, future: None, unreadable: None, skew: None, duplicate: None }
     }
 
-    const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
+    const HUB: HubView<'static> = HubView { address: "10.0.0.1", error: None };
 
     fn kinds(p: &[Problem]) -> Vec<ProblemKind> {
         p.iter().map(|x| x.kind).collect()
@@ -363,8 +363,8 @@ mod tests {
     fn hub_unreachable_shows_only_hub_and_last_shown() {
         let v = fixture("failed-unit.vitals");
         let hub = HubView {
-            address: "10.77.0.1",
-            error: Some("unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"),
+            address: "10.0.0.1",
+            error: Some("unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out"),
         };
         let old = ServerView { age: 120 * MIN, ..fresh("a", &v) };
         // The cached file (with a failed unit, two hours old) is not judged at all.
@@ -372,15 +372,15 @@ mod tests {
         assert_eq!(kinds(&p), vec![ProblemKind::Hub]);
         assert_eq!(
             p[0].to_string(),
-            "HUB  10.77.0.1  unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"
+            "HUB  10.0.0.1  unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out"
         );
         let last = vec![
             Problem::new(ProblemKind::Offline, "a", "", "no vitals for 40 min"),
-            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "older hub line"),
+            Problem::new(ProblemKind::Hub, "10.0.0.1", "", "older hub line"),
         ];
         let shown = with_last_shown(p, last);
         assert_eq!(kinds(&shown), vec![ProblemKind::Hub, ProblemKind::Offline]);
-        assert_eq!(shown[0].detail, "unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out");
+        assert_eq!(shown[0].detail, "unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out");
     }
 
     #[test]
@@ -632,7 +632,7 @@ mod tests {
     fn report_ends_with_the_counts() {
         let unit = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         let disk = Problem::new(ProblemKind::Disk, "b", "", "root disk 93% full");
-        let hub = Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x");
+        let hub = Problem::new(ProblemKind::Hub, "10.0.0.1", "", "unreachable: x");
         assert_eq!(
             report(&[disk.clone(), unit.clone()], Some("3 servers"), UTC, 0),
             "DISK  b  root disk 93% full\nUNIT  a  x.service failed\n2 problems (3 servers)\n"
@@ -643,7 +643,7 @@ mod tests {
         );
         assert_eq!(
             report(&[hub, unit.clone()], None, UTC, 0),
-            "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n"
+            "HUB   10.0.0.1  unreachable: x\nUNIT  a         x.service failed\n"
         );
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
             assert_eq!(report(&[], Some(&count(n, "server")), UTC, 0), format!("no problems ({want})\n"));
@@ -662,12 +662,12 @@ mod tests {
     #[test]
     fn format_aligns_columns() {
         let p = vec![
-            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x"),
+            Problem::new(ProblemKind::Hub, "10.0.0.1", "", "unreachable: x"),
             Problem::new(ProblemKind::App, "store01", "magvault|drive failing", "drive failing"),
         ];
         assert_eq!(
             format_problems(&p, UTC, 0),
-            "HUB       10.77.0.1  unreachable: x\nMAGVAULT  store01    drive failing\n"
+            "HUB       10.0.0.1  unreachable: x\nMAGVAULT  store01   drive failing\n"
         );
     }
 }
