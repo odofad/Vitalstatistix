@@ -50,9 +50,9 @@ version line can only change by changing that line, together with its readers an
   one per line (`probes_hung`), with the readings that got no answer (`probes_failed`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
   started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
-  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, `home` for a `df`
-  of `/home`, a health file for `health`, else empty. Lines of processes that are gone, from
-  before a reboot or damaged are dropped, and the file with the last one.
+  time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, `home` for the
+  `stat -f` of `/home` (the tool is called `df` here), a health file for `health`, else empty. Lines of
+  processes that are gone, from before a reboot or damaged are dropped, and the file with the last one.
 - `web_list`: one line of `stat` (device, inode, owner, mode, size, times): the state of
   `/etc/stix/web_addresses` whose faults the journal was told. Gone when that file is.
 - `web_list.unread`: there while that file can't be read, which the journal was told once.
