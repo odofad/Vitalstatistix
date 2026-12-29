@@ -13,7 +13,7 @@ labels:
 
 ## Host
 
-<!-- machine where it happened, e.g. serval -->
+<!-- machine where it happened, e.g. store01 -->
 
 ## Steps to reproduce
 

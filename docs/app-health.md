@@ -17,7 +17,7 @@ Everything is a file: the app writes its state, root says where to find it, and 
 3. **The collector reads it** every 10 minutes, as the user `nobody`, and judges it: fresh and ok, fresh with problems, too old or missing, or unreadable.
 4. **The result goes into the vitals file** as `app_<name>` and `app_<name>_problems`.
 5. **The file reaches the hub and the clients** as now.
-6. **The client shows** one APP problem line per problem, such as `MAGVAULT  serval  pool-02 drive EXAMPLE0001 failing`, until the app reports it gone.
+6. **The client shows** one APP problem line per problem, such as `MAGVAULT  store01  pool-02 drive EXAMPLE0001 failing`, until the app reports it gone.
 
 Removing the registration removes the keys, and any open APP problems for that app clear.
 
@@ -113,8 +113,8 @@ App problems behave like ZFS and SMART: a state shown while it lasts, with no �
 
 | Problem | Raised when | Cleared when | Problems line |
 | --- | --- | --- | --- |
-| APP | `app_<name>=problem`; one per record | that record is gone, the app is `ok`, or its keys are gone | `MAGVAULT  serval  pool-02 drive EXAMPLE0001 failing` |
-| APPS | `apps_dir=unsafe` | the key is gone | `APPS  serval  /etc/stix/apps.d is unsafe; no app health read` |
+| APP | `app_<name>=problem`; one per record | that record is gone, the app is `ok`, or its keys are gone | `MAGVAULT  store01  pool-02 drive EXAMPLE0001 failing` |
+| APPS | `apps_dir=unsafe` | the key is gone | `APPS  store01  /etc/stix/apps.d is unsafe; no app health read` |
 
 - **Typed vocabulary (rulebook §14):** `ProblemKind::App` and `ProblemKind::Apps` are fixed variants; the app name and record are data carried with them.
 - **Identity:** server + app + record text. The problem log records each appearance and resolution.
@@ -130,7 +130,7 @@ Magvault’s own reply already designed its side as a health file; under this sp
 
 - **The health file:** serve rewrites `/run/magvault/health` every 60 seconds, atomically, even when nothing changed, mode `0644`, in a folder others can pass through (`/run/magvault`, mode `755`). First line `format: app-health/1`, then `at:`, `state:` and up to 5 `problem:` lines, most serious first.
 - **What serve reports:** not accepting commits; a failed encode or zmag copy (until retried or succeeded, or for 7 days); an integrity error; a zmag pool not ONLINE; a drive marked failing; a missing root.
-- **The registration**, installed by hand on serval until Magvault’s package exists:
+- **The registration**, installed by hand on the Magvault server until Magvault’s package exists:
 
 ```text
 # /etc/stix/apps.d/magvault
@@ -138,13 +138,13 @@ health=/run/magvault/health
 max_age_minutes=5
 ```
 
-- **A stopped or hung serve** stops rewriting the file; within 5 minutes plus up to one 10-minute collector cycle, stix shows `MAGVAULT  serval  not updating`. That catches a hung serve, which `failed_units` cannot.
+- **A stopped or hung serve** stops rewriting the file; within 5 minutes plus up to one 10-minute collector cycle, stix shows `MAGVAULT  store01  not updating`. That catches a hung serve, which `failed_units` cannot.
 - **The same file for every reader:** `magvault status --check` and Magvault’s remote `health` request read it too, so stix, Magvault’s screens and remote tools always agree.
 
 * **The folder comes and goes with serve:** serve’s systemd unit creates it (`RuntimeDirectory=magvault`, `RuntimeDirectoryMode=0755`), so when serve stops the file disappears and stix reads it as `not updating`, the right answer.
 * **Wording when serve is down:** stix shows `not updating`; Magvault’s own readers keep their own 5-minute rule and say `serve not running`. Same meaning, different words, kept on purpose: the one exception to “every reader agrees”.
 
-**First trial on serval**, once both sides are built: a healthy Magvault gives `app_magvault=ok`; a failed copy gives its record; stopping serve gives `not updating` within 15 minutes; starting it again clears it.
+**First trial on the Magvault server**, once both sides are built: a healthy Magvault gives `app_magvault=ok`; a failed copy gives its record; stopping serve gives `not updating` within 15 minutes; starting it again clears it.
 
 ## Tests and rollout
 
@@ -162,7 +162,7 @@ The stix side was a small step of its own between phases 3 and 4: the collector 
 1. **This specification:** approved. *(done)*
 2. **Magvault side:** agreed to `format: app-health/1` and the registration (18 December 2026). *(done)*
 3. **Collector:** `docs/PLAN.md`, the rulebook (§12 and §16), `check_vitals.sh`, the collector and its tests; testbed run AH-01 to AH-10 at `c77c696`. *(done)*
-4. **Magvault** builds its health file; first trial on serval. *(Magvault's side)*
+4. **Magvault** builds its health file; first trial on the Magvault server. *(Magvault's side)*
 5. **Client:** the APP and APPS rules, P4-10. *(done)*
 
 Stix ships a commented example registration and health file (`packaging/examples/`, installed as `/usr/share/doc/stix/examples/`) for other apps to copy.

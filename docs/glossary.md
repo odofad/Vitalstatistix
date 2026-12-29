@@ -80,7 +80,7 @@ removing a key or changing what a value means bumps it.
 **Skew** — a server's clock minus the hub's, from the file's `timestamp` against its arrival.
 More than 5 minutes is CLOCK.
 
-**Testbed** — the four Silly VMs on `elever` (`silly_hub`, `silly_server1`, `silly_server2`,
+**Testbed** — the four Silly VMs on one VM host (`silly_hub`, `silly_server1`, `silly_server2`,
 `silly_client`) where every phase is tested (`docs/test-bot.md`).
 
 **Vitals file** — `<hostname>.vitals`: one `key=value` per line, `schema=1` first, `end=1` last
