@@ -10,7 +10,7 @@ use super::app::{App, Login, Pane, ServerRow};
 use super::desktops::{DesktopRow, DesktopsPage};
 use super::look;
 use super::marks::{self, selected, Mark};
-use super::view::{failure, no_answer_yet, plain, quiet};
+use super::view::{bad_log, failure, no_answer_yet, plain, quiet};
 use super::widgets::{as_many_as_fit, capital, cut, cut_lines, fit, hidden, pane, right, top_for, width, InUse};
 use super::words;
 use crate::clock;
@@ -95,7 +95,7 @@ fn not_read(app: &App, d: &DesktopsPage, w: usize) -> Vec<Line<'static>> {
             failure(app, w, &format!("The hub {} can't be reached.", app.hub), Some(e.reason()), HELP)
         }
         (None, Some(e)) => failure(app, w, "The desktops' folder on the hub can't be read.", Some(e.reason()), HELP),
-        (None, None) => Vec::new(),
+        (None, None) => app.log_error.as_ref().or(d.log_error.as_ref()).map_or_else(Vec::new, |e| bad_log(e, w)),
     }
 }
 

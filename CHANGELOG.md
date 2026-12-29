@@ -147,7 +147,8 @@ Using it
   folder, not a file; move it away", or "it is no file, and stix can't remove it, because another
   program locks its folder". Before, it said "Is a directory (os error 21)" for the first.
 - A problem log that can't be read or written no longer hides the problems. They are shown, and then
-  "could not read the problem log: ..." or "could not write the problem log: ...".
+  "could not read the problem log: ..." or "could not write the problem log: ...". The dashboard says
+  that the check is done, but for that.
 - Every page has the same top line: where you are, with the number of serious problems and of
   warnings on the dashboard, this computer's name, whether the hub can be reached, and when stix
   last checked and checks next. After a check that failed it shows the time of the last good one.

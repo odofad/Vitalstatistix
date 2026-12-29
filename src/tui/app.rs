@@ -163,8 +163,10 @@ pub struct App {
     pub waits_for_other: Arc<AtomicBool>,
     /// Set by the first check once it has read the copies of the reports that this client keeps.
     pub copies_read: Arc<AtomicBool>,
-    /// A local error from the last check (the cache or log could not be used).
+    /// Why the last check gave no answer, when that is this computer's fault (its cache could not be used).
     pub error: Option<String>,
+    /// What is wrong with the problem log, by a check that did its work.
+    pub log_error: Option<String>,
     pub focus: Pane,
     pub prob_sel: usize,
     pub srv_sel: usize,
@@ -209,6 +211,7 @@ impl App {
             waits_for_other: Arc::default(),
             copies_read: Arc::default(),
             error: None,
+            log_error: None,
             focus: Pane::Problems,
             prob_sel: 0,
             srv_sel: 0,
@@ -380,6 +383,7 @@ impl App {
             self.reached = self.checked;
         }
         self.error = None;
+        self.log_error = c.log_error.as_ref().map(ToString::to_string);
         let rows = self.servers.len() + self.no_file.len();
         self.srv_sel = keep_selection(keep.as_deref(), rows, |i| self.server_name(i));
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));

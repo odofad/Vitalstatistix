@@ -35,6 +35,8 @@ pub struct DesktopsPage {
     pub hub_error: Option<HubError>,
     /// Why the last check has no answer about them, when the reason is on this computer.
     pub error: Option<String>,
+    /// What is wrong with the problem log, by a check that did its work.
+    pub log_error: Option<String>,
     /// Whether any check has had an answer.
     pub answered: bool,
     pub focus: Pane,
@@ -52,6 +54,7 @@ impl Default for DesktopsPage {
             vitals: BTreeMap::new(),
             hub_error: None,
             error: None,
+            log_error: None,
             answered: false,
             focus: Pane::Problems,
             prob_sel: 0,
@@ -100,6 +103,7 @@ impl DesktopsPage {
         self.vitals = vitals_by_name(&d.fetched);
         self.hub_error = d.fetched.hub_error.clone();
         self.error = None;
+        self.log_error = d.log_error.as_ref().map(ToString::to_string);
         self.answered = true;
         self.row_sel = keep_selection(keep.as_deref(), self.row_count(), |i| self.row_name(i));
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));

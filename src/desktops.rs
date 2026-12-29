@@ -243,12 +243,14 @@ fn heard(c: &Cached) -> Duration {
 
 /// The problems of a desktop by its last report and the servers' rules, with those `open` in the log that a
 /// reading without an answer keeps. How busy it is and who gets in is its user's own affair, and it is
-/// never late. While it isn't `reporting`, a date ahead of the hub's clock is no matter either.
+/// never late. While it isn't `reporting`, the hub's clock is no matter either: its own is judged by the date in
+/// the report and when that came, which is the same for every client at any time.
 fn problems(c: &Cached, fetched: &Fetched, open: &[Problem], reporting: bool) -> Vec<Problem> {
     let view = check::view(c, fetched.hub_now);
     let future = view.future.filter(|_| reporting).map(|f| status::Future { seen_for: Duration::ZERO, ..f });
-    // With such a date nobody knows when the file came, so it doesn't tell how the clocks differ.
-    let skew = view.skew.filter(|_| view.future.is_none());
+    // `skew` takes a file dated ahead of the hub's clock as one that came now.
+    let ahead = if reporting { 0 } else { i64::try_from(c.ahead.as_secs()).unwrap_or(i64::MAX) };
+    let skew = view.skew.map(|off| off.saturating_sub(ahead));
     let view = [ServerView { age: Duration::ZERO, future, skew, ..view }];
     let mut found = status::judge(HubView { address: "", error: None }, &view);
     let still = status::still_open(&view, &found, open);
@@ -501,11 +503,33 @@ pub mod tests {
         hub.put("pc2", text, 1110);
         let silent = hub.check(2000).silent;
         assert_eq!(silent.iter().map(|p| (p.kind, p.server.as_str())).collect::<Vec<_>>(), [(ProblemKind::Zfs, "pc1")]);
-        // Nor does the time since then: its date was ahead of the hub's clock.
-        let mut hub = Hub::new("fresh-ahead", "");
-        hub.put("pc1", report(1000, &[]), 1000);
-        hub.check(0);
-        assert_eq!(hub.check(20).silent, []);
+    }
+
+    /// A file that came while the hub's clock was ahead. The date in the report against when it came counts,
+    /// so a client that saw it and a new one say the same, now and later.
+    #[test]
+    fn the_clock_of_a_silent_desktop() {
+        for (written, want) in [(1000, vec![]), (0, vec!["CLOCK  pc1  clock 1000 min behind the hub's"])] {
+            let mut saw = Hub::new(&format!("ahead-saw-{written}"), "");
+            saw.put("pc1", report(written, &[]), 1000);
+            saw.check(0);
+            for minute in [20, 500, 1100, 3000] {
+                let mut new = Hub::new(&format!("ahead-new-{written}-{minute}"), "");
+                new.put("pc1", report(written, &[]), 1000);
+                if minute < 1000 {
+                    new.check(minute - 16); // Until then the date is news to it.
+                }
+                for (who, hub) in [("saw it", &saw), ("new", &new)] {
+                    let found = hub.check(minute);
+                    let silent: Vec<String> = found.silent.iter().map(ToString::to_string).collect();
+                    assert_eq!(
+                        (silent, found.problems),
+                        (want.iter().map(ToString::to_string).collect(), vec![]),
+                        "{who}, {minute}"
+                    );
+                }
+            }
+        }
     }
 
     /// A log that can't be used hides nothing.

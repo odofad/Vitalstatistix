@@ -386,7 +386,7 @@ mod tests {
             Vitals::parse(&text).unwrap().drive_gone(0)
         };
         assert_eq!(with("warning", "2026-12-28"), Some(crate::clock::parse_utc_iso("2026-12-28T12:00:00Z")));
-        for odd in ["", "yesterday", "2026-13-28", "2026-12-28T10:00:00Z", "2026-12-2é"] {
+        for odd in ["", "yesterday", "2026-13-28", "2026-02-30", "2026-12-28T10:00:00Z", "2026-12-2é"] {
             assert_eq!(with("warning", odd), Some(None), "{odd}");
         }
         assert_eq!(with("healthy", "2026-12-28"), None);
