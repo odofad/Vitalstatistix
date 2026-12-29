@@ -4,6 +4,7 @@
 //! (docs/PLAN.md, "How problems combine").
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -119,17 +120,36 @@ pub fn run_within<'a>(
 
 /// Judges what a fetch gave, and records it.
 fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
-    let Found { listed: mut problems, silent } = found(cfg, paths, &fetched)?;
+    let (last, mut log_error) = last_open(&paths.log, Side::Servers);
+    let Found { listed: mut problems, silent } = found(cfg, last, &fetched);
     let open: Vec<Problem> = problems.iter().chain(&silent).cloned().collect();
-    let log_error = recorded(problemlog::record(&paths.log, Side::Servers, &open, &starts(&fetched, &problems), now));
-    let since = problemlog::open_since(&paths.log, Side::Servers)?;
+    let starts = starts(&fetched, &problems);
+    if log_error.is_none() {
+        log_error = recorded(problemlog::record(&paths.log, Side::Servers, &open, &starts, now));
+    }
+    let since = since(&paths.log, Side::Servers, starts);
     status::serious_first(&mut problems);
     Ok(Check { fetched, problems, since, at: now, log_error })
 }
 
+/// The problems that the log has open on one side, or none and why it can't be read. What a check finds
+/// is as good without it, and is shown all the same.
+pub fn last_open(log: &Path, side: Side) -> (Vec<Problem>, Option<Error>) {
+    match problemlog::last_open(log, side).ctx(|| "could not read the problem log".into()) {
+        Ok(last) => (last, None),
+        Err(e) => (Vec::new(), Some(e)),
+    }
+}
+
 /// Why these events could not be written to the problem log, if so.
 pub fn recorded(done: Result<Vec<problemlog::Entry>>) -> Option<Error> {
-    done.ctx(|| "the problem log can't be written".into()).err()
+    done.ctx(|| "could not write the problem log".into()).err()
+}
+
+/// When each open problem of one side appeared: by the log, and by the samples what it doesn't have.
+pub fn since(log: &Path, side: Side, mut starts: Starts) -> Starts {
+    starts.extend(problemlog::open_since(log, side).unwrap_or_default());
+    starts
 }
 
 /// When the problems of these machines began, by the samples in their files. A sample carries its
@@ -156,13 +176,13 @@ struct Found {
 
 /// Every problem after a fetch: judged from the files, or with the hub unreachable the
 /// ones shown last time.
-fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
+/// `last` are those that the log has open.
+fn found(cfg: &Config, last: Vec<Problem>, fetched: &Fetched) -> Found {
     let views: Vec<status::ServerView<'_>> =
         fetched.servers.iter().filter(|c| !c.left_out).map(|c| view(c, fetched.hub_now)).collect();
     let hub_detail = fetched.hub_error.as_ref().map(fetch::HubError::detail);
     let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
-    let last = problemlog::last_open(&paths.log, Side::Servers)?;
     let server = |name: &str| fetched.servers.iter().find(|c| c.name == name);
     let ahead = |name: &str| server(name).is_some_and(|c| c.future.is_some());
     let file = |name: &str| server(name).and_then(|c| c.vitals.as_ref());
@@ -193,7 +213,7 @@ fn found(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Found> {
         silent = [still.silent, left_out.silent].concat();
         status::sort_stable(&mut problems);
     }
-    Ok(Found { listed: problems, silent })
+    Found { listed: problems, silent }
 }
 
 /// Whether the hub has, or can have, a file of `name` though this client knows nothing of it: there is no copy
@@ -221,7 +241,7 @@ mod tests {
     const UTC: clock::Local = clock::Local { offset: 0 };
 
     fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Problem>> {
-        Ok(found(cfg, paths, fetched)?.listed)
+        Ok(found(cfg, problemlog::last_open(&paths.log, Side::Servers)?, fetched).listed)
     }
 
     fn config(expect: &str) -> Config {

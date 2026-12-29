@@ -133,7 +133,7 @@ fn run(args: &[String]) -> Result<()> {
 /// with problems (an unreachable hub is one). It is about the servers, and says so before the desktops
 /// are asked: nothing there holds it up or changes it. With `--desktops` it is about those.
 fn status(side: Side) -> Result<ExitCode> {
-    let clean = stoppable(|cfg, paths| {
+    let (clean, log_error) = stoppable(|cfg, paths| {
         if side == Side::Desktops && cfg.desktops.is_none() {
             let why = format!(
                 "{} has no desktop_user= line, so this client reads no desktops; ",
@@ -146,16 +146,21 @@ fn status(side: Side) -> Result<ExitCode> {
         if side == Side::Servers {
             let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
             cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
-            // What was found is said all the same. The desktops' part couldn't write to the log either.
-            check.log_error.map_or(Ok(()), Err)?;
-            let _ = rest.desktops();
-            return Ok(check.problems.is_empty());
+            // Without a log the desktops' part has nothing to do here.
+            if check.log_error.is_none() {
+                let _ = rest.desktops();
+            }
+            return Ok((check.problems.is_empty(), check.log_error));
         }
-        let Some(found) = rest.desktops().transpose()? else { return Ok(true) };
+        let Some(found) = rest.desktops().transpose()? else { return Ok((true, None)) };
         cmd::out(&found.report(local))?;
-        found.log_error.map_or(Ok(()), Err)?;
-        Ok(found.problems.is_empty())
+        Ok((found.problems.is_empty(), found.log_error))
     })?;
+    // What was found is said by then: this is about the log alone.
+    if let Some(e) = log_error {
+        cmd::err_line(&format!("stix: {e}"));
+        return Ok(ExitCode::from(3));
+    }
     Ok(if clean { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
@@ -243,6 +248,35 @@ mod tests {
     }
 
     const ROLE: &str = "STIX_STATUS_TEST";
+
+    /// The list first, and then what is wrong with the log, by its own name.
+    #[test]
+    fn status_without_a_log_says_what_it_found() {
+        let home = std::env::temp_dir().join(format!("stix-status-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let (conf, log) = (home.join(".config/stix"), home.join(".local/state/stix/problems.log"));
+        std::fs::create_dir_all(&conf).unwrap();
+        std::fs::create_dir_all(&log).unwrap();
+        std::fs::write(conf.join("config"), "hub=10.77.0.1\nuser=vitals\n").unwrap();
+        std::fs::write(home.join("sftp"), "#!/bin/sh\necho 'no route' >&2; exit 255\n").unwrap();
+        assert!(std::process::Command::new("chmod").arg("755").arg(home.join("sftp")).status().unwrap().success());
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::status_itself", "--nocapture"])
+            .env("PATH", format!("{}:{}", home.display(), std::env::var("PATH").unwrap()))
+            .envs([("HOME", home.as_os_str()), (ROLE, "1".as_ref())])
+            .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
+        let (out, err) = (String::from_utf8(ran.stdout).unwrap(), String::from_utf8(ran.stderr).unwrap());
+        assert!(out.contains("HUB  10.77.0.1  unreachable: "), "{out}");
+        assert!(err.contains("stix: could not read the problem log: "), "{err}");
+        assert!(!err.contains("could not check"), "{err}");
+        let said = std::fs::read_to_string(conf.join("said")).unwrap();
+        assert_eq!(said, format!("{:?}", ExitCode::from(3)));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     /// Its copying stops with it, whichever signal it is, and it ends by that signal, without a word
     /// about the copying. Left alone, sftp would go on for up to 90 seconds.

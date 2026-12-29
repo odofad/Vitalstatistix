@@ -274,6 +274,31 @@ fn nothing_wrong_but_for_silent_ones() {
     assert!(screen(&a, 120, 36).contains("Desktops ✖ 2 ! 2 "));
 }
 
+/// A client with an empty log, and a desktop that was silent before it came: its last report had a full
+/// disk. No tick anywhere.
+#[test]
+fn a_new_client_and_a_silent_desktop_with_a_full_disk() {
+    let found = crate::desktops::tests::seen_by_a_new_client("render03", &[("root_pct", "95")]);
+    assert_eq!(found.problems, [], "not listed");
+    let says = found.report(crate::clock::Local { offset: 0 });
+    assert_eq!(says, "No desktop is reporting now; 1 silent with an open problem: render03 (1 desktop, 0 reporting)\n");
+    let mut a = App { desktops: Some(DesktopsPage::default()), ..sample_app() };
+    a.now = crate::clock::epoch(found.at);
+    a.set_desktops(&found);
+    press(&mut a, &[KeyCode::Char('2')]);
+    for (w, h) in SIZES {
+        let s = screen(&a, w, h);
+        assert!(s.contains("Desktops — none reporting") && s.contains("! 1 problem"), "{s}");
+        assert!(s.contains("│ 1 other had a problem when last seen: render03 "), "{s}");
+        // The header's own "checked" is about the hub.
+        assert_eq!(s.matches('✓').count(), s.matches("✓ checked").count(), "{s}");
+    }
+    press(&mut a, &[KeyCode::Tab, KeyCode::Enter]);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("Problems when last seen") && s.contains("root disk 95% full"), "{s}");
+    assert!(s.contains("Root disk       ✖ 95 %") && !s.contains("no problems"), "{s}");
+}
+
 /// Nobody has said that all is well: no tick, and no "nothing needs attention".
 #[test]
 fn before_any_desktop_has_reported() {
