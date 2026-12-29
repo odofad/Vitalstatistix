@@ -14,10 +14,10 @@ version line can only change by changing that line, together with its readers an
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `home_pct`, `probes_hung`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `home_pct`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
-- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct` only
-  in samples that had one.
+- **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`
+  only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.
 - **Fixtures:** `tests/fixtures/*.vitals`, real files with private values redacted.
 
@@ -27,8 +27,10 @@ version line can only change by changing that line, together with its readers an
   carries. Root only (folder mode 700).
 - `smart`: one word, `healthy`, `warning` or `not_present`, the last SMART result; read
   again after 24 hours.
+- `answered.<reading>`: empty; `zfs`, `gpu_util` or `fail2ban` has had a value on this machine, so an
+  error from its tool is a failure. The one for `zfs` goes when there are no pools any more.
 - `out.XXXXXX`: during a run only: the vitals file being written, the tools that ran out of time,
-  one per line (`probes_hung`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
+  one per line (`probes_hung`), with the readings that got no answer (`probes_failed`), and a new `stuck.<tool>`. Left ones are cleared by the next run.
 - `stuck.<tool>`: only while a tool that could not be killed is still there, so that it is not
   started again. One line per process, `<boot id> <pid> <start time> <subject>`: the start
   time is field 22 of `/proc/<pid>/stat`, the subject a drive for `smartctl`, `home` for a `df`

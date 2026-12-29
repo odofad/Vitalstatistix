@@ -39,6 +39,9 @@ pub mod key {
     pub const MACHINE_ID: &str = "machine_id";
     /// Optional: the tools that didn't answer the collector in time.
     pub const PROBES_HUNG: &str = "probes_hung";
+    /// Optional: the readings that were asked for and got no answer, `READING:TOOL` each, or `none`; in a
+    /// sample only when there are any. Without it nobody can tell why a reading is unknown.
+    pub const PROBES_FAILED: &str = "probes_failed";
     /// Optional: the web pages, `web_1_name`, `web_1_addr`, `web_1_note` and on (`web.rs`).
     pub const WEB_PREFIX: &str = "web_";
     pub const APP_PREFIX: &str = "app_";
@@ -79,6 +82,7 @@ pub mod value {
     pub const NOT_PRESENT: &str = "not_present";
     pub const WARNING: &str = "warning";
     pub const UNSAFE: &str = "unsafe";
+    pub const STOPPED: &str = "stopped";
     pub const BANNED_PREFIX: &str = "banned ";
     pub const LOCAL: &str = "local";
     pub const BY_HAND: &str = "hand";
@@ -151,6 +155,8 @@ pub const MAX_APPS: usize = 16;
 pub const MAX_RECORDS: usize = 5;
 /// The most hung tools taken from one file; more than the collector's `PROBE_TOOLS`.
 pub const MAX_HUNG: usize = 16;
+/// The most readings without an answer taken from one sample: more than there are, with the apps.
+const MAX_NO_ANSWERS: usize = 40;
 /// The longest problem record or tool name, in characters.
 pub const MAX_RECORD_CHARS: usize = 120;
 
@@ -234,6 +240,16 @@ impl Vitals {
         out
     }
 
+    /// The readings that got no answer in sample `n`, when the collector tells. Capped, for a hand-made file.
+    pub fn no_answers(&self, n: u32) -> impl Iterator<Item = NoAnswer<'_>> {
+        let list = self.sample(n, key::PROBES_FAILED).filter(|l| *l != value::NONE).unwrap_or_default();
+        list.split_whitespace().take(MAX_NO_ANSWERS).map(|entry| {
+            let mut parts = entry.split(':');
+            let reading = parts.next().unwrap_or_default();
+            NoAnswer { reading, tool: parts.next().unwrap_or(reading), stopped: parts.next() == Some(value::STOPPED) }
+        })
+    }
+
     /// Every registered app in the file, by name.
     ///
     /// The collector's limits apply here too (docs/app-health.md): at most [`MAX_APPS`]
@@ -261,10 +277,33 @@ impl Vitals {
                         .map(|s| s.chars().take(MAX_RECORD_CHARS).collect())
                         .collect(),
                 };
-                Some(AppHealth { name: short.replace('_', "-"), state, records })
+                Some(AppHealth { name: app_name(short), state, records })
             })
             .take(MAX_APPS)
             .collect()
+    }
+}
+
+/// An app's name from its key without `app_`; no name has a `_`.
+fn app_name(short: &str) -> String {
+    short.replace('_', "-")
+}
+
+/// A reading that a tool was asked for and gave no answer about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer<'a> {
+    /// The key of the reading; for an app, its key.
+    pub reading: &'a str,
+    /// For an app, its key too.
+    pub tool: &'a str,
+    /// The service that the tool asks isn't running.
+    pub stopped: bool,
+}
+
+impl NoAnswer<'_> {
+    /// The name of the app that this is about.
+    pub fn app(&self) -> Option<String> {
+        self.reading.strip_prefix(key::APP_PREFIX).map(app_name)
     }
 }
 

@@ -1,7 +1,7 @@
 //! The problems that one server's file tells about: every rule about a value in it.
 
 use super::problem::{Problem, ProblemKind, APP_SUBJECT_SEP};
-use crate::vitals::{key, value, AppState, Vitals};
+use crate::vitals::{key, value, AppState, Vitals, MAX_RECORD_CHARS};
 
 /// LOGINS is raised at this many failed logins in the collector's window.
 pub const LOGINS_AT: u64 = 5;
@@ -23,11 +23,26 @@ pub const HOME_DISK: &str = "home";
 /// The subject of the UNIT line for the units past [`MAX_UNITS`].
 const MORE_UNITS: &str = "+more";
 
+/// The readings that a problem of the machine's own comes from: the kind, its subject, and the key. Every
+/// unit has the same one.
+pub(super) const WATCHED: [(ProblemKind, &str, &str); 10] = [
+    (ProblemKind::Zfs, "", key::ZFS),
+    (ProblemKind::Smart, "", key::SMART),
+    (ProblemKind::Disk, "", key::ROOT_PCT),
+    (ProblemKind::Disk, HOME_DISK, key::HOME_PCT),
+    (ProblemKind::Unit, "", key::FAILED_UNITS),
+    (ProblemKind::Logins, "", key::FAILED_LOGINS),
+    (ProblemKind::Fail2ban, "", key::FAIL2BAN),
+    (ProblemKind::Cpu, "", key::LOAD),
+    (ProblemKind::Mem, "", key::MEM_USED_PCT),
+    (ProblemKind::Gpu, "", key::GPU_UTIL),
+];
+
 /// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history
 /// tells about; `None` for every other kind, and where the sample doesn't have the value.
 ///
-/// The one place for these rules: [`content_problems`] asks it about now, and `since::start`
-/// about each earlier sample.
+/// The one place for these rules: [`content_problems`] asks it about now, `held` and
+/// `since::start` about each earlier sample.
 pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<bool> {
     let reads = |k: &str, bad: &str| known(v, n, k).map(|s| s == bad);
     match kind {
@@ -39,6 +54,11 @@ pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<boo
             _ => units.any(|u| u == subject),
         }),
         ProblemKind::Logins => failed_logins(v, n).map(|x| x >= LOGINS_AT),
+        ProblemKind::Fail2ban => match known(v, n, key::FAIL2BAN)? {
+            value::NOT_PRESENT => Some(false),
+            _ => banned(v, n).map(|x| x > 0),
+        },
+        ProblemKind::Gpu if v.sample(n, key::GPU_UTIL) == Some(value::NOT_PRESENT) => Some(false),
         ProblemKind::Cpu | ProblemKind::Mem | ProblemKind::Gpu => {
             limit(v, kind).and_then(|(k, limit)| number(v, n, k).map(|x| x > limit))
         }
@@ -90,38 +110,16 @@ fn cores(v: &Vitals) -> Option<f64> {
 
 /// Problems read from one server's file.
 pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
-    let mut out = Vec::new();
-    let now = |kind, subject: &str| shows(v, 0, kind, subject) == Some(true);
-    if now(ProblemKind::Zfs, "") {
-        out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
-    }
-    if now(ProblemKind::Smart, "") {
-        out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
-    }
-    for (subject, disk) in [("", "root"), (HOME_DISK, HOME_DISK)] {
-        if let Some(pct) = v.get(disk_key(subject)).filter(|_| now(ProblemKind::Disk, subject)) {
-            out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
-        }
-    }
-    // One line per unit, up to a limit; the rest fold into one line.
-    for unit in failed_units(v, 0).into_iter().flatten().take(MAX_UNITS) {
-        out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
-    }
-    if now(ProblemKind::Unit, MORE_UNITS) {
-        let more = failed_units(v, 0).into_iter().flatten().count() - MAX_UNITS;
-        out.push(Problem::new(ProblemKind::Unit, server, MORE_UNITS, format!("and {more} more failed units")));
-    }
+    let mut out = of_sample(server, v, 0);
     for tool in v.probes_hung() {
         let detail = format!("{tool} did not answer in {PROBE_SECONDS} s");
         out.push(Problem::new(ProblemKind::Check, server, tool, detail));
     }
-    if let Some(n) = failed_logins(v, 0).filter(|_| now(ProblemKind::Logins, "")) {
-        out.push(Problem::new(ProblemKind::Logins, server, "", format!("{n} failed SSH logins in the last hour")));
+    for (subject, detail) in without_answer(v) {
+        if !out.iter().any(|p| p.kind == ProblemKind::Check && p.subject == subject) {
+            out.push(Problem::new(ProblemKind::Check, server, subject, detail));
+        }
     }
-    if let Some(n) = banned(v).filter(|n| *n > 0) {
-        out.push(Problem::new(ProblemKind::Fail2ban, server, "", format!("{n} addresses banned")));
-    }
-    out.extend(prolonged(server, v));
     if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
         out.push(Problem::new(ProblemKind::Apps, server, "", "/etc/stix/apps.d is unsafe; no app health read"));
     }
@@ -133,52 +131,111 @@ pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
     out
 }
 
-fn banned(v: &Vitals) -> Option<u64> {
-    v.get(key::FAIL2BAN)?.strip_prefix(value::BANNED_PREFIX)?.parse().ok()
-}
-
-/// How far back a value must have stayed over its limit: two 10-minute cron gaps, less a
-/// minute of slack each.
-const PROLONGED_SECS: i64 = 18 * 60;
-
-/// CPU, MEM and GPU: over their limit now and in every earlier sample back to the first one
-/// at least [`PROLONGED_SECS`] old. Under cron that is the two previous samples.
-fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
+/// The problems that sample `n` of a file shows, of the kinds that the samples tell about.
+pub(super) fn of_sample(server: &str, v: &Vitals, n: u32) -> Vec<Problem> {
     let mut out = Vec::new();
-    let mut over = |kind, detail: &dyn Fn(&str) -> String| {
-        if let Some(now) = three_over(v, kind) {
-            out.push(Problem::new(kind, server, "", detail(now)));
+    let then = |kind, subject: &str| shows(v, n, kind, subject) == Some(true);
+    if then(ProblemKind::Zfs, "") {
+        out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
+    }
+    if then(ProblemKind::Smart, "") {
+        out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
+    }
+    for (subject, disk) in [("", "root"), (HOME_DISK, HOME_DISK)] {
+        if let Some(pct) = v.sample(n, disk_key(subject)).filter(|_| then(ProblemKind::Disk, subject)) {
+            out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
         }
-    };
-    // Without a word about how long: the log and the dashboard say since when.
-    let nproc = cores(v).unwrap_or_default() as u64;
-    let s = if nproc == 1 { "" } else { "s" };
-    over(ProblemKind::Cpu, &|load| format!("load {load} on {nproc} core{s}"));
-    over(ProblemKind::Mem, &|mem| format!("memory {mem}% used"));
-    over(ProblemKind::Gpu, &|gpu| format!("GPU {gpu}% busy"));
+    }
+    // One line per unit, up to a limit; the rest fold into one line.
+    for unit in failed_units(v, n).into_iter().flatten().take(MAX_UNITS) {
+        out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
+    }
+    if then(ProblemKind::Unit, MORE_UNITS) {
+        let more = failed_units(v, n).into_iter().flatten().count() - MAX_UNITS;
+        out.push(Problem::new(ProblemKind::Unit, server, MORE_UNITS, format!("and {more} more failed units")));
+    }
+    if let Some(count) = failed_logins(v, n).filter(|_| then(ProblemKind::Logins, "")) {
+        out.push(Problem::new(ProblemKind::Logins, server, "", format!("{count} failed SSH logins in the last hour")));
+    }
+    if let Some(count) = banned(v, n).filter(|_| then(ProblemKind::Fail2ban, "")) {
+        out.push(Problem::new(ProblemKind::Fail2ban, server, "", format!("{count} addresses banned")));
+    }
+    for kind in [ProblemKind::Cpu, ProblemKind::Mem, ProblemKind::Gpu] {
+        if let Some(detail) = busy(v, n, kind).filter(|_| over_for_long(v, n, kind)) {
+            out.push(Problem::new(kind, server, "", detail));
+        }
+    }
     out
 }
 
-/// The current value that `kind` watches, if it has been over its limit for long enough.
+/// The tools and apps that have given no answer for long enough, each with what to say: only about readings
+/// that could raise a problem. One failure passes; a tool that hangs is told at once.
+fn without_answer(v: &Vitals) -> Vec<(&str, String)> {
+    let mut out: Vec<(&str, String)> = Vec::new();
+    for now in v.no_answers(0) {
+        let app = now.app();
+        let judged = app.is_some() || WATCHED.iter().any(|(_, _, reading)| *reading == now.reading);
+        let name = app.as_deref().unwrap_or(now.tool);
+        if !judged || name.is_empty() || name.chars().count() > MAX_RECORD_CHARS {
+            continue;
+        }
+        if out.iter().all(|(tool, _)| *tool != now.tool)
+            && for_long(v, 0, |n| v.no_answers(n).any(|then| then.reading == now.reading))
+        {
+            let why = if now.stopped { " (fail2ban is not running)" } else { "" };
+            out.push((now.tool, format!("{name} gave no answer{why}")));
+        }
+    }
+    out
+}
+
+fn banned(v: &Vitals, n: u32) -> Option<u64> {
+    v.sample(n, key::FAIL2BAN)?.strip_prefix(value::BANNED_PREFIX)?.parse().ok()
+}
+
+/// How far back it must have been so: two 10-minute cron gaps, less a minute of slack each.
+const PROLONGED_SECS: i64 = 18 * 60;
+
+/// Whether this kind is a problem only when it lasts.
+pub(super) fn has_to_last(kind: ProblemKind) -> bool {
+    matches!(kind, ProblemKind::Cpu | ProblemKind::Mem | ProblemKind::Gpu)
+}
+
+/// What to say of a machine that was this busy in sample `n`. Without a word about how long: the log and
+/// the dashboard say since when.
+pub(super) fn busy(v: &Vitals, n: u32, kind: ProblemKind) -> Option<String> {
+    let value = v.sample(n, limit(v, kind)?.0)?;
+    let nproc = cores(v).unwrap_or_default() as u64;
+    let s = if nproc == 1 { "" } else { "s" };
+    match kind {
+        ProblemKind::Cpu => Some(format!("load {value} on {nproc} core{s}")),
+        ProblemKind::Mem => Some(format!("memory {value}% used")),
+        ProblemKind::Gpu => Some(format!("GPU {value}% busy")),
+        _ => None,
+    }
+}
+
+/// CPU, MEM and GPU: over their limit in sample `from` and in every earlier one back to the first at least
+/// [`PROLONGED_SECS`] older. Under cron that is the two previous samples.
+pub(super) fn over_for_long(v: &Vitals, from: u32, kind: ProblemKind) -> bool {
+    for_long(v, from, |n| shows(v, n, kind, "") == Some(true))
+}
+
+/// Whether `so` holds of sample `from` and has held for long enough by then.
 ///
 /// Judged by the samples' own times, never by how many there are: the collector run by hand
-/// three times in a minute is one moment, not 20 minutes. Every sample from now back to
-/// the first one at least [`PROLONGED_SECS`] older must be over the limit; a file whose
+/// three times in a minute is one moment, not 20 minutes. Every sample from that one back to
+/// the first one at least [`PROLONGED_SECS`] older must be so; a file whose
 /// history doesn't reach that far, or has a time that can't be read, raises nothing.
-fn three_over(v: &Vitals, kind: ProblemKind) -> Option<&str> {
-    let now = v.get(limit(v, kind)?.0)?;
-    if shows(v, 0, kind, "") != Some(true) {
-        return None;
-    }
-    let taken = crate::clock::parse_utc_iso(v.get(key::TIMESTAMP)?)?;
-    for n in 1..=v.history_count() {
-        if shows(v, n, kind, "") != Some(true) {
-            return None;
-        }
-        let then = crate::clock::parse_utc_iso(v.history(n, key::TIMESTAMP)?)?;
-        if taken - then >= PROLONGED_SECS {
-            return Some(now);
+fn for_long(v: &Vitals, from: u32, so: impl Fn(u32) -> bool) -> bool {
+    let taken = |n: u32| v.sample(n, key::TIMESTAMP).and_then(crate::clock::parse_utc_iso);
+    let Some(end) = taken(from).filter(|_| so(from)) else { return false };
+    for n in from + 1..=v.history_count() {
+        match taken(n).filter(|_| so(n)) {
+            None => return false,
+            Some(then) if end - then >= PROLONGED_SECS => return true,
+            Some(_) => {}
         }
     }
-    None
+    false
 }

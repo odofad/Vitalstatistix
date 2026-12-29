@@ -17,12 +17,12 @@ const OR_EARLIER: &str = "<=";
 const DAY: i64 = 24 * 3600;
 /// How many earlier samples are asked: the two hours that the collector keeps. A hand-made file
 /// can hold many more.
-const SAMPLES: u32 = 12;
+pub const SAMPLES: u32 = 12;
 /// The longest time between two samples that still counts as unbroken.
 const MAX_GAP: i64 = status::FRESH_UNDER.as_secs().cast_signed();
 
 /// When something happened, as far as stix knows (UTC epoch seconds).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Since {
     pub at: i64,
     /// It was so at `at` already: that was the oldest sample.
@@ -53,6 +53,12 @@ impl Since {
             (true, true) => format!("<{}", local.time(self.at)),
             (true, false) => format!("by {}", local.day_month(self.at)),
         }
+    }
+
+    /// After "since", in a sentence: as [`narrow`](Self::narrow), but for "by 26 Dec".
+    pub fn in_words(self, local: Local, now: i64) -> String {
+        let short = self.narrow(local, now);
+        short.strip_prefix("by ").map(|day| format!("before {day}")).unwrap_or(short)
     }
 
     /// Where a screen has room: the date and time, or "before" it. On the day of `now`,
@@ -90,14 +96,19 @@ impl fmt::Display for Since {
 /// When `p` began, from the samples in its server's file: the earliest of the unbroken run of
 /// samples, ending now, that show it. That is the start only if the sample just before the run
 /// says that the problem wasn't there. If it has no value, or lies more than [`MAX_GAP`] before,
-/// or there is none, the problem may be older. `None` for a kind that the samples say nothing
-/// about.
+/// or there is none, the problem may be older. For a problem that is only still open, because nothing is
+/// known now, the run ends with the newest sample that has a value. `None` for a kind that the samples say
+/// nothing about.
 pub fn start(p: &Problem, v: &Vitals) -> Option<Since> {
     let mut first: Option<i64> = None;
     for n in 0..=v.history_count().min(SAMPLES) {
         let taken = v.sample(n, key::TIMESTAMP).and_then(clock::parse_utc_iso);
         let unbroken = |t: &i64| first.is_none_or(|next| (0..=MAX_GAP).contains(&(next - t)));
-        match taken.filter(unbroken).zip(status::shows(v, n, p.kind, &p.subject)) {
+        let shows = status::shows(v, n, p.kind, &p.subject);
+        if first.is_none() && shows.is_none() {
+            continue;
+        }
+        match taken.filter(unbroken).zip(shows) {
             Some((t, true)) => first = Some(t),
             Some((_, false)) => return first.map(Since::exactly),
             None => break,

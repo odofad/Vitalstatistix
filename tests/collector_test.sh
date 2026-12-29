@@ -379,8 +379,9 @@ check "machine id: empty" unknown "$(parse_machine_id </dev/null)"
 # --- parse_gpu ---
 check "gpu nvidia max of all" 91 "$(parse_nvidia <<<$'12\n91\n40')"
 check "gpu nvidia idle" 0 "$(parse_nvidia <<<0)"
+check "gpu nvidia, none that tells" none "$(parse_nvidia <<<$'[N/A]\n[Not Supported]')"
 check "gpu nvidia, one that doesn't tell" 12 "$(parse_nvidia <<<$'[N/A]\n12\n[Not Supported]')"
-for text in '' '[N/A]' $'12\n[Unknown Error]' $'12\nUnable to talk to GPU 1' 'error 15' 101 -1 '1 2' '12 %'; do
+for text in '' $'[N/A]\nerror 15' $'12\n[Unknown Error]' $'12\nUnable to talk to GPU 1' 'error 15' 101 -1 '1 2' '12 %'; do
   check "gpu nvidia, not whole: $text" "" "$(parse_nvidia <<<"$text")"
 done
 check "gpu rocm" 5 "$(parse_gpu <<<'GPU[0]          : GPU use (%): 5')"
@@ -605,7 +606,7 @@ check "signals nobody outside the test" "refused: the reader is not the test's o
 for sig in TERM KILL HUP; do
   stub systemctl "exec bash '$here/signal_reader.sh' $sig $$ '$hang/signalled'"
   check "the copier gets $sig" "unknown, named , sent to 1" \
-    "$(quick probe failed_units), named $(cat "$hang/hung"), $(cat "$hang/signalled")"
+    "$(quick probe failed_units), named $(HUNG_FILE="$hang/hung" probes_hung), $(cat "$hang/signalled")"
 done
 rm "$hang/hung"; stub systemctl 'echo a.service failed; sleep 60'
 # A write that fails while df hangs: the reason is less exact, but the run ends.
@@ -926,6 +927,144 @@ stub zpool 'kill -KILL $$'
 check "a tool killed early gives unknown" unknown \
   "$(PATH="$hang:$PATH" PROBE_SECONDS=20 HUNG_FILE="$hang/hung"; probe_zfs)"
 check "and is not named" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
+
+# --- probes_failed: which readings were asked for and got no answer ---
+# silent PROBE...: what the key holds after these probes, or nothing.
+silent() (
+  : > "$hang/hung"
+  for name in "$@"; do probe "$name" > /dev/null; done
+  HUNG_FILE="$hang/hung" probes_failed
+)
+rm -f "$hang"/stuck.* "$hang/last" "$hang"/answered.*
+mkdir -p "$hang/there" "$hang/pci/a" "$hang/pci/b"; : > "$hang/pci/empty"
+here_is="$hang/there" gone="$hang/not_there"
+stub zpool 'echo "all pools are healthy"'; stub systemctl 'exit 0'; stub ip 'exit 0'; stub nvidia-smi 'echo 12'
+check "all answered: nothing is noted" "" "$(silent zfs failed_units ips gpu root_pct)"
+for tool in zpool systemctl ip df; do stub "$tool" 'exit 1'; done
+check "each reading with its tool, once" "zfs:zpool failed_units:systemctl root_pct:df ips:ip" \
+  "$(ZFS_MODULE=$here_is ZFS_NODE=$here_is SYSTEMD_RUN=$here_is silent zfs failed_units root_pct ips zfs)"
+rm "$hang/df"
+# never PROBE...: as silent, on a machine where no tool has answered before.
+never() { rm -f "$hang"/answered.*; silent "$@"; }
+# A tool without what it is for has nothing to say, unless it hangs, or it has answered here before.
+check "zpool without ZFS in use, pools before" "zfs:zpool" "$(ZFS_MODULE=$gone silent zfs)"
+check "zpool without ZFS in use" "" "$(ZFS_MODULE=$gone ZFS_NODE=$here_is never zfs)"
+check "zpool in a container: no device" "" "$(ZFS_MODULE=$here_is ZFS_NODE=$gone never zfs)"
+stub zpool 'echo "no pools available"'; : > "$hang/answered.zfs"; silent zfs
+stub zpool 'exit 1'
+check "zpool without ZFS in use, and the last pool went" "" "$(ZFS_MODULE=$gone silent zfs)"
+check "systemctl where systemd doesn't run" "" "$(SYSTEMD_RUN=$gone silent failed_units)"
+stub zpool 'sleep 60'
+check "zpool without ZFS in use hangs" "zfs:zpool" "$(LIMIT=1 ZFS_MODULE=$gone silent zfs)"
+check "and is a hung tool as well" "zpool" "$(HUNG_FILE="$hang/hung" probes_hung)"
+stub nvidia-smi 'exit 9'
+echo 0x8086 > "$hang/pci/a/vendor"; echo 0x030000 > "$hang/pci/a/class"
+echo 0x10de > "$hang/pci/b/vendor"; echo 0x040300 > "$hang/pci/b/class"
+check "nvidia-smi without a card" "" "$(PCI_DEVICES="$hang/pci" silent gpu)"
+check "nvidia-smi without any PCI" "" "$(PCI_DEVICES=$gone silent gpu)"
+echo 0x030200 > "$hang/pci/b/class"
+# card NODE [never]: what is noted with a card in the machine, and this for the driver's device.
+card() { PCI_DEVICES="$hang/pci" NVIDIA_NODE="$1" AMD_NODE="$1" "${2:-silent}" gpu; }
+check "nvidia-smi with a card" "gpu_util:nvidia-smi" "$(card "$here_is" never)"
+check "nvidia-smi, the driver isn't loaded" "" "$(card "$gone" never)"
+stub nvidia-smi 'echo "No devices were found"; exit 6'
+check "nvidia-smi finds no device" "" "$(card "$here_is" never)"
+for text in '[N/A]' '[Not Supported]'; do
+  stub nvidia-smi "echo '$text'"
+  check "a card that doesn't tell its use: $text" "" "$(card "$here_is" never)"
+done
+stub nvidia-smi 'echo 12'
+check "a card that does" "" "$(card "$here_is" never)"
+for text in '[N/A]' '[Not Supported]'; do
+  stub nvidia-smi "echo '$text'"
+  check "and then no more: $text" "" "$(card "$here_is")"
+done
+for text in 'No devices were found' 'NVIDIA-SMI has failed'; do
+  stub nvidia-smi "echo '$text'; exit 9"
+  check "an error after a number: $text" "gpu_util:nvidia-smi" "$(card "$gone")"
+done
+check "the same, and the card is gone" "" "$(PCI_DEVICES=$gone silent gpu)"
+mv "$hang/nvidia-smi" "$hang/no-nvidia-smi"; echo 0x1002 > "$hang/pci/b/vendor"
+stub rocm-smi 'echo "a header"'
+check "rocm-smi ends well without a number" "" "$(card "$here_is" never)"
+stub rocm-smi 'exit 2'
+check "rocm-smi fails" "gpu_util:rocm-smi" "$(card "$here_is" never)"
+check "rocm-smi, the driver isn't loaded" "" "$(card "$gone" never)"
+stub rocm-smi 'echo "GPU[0] : GPU use (%): 5"; exit 2'
+check "rocm-smi tells and ends with an error" "" "$(card "$here_is" never)"
+check "its number counts" 5 "$(probe gpu)"
+stub rocm-smi 'exit 2'
+check "rocm-smi fails after a number" "gpu_util:rocm-smi" "$(card "$gone")"
+rm "$hang/rocm-smi"; mv "$hang/no-nvidia-smi" "$hang/nvidia-smi"; rm -f "$hang"/answered.*
+# The journal: one that isn't there is no failure; one that can't be asked is.
+stub last 'exit 0'
+stub journalctl 'echo "No journal files were found." >&2'
+check "there is no journal" "" "$(silent failed_logins sudo last_login)"
+stub journalctl 'exit 1'
+check "the journal can't be read" "failed_logins:journalctl sudo_recent:journalctl last_login:journalctl" \
+  "$(silent failed_logins sudo last_login)"
+# shellcheck disable=SC2016  # the stub's own arguments
+stub journalctl 'case "$*" in *"-n 1"*) exit 1 ;; esac'
+check "nor asked whether it has anything" "failed_logins:journalctl sudo_recent:journalctl last_login:journalctl" \
+  "$(silent failed_logins sudo last_login)"
+stub last 'sleep 60'
+check "last hangs" "last_login:last" "$(LIMIT=1 silent last_login)"
+stub smartctl 'exit 1'; rm -f "$hang/smart"
+check "the drives can't be listed" "smart:smartctl" "$(silent smart)"
+drives a=PASSED b=hang
+check "a hung drive" "smart:smartctl" "$(LIMIT=4 silent smart)"
+drives a=FAILED b=hang
+check "a failed drive is an answer" "" "$(LIMIT=4 silent smart)"
+stub apt-check 'exit 1'
+check "apt-check fails" "updates_available:apt-check" "$(silent updates)"
+rm "$hang/apt-check"; stub apt-get 'exit 100'
+check "apt-get fails" "updates_available:apt-get" "$(silent updates)"
+# fail2ban without an answer: its service says why.
+stub fail2ban-client 'exit 255'
+while IFS='|' read -r what want says; do
+  stub systemctl "printf '$says'"
+  check "fail2ban: $what" "$want" "$(SYSTEMD_RUN=$here_is silent fail2ban)"
+done <<'EOF'
+the service runs|fail2ban:fail2ban-client|ActiveState=active\nUnitFileState=enabled\n
+it is starting|fail2ban:fail2ban-client|ActiveState=activating\nUnitFileState=enabled\n
+it stopped|fail2ban:fail2ban-client:stopped|ActiveState=inactive\nUnitFileState=enabled\n
+it failed|fail2ban:fail2ban-client:stopped|ActiveState=failed\nUnitFileState=enabled\n
+it is disabled||ActiveState=inactive\nUnitFileState=disabled\n
+it is masked||ActiveState=inactive\nUnitFileState=masked\n
+there is no service||ActiveState=inactive\nUnitFileState=\n
+nothing about it|fail2ban:fail2ban-client|
+EOF
+stub systemctl 'exit 1'
+check "fail2ban: systemctl fails too" "fail2ban:fail2ban-client" "$(SYSTEMD_RUN=$here_is silent fail2ban)"
+stub fail2ban-client 'sleep 60'; stub systemctl 'printf "ActiveState=inactive\nUnitFileState=disabled\n"'
+check "fail2ban: a hang is one, whatever the service" "fail2ban:fail2ban-client" "$(LIMIT=1 SYSTEMD_RUN=$here_is silent fail2ban)"
+# Without systemd: in use when it has answered before, or its server went without a clean stop.
+bare() { SYSTEMD_RUN=$gone FAIL2BAN_SOCKET="$1" "${2:-silent}" fail2ban; }
+stub fail2ban-client 'exit 255'
+check "fail2ban without systemd, not in use" "" "$(bare "$gone" never)"
+check "fail2ban without systemd, its socket is there" "fail2ban:fail2ban-client" "$(bare "$here_is" never)"
+# shellcheck disable=SC2016  # the stub's own arguments
+stub fail2ban-client '[ $# -eq 1 ] && { echo "Jail list: a"; exit; }; echo "Currently banned: 3"'
+check "fail2ban without systemd answers" "" "$(bare "$gone" never)"
+stub fail2ban-client 'exit 255'
+check "and then no more" "fail2ban:fail2ban-client" "$(bare "$gone")"
+stub fail2ban-client 'sleep 60'
+check "fail2ban without systemd hangs" "fail2ban:fail2ban-client" "$(LIMIT=1 bare "$gone" never)"
+rm -f "$hang"/answered.*
+# Apps by their keys alone, and the folder. `nobody` is this user here.
+mkdir -m 755 "$hang/apps.d"
+app() { printf 'format: app-health/1\nstate: %s\n%b' "$2" "${3:-}" > "$hang/h_$1"; echo "health=$hang/h_$1" > "$hang/apps.d/$1"; chmod 644 "$hang/h_$1" "$hang/apps.d/$1"; }
+stub runuser 'shift 3; exec "$@"'
+app good ok; app odd maybe; app ill problem 'problem: x\n'
+check "an app without an answer" "app_odd" "$(APPS_DIR="$hang/apps.d" silent apps)"
+chmod 777 "$hang/apps.d"
+check "an unsafe folder of apps" "apps_dir" "$(APPS_DIR="$hang/apps.d" silent apps)"
+rm "$hang/hung"
+stub zpool 'exit 1'; ZFS_MODULE=$here_is ZFS_NODE=$here_is probe zfs > /dev/null
+check "nothing is noted before there is a file" no "$([ -e "$hang/hung" ] && echo yes || echo no)"
+check "a sample has only what is judged" "zfs:zpool fail2ban:fail2ban-client:stopped app_odd apps_dir" \
+  "$(judged_failed "ips:ip zfs:zpool last_login:last fail2ban:fail2ban-client:stopped updates_available:apt-get app_odd apps_dir")"
+check "a sample without any" "" "$(judged_failed "ips:ip last_login:last")"
 rm -rf "$hang"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

@@ -233,6 +233,7 @@ and `stix status` always agree.
             still shown. Also a report dated in the future, which has no age (see CLOCK).
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
             readings can no longer be trusted (and CLOCK, if its report is dated in the future).
+            Its other problems stay open, and show again when it reports, unless they are solved.
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -297,6 +298,10 @@ UNREADABLE - the server's file arrived broken twice in a row
   server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
   that file on the hub.
 
+"reading unknown since 14:20" after a problem
+  The problem was there, and the server can't tell now whether it still is: the tool that checks it
+  gives no answer. It stays in the list until a reading says that all is well. CHECK names the tool.
+
 DUPLICATE - two machines are using the same name
   They take turns overwriting one file on the hub, so you only ever see one of them. Give
   one machine a different hostname, then run `sudo stix setup node` on it again. This clears
@@ -322,10 +327,13 @@ UNIT - a service failed (one line per service)
   smartctl finds no disk with SMART; stix doesn't use that service, so it can be switched off:
   `sudo systemctl disable --now smartmontools`.
 
-CHECK - a check on the server hung (one line per tool)
-  The tool named did not answer within 20 seconds, so what it checks is not known; the rest
-  of the report is. On the server, run the tool by hand to see why: `sudo zpool status -x`,
-  `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is a common cause.
+CHECK - a check on the server hung, or keeps failing (one line per tool)
+  The tool named did not answer within 20 seconds, or has given no answer for about 20 minutes.
+  So what it checks is not known; the rest of the report is. On the server, run the tool by hand
+  to see why: `sudo zpool status -x`, `sudo smartctl -H /dev/sdX`. A drive or a pool in trouble is
+  a common cause. If fail2ban isn't meant to run, `sudo systemctl disable --now fail2ban` ends it.
+  With a program's name in place of a tool, the file with its health can't be read; the server's
+  page says why.
 
 APP - a program on the server reports a problem
   The line starts with the program's name (for example MAGVAULT) and says what is wrong; see
@@ -501,6 +509,9 @@ own reports of the last two hours tell it. So after a time away a line can have 
 than the line below it. "before" a time (`<=` in the file) means it was already there
 then: there is no older report, or it doesn't tell. A resolved line has the time of the check
 that found it gone.
+
+A server that is offline, or a reading that is unknown, solves nothing: the problem stays open
+in the log until a report says that it is gone.
 
 Only you can read it, and an exported log too.
 

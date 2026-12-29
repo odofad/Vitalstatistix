@@ -75,6 +75,18 @@ check_file() {
       if ("machine_id" in val && val["machine_id"] != "unknown" && length(val["machine_id"]) != 32) bad("machine_id length")
       # probes_hung: optional; tool names.
       if ("probes_hung" in val && val["probes_hung"] !~ /^[a-z0-9-]+( [a-z0-9-]+)*$/) bad("probes_hung: " val["probes_hung"])
+      # probes_failed: optional; READING:TOOL, READING:TOOL:stopped, or the key of an app. The same in a sample.
+      for (k in val) if (k ~ /^(history_[0-9]+_)?probes_failed$/) {
+        if (val[k] == "none") continue
+        ne = split(val[k], en, " ")
+        if (ne == 0) bad(k " is empty")
+        for (i = 1; i <= ne; i++) {
+          if (en[i] !~ /^([a-z0-9_]+:[a-z0-9-]+(:stopped)?|app_[a-z0-9_]+|apps_dir)$/) bad(k ": " en[i])
+          rd = en[i]; sub(/:.*/, "", rd)
+          if (k == "probes_failed" && rd != "apps_dir" && val[rd] != "unknown") bad(k " names " rd ", which has a value")
+        }
+      }
+      for (k in val) if (k ~ /^history_[0-9]+_fail2ban$/ && val[k] !~ /^banned [0-9]+$/ && !oneof(val[k], "not_present unknown")) bad(k ": " val[k])
       # App health keys (docs/app-health.md): optional, one pair per app.
       if ("apps_dir" in val && val["apps_dir"] != "unsafe") bad("apps_dir: " val["apps_dir"])
       for (k in val) {

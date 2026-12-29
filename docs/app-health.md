@@ -118,7 +118,7 @@ App problems behave like ZFS and SMART: a state shown while it lasts, with no �
 
 - **Typed vocabulary (rulebook §14):** `ProblemKind::App` and `ProblemKind::Apps` are fixed variants; the app name and record are data carried with them.
 - **Identity:** server + app + record text. The problem log records each appearance and resolution.
-- **`unknown`** shows in the detail view only (`MAGVAULT health: unknown — unknown format`).
+- **`unknown`** shows in the detail view, with its reason (`MAGVAULT health: unknown — unknown format`). It ends no problem: an APP problem that was open stays, with `reading unknown since …` after it, also while `apps_dir` is unsafe. After three reports in a row without an answer there is a CHECK, `magvault gave no answer`, as for every other reading (`docs/PLAN.md`).
 - **Stale and offline vitals files:** APP problems follow the rule phase 4 sets for ZFS and SMART.
 - **Servers pane:** no colour change.
 - **Detail view:** one line per app with its state and records.
@@ -184,6 +184,6 @@ All questions are settled, and the Magvault side confirmed the format name on 18
 | — | Stable problem lines | A contract rule (Magvault reply) |
 | — | Bytes or characters in the 120 cut | Records are ASCII, so both are the same (Magvault reply) |
 | — | Writing the file and the app’s logs | Writing the file must not add to them (Magvault reply) |
-| — | `unknown` | Detail view only for v1 |
+| — | `unknown` | Detail view only for v1; since 0.1.6 it keeps an open problem and leads to a CHECK |
 | — | Normal-user tests | Accept registrations owned by that user; cron always runs as root |
 | — | Where it sits in the plan | Its own step between phases 3 and 4, after the soak |

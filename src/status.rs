@@ -7,9 +7,10 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use crate::clock;
+use crate::clock::{self, Local};
 use crate::vitals::Vitals;
 
+mod held;
 mod problem;
 mod rules;
 
@@ -25,6 +26,9 @@ pub const OFFLINE_OVER: Duration = Duration::from_secs(35 * 60);
 /// CLOCK when a server's clock is further than this from the hub's. The collector
 /// takes a minute or two to finish and deliver, so smaller gaps are normal.
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
+
+/// How the CLOCK line starts that is listed beside OFFLINE.
+const FROM_THE_FUTURE: &str = "file dated";
 
 /// How recent a server's file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -107,7 +111,7 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.future.map_or(s.age, |f| f.seen_for).as_secs() / 60;
         if let Some(f) = s.future {
             // Beside OFFLINE too: it says why the file's own time is no help.
-            let detail = format!("file dated {} in the future", clock::span(f.ahead.as_secs() / 60));
+            let detail = format!("{FROM_THE_FUTURE} {} in the future", clock::span(f.ahead.as_secs() / 60));
             out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
         }
         match state(s.age, s.future) {
@@ -149,6 +153,66 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     out
 }
 
+/// What is open besides the problems that [`judge`] raises.
+#[derive(Debug, Default)]
+pub struct StillOpen {
+    /// Nothing newer is known about these: they are listed, and count.
+    pub listed: Vec<Problem>,
+    /// Those of a server that is offline: its OFFLINE line stands for them. They only stay open in the log.
+    pub silent: Vec<Problem>,
+}
+
+/// What is still open of these servers besides what was `raised`. `open` are the problems that the log has.
+pub fn still_open(servers: &[ServerView<'_>], raised: &[Problem], open: &[Problem]) -> StillOpen {
+    let new = |p: &Problem| raised.iter().all(|r| r.identity() != p.identity());
+    let mut out = StillOpen::default();
+    for s in servers {
+        if state(s.age, s.future) == State::Offline {
+            out.silent.extend(open.iter().filter(|p| p.server == s.name && offline_hides(p) && new(p)).cloned());
+        } else if let Some(v) = s.vitals {
+            out.listed.extend(held::held(s.name, v, open).into_iter().filter(new));
+        } else {
+            // None of its files could be read, so nothing is known about what they hold.
+            let kept = |p: &&Problem| {
+                p.server == s.name && offline_hides(p) && !p.detail.starts_with(FROM_THE_FUTURE) && new(p)
+            };
+            out.listed.extend(open.iter().filter(kept).cloned());
+        }
+    }
+    out
+}
+
+/// Whether a problem of a server is one that its OFFLINE line stands for. Not CLOCK about a client, which can
+/// have a server's name. STALE is over: the server went on to be offline.
+fn offline_hides(p: &Problem) -> bool {
+    use ProblemKind::{Clock, Hub, Missing, Offline, Stale};
+    !matches!(p.kind, Hub | Offline | Missing | Stale) && (p.kind != Clock || p.subject.is_empty())
+}
+
+/// The problems that the log has open, in those that were listed and those of offline servers that weren't.
+/// `ahead` tells whether a server's file is one from the future: that is said beside OFFLINE too.
+pub fn as_last_listed(open: Vec<Problem>, ahead: impl Fn(&str) -> bool) -> StillOpen {
+    let offline: BTreeSet<String> =
+        open.iter().filter(|p| p.kind == ProblemKind::Offline).map(|p| p.server.clone()).collect();
+    let (silent, listed) = open.into_iter().partition(|p| {
+        offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
+    });
+    StillOpen { listed, silent }
+}
+
+/// Gives problems shown last time the "reading unknown since" that they had: the log doesn't keep it, and the
+/// `file` of a server is still the one that they were judged from.
+pub fn mark_unknown<'a>(shown: &mut [Problem], file: impl Fn(&str) -> Option<&'a Vitals>) {
+    let servers: BTreeSet<String> = shown.iter().map(|p| p.server.clone()).collect();
+    for (name, v) in servers.iter().filter_map(|name| Some((name, file(name)?))) {
+        for held in held::held(name, v, shown) {
+            for p in shown.iter_mut().filter(|p| p.identity() == held.identity()) {
+                p.unknown = held.unknown;
+            }
+        }
+    }
+}
+
 /// The servers in `expect` that have no file on the hub, by the hub's own `listing`.
 pub fn missing(expect: &BTreeSet<String>, listing: &BTreeSet<String>) -> Vec<Problem> {
     expect.difference(listing).map(|n| Problem::new(ProblemKind::Missing, n, "", "no file on the hub")).collect()
@@ -178,22 +242,28 @@ pub fn serious_first(p: &mut [Problem]) {
 /// What `stix status` prints: the problems, then how many there are and how many servers
 /// have a file on the hub, so a missing server is noticed. `servers` is `None` when the hub
 /// could not be read: nothing was counted.
-pub fn report(problems: &[Problem], servers: Option<usize>) -> String {
+pub fn report(problems: &[Problem], servers: Option<usize>, local: Local, now: i64) -> String {
     let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
     match servers {
         Some(n) if problems.is_empty() => format!("no problems ({})\n", count(n, "server")),
         Some(n) => {
-            format!("{}{} ({})\n", format_problems(problems), count(problems.len(), "problem"), count(n, "server"))
+            format!(
+                "{}{} ({})\n",
+                format_problems(problems, local, now),
+                count(problems.len(), "problem"),
+                count(n, "server")
+            )
         }
-        None => format_problems(problems),
+        None => format_problems(problems, local, now),
     }
 }
 
 /// The Problems list as text: one line per problem, columns aligned.
-pub fn format_problems(problems: &[Problem]) -> String {
+pub fn format_problems(problems: &[Problem], local: Local, now: i64) -> String {
     let w_label = problems.iter().map(|p| p.label().len()).max().unwrap_or(0);
     let w_server = problems.iter().map(|p| p.server.len()).max().unwrap_or(0);
-    problems.iter().map(|p| format!("{:<w_label$}  {:<w_server$}  {}\n", p.label(), p.server, p.detail)).collect()
+    let line = |p: &Problem| format!("{:<w_label$}  {:<w_server$}  {}\n", p.label(), p.server, p.text(local, now));
+    problems.iter().map(line).collect()
 }
 
 #[cfg(test)]
@@ -203,6 +273,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
+    const UTC: Local = Local { offset: 0 };
     const MIN: Duration = Duration::from_secs(60);
 
     fn fixture(name: &str) -> Vitals {
@@ -536,14 +607,29 @@ mod tests {
         let disk = Problem::new(ProblemKind::Disk, "b", "", "root disk 93% full");
         let hub = Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x");
         assert_eq!(
-            report(&[disk.clone(), unit.clone()], Some(3)),
+            report(&[disk.clone(), unit.clone()], Some(3), UTC, 0),
             "DISK  b  root disk 93% full\nUNIT  a  x.service failed\n2 problems (3 servers)\n"
         );
-        assert_eq!(report(std::slice::from_ref(&unit), Some(1)), "UNIT  a  x.service failed\n1 problem (1 server)\n");
-        assert_eq!(report(&[hub, unit], None), "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n");
+        assert_eq!(
+            report(std::slice::from_ref(&unit), Some(1), UTC, 0),
+            "UNIT  a  x.service failed\n1 problem (1 server)\n"
+        );
+        assert_eq!(
+            report(&[hub, unit.clone()], None, UTC, 0),
+            "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n"
+        );
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
-            assert_eq!(report(&[], Some(n)), format!("no problems ({want})\n"));
+            assert_eq!(report(&[], Some(n), UTC, 0), format!("no problems ({want})\n"));
         }
+        // 14:20 on a day, and the same time on the next.
+        let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });
+        let says = |unknown, now| report(&[Problem { unknown, ..unit.clone() }], None, UTC, now);
+        let day = 24 * 3600;
+        let known = "UNIT  a  x.service failed; reading unknown since";
+        assert_eq!(says(since(false), 1_797_603_660), format!("{known} 14:20\n"));
+        assert_eq!(says(since(true), 1_797_603_660), format!("{known} <14:20\n"));
+        assert_eq!(says(since(false), 1_797_603_600 + day), format!("{known} 18 Dec\n"));
+        assert_eq!(says(since(true), 1_797_603_600 + day), format!("{known} before 18 Dec\n"));
     }
 
     #[test]
@@ -552,6 +638,9 @@ mod tests {
             Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x"),
             Problem::new(ProblemKind::App, "serval", "magvault|drive failing", "drive failing"),
         ];
-        assert_eq!(format_problems(&p), "HUB       10.77.0.1  unreachable: x\nMAGVAULT  serval     drive failing\n");
+        assert_eq!(
+            format_problems(&p, UTC, 0),
+            "HUB       10.77.0.1  unreachable: x\nMAGVAULT  serval     drive failing\n"
+        );
     }
 }

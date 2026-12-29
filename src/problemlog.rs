@@ -130,12 +130,12 @@ fn replay(log: &str) -> (BTreeMap<Key, (usize, Entry)>, BTreeMap<Key, i64>) {
     (open, resolved)
 }
 
-/// The problems the log says are open, in the order they appeared: the list
-/// shown last time, used while the hub cannot be reached.
+/// The problems the log says are open, in the order they appeared: the list shown last time, used while the
+/// hub cannot be reached, and those of offline servers, which weren't in it.
 ///
 /// # Errors
 /// The log can't be read, or isn't a stix log.
-pub fn last_shown(path: &Path) -> Result<Vec<Problem>> {
+pub fn last_open(path: &Path) -> Result<Vec<Problem>> {
     let open = open_in_order(&read_log(path)?);
     Ok(open.into_iter().map(|e| Problem::new(e.kind, &e.server, e.subject, e.detail)).collect())
 }
@@ -322,7 +322,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     fn p(kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Problem {
-        Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+        Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into(), unknown: None }
     }
 
     /// A link in the place of the temp file: what it leads to is someone's, and stays.
@@ -377,7 +377,7 @@ mod tests {
             "2026-12-18T10:40:00Z appeared SMART",
         ];
         assert_eq!(times(&fs::read_to_string(&path).unwrap()), want);
-        assert_eq!(last_shown(&path).unwrap(), all, "read back as open, in that order");
+        assert_eq!(last_open(&path).unwrap(), all, "read back as open, in that order");
         assert_eq!(open_since(&path).unwrap()[&key(&zfs)], ago(-120, true));
         // Shortened and cleared, it keeps the lines and their order.
         assert_eq!(times(&compact(&fs::read_to_string(&path).unwrap())), want);
@@ -422,7 +422,7 @@ mod tests {
             let dash = p(kind, "a", "-", "- failed");
             assert_eq!(record(&path, std::slice::from_ref(&dash), t).unwrap().len(), 1);
             assert!(record(&path, std::slice::from_ref(&dash), t).unwrap().is_empty(), "{kind:?}: still open, not new");
-            assert_eq!(last_shown(&path).unwrap(), [dash]);
+            assert_eq!(last_open(&path).unwrap(), [dash]);
             assert_eq!(record(&path, &[], t).unwrap().len(), 1, "resolved once");
             assert!(record(&path, &[], t).unwrap().is_empty());
             fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -489,7 +489,7 @@ mod tests {
             "",
             "unreachable: ssh: connect to host 10.77.0.250 port 22: No route to host",
         );
-        let shown = crate::status::with_last_shown(vec![hub.clone()], last_shown(&path).unwrap());
+        let shown = crate::status::with_last_shown(vec![hub.clone()], last_open(&path).unwrap());
         assert_eq!(shown, vec![hub.clone(), offline, app1, app2], "HUB first, then last shown, app order kept");
         let logged = record(&path, &shown, t).unwrap();
         assert_eq!(logged.len(), 1);
@@ -593,7 +593,7 @@ mod tests {
         assert_eq!(record(&path, &[keep.clone(), last.clone()], t).unwrap().len(), 1, "only /home is resolved");
         let size = fs::metadata(&path).unwrap().len();
         assert!(size < MAX_LOG as u64, "shortened to {size}");
-        let open: Vec<Problem> = last_shown(&path).unwrap();
+        let open: Vec<Problem> = last_open(&path).unwrap();
         assert!(open.contains(&keep), "the old open problem is still open");
         assert!(open.contains(&last));
         assert!(record(&path, &[keep, last], t).unwrap().is_empty(), "nothing logged again");

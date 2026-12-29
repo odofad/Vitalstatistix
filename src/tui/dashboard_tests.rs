@@ -193,6 +193,24 @@ fn login_times_line_up() {
     }
 }
 
+/// "reading unknown since" stands after the problem, and gives way to it where there is no room.
+#[test]
+fn a_problem_with_an_unknown_reading() {
+    let mut c = many(2, |i| format!("web{i:03}"));
+    let since = Since::parse("2026-12-17T14:40:00Z");
+    c.problems[0] = Problem { unknown: since, ..Problem::new(ProblemKind::Zfs, "web000", "", "not healthy") };
+    let long = "a long story ".repeat(12);
+    c.problems[1] = Problem { unknown: since, ..Problem::new(ProblemKind::App, "web001", "", long.trim()) };
+    let a = app(&c);
+    for (w, h) in SIZES {
+        let lines = pane(&a, "Problems", w, h);
+        let row = |name: &str| lines.iter().find(|l| l.contains(name)).unwrap();
+        assert!(row("web000").contains("not healthy; reading unknown since 16:40"), "{lines:?}");
+        assert!(row("web001").contains("a long story a long") && !row("web001").contains("reading"), "{lines:?}");
+        assert!(lines.windows(2).all(|p| width(&p[0]) == width(&p[1])), "{lines:?}");
+    }
+}
+
 /// Nothing is claimed that isn't so.
 #[test]
 fn without_a_problem() {

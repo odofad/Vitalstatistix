@@ -135,7 +135,7 @@ fn hub_lines(app: &App, w: usize) -> Vec<Line<'static>> {
     for group in [machine, sentences].iter().filter(|g| !g.is_empty()) {
         let text = |p: &&Problem| match p.kind {
             ProblemKind::Hub => p.detail.clone(),
-            _ => format!("{} {}", p.label(), p.detail),
+            _ => format!("{} {}", p.label(), p.text(app.local, app.now)),
         };
         let texts: Vec<String> = group.iter().map(text).collect();
         let room = w.saturating_sub(1 + label_w + marks::WIDTH + 1);
@@ -197,17 +197,22 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'stat
     // Up to PROBLEM: a space, the selection, the mark, and two columns.
     let before = 1 + 2 * marks::WIDTH + kind_w + name_w + 2 * GAP.len();
     let room = w.saturating_sub(before + 1);
-    let line = |left: Vec<Span<'static>>, problem: &str, since: &str, style: fn(&str) -> Span<'static>| {
+    // `more` stands after the problem, quiet, as far as there is room.
+    let line = |left: Vec<Span<'static>>, problem: &str, more: &str, since: &str, style: fn(&str) -> Span<'static>| {
         // SINCE is as wide as what it says, so a short time leaves more of the problem.
         let since_w = if since.is_empty() { 0 } else { width(since) + 1 };
-        let text = fit(problem, room.saturating_sub(since_w));
+        let room = room.saturating_sub(since_w);
+        let text = if more.is_empty() { fit(problem, room) } else { cut(problem, room) };
+        let rest = room.saturating_sub(width(&text));
+        // Without room there is nothing to cut either: the problem's own "…" is the sign.
+        let more = if more.is_empty() || rest == 0 { String::new() } else { fit(more, rest) };
         let mut spans = left;
-        spans.extend([style(&text), quiet(&right(since, since_w)), Span::raw(" ")]);
+        spans.extend([style(&text), quiet(&more), quiet(&right(since, since_w)), Span::raw(" ")]);
         Line::from(spans)
     };
     let heads =
         format!("{}{}{GAP}{}{GAP}", " ".repeat(1 + 2 * marks::WIDTH), fit("KIND", kind_w), fit("SERVER", name_w));
-    let mut lines = vec![line(vec![quiet(&heads)], "PROBLEM", "SINCE", quiet)];
+    let mut lines = vec![line(vec![quiet(&heads)], "PROBLEM", "", "SINCE", quiet)];
     let rows = h.saturating_sub(2);
     let top = top_for(app.prob_sel, rows);
     for (i, r) in app.problems.iter().enumerate().skip(top).take(rows) {
@@ -219,7 +224,8 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize) -> Vec<Line<'stat
             plain(&format!("{GAP}{}{GAP}", fit(&r.problem.server, name_w))),
         ];
         let since = r.since.map(|s| s.narrow(app.local, app.now)).unwrap_or_default();
-        let row = line(left, &r.problem.detail, &since, plain);
+        let unknown = r.problem.unknown_since(app.local, app.now).map(|says| format!("; {says}")).unwrap_or_default();
+        let row = line(left, &r.problem.detail, &unknown, &since, plain);
         // The other pane keeps its place too; the bar is where the keys go.
         lines.push(if on && focused { look::bar(row, w) } else { row });
     }

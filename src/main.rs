@@ -127,8 +127,9 @@ fn run(args: &[String]) -> Result<()> {
 /// `stix status`: fetch, judge, record changes in the problem log, print.
 /// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
 fn status() -> Result<ExitCode> {
-    let check::Check { fetched, problems, .. } = stoppable(check::run)?;
-    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len())))?;
+    let check::Check { fetched, problems, at, .. } = stoppable(check::run)?;
+    let local = clock::Local { offset: clock::local_offset() };
+    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len()), local, clock::epoch(at)))?;
     Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 

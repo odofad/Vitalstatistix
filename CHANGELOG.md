@@ -70,6 +70,18 @@ Watching
   "none" then, failed logins 0, fail2ban "none banned", updates "none waiting", and the addresses
   were empty. A server without a journal, or without systemd, shows "unknown" there from now on.
 
+- A problem no longer goes away because its reading is unknown. It stays, counts, and says so:
+  "reading unknown since 14:20". Only a report that all is well ends it, or that there is nothing to
+  check any more, such as after a tool was removed.
+- A tool that fails for about 20 minutes is a CHECK now, "zpool gave no answer", like one that hangs. So
+  is a fail2ban that isn't running, unless it is switched off, and an app whose health can't be read.
+  A tool that has nothing to check is none, such as the ZFS tools in a container, or a graphics tool
+  whose driver isn't loaded or whose card doesn't tell its use.
+  This needs the new version on the server.
+- The log no longer says that the problems of a server are resolved when it goes offline. They aren't
+  listed while it is, and show again when it reports, unless they are solved.
+- FAIL2BAN has the time at which it began from the server's own reports, as the others do.
+
 Using it
 - The dashboard has new colours on a dark ground: values are bright, labels and times grey, and
   the pane in use has a blue border. Every state has a mark in front of its word, such as
