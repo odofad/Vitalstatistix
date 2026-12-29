@@ -298,13 +298,13 @@ mod tests {
         std::os::unix::fs::symlink(&target, dir.join(".vitals.stix-tmp")).unwrap();
         let auth = dir.join("vitals");
         let key = PublicKey::parse(KEY).unwrap();
-        let label = Label::parse("sillyserver1").unwrap();
+        let label = Label::parse("node01.local").unwrap();
         assert!(!add_key_to(&auth, &key, &label).unwrap());
         assert_eq!(fs::read_to_string(&target).unwrap(), "ROOT SECRET\n");
         let meta = fs::symlink_metadata(&auth).unwrap();
         assert!(meta.is_file());
         assert_eq!(meta.permissions().mode() & 0o777, 0o644);
-        assert!(fs::read_to_string(&auth).unwrap().contains("stix:sillyserver1"));
+        assert!(fs::read_to_string(&auth).unwrap().contains("stix:node01.local"));
         assert!(add_key_to(&auth, &key, &label).unwrap(), "same label again replaces");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -511,10 +511,10 @@ mod tests {
 
     #[test]
     fn add_key_takes_only_setup_labels() {
-        for ok in ["node-sillyserver1", "desktop-pc1", "client-sillyclient-ubuntu", "client-old"] {
+        for ok in ["node-node01.local", "desktop-pc1", "client-client01-ubuntu", "client-old"] {
             assert!(registration_label(ok).is_ok(), "{ok}");
         }
-        for bad in ["sillyserver2", "node-", "desktop-", "client-", "nodes-x", "-node-x", "node x"] {
+        for bad in ["node02.local", "node-", "desktop-", "client-", "nodes-x", "-node-x", "node x"] {
             assert!(registration_label(bad).is_err(), "{bad}");
         }
     }

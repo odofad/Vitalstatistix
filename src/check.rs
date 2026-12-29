@@ -245,7 +245,7 @@ mod tests {
     }
 
     fn config(expect: &str) -> Config {
-        fetch::parse_config(&format!("hub=10.77.0.1\n{expect}")).unwrap()
+        fetch::parse_config(&format!("hub=10.0.0.1\n{expect}")).unwrap()
     }
 
     #[test]
@@ -321,9 +321,9 @@ mod tests {
         };
         let check = judged(&config(""), &paths, fetched, now).unwrap();
         let shown: Vec<_> = check.problems.iter().map(|p| (p.kind, p.server.as_str())).collect();
-        let serious = [(Hub, "10.77.0.1"), (Offline, "z"), (Zfs, "b"), (Smart, "a"), (Smart, "b")];
+        let serious = [(Hub, "10.0.0.1"), (Offline, "z"), (Zfs, "b"), (Smart, "a"), (Smart, "b")];
         assert_eq!(shown, [&serious[..], &[(Missing, "c"), (Unit, "a"), (Logins, "a")]].concat());
-        assert!(status::report(&check.problems, None, UTC, 0).starts_with("HUB      10.77.0.1  "), "and so the text");
+        assert!(status::report(&check.problems, None, UTC, 0).starts_with("HUB      10.0.0.1  "), "and so the text");
         // The log goes by kind alone: MISSING is noticed before ZFS.
         std::fs::remove_file(&paths.log).unwrap();
         let samples = since::tests::file(key::ZFS, &[(0, "not_healthy")], &[]);
@@ -373,8 +373,8 @@ mod tests {
         assert_eq!(
             shown,
             [
-                "HUB  10.77.0.1  1 not copied (over 500 files; servers already known go first)",
-                "HUB  10.77.0.1  fetch did not finish: 11 of 12 servers not copied",
+                "HUB  10.0.0.1  1 not copied (over 500 files; servers already known go first)",
+                "HUB  10.0.0.1  fetch did not finish: 11 of 12 servers not copied",
             ]
         );
         let logged = problemlog::record(&paths.log, Side::Servers, &found, &Starts::new(), now).unwrap();
@@ -418,7 +418,7 @@ mod tests {
         };
         let line = |path: &str, more: &str| {
             format!(
-                "HUB  10.77.0.1  problems of a may not show: {path} in this computer's stix cache is a folder; \
+                "HUB  10.0.0.1  problems of a may not show: {path} in this computer's stix cache is a folder; \
                  move it away{more}"
             )
         };
@@ -1032,7 +1032,7 @@ mod tests {
         const YEAR: i64 = 365 * 24 * 60;
         let mut hub = Hub::new("k1");
         hub.clock = false;
-        let clock = ["HUB  10.77.0.1  its clock can't be read; ages use this computer's clock".to_string()];
+        let clock = ["HUB  10.0.0.1  its clock can't be read; ages use this computer's clock".to_string()];
         let first = hub.shown(0, Some(YEAR));
         assert_eq!((&first[..1], first.len()), (&clock[..], 2), "{first:?}");
         assert!(first[1].starts_with("CLOCK  a  file dated 365 days"), "{first:?}");
@@ -1045,7 +1045,7 @@ mod tests {
         let mut hub = Hub::new("unknown");
         hub.check(0, Some(0));
         hub.clock = false;
-        let line = ["HUB  10.77.0.1  its clock can't be read; ages use this computer's clock"];
+        let line = ["HUB  10.0.0.1  its clock can't be read; ages use this computer's clock"];
         let (shown, logged) = hub.check(10, Some(9));
         assert_eq!((shown.as_slice(), logged), (line.map(String::from).as_slice(), 1), "the rest is judged as ever");
         assert_eq!(hub.check(20, Some(19)).1, 0);

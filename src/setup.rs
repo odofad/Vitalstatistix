@@ -317,14 +317,14 @@ pub mod tests {
 
     #[test]
     fn hosts_users_fingerprints() {
-        for ok in ["10.77.0.1", "hub.lan", "fd00::1", "silly-hub"] {
+        for ok in ["10.0.0.1", "hub.lan", "fd00::1", "hub-01"] {
             assert!(validate_host(ok).is_ok(), "{ok}");
         }
         for bad in ["", "-x", "a b", "a;b", "a/b", "$(x)", "user@hub", ":::", "a..b", ".hub", "hub-", "fd00::1:/x"] {
             assert!(validate_host(bad).is_err(), "{bad}");
         }
         assert_eq!(scp_host("fd00::1"), "[fd00::1]");
-        assert_eq!(scp_host("10.77.0.1"), "10.77.0.1");
+        assert_eq!(scp_host("10.0.0.1"), "10.0.0.1");
         for ok in ["ubuntu", "_svc", "admin-2"] {
             assert!(validate_user(ok).is_ok(), "{ok}");
         }

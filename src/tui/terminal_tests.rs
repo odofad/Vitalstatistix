@@ -221,7 +221,7 @@ fn the_dashboard_itself() {
         std::process::exit(9);
     });
     let expect = ["web03".to_string()].into();
-    let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect, desktops: None };
+    let cfg = Config { hub: "10.0.0.1".into(), user: "vitals".into(), expect, desktops: None };
     let mut app = App::new(&cfg.hub, Local { offset: 0 }, 0);
     let paths = Paths::under(&dir, None, None);
     // Stands in for another stix that is checking.
@@ -314,7 +314,7 @@ fn no_key_is_lost() {
     s.until("the dashboard", |s| s.screen().contains("   next "));
     // What the screen shows, line for line, says how many keys were taken; only its first line
     // also shows the checks.
-    let mut help = App { screen: Screen::Help, ..App::new("10.77.0.1", Local { offset: 0 }, 0) };
+    let mut help = App { screen: Screen::Help, ..App::new("10.0.0.1", Local { offset: 0 }, 0) };
     let mut down = |s: &Sitting, n: usize| {
         help.scroll = n;
         let want = screen(&help, COLS as u16, ROWS as u16);

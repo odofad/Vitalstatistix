@@ -324,7 +324,7 @@ pub mod tests {
             let _ = fs::remove_dir_all(&dir);
             let paths = Paths::under(&dir, None, None).of_desktops();
             fs::create_dir_all(&paths.cache).unwrap();
-            let text = format!("hub=10.77.0.1\ndesktop_user=vitals-desktops\n{expect}");
+            let text = format!("hub=10.0.0.1\ndesktop_user=vitals-desktops\n{expect}");
             Self { dir, paths, cfg: *parse_config(&text).unwrap().desktops.unwrap(), files: Vec::new() }
         }
 
@@ -690,17 +690,17 @@ pub mod tests {
         hub.put("pc1", report(0, &[("failed_units", "a.service")]), 0);
         hub.check(1);
         let refused = || HubError::Unreachable("Permission denied (publickey).".into());
-        let hub_line = "HUB  10.77.0.1  desktops could not be read: Permission denied (publickey).";
+        let hub_line = "HUB  10.0.0.1  desktops could not be read: Permission denied (publickey).";
         let found = hub.fails(10, refused(), true);
         assert_eq!(lines(&found), [hub_line, "UNIT  pc1  a.service failed"]);
         assert_eq!(found.counted(), None);
         let found = hub.fails(30, refused(), true);
         assert_eq!((lines(&found), found.rows[0].open), (vec![hub_line.to_string()], 1), "silent for all it knows");
         // The hub's own name stays as it is in a list of both.
-        assert_eq!(hub.log()[1..], [(Event::Appeared, ProblemKind::Hub, "10.77.0.1".to_string())]);
+        assert_eq!(hub.log()[1..], [(Event::Appeared, ProblemKind::Hub, "10.0.0.1".to_string())]);
         hub.put("pc1", report(31, &[("failed_units", "a.service")]), 31);
         hub.check(32);
-        assert_eq!(hub.log()[2..], [(Event::Resolved, ProblemKind::Hub, "10.77.0.1".to_string())]);
+        assert_eq!(hub.log()[2..], [(Event::Resolved, ProblemKind::Hub, "10.0.0.1".to_string())]);
         // When the servers' part didn't reach the hub, the log has that already.
         hub.fails(33, refused(), false);
         assert_eq!(hub.log().len(), 3);

@@ -438,12 +438,11 @@ mod tests {
 
     #[test]
     fn join_opts_parse_both_forms() {
-        let o =
-            parse_join_opts(&s(&["--hub", "10.77.0.1", "--admin=ubuntu", "--fingerprint", FP, "--no-ssh"])).unwrap();
+        let o = parse_join_opts(&s(&["--hub", "10.0.0.1", "--admin=ubuntu", "--fingerprint", FP, "--no-ssh"])).unwrap();
         assert_eq!(
             o,
             JoinOpts {
-                hub: Some("10.77.0.1".into()),
+                hub: Some("10.0.0.1".into()),
                 admin: Some("ubuntu".into()),
                 fingerprint: Some(FP.into()),
                 no_ssh: true
@@ -463,8 +462,8 @@ mod tests {
 
     #[test]
     fn renders_config_files() {
-        assert_eq!(render_default("node", "10.77.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n");
-        assert_eq!(render_client_config("", "10.77.0.1", Desktops::AsBefore), "hub=10.77.0.1\nuser=vitals\n");
+        assert_eq!(render_default("node", "10.0.0.1"), "STIX_ROLE=node\nSTIX_HUB_HOST=10.0.0.1\n");
+        assert_eq!(render_client_config("", "10.0.0.1", Desktops::AsBefore), "hub=10.0.0.1\nuser=vitals\n");
     }
 
     /// A machine is set up as one kind only, and hears how to change over. Nothing is changed by that.
@@ -483,7 +482,7 @@ mod tests {
         std::os::unix::fs::symlink("/usr/bin/hostname", on.tool("hostname")).unwrap();
         assert!(may(&SERVERS).is_ok() && may(&DESKTOPS).is_ok(), "nothing set up yet");
         for (role, same, other) in [("node", &SERVERS, &DESKTOPS), ("desktop", &DESKTOPS, &SERVERS)] {
-            let text = render_default(role, "10.77.0.1");
+            let text = render_default(role, "10.0.0.1");
             fs::write(on.at(DEFAULT_FILE), &text).unwrap();
             assert!(may(same).is_ok(), "again is fine");
             let why = may(other).unwrap_err();
@@ -538,11 +537,11 @@ mod tests {
     #[test]
     fn changing_over_names_every_step() {
         assert_eq!(
-            change_over(&SERVERS, &DESKTOPS, "10.77.0.1", "pc1")[1..],
+            change_over(&SERVERS, &DESKTOPS, "10.0.0.1", "pc1")[1..],
             [
                 "  here:        sudo rm /etc/default/stix",
                 "  on the hub:  sudo stix hub forget pc1 --server",
-                "  here:        sudo stix setup desktop --hub 10.77.0.1",
+                "  here:        sudo stix setup desktop --hub 10.0.0.1",
             ]
         );
         assert_eq!(
@@ -561,10 +560,10 @@ mod tests {
 
     #[test]
     fn keyscan_and_fingerprint_parsing() {
-        let scan = "# 10.77.0.1:22 SSH-2.0-OpenSSH_10.0\n10.77.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n10.77.0.1 ssh-rsa AAAAB3\n";
-        assert_eq!(keyscan_lines(scan), "10.77.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n");
+        let scan = "# 10.0.0.1:22 SSH-2.0-OpenSSH_10.0\n10.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n10.0.0.1 ssh-rsa AAAAB3\n";
+        assert_eq!(keyscan_lines(scan), "10.0.0.1 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA\n");
         assert_eq!(keyscan_lines("# only a comment\n"), "");
-        assert_eq!(fingerprint_of(&format!("256 {FP} 10.77.0.1 (ED25519)\n")), Some(FP.to_string()));
+        assert_eq!(fingerprint_of(&format!("256 {FP} 10.0.0.1 (ED25519)\n")), Some(FP.to_string()));
         assert_eq!(fingerprint_of("garbage"), None);
     }
 
@@ -572,8 +571,8 @@ mod tests {
     fn registration_uses_t_only_with_a_terminal() {
         let kh = Path::new("/etc/stix/known_hosts");
         let cmd = "sudo stix hub add-key 'ssh-ed25519 AAAA' node-a";
-        let with = registration_args(kh, "ubuntu@10.77.0.1", cmd, Terminal::Ours);
-        let without = registration_args(kh, "ubuntu@10.77.0.1", cmd, Terminal::None);
+        let with = registration_args(kh, "ubuntu@10.0.0.1", cmd, Terminal::Ours);
+        let without = registration_args(kh, "ubuntu@10.0.0.1", cmd, Terminal::None);
         assert_eq!(with.first().map(String::as_str), Some("-t"));
         assert!(!without.iter().any(|a| a == "-t"));
         assert_eq!(&with[1..], &without[..]);
