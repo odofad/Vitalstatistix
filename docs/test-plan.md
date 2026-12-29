@@ -317,10 +317,16 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-18 | A failing drive stops answering, then is gone (`silly_server1`, `silly_client`) | stays a failure while it gives no answer; gone: a yellow `a drive that was failing is gone` with the day it was last seen; back and well: resolved |
 | DK-19 | A drive that answered stops answering (`silly_server1`, `silly_client`) | `smart=unknown`; CHECK at the third report |
 | DK-20 | A problem log that can't be read (`silly_client`) | `stix status` prints the problems, then `could not read the problem log`, exit 3 |
+| DK-21 | The lock-down from outside (`silly_server1`, `silly_2610`, `silly_hub`) | with a server's and a desktop's key: no shell, no forward, no tunnel, no login as the other account, no write into the other's folder |
+| DK-22 | An ssh setting that keeps an account out (`silly_hub`) | `AllowUsers` without `vitals-desktops`: `setup hub` exits 1 with an error that names it and doesn't say `Hub ready.`; with it added: `Hub ready.`, exit 0 |
+| DK-23 | Upgrade from 0.1.5 (`silly_server1`, `silly_client`) | the node goes on reporting; an open problem keeps its start and isn't logged as resolved or new |
+| DK-24 | A settings file with more lines in it (`silly_server1`) | with a bare `export` line and an older role line above: it reports; setup warns of the two role lines |
 
 **Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (still in review).
 
-**Gate:** DK-01 to DK-20 pass.
+**Not run:** a full `/var`, because the test VMs hold another project's data; the repository's tests cover only the message for a failed write, not a delivery to a full hub. A random comparison of settings files with 0.1.5: the repository's tests compare a fixed list of files.
+
+**Gate:** DK-01 to DK-24 pass.
 
 ### Phase 6 · Release (outline)
 
