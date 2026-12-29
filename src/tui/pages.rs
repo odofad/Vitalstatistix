@@ -162,7 +162,7 @@ fn log_page(app: &App, w: usize, rows: usize) -> Page {
     let kind_w = app.log.iter().map(|e| width(&label(e))).max().unwrap_or(0).clamp("KIND".len(), KIND_MAX);
     // A page is measured before anything looks at the size of the window, which can be of any size.
     let server_max = (w / 4).max("SERVER".len());
-    let server_w = app.log.iter().map(|e| width(&e.server)).max().unwrap_or(0).clamp("SERVER".len(), server_max);
+    let server_w = app.log.iter().map(|e| width(&e.machine())).max().unwrap_or(0).clamp("SERVER".len(), server_max);
     let what_w = w.saturating_sub(1 + when_w + kind_w + server_w + EVENT_W + 4 * GAP.len() + 1);
     let what = heads(&[("WHEN", when_w), ("KIND", kind_w), ("SERVER", server_w), ("WHAT", EVENT_W + what_w)]);
     let cell = |s: &str, w: usize| wrap(s, w, usize::MAX).iter().map(|s| plain(s)).collect::<Vec<_>>();
@@ -174,13 +174,13 @@ fn log_page(app: &App, w: usize, rows: usize) -> Page {
         columns(vec![
             (vec![quiet(&right(&when(e), when_w))], when_w),
             (cell(&label(e), kind_w), kind_w),
-            (cell(&e.server, server_w), server_w),
+            (cell(&e.machine(), server_w), server_w),
             (vec![mark.with(words::event(e.event))], EVENT_W),
             (cell(&e.detail, what_w), what_w),
         ])
     };
     let high = |s: &str, w: usize| if width(s) <= w { 1 } else { wrap(s, w, usize::MAX).len() };
-    let height = |e: &Entry| high(&label(e), kind_w).max(high(&e.server, server_w)).max(high(&e.detail, what_w));
+    let height = |e: &Entry| high(&label(e), kind_w).max(high(&e.machine(), server_w)).max(high(&e.detail, what_w));
     let heights: Vec<usize> = app.log.iter().rev().map(height).collect();
     let rows = rows.saturating_sub(1);
     let last = heights.iter().sum::<usize>().saturating_sub(rows);
@@ -200,7 +200,7 @@ fn log_page(app: &App, w: usize, rows: usize) -> Page {
 /// What a log line says after its event.
 fn entry_text(e: &Entry) -> String {
     let label = Problem::new(e.kind, &e.server, e.subject.clone(), e.detail.clone()).label();
-    format!("{} {} {}", fit(&label, 10), fit(&e.server, 15), e.detail)
+    format!("{} {} {}", fit(&label, 10), fit(&e.machine(), 15), e.detail)
 }
 
 /// The log as text for Export, newest first: without marks, and all with their date, as in the

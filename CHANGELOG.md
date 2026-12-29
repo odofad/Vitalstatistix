@@ -14,6 +14,10 @@ Updating
   them out before you go back. A desktop can't go back: 0.1.5 doesn't know that role.
 
 Desktops (the dashboard doesn't show them yet)
+- `stix status --desktops` prints the desktops' problems, with exit codes like those of `stix status`,
+  which stays about the servers. A desktop that is off or away is no problem. What was wrong with it
+  stays open in the problem log until it reports again. CPU, MEM, GPU, LOGINS and FAIL2BAN don't
+  count on a desktop. `stix web` lists the desktops' web pages too.
 - `sudo stix setup desktop --hub ADDR` sets up a computer that people work at. It reports like a
   server, but to an account of its own on the hub, `vitals-desktops`: a desktop's key can't read
   or write a server's file, nor a server's key a desktop's.

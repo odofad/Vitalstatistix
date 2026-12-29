@@ -28,6 +28,8 @@ last line end=1              vitals                                       dashbo
 | --- | --- |
 | `main.rs` | reads the command line and dispatches; nothing else |
 | `check.rs` | one check: fetch, judge (with clock skew), record in the log; shared by `stix status` and the dashboard |
+| `desktops.rs` | the rest of a check: fetches the desktops after the servers, judges them by their own rules about silence, and records them |
+| `side.rs` | servers or desktops: which of the two a report, a cached copy or a log line is about |
 | `fetch.rs` | client config and paths; the check lock; takes in what `pull.rs` copied: keeps the last good copy, counts bad fetches (`.bad`), tracks machine ids (`.ids`), drops servers the hub no longer has |
 | `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming.<pid>`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
@@ -89,7 +91,10 @@ into the binary. `build.rs` stamps the commit (`STIX_COMMIT`, `STIX_COMMIT_DATE`
    With the hub unreachable, only HUB is new; the problems shown last time are kept as they
    were.
 5. Changes against the log's open problems are appended to the log.
-6. `stix status` prints the list; the dashboard draws it. In the dashboard the check runs in a
+6. `stix status` prints the list; the dashboard draws it.
+   Then, with a `desktop_user=` line in the config, steps 1 to 5 once more for the desktops, in
+   `~/.cache/stix/desktops/`, with the time that is left and the desktops' rules (docs/PLAN.md,
+   "Desktops"). `stix status --desktops` prints after that. In the dashboard the check runs in a
    background thread, and another one reads the keys, so the screen keeps working whatever
    either of them waits for.
 
@@ -115,7 +120,7 @@ is judged, and the cache, its records and the log stay as they are.
 | `/etc/stix/authorized_keys/vitals`, `vitals-desktops` | the hub's key lists | `hub add-key`, `hub forget` |
 | `/etc/ssh/sshd_config.d/stix.conf` | the lock-down of both accounts | `stix setup hub` |
 | `~/.config/stix/` | a client's config, key and hub host key | `stix setup client` |
-| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits`, `.future`; mode 700 | client |
+| `~/.cache/stix/` | last good copies, `.bad`, `.ids`, `.waits`, `.future`, and the same for desktops in `desktops/`; mode 700 | client |
 | `~/.local/state/stix/problems.log` | the problem log; mode 600, its folder 700 | client |
 
 ## Trust boundaries

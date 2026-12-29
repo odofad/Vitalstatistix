@@ -220,7 +220,8 @@ fn the_dashboard_itself() {
         thread::sleep(5 * WAIT);
         std::process::exit(9);
     });
-    let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: ["web03".to_string()].into() };
+    let expect = ["web03".to_string()].into();
+    let cfg = Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect, desktops: None };
     let mut app = App::new(&cfg.hub, Local { offset: 0 }, 0);
     let paths = Paths::under(&dir, None, None);
     // Stands in for another stix that is checking.

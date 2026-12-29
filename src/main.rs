@@ -8,6 +8,7 @@ mod check;
 mod clock;
 mod cmd;
 mod config;
+mod desktops;
 mod error;
 mod fetch;
 mod future;
@@ -16,6 +17,7 @@ mod private;
 mod problemlog;
 mod pull;
 mod setup;
+mod side;
 mod signals;
 mod since;
 mod smart;
@@ -29,15 +31,17 @@ mod web;
 use std::process::ExitCode;
 
 use error::{Error, ErrorKind, Result};
+use side::Side;
 
 const USAGE: &str = "\
 usage:
   stix                                   the dashboard (at least 120x36; F1 for help)
   stix status                            fetch from the hub and print current problems
                                          (exit 0 none, 1 problems, 3 could not check)
-  stix web [SERVER]                      fetch from the hub and list the web pages that the
-                                         servers report, or that one server does
-                                         (exit 0; 1 no such server, or hub not reached;
+  stix status --desktops                 the same for the desktops
+  stix web [NAME]                        fetch from the hub and list the web pages that the
+                                         servers and desktops report, or that one of them does
+                                         (exit 0; 1 none of that name, or hub not reached;
                                          3 could not check)
   sudo stix setup hub                    set up this machine as the hub
   sudo stix setup node   [options]       set up this server to report to the hub
@@ -60,7 +64,8 @@ options for setup node / setup desktop / setup client:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let checked = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["status"] => Some(status()),
+        ["status"] => Some(status(Side::Servers)),
+        ["status", "--desktops"] => Some(status(Side::Desktops)),
         ["web"] => Some(web(None)),
         ["web", server] if !server.starts_with('-') => Some(web(Some(server))),
         _ => None,
@@ -114,7 +119,7 @@ fn run(args: &[String]) -> Result<()> {
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
         ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
-        ["web", ..] => Err(Error::new(ErrorKind::Usage, "web takes the name of one server, or nothing")),
+        ["web", ..] => Err(Error::new(ErrorKind::Usage, "web takes one name, of a server or a desktop, or nothing")),
         ["setup", ..] => Err(Error::new(
             ErrorKind::Usage,
             "setup needs a role: setup hub, setup node, setup desktop or setup client",
@@ -124,29 +129,53 @@ fn run(args: &[String]) -> Result<()> {
     }
 }
 
-/// `stix status`: fetch, judge, record changes in the problem log, print.
-/// Exit 0 with no problems, 1 with problems (an unreachable hub is one).
-fn status() -> Result<ExitCode> {
-    let check::Check { fetched, problems, at, .. } = stoppable(check::run)?;
-    let local = clock::Local { offset: clock::local_offset() };
-    cmd::out(&status::report(&problems, fetched.listed.map(|names| names.len()), local, clock::epoch(at)))?;
-    Ok(if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+/// `stix status`: fetch, judge, record changes in the problem log, print. Exit 0 with no problems, 1
+/// with problems (an unreachable hub is one). It is about the servers, and says so before the desktops
+/// are asked: nothing there holds it up or changes it. With `--desktops` it is about those.
+fn status(side: Side) -> Result<ExitCode> {
+    let clean = stoppable(|cfg, paths| {
+        if side == Side::Desktops && cfg.desktops.is_none() {
+            let why = format!(
+                "{} has no desktop_user= line, so this client reads no desktops; ",
+                private::shown(&paths.config)
+            );
+            return Err(Error::new(ErrorKind::BadInput, why + "`stix setup client` adds it once the hub has desktops"));
+        }
+        let (check, rest) = check::run(cfg, paths)?;
+        let (local, now) = (clock::Local { offset: clock::local_offset() }, clock::epoch(check.at));
+        if side == Side::Servers {
+            let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
+            cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
+            let _ = rest.desktops();
+            return Ok(check.problems.is_empty());
+        }
+        let Some(found) = rest.desktops().transpose()? else { return Ok(true) };
+        cmd::out(&status::report(&found.problems, found.counted().as_deref(), local, now))?;
+        Ok(found.problems.is_empty())
+    })?;
+    Ok(if clean { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
-/// `stix web`: the web pages that the servers report, or one of them. No check: nothing is judged
-/// or recorded, and no problem changes the exit code. Exit 1 without such a server, and when the
-/// hub gave nothing: then the list is from the last reports.
+/// `stix web`: the web pages that the servers and the desktops report, or one of them. No check: nothing
+/// is judged or recorded, and no problem changes the exit code. Exit 1 when there is none of that name,
+/// and when the hub gave nothing of a side: then its part of the list is from the last reports.
 fn web(only: Option<&str>) -> Result<ExitCode> {
-    let (servers, hub_error) = stoppable(|cfg, paths| fetch::reports(cfg, paths, &fetch::LIMITS))?;
-    if let Some(e) = &hub_error {
+    let found = stoppable(|cfg, paths| fetch::reports(cfg, paths, &fetch::LIMITS))?;
+    if let Some(e) = &found.hub_error {
         cmd::err_line(&format!("stix: hub {}; the web pages are those of the last reports", e.detail()));
+    } else if let Some(why) = &found.desktops_error {
+        cmd::err_line(&format!(
+            "stix: desktops could not be read: {}; their web pages are those of the last reports",
+            why.trim_end_matches('.')
+        ));
     }
-    if let Some(name) = only.filter(|name| !servers.iter().any(|s| s.name == *name)) {
-        cmd::err_line(&format!("stix: no readable report from a server named {}", cmd::one_line(name)));
+    if let Some(name) = only.filter(|name| !found.reports.iter().any(|r| r.name == *name)) {
+        cmd::err_line(&format!("stix: no readable report from a machine named {}", cmd::one_line(name)));
         return Ok(ExitCode::from(1));
     }
-    cmd::out(&web::report(&servers, only, clock::Local { offset: clock::local_offset() }))?;
-    Ok(if hub_error.is_none() { ExitCode::SUCCESS } else { ExitCode::from(1) })
+    cmd::out(&web::report(&found.reports, only, clock::Local { offset: clock::local_offset() }))?;
+    let whole = found.hub_error.is_none() && found.desktops_error.is_none();
+    Ok(if whole { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
 /// The work of a command that copies from the hub. A signal ends it as ever, but stops its copying
@@ -175,8 +204,8 @@ mod tests {
             (&["setup"][..], "setup needs a role"),
             (&["setup", "nodes"][..], "setup needs a role"),
             (&["hub"][..], "hub needs a command"),
-            (&["web", "a", "b"][..], "one server"),
-            (&["web", "-x"][..], "one server"),
+            (&["web", "a", "b"][..], "one name"),
+            (&["web", "-x"][..], "one name"),
             (&["nonsense"][..], "unknown command: nonsense"),
         ] {
             let e = run(&args(a)).unwrap_err();
@@ -189,7 +218,7 @@ mod tests {
     #[test]
     fn status_itself() {
         if std::env::var_os(ROLE).is_some() {
-            let says = match status() {
+            let says = match status(Side::Servers) {
                 Ok(code) => format!("{code:?}"),
                 Err(e) => e.to_string(),
             };

@@ -34,22 +34,39 @@ pub(super) enum Login {
 
 /// How `account` stands on this hub, which is called `hub`.
 pub(super) fn login_of(on: &Machine, account: &Account, hub: &str) -> Login {
-    asked_on_each_port(on, account, hub).unwrap_or_else(|why| {
-        Login::Unknown(format!(
-            "sshd did not say whether it lets {} log in: {why}; look into that, and run setup again",
-            account.user
-        ))
+    let user = account.user;
+    asked_on_each_port(on, account, hub).unwrap_or_else(|no| match no {
+        NoAnswer::None(why) => Login::Unknown(format!(
+            "sshd did not say whether it lets {user} log in: {why}; look into that, and run setup again"
+        )),
+        NoAnswer::Fails(why) => Login::Wrong(format!(
+            "sshd fails on the hub's ssh settings for {user}, so it can't log in ({why}); a `Subsystem` line \
+             under a Match line does that; put it right, reload ssh, and run setup again"
+        )),
     })
+}
+
+/// Why there is no answer about an account.
+enum NoAnswer {
+    /// A tool can't be run, or hangs.
+    None(String),
+    /// sshd ended with an error on these settings, which it could read. It goes by them for each
+    /// connection, so that fails too.
+    Fails(String),
 }
 
 /// # Errors
 /// Why sshd or `id` gave no answer.
-fn asked_on_each_port(on: &Machine, account: &Account, hub: &str) -> Result<Login, String> {
+fn asked_on_each_port(on: &Machine, account: &Account, hub: &str) -> Result<Login, NoAnswer> {
     let ask = |tool: &str, args: &[&str]| match cmd::capture(&on.tool(tool), args, None, ANSWER) {
         Ok(asked) if asked.ok() => Ok(asked.stdout),
-        Ok(asked) => Err(asked.stderr_line()),
-        // It can't be run, or hangs.
-        Err(e) => Err(e.to_string()),
+        Ok(asked) => {
+            let words = asked.stderr_line();
+            // One that crashes says nothing itself.
+            let why = if words.is_empty() { format!("it ended with {}", asked.status) } else { words };
+            Err(if tool == SSHD { NoAnswer::Fails(why) } else { NoAnswer::None(format!("{tool}: {why}")) })
+        }
+        Err(e) => Err(NoAnswer::None(e.to_string())),
     };
     let addr = own_address(on, hub);
     // All that a Match line can ask for: sshd stops at one that it can't answer.

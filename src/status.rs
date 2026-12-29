@@ -240,22 +240,22 @@ pub fn serious_first(p: &mut [Problem]) {
 }
 
 /// What `stix status` prints: the problems, then how many there are and how many servers
-/// have a file on the hub, so a missing server is noticed. `servers` is `None` when the hub
-/// could not be read: nothing was counted.
-pub fn report(problems: &[Problem], servers: Option<usize>, local: Local, now: i64) -> String {
-    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    match servers {
-        Some(n) if problems.is_empty() => format!("no problems ({})\n", count(n, "server")),
-        Some(n) => {
-            format!(
-                "{}{} ({})\n",
-                format_problems(problems, local, now),
-                count(problems.len(), "problem"),
-                count(n, "server")
-            )
+/// have a file on the hub, so a missing server is noticed. `machines` says the latter, and is `None`
+/// when the hub could not be read: nothing was counted.
+pub fn report(problems: &[Problem], machines: Option<&str>, local: Local, now: i64) -> String {
+    let lines = format_problems(problems, local, now);
+    match machines {
+        Some(counted) if problems.is_empty() => format!("no problems ({counted})\n"),
+        Some(counted) => {
+            format!("{lines}{} ({counted})\n", count(problems.len(), "problem"))
         }
-        None => format_problems(problems, local, now),
+        None => lines,
     }
+}
+
+/// "1 server", "2 servers".
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The Problems list as text: one line per problem, columns aligned.
@@ -607,11 +607,11 @@ mod tests {
         let disk = Problem::new(ProblemKind::Disk, "b", "", "root disk 93% full");
         let hub = Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x");
         assert_eq!(
-            report(&[disk.clone(), unit.clone()], Some(3), UTC, 0),
+            report(&[disk.clone(), unit.clone()], Some("3 servers"), UTC, 0),
             "DISK  b  root disk 93% full\nUNIT  a  x.service failed\n2 problems (3 servers)\n"
         );
         assert_eq!(
-            report(std::slice::from_ref(&unit), Some(1), UTC, 0),
+            report(std::slice::from_ref(&unit), Some("1 server"), UTC, 0),
             "UNIT  a  x.service failed\n1 problem (1 server)\n"
         );
         assert_eq!(
@@ -619,7 +619,7 @@ mod tests {
             "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n"
         );
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
-            assert_eq!(report(&[], Some(n), UTC, 0), format!("no problems ({want})\n"));
+            assert_eq!(report(&[], Some(&count(n, "server")), UTC, 0), format!("no problems ({want})\n"));
         }
         // 14:20 on a day, and the same time on the next.
         let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });

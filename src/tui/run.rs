@@ -126,40 +126,54 @@ fn last_words(place: &str, what: &str) -> String {
     format!("({place}): {}", what.chars().take(vitals::MAX_RECORD_CHARS).collect::<String>())
 }
 
+/// Why a thread sends no more: it has ended by itself.
+const NOTHING_MORE: &str = "without an answer";
+
 /// What a background thread did: its answer, or why it stopped without one.
 type Answer<T> = std::result::Result<T, String>;
 
-/// Runs `work` in a thread of its own; what it gives, or the panic that ended it, is sent once.
-fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Receiver<Answer<T>> {
+/// Runs `work` in a thread of its own. What it tells is sent, and so is the panic that ended it; the
+/// receiver is cut off when it is done.
+fn background<T: Send + 'static>(work: impl FnOnce(&dyn Fn(T)) + Send + 'static) -> Receiver<Answer<T>> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let done = panic::catch_unwind(panic::AssertUnwindSafe(work));
-        let _ = tx.send(done.map_err(|_| LAST_WORDS.take()));
+        let tell = |answer| _ = tx.send(Ok(answer));
+        if panic::catch_unwind(panic::AssertUnwindSafe(|| work(&tell))).is_err() {
+            let _ = tx.send(Err(LAST_WORDS.take()));
+        }
     });
     rx
 }
 
+/// A check. It tells of the servers as soon as they are known, and goes on with the desktops, which are
+/// only recorded in the log.
 fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
     app.check_started();
     let (cfg, paths) = (cfg.clone(), paths.clone());
     let (waits, read) = (app.waits_for_other.clone(), app.copies_read.clone());
-    background(move || {
+    background(move |tell| {
         let waiting = |now| waits.store(now, Ordering::Relaxed);
-        check::run_within(&cfg, &paths, &fetch::LIMITS, &waiting, &|| read.store(true, Ordering::Relaxed))
+        match check::run_within(&cfg, &paths, &fetch::LIMITS, &waiting, &|| read.store(true, Ordering::Relaxed)) {
+            Ok((check, rest)) => {
+                tell(Ok(check));
+                let _ = rest.desktops();
+            }
+            Err(e) => tell(Err(e)),
+        }
     })
 }
 
 /// `ping` in the background: 4 packets, 2 s each at most; its output, or why it failed.
 fn start_ping(ip: std::net::IpAddr) -> Receiver<Answer<Vec<String>>> {
-    background(move || {
+    background(move |tell| {
         let ip = ip.to_string();
-        match cmd::capture("ping", &["-n", "-c", "4", "-W", "2", &ip], None, cmd::SHORT) {
+        tell(match cmd::capture("ping", &["-n", "-c", "4", "-W", "2", &ip], None, cmd::SHORT) {
             Ok(r) => {
                 let text = if r.stdout.trim().is_empty() { r.stderr } else { r.stdout };
                 text.lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
             }
             Err(e) => vec![format!("ping could not run: {e}")],
-        }
+        });
     })
 }
 
@@ -236,37 +250,54 @@ fn perform(app: &mut App, paths: &Paths, a: Action, ping: &mut Option<Receiver<A
     }
 }
 
-/// What a [`background`] thread sent, once; `None` while it works. The receiver is gone after either, so the next one can start.
-fn finished<T>(rx: &mut Option<Receiver<Answer<T>>>) -> Option<Answer<T>> {
-    let sent = match rx.as_ref()?.try_recv() {
-        Ok(sent) => sent,
-        Err(TryRecvError::Disconnected) => Err("without an answer".to_string()),
-        Err(TryRecvError::Empty) => return None,
-    };
-    *rx = None;
-    Some(sent)
+/// What a [`background`] thread sent; `None` while it works. The receiver is gone once the thread stopped.
+fn sent<T>(rx: &mut Option<Receiver<Answer<T>>>) -> Option<Answer<T>> {
+    match rx.as_ref()?.try_recv() {
+        Ok(sent) => {
+            if sent.is_err() {
+                *rx = None;
+            }
+            Some(sent)
+        }
+        Err(TryRecvError::Disconnected) => {
+            *rx = None;
+            Some(Err(NOTHING_MORE.to_string()))
+        }
+        Err(TryRecvError::Empty) => None,
+    }
 }
 
-/// Shows the check that finished, or one line saying why there is none.
+/// Shows what the check found, or one line saying why there is nothing. The check goes on after it, with
+/// the desktops; until that is done, the next one can't start.
 fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Receiver<Answer<Result<Check>>>>) {
-    let Some(done) = finished(pending) else { return };
-    match done {
-        Ok(Ok(c)) => {
-            app.set_check(&c);
-            if app.screen == super::app::Screen::Log {
-                load_log(app, paths);
+    let Some(said) = sent(pending) else { return };
+    if app.refreshing {
+        match said {
+            Ok(Ok(c)) => app.set_check(&c),
+            Ok(Err(e)) => {
+                app.error = Some(format!("could not check: {e}"));
+                *pending = None;
             }
+            Err(why) => app.error = Some(format!("the check stopped {why}")),
         }
-        Ok(Err(e)) => app.error = Some(format!("could not check: {e}")),
-        Err(why) => app.error = Some(format!("the check stopped {why}")),
+        app.local = Local { offset: clock::local_offset() };
+        app.refreshing = false;
+    } else if let Err(why) = said {
+        // What it had to tell is there: only its end, or the panic that ended it, comes after.
+        if why != NOTHING_MORE {
+            let text = format!("desktops could not be read: the check stopped {why}");
+            app.message = Some(Message::new(Mark::Stop, text).about_check());
+        }
     }
-    app.local = Local { offset: clock::local_offset() };
-    app.refreshing = false;
+    if app.screen == super::app::Screen::Log {
+        load_log(app, paths);
+    }
 }
 
 /// Shows what ping printed.
 fn take_ping(app: &mut App, ping: &mut Option<Receiver<Answer<Vec<String>>>>) {
-    let Some(done) = finished(ping) else { return };
+    let Some(done) = sent(ping) else { return };
+    *ping = None;
     if let Some(p) = &mut app.ping {
         p.lines = done.unwrap_or_else(|why| vec![format!("ping stopped {why}")]);
         p.done = true;
@@ -494,7 +525,7 @@ mod tests {
         }));
         keep_the_screen_when_a_thread_stops();
         let (mut app, paths) = dashboard();
-        let mut pending = Some(background(|| panic!("no {} here", "disk")));
+        let mut pending = Some(background(|_| panic!("no {} here", "disk")));
         while pending.is_some() {
             take_check(&mut app, &paths, &mut pending);
             thread::sleep(Duration::from_millis(5));
@@ -518,6 +549,32 @@ mod tests {
         take_check(&mut app, &paths, &mut pending);
         assert!(pending.is_none() && !app.refreshing);
         assert!(app.error.unwrap().starts_with("could not check: "));
+    }
+
+    /// The servers are shown as soon as they are known. The check goes on with the desktops, and only
+    /// its end makes room for the next one.
+    #[test]
+    fn the_servers_are_shown_before_the_desktops_are_read() {
+        for (end, says) in [(None, None), (Some("(here): oops"), Some("desktops could not be read: the check stopped"))]
+        {
+            let (mut app, paths) = dashboard();
+            let (tx, rx) = mpsc::channel();
+            let mut pending = Some(rx);
+            tx.send(Ok(Ok(crate::tui::mockups::sample()))).unwrap();
+            take_check(&mut app, &paths, &mut pending);
+            assert!(!app.refreshing && !app.servers.is_empty() && app.error.is_none());
+            take_check(&mut app, &paths, &mut pending);
+            assert!(pending.is_some() && app.message.is_none(), "still busy with the desktops");
+            if let Some(why) = end {
+                tx.send(Err(why.to_string())).unwrap();
+            }
+            drop(tx);
+            take_check(&mut app, &paths, &mut pending);
+            assert!(pending.is_none() && app.error.is_none(), "what is known of the servers stands");
+            let message = app.message.map(|m| m.text);
+            assert_eq!(message.is_some(), says.is_some());
+            assert!(message.unwrap_or_default().starts_with(says.unwrap_or_default()));
+        }
     }
 
     #[test]

@@ -96,15 +96,21 @@ pub fn path_start(address: &str) -> usize {
 }
 
 /// What `stix web` prints: one line for each web page, with the columns aligned: the server, the
-/// name, the address, when the server reported it, and a note where there is one. With `only`,
-/// that server's.
+/// name, the address, when the server reported it, and a note where there is one. A desktop is marked
+/// as one. With `only`, those of that name.
 pub fn report(servers: &[Report], only: Option<&str>, local: Local) -> String {
     let mut rows: Vec<[String; 5]> = Vec::new();
     for s in servers.iter().filter(|s| only.is_none_or(|name| s.name == name)) {
         let reported = format!("reported {}", local.date_time(s.sent));
         for p in pages(&s.vitals) {
             let address = p.address.unwrap_or_else(|| NO_ADDRESS.to_string());
-            rows.push([s.name.clone(), p.name, address, reported.clone(), p.note.unwrap_or_default().to_string()]);
+            rows.push([
+                s.side.named(&s.name),
+                p.name,
+                address,
+                reported.clone(),
+                p.note.unwrap_or_default().to_string(),
+            ]);
         }
     }
     if rows.is_empty() {
@@ -122,6 +128,7 @@ pub fn report(servers: &[Report], only: Option<&str>, local: Local) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::side::Side;
 
     /// A good file with these lines too.
     fn with(lines: &[&str]) -> Vitals {
@@ -219,7 +226,7 @@ mod tests {
 
     /// Sent this many minutes before 2026-12-27 08:41 UTC.
     fn server(name: &str, age: i64, lines: &[&str]) -> Report {
-        Report { name: name.into(), vitals: with(lines), sent: 1_798_360_860 - age * 60 }
+        Report { side: Side::Servers, name: name.into(), vitals: with(lines), sent: 1_798_360_860 - age * 60 }
     }
 
     #[test]

@@ -84,6 +84,8 @@ readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smart
 HUNG_FILE=""
 # The readings that a client can raise a problem from, apart from the apps.
 readonly JUDGED="zfs smart root_pct home_pct failed_units failed_logins gpu_util fail2ban"
+# The clock was set, and didn't only drift, when it is off by more than this against the uptime.
+readonly CLOCK_MOVED=300
 # Only there when these are in use.
 SYSTEMD_RUN=/run/systemd/system
 ZFS_MODULE=/sys/module/zfs
@@ -478,7 +480,7 @@ parse_last_login() {
        index(service, " " $1 " ") || $1 == "reboot" || $1 == "shutdown" { next }
        $1 == "wtmp" || $1 == "btmp" || $1 == "wtmpdb" { next }
        { for (i = 2; i <= NF; i++) if ($i ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/) {
-           over = mark == "ssh" && i > 3 && $2 ~ /^(pts\/|ssh)/ && $3 ~ /^[0-9A-Za-z][0-9A-Za-z.:%_-]*$/
+           over = mark == "ssh" && i > 3 && $2 ~ /^(pts\/|ssh)/ && $3 ~ /^(::)?[0-9A-Za-z][0-9A-Za-z.:%_-]*$/
            print $1, $i (over ? " ssh" : ""); exit } }'
 }
 
@@ -2028,13 +2030,17 @@ say_settings() {
 # and after each day more, the journal gets a line. `delivered` in STATE_DIR has "SINCE FROM BOOT UPTIME":
 # when a report was last delivered, or before the first one when this began, and the moment from which the
 # day counts. Within one boot it counts by the uptime, which goes on while the machine sleeps and
-# which no clock moves. After another boot there is only the clock; should that be before FROM, the day
-# begins anew.
+# which no clock moves. After another boot there is only the clock. It can be wrong then, until it is set
+# by the network; so the first run after a boot tells nothing, it only goes on counting by the uptime. When
+# the clock has moved against the uptime since, or a time noted here is still to come, the times say
+# nothing, and it all begins anew.
+# write_delivered SINCE [UPTIME]
 write_delivered() {
-  local boot
+  local boot tmp
   boot=$(boot_id)
-  { printf '%s %s %s %s\n' "$1" "$(date +%s)" "${boot:--}" "$NOW" > "$STATE_DIR/delivered.tmp" \
-    && mv -fT "$STATE_DIR/delivered.tmp" "$STATE_DIR/delivered"; } 2>/dev/null
+  tmp=$(mktemp "$STATE_DIR/out.XXXXXX" 2>/dev/null) || return 1
+  { printf '%s %s %s %s\n' "$1" "$(($(date +%s) - NOW + ${2:-$NOW}))" "${boot:--}" "${2:-$NOW}" > "$tmp" \
+    && mv -fT "$tmp" "$STATE_DIR/delivered"; } 2>/dev/null || { rm -f "$tmp"; return 1; }
 }
 
 # note_delivered: a report was delivered.
@@ -2046,17 +2052,20 @@ note_delivered() {
 
 # note_undelivered: none was. Where that can't be kept nothing is told, or it would be in every run.
 note_undelivered() {
-  local file="$STATE_DIR/delivered" line="" since from boot up passed
+  local file="$STATE_DIR/delivered" line="" since=0 from=0 boot="" up=0 now passed moved=0
   [ "$STIX_ROLE" = desktop ] || return 0
   uptime_now
+  now=$(date +%s)
   if [ -f "$file" ] && [ ! -L "$file" ]; then { IFS= read -r -n 200 line < "$file" || true; } 2>/dev/null; fi
-  if ! [[ "$line" =~ ^[0-9]{1,12}\ [0-9]{1,12}\ [0-9a-f-]+\ [0-9]{1,12}$ ]]; then
-    write_delivered "$(date +%s)" || true
-    return 0
+  if [[ "$line" =~ ^[0-9]{1,12}\ [0-9]{1,12}\ [0-9a-f-]+\ -?[0-9]{1,12}$ ]]; then read -r since from boot up <<<"$line"; fi
+  since=$((10#$since)) from=$((10#$from)) passed=$((now - from))
+  if [ "$boot" = "$(boot_id)" ]; then
+    case "$up" in -*) up=$((-10#${up#-})) ;; *) up=$((10#$up)) ;; esac
+    moved=$((passed - (NOW - up))) passed=$((NOW - up))
   fi
-  read -r since from boot up <<<"$line"
-  if [ "$boot" = "$(boot_id)" ]; then passed=$((NOW - 10#$up)); else passed=$(($(date +%s) - 10#$from)); fi
-  if [ "$passed" -lt 0 ]; then write_delivered "$since" || true
+  if [ -z "$boot" ] || [ "$since" -gt "$now" ] || [ "$passed" -lt 0 ] || [ "${moved#-}" -gt "$CLOCK_MOVED" ]; then
+    write_delivered "$now" || true
+  elif [ "$boot" != "$(boot_id)" ]; then write_delivered "$since" "$((NOW - passed))" || true
   elif [ "$passed" -ge 86400 ] && write_delivered "$since"; then
     timeout -k 1 5 systemd-cat -t stix -p warning printf '%s\n' \
       "no report delivered to the hub since $(date -d "@$since" '+%Y-%m-%d %H:%M')" > /dev/null 2>&1 < /dev/null || true
@@ -2229,6 +2238,7 @@ main() {
   if [ -e "$HUNG_FILE" ]; then failed=$(judged_failed "$failed"); current+=$'\n'$(kv probes_failed "${failed:-none}"); fi
   ring=$(printf '%s\n' "$current" | sed 's/^/history_1_/'; printf '%s\n' "$history_old" | shift_history)
   WRITING="$STATE_DIR/history"
+  rm -f "$STATE_DIR/history.tmp" 2>/dev/null || true
   printf '%s\n' "$ring" 2>/dev/null > "$STATE_DIR/history.tmp"
   mv -f "$STATE_DIR/history.tmp" "$STATE_DIR/history"
   WRITING=""

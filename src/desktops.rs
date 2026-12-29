@@ -1,0 +1,496 @@
+//! The desktops' part of a check (docs/PLAN.md, "Desktops"): it comes after the servers', within the
+//! same time and under the same lock, and goes by the same rules about what is in a report.
+//!
+//! What differs is what silence means. People switch a desktop off and carry it about, so one that
+//! doesn't report is no problem. What was wrong with it is not known to be solved either: those
+//! problems are not listed, but they stay open in the log until it reports again.
+
+use std::fs::File;
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::check;
+use crate::clock;
+use crate::error::Result;
+use crate::fetch::{self, Cached, Config, Fetched, HubError, Limits, Paths, Warning};
+use crate::problemlog;
+use crate::side::Side;
+use crate::status::{self, HubView, Problem, ProblemKind, ServerView};
+use crate::vitals::{key, Vitals};
+
+/// Not heard from for this long, a desktop gets a mark: perhaps it is gone for good.
+const LONG_AGO: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// The part of a check that is still to come once the servers are known. It has the check's lock until
+/// it is dropped.
+pub struct Rest<'a> {
+    cfg: Option<&'a Config>,
+    paths: &'a Paths,
+    limits: &'a Limits,
+    began: Instant,
+    /// Why the servers' part got nothing from the hub.
+    hub_error: Option<HubError>,
+    _lock: File,
+}
+
+/// What this client knows about the desktops after a check.
+#[derive(Debug, Clone)]
+pub struct Desktops {
+    /// Every desktop with a file on the hub, and the expected ones without, by name.
+    pub rows: Vec<Desktop>,
+    /// Those of the desktops that report, and why the desktops could not be read, if so.
+    pub problems: Vec<Problem>,
+    /// How many have a file on the hub; `None` when its folder could not be read.
+    files: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Desktop {
+    pub name: String,
+    pub seen: Seen,
+    /// Its problems that are open but not listed, because it doesn't report.
+    pub open: usize,
+    /// It was last seen more than [`LONG_AGO`].
+    pub long_ago: bool,
+}
+
+/// When a desktop was heard from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seen {
+    /// Within the last 15 minutes.
+    Reporting,
+    /// Then, by this client's clock, in epoch seconds.
+    Last(i64),
+    /// It is expected, and has no file on the hub.
+    Never,
+}
+
+impl<'a> Rest<'a> {
+    pub fn new(
+        cfg: &'a Config,
+        paths: &'a Paths,
+        limits: &'a Limits,
+        began: Instant,
+        hub_error: Option<HubError>,
+        lock: File,
+    ) -> Self {
+        Self { cfg: cfg.desktops.as_deref(), paths, limits, began, hub_error, _lock: lock }
+    }
+
+    /// Fetches and judges the desktops, and records their problems; `None` when this client reads none.
+    ///
+    /// # Errors
+    /// Local file problems; what the hub doesn't give is a HUB problem, not an error.
+    pub fn desktops(self) -> Option<Result<Desktops>> {
+        Some(self.check(self.cfg?))
+    }
+
+    fn check(&self, cfg: &Config) -> Result<Desktops> {
+        let paths = self.paths.of_desktops();
+        let now = SystemTime::now();
+        let time = self.limits.left(self.began, self.hub_error.as_ref());
+        let fetched = fetch::refresh(cfg, &paths, now, time, &|| ())?;
+        // The servers' part has that in the log already.
+        let hub_away = matches!(self.hub_error, Some(HubError::Unreachable(_)));
+        judged(cfg, &paths.log, &fetched, now, !hub_away)
+    }
+}
+
+/// Judges what a fetch gave, and records it unless there is nothing new to know.
+fn judged(cfg: &Config, log: &Path, fetched: &Fetched, now: SystemTime, record: bool) -> Result<Desktops> {
+    let last = problemlog::last_open(log, Side::Desktops)?;
+    let Judged { rows, mut listed, silent } = judge(cfg, fetched, &last, now);
+    listed.extend(folder(cfg, fetched));
+    status::sort_stable(&mut listed);
+    if record {
+        let open: Vec<Problem> = listed.iter().chain(&silent).cloned().collect();
+        problemlog::record(log, Side::Desktops, &open, &check::starts(fetched, &listed), now)?;
+    }
+    status::serious_first(&mut listed);
+    Ok(Desktops { rows, problems: listed, files: fetched.listed.as_ref().map(std::collections::BTreeSet::len) })
+}
+
+impl Desktops {
+    /// "3 desktops, 1 reporting"; `None` when the hub's folder could not be read.
+    pub fn counted(&self) -> Option<String> {
+        let reporting = self.rows.iter().filter(|d| d.seen == Seen::Reporting).count();
+        self.files.map(|n| format!("{}, {reporting} reporting", status::count(n, Side::Desktops.machine())))
+    }
+}
+
+/// What there is to say about the desktops' folder on the hub.
+fn folder(cfg: &Config, fetched: &Fetched) -> Vec<Problem> {
+    match &fetched.hub_error {
+        Some(why) => {
+            let detail = format!("desktops could not be read: {}", why.reason());
+            vec![Problem::new(ProblemKind::Hub, &cfg.hub, "", detail)]
+        }
+        None => check::folder_problems(cfg, fetched, Side::Desktops),
+    }
+}
+
+/// The desktops, their problems to list, and those of silent ones, which only stay open.
+struct Judged {
+    rows: Vec<Desktop>,
+    listed: Vec<Problem>,
+    silent: Vec<Problem>,
+}
+
+/// Judges each desktop; `all` are the problems that the log says are open.
+fn judge(cfg: &Config, fetched: &Fetched, all: &[Problem], now: SystemTime) -> Judged {
+    let (mut rows, mut listed, mut silent) = (Vec::new(), Vec::new(), Vec::new());
+    let last = |name: &str| -> Vec<Problem> {
+        all.iter().filter(|p| p.kind != ProblemKind::Hub && p.server == name).cloned().collect()
+    };
+    for c in &fetched.servers {
+        let ago = heard(c);
+        let (mut seen, mut open) = (Seen::Reporting, 0);
+        if ago >= status::FRESH_UNDER {
+            seen = Seen::Last(clock::epoch(now) - i64::try_from(ago.as_secs()).unwrap_or(i64::MAX));
+            let still = last(&c.name);
+            open = still.len();
+            silent.extend(still);
+        } else if c.left_out || fetched.hub_error.is_some() {
+            let mut shown = last(&c.name); // Nothing new is known.
+            status::mark_unknown(&mut shown, |_| c.vitals.as_ref());
+            listed.extend(shown);
+        } else {
+            listed.extend(problems(c, fetched, &last(&c.name)));
+        }
+        rows.push(Desktop { name: c.name.clone(), seen, open, long_ago: ago >= LONG_AGO });
+    }
+    let known = |name: &String| rows.iter().any(|d| d.name == *name);
+    // A listing that was cut off can't tell that a file isn't there.
+    let cut = fetched.warnings.contains(&Warning::ListingCut);
+    // No row, but not gone from the hub as far as this check can tell.
+    let there = |name: &String| cut || fetched.listed.as_ref().is_none_or(|files| files.contains(name));
+    silent.extend(all.iter().filter(|p| p.kind != ProblemKind::Hub && !known(&p.server) && there(&p.server)).cloned());
+    let without: Vec<&String> = match &fetched.listed {
+        Some(_) if cut => Vec::new(),
+        Some(files) => cfg.expect.difference(files).filter(|n| !known(n)).collect(),
+        None => cfg.expect.iter().filter(|n| !known(n)).collect(),
+    };
+    let never = |name: &String| Desktop { name: name.clone(), seen: Seen::Never, open: 0, long_ago: false };
+    let without: Vec<Desktop> = without.into_iter().map(never).collect();
+    rows.extend(without);
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Judged { rows, listed, silent }
+}
+
+/// How long ago this desktop was heard from. A report that can't be read is a sign of life too. One that
+/// is dated in the future says only since when this client has seen it.
+fn heard(c: &Cached) -> Duration {
+    let copy = c.future.map_or(c.age, |f| f.seen_for);
+    let broken = c.broken_ago.filter(|ago| *ago >= -status::CLOCK_OFF_OVER);
+    broken.map_or(copy, |ago| copy.min(Duration::from_secs(u64::try_from(ago).unwrap_or(0))))
+}
+
+/// The problems of a desktop that reports, by the servers' rules, with those `open` in the log that a
+/// reading without an answer keeps. How busy it is and who gets in is its user's own affair, and it is
+/// never late.
+fn problems(c: &Cached, fetched: &Fetched, open: &[Problem]) -> Vec<Problem> {
+    use ProblemKind::{Cpu, Fail2ban, Gpu, Logins, Mem};
+    let view = check::view(c, fetched.hub_now);
+    let future = view.future.map(|f| status::Future { seen_for: Duration::ZERO, ..f });
+    let view = [ServerView { age: Duration::ZERO, future, ..view }];
+    let mut found = status::judge(HubView { address: "", error: None }, &view);
+    let still = status::still_open(&view, &found, open);
+    found.extend(still.listed);
+    found.retain(|p| !matches!(p.kind, Cpu | Mem | Gpu | Logins | Fail2ban) && !idle_check(p, view[0].vitals));
+    found
+}
+
+/// Whether this is a CHECK only about readings that are no problem on a desktop. A tool that hung is told
+/// in any case.
+fn idle_check(p: &Problem, v: Option<&Vitals>) -> bool {
+    let counts = |r: &str| matches!(r, key::ZFS | key::SMART | key::ROOT_PCT | key::HOME_PCT | key::FAILED_UNITS);
+    p.kind == ProblemKind::Check
+        && v.is_some_and(|v| {
+            !v.probes_hung().contains(&p.subject)
+                && !v.no_answers(0).any(|a| a.tool == p.subject && (a.app().is_some() || counts(a.reading)))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::HubTime;
+    use crate::fetch::parse_config;
+    use crate::listing::{Known, Plan};
+    use crate::problemlog::{entries, Event};
+    use crate::pull::Pulled;
+    use crate::since::Starts;
+    use std::fs;
+    use std::path::PathBuf;
+
+    const DAY: i64 = 24 * 60;
+    const HEALTHY: &str = include_str!("../tests/fixtures/healthy-resolute.vitals");
+
+    fn at(minute: i64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(1_797_000_000 + minute * 60).unwrap())
+    }
+
+    /// A good report of that minute, with these values in it.
+    fn report(minute: i64, values: &[(&str, &str)]) -> String {
+        let time = clock::utc_iso(clock::epoch(at(minute)));
+        let mut text = HEALTHY.to_string();
+        for (key, value) in values.iter().chain(&[("timestamp", time.as_str())]) {
+            let old = text.lines().find(|l| l.starts_with(&format!("{key}="))).map(|l| format!("{l}\n"));
+            text = match old {
+                Some(old) => text.replacen(&old, &format!("{key}={value}\n"), 1),
+                None => text.replacen("history_count=", &format!("{key}={value}\nhistory_count="), 1),
+            };
+        }
+        text
+    }
+
+    /// A hub's folder of desktops, and a client that reads it. `files` are the reports there, each with
+    /// the minute at which it came.
+    struct Hub {
+        dir: PathBuf,
+        paths: Paths,
+        cfg: Config,
+        files: Vec<(&'static str, String, i64)>,
+    }
+
+    impl Hub {
+        fn new(tag: &str, expect: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("stix-desktops-{tag}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let paths = Paths::under(&dir, None, None).of_desktops();
+            fs::create_dir_all(&paths.cache).unwrap();
+            let text = format!("hub=10.77.0.1\ndesktop_user=vitals-desktops\n{expect}");
+            Self { dir, paths, cfg: *parse_config(&text).unwrap().desktops.unwrap(), files: Vec::new() }
+        }
+
+        fn put(&mut self, name: &'static str, text: String, minute: i64) {
+            self.files.retain(|(n, ..)| *n != name);
+            self.files.push((name, text, minute));
+        }
+
+        fn judge(&self, minute: i64, pulled: Pulled, record: bool) -> Desktops {
+            let fetched = fetch::take_in(pulled, &self.paths, &self.dir.join("in"), at(minute)).unwrap();
+            judged(&self.cfg, &self.paths.log, &fetched, at(minute), record).unwrap()
+        }
+
+        fn check(&self, minute: i64) -> Desktops {
+            let inc = self.dir.join("in");
+            fs::create_dir_all(&inc).unwrap();
+            let mut listing = String::new();
+            for (name, text, came) in &self.files {
+                let file = inc.join(format!("{name}.vitals"));
+                fs::write(&file, text).unwrap();
+                fs::File::options().write(true).open(&file).unwrap().set_modified(at(*came)).unwrap();
+                listing += &format!("-rw-r----- 1 999 988 900 Dec 27 10:00 /files/{name}.vitals\n");
+            }
+            let plan = Plan::new(&listing, "/files", false, &Known::new());
+            self.judge(minute, Pulled::Listed { plan, hub_now: Some(HubTime(at(minute))), unfinished: false }, true)
+        }
+
+        fn fails(&self, minute: i64, why: HubError, record: bool) -> Desktops {
+            self.judge(minute, Pulled::Failed(why), record)
+        }
+
+        /// What the log has, without the times.
+        fn log(&self) -> Vec<(Event, ProblemKind, String)> {
+            entries(&self.paths.log).unwrap().into_iter().map(|e| (e.event, e.kind, e.machine())).collect()
+        }
+    }
+
+    impl Drop for Hub {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn lines(d: &Desktops) -> Vec<String> {
+        d.problems.iter().map(ToString::to_string).collect()
+    }
+
+    fn row(name: &str, seen: Seen, open: usize, long_ago: bool) -> Desktop {
+        Desktop { name: name.into(), seen, open, long_ago }
+    }
+
+    fn last(minute: i64) -> Seen {
+        Seen::Last(clock::epoch(at(minute)))
+    }
+
+    /// Switched off with a problem: it is no longer listed, but nothing says that it is solved, until the
+    /// desktop is back and reports without it.
+    #[test]
+    fn a_silent_desktop_keeps_its_problems_open() {
+        let mut hub = Hub::new("silent", "");
+        hub.put("pc1", report(0, &[("failed_units", "a.service"), ("root_pct", "95")]), 0);
+        let found = hub.check(14);
+        assert_eq!(lines(&found), ["DISK  pc1  root disk 95% full", "UNIT  pc1  a.service failed"]);
+        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false)]);
+        assert_eq!(found.counted().unwrap(), "1 desktop, 1 reporting");
+        for (minute, long_ago) in [(15, false), (36, false), (30 * DAY - 1, false), (30 * DAY, true)] {
+            let found = hub.check(minute);
+            assert_eq!(lines(&found), [""; 0], "never STALE or OFFLINE either");
+            assert_eq!(found.rows, [row("pc1", last(0), 2, long_ago)]);
+            assert_eq!(found.counted().unwrap(), "1 desktop, 0 reporting");
+            assert_eq!(hub.log().len(), 2, "nothing new in the log");
+        }
+        let back = 31 * DAY;
+        hub.put("pc1", report(back, &[("failed_units", "a.service")]), back);
+        assert_eq!(lines(&hub.check(back + 1)), ["UNIT  pc1  a.service failed"]);
+        let resolved = (Event::Resolved, ProblemKind::Disk, "pc1 (desktop)".to_string());
+        assert_eq!(hub.log()[2..], [resolved], "the other one goes on");
+        // Forgotten on the hub: nothing of it is left open.
+        hub.files.clear();
+        assert_eq!(hub.check(back + 2).rows, []);
+        assert_eq!(hub.log()[3], (Event::Resolved, ProblemKind::Unit, "pc1 (desktop)".to_string()));
+    }
+
+    #[test]
+    fn what_counts_on_a_desktop() {
+        let mut hub = Hub::new("kinds", "");
+        let busy = [("mem_used_pct", "99"), ("gpu_util", "99"), ("load", "99.0"), ("load_pct", "900")];
+        let samples: Vec<(String, &str)> =
+            busy.iter().flat_map(|(k, v)| (1..=6).map(move |n| (format!("history_{n}_{k}"), *v))).collect();
+        let mut values: Vec<(&str, &str)> = samples.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+        values.extend(busy);
+        values.extend([
+            ("failed_logins", "99"),
+            ("fail2ban", "banned 9"),
+            ("zfs", "not_healthy"),
+            ("smart", "warning"),
+        ]);
+        values.extend([
+            ("root_pct", "90"),
+            ("home_pct", "90"),
+            ("failed_units", "a.service"),
+            ("probes_hung", "zpool"),
+        ]);
+        values.extend([("app_demo", "problem"), ("app_demo_problems", "it broke")]);
+        hub.put("pc1", report(0, &values).replace("history_count=0", "history_count=6"), 0);
+        let kinds: Vec<&str> = hub.check(1).problems.iter().map(|p| p.kind.as_str()).collect();
+        assert_eq!(kinds, ["ZFS", "SMART", "DISK", "DISK", "UNIT", "CHECK", "APP"]);
+        hub.put("pc1", report(0, &[("root_pct", "89"), ("home_pct", "89")]), 1);
+        assert_eq!(lines(&hub.check(2)), [""; 0]);
+    }
+
+    /// An unknown reading solves nothing here either, and a tool that keeps failing is a CHECK, unless it
+    /// is only asked for what is no problem on a desktop.
+    #[test]
+    fn readings_without_an_answer() {
+        let mut hub = Hub::new("unknown", "");
+        let times: Vec<String> = [10, 20].map(|m| clock::utc_iso(clock::epoch(at(30 - m)))).to_vec();
+        let silent = |tools: &str| {
+            let mut values = vec![("zfs", "unknown"), ("fail2ban", "unknown"), ("failed_logins", "unknown")];
+            values.extend([("gpu_util", "unknown"), ("probes_failed", tools), ("history_1_timestamp", &times[0])]);
+            values.extend([("history_1_probes_failed", tools), ("history_2_timestamp", &times[1])]);
+            values.push(("history_2_probes_failed", tools));
+            let text =
+                report(30, &values).lines().filter(|l| !l.contains("_zfs=")).fold(String::new(), |t, l| t + l + "\n");
+            text.replace("history_count=0", "history_count=2")
+        };
+        hub.put("pc1", report(0, &[("zfs", "not_healthy")]), 0);
+        hub.check(1);
+        hub.put("pc1", silent("zfs:zpool failed_logins:journalctl fail2ban:fail2ban-client gpu_util:nvidia-smi"), 30);
+        let found = hub.check(31);
+        assert_eq!(lines(&found), ["ZFS  pc1  a ZFS pool is not healthy", "CHECK  pc1  zpool gave no answer"]);
+        assert!(found.problems.iter().any(|p| p.kind == ProblemKind::Zfs && p.unknown.is_some()));
+        assert_eq!(hub.log().len(), 2);
+        // The same with the hub away.
+        let away = hub.fails(32, HubError::Unreachable("no route".into()), false);
+        let zfs = |d: &Desktops| d.problems.iter().find(|p| p.kind == ProblemKind::Zfs).cloned();
+        assert_eq!(zfs(&away), zfs(&found));
+        // One that hangs is told whatever it is asked for.
+        hub.put(
+            "pc1",
+            silent("failed_logins:journalctl").replace("zfs=unknown", "zfs=healthy\nprobes_hung=journalctl"),
+            32,
+        );
+        assert_eq!(lines(&hub.check(33)), ["CHECK  pc1  journalctl did not answer in 20 s"]);
+    }
+
+    /// Files that can't be read come from a desktop that is on.
+    #[test]
+    fn a_broken_report_is_a_sign_of_life() {
+        let mut hub = Hub::new("broken", "");
+        hub.put("pc1", report(0, &[]), 0);
+        hub.check(1);
+        for minute in [50, 60] {
+            hub.put("pc1", "junk".into(), minute);
+            hub.check(minute + 1);
+        }
+        let found = hub.check(62);
+        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false)]);
+        assert!(lines(&found).len() == 1 && lines(&found)[0].starts_with("UNREADABLE  pc1  "), "{found:?}");
+        let found = hub.check(80);
+        assert_eq!((lines(&found).len(), &found.rows), (0, &vec![row("pc1", last(60), 1, false)]));
+    }
+
+    #[test]
+    fn a_clock_that_is_off_and_a_date_in_the_future() {
+        let mut hub = Hub::new("clock", "");
+        hub.put("pc1", report(-20, &[]), 0);
+        assert_eq!(lines(&hub.check(1)), ["CLOCK  pc1  clock 20 min behind the hub's"]);
+        hub.put("pc1", report(10, &[]), 1000);
+        assert_eq!(lines(&hub.check(10)), ["CLOCK  pc1  file dated 16 h in the future"]);
+        assert_eq!(hub.check(24).rows[0].seen, Seen::Reporting);
+        let found = hub.check(26);
+        assert_eq!((lines(&found).len(), found.rows[0].seen), (0, last(10)), "the same date for 15 minutes");
+    }
+
+    #[test]
+    fn an_expected_desktop_that_never_reported_is_no_problem() {
+        let mut hub = Hub::new("never", "expect_desktop=pc2\nexpect_desktop=pc1\n");
+        hub.put("pc1", report(0, &[]), 0);
+        let found = hub.check(1);
+        assert_eq!(lines(&found), [""; 0]);
+        assert_eq!(found.rows, [row("pc1", Seen::Reporting, 0, false), row("pc2", Seen::Never, 0, false)]);
+        assert_eq!(found.counted().unwrap(), "1 desktop, 1 reporting");
+    }
+
+    /// The desktops' folder can't be read: that is one line, and what is known stays as it was.
+    #[test]
+    fn desktops_that_could_not_be_read() {
+        let mut hub = Hub::new("unread", "");
+        hub.put("pc1", report(0, &[("failed_units", "a.service")]), 0);
+        hub.check(1);
+        let refused = || HubError::Unreachable("Permission denied (publickey).".into());
+        let hub_line = "HUB  10.77.0.1  desktops could not be read: Permission denied (publickey).";
+        let found = hub.fails(10, refused(), true);
+        assert_eq!(lines(&found), [hub_line, "UNIT  pc1  a.service failed"]);
+        assert_eq!(found.counted(), None);
+        let found = hub.fails(30, refused(), true);
+        assert_eq!((lines(&found), found.rows[0].open), (vec![hub_line.to_string()], 1), "silent for all it knows");
+        // The hub's own name stays as it is in a list of both.
+        assert_eq!(hub.log()[1..], [(Event::Appeared, ProblemKind::Hub, "10.77.0.1".to_string())]);
+        hub.put("pc1", report(31, &[("failed_units", "a.service")]), 31);
+        hub.check(32);
+        assert_eq!(hub.log()[2..], [(Event::Resolved, ProblemKind::Hub, "10.77.0.1".to_string())]);
+        // When the servers' part didn't reach the hub, the log has that already.
+        hub.fails(33, refused(), false);
+        assert_eq!(hub.log().len(), 3);
+        // A lost cache makes nobody well.
+        fs::remove_dir_all(&hub.paths.cache).unwrap();
+        fs::create_dir_all(&hub.paths.cache).unwrap();
+        hub.fails(34, refused(), true);
+        assert!(!hub.log().contains(&(Event::Resolved, ProblemKind::Unit, "pc1 (desktop)".to_string())));
+    }
+
+    /// A server of the same name has the same problem: two problems, each with its own life.
+    #[test]
+    fn a_server_of_the_same_name_is_another_machine() {
+        let mut hub = Hub::new("twins", "");
+        let unit = Problem::new(ProblemKind::Unit, "pc1", "a.service", "a.service failed");
+        let servers = |found: &[Problem], minute: i64| {
+            problemlog::record(&hub.paths.log, Side::Servers, found, &Starts::new(), at(minute)).unwrap().len()
+        };
+        assert_eq!(servers(std::slice::from_ref(&unit), 0), 1);
+        let text = report(5, &[("failed_units", "a.service")]);
+        let log = hub.paths.log.clone();
+        hub.put("pc1", text, 5);
+        hub.check(6);
+        assert_eq!(entries(&log).unwrap().len(), 2, "both are there");
+        problemlog::record(&log, Side::Servers, &[], &Starts::new(), at(7)).unwrap();
+        assert_eq!(problemlog::last_open(&log, Side::Desktops).unwrap(), [unit]);
+        assert_eq!(problemlog::last_open(&log, Side::Servers).unwrap(), []);
+        assert_eq!(hub.log()[2], (Event::Resolved, ProblemKind::Unit, "pc1".to_string()));
+        assert_ne!(hub.paths.cache, Paths::under(&hub.dir, None, None).cache, "a cache of its own");
+    }
+}

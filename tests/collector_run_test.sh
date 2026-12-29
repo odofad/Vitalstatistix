@@ -405,33 +405,52 @@ check "desktop, no hub: the sample is kept" 1 "$before"
 # After a day without a report delivered the journal has a line, and one more a day later.
 undelivered() { grep -o 'no report delivered.*' "$T/journal"; }
 kept="$T/state/delivered"
-# days_ago SINCE FROM UP [BOOT]: as it would stand there: a report last delivered that many days ago, by the
-# clock, and the day counted from FROM days ago by the clock and UP seconds ago by the uptime, in this boot
-# or in BOOT.
-days_ago() {
+# noted DAYS FROM UP [BOOT]: as it would stand there: a report last delivered that many days ago, by the
+# clock, and the day counted from FROM seconds ago by the clock and UP seconds ago by the uptime, in this
+# boot or in BOOT.
+noted() {
   local now up; now=$(date +%s); up=$(cut -d. -f1 /proc/uptime)
-  echo "$((now - $1 * 86400)) $((now - $2 * 86400)) ${4:-$(cat /proc/sys/kernel/random/boot_id)} $((up - $3))" > "$kept"
+  echo "$((now - $1 * 86400)) $((now - $2)) ${4:-$(cat /proc/sys/kernel/random/boot_id)} $((up - $3))" > "$kept"
 }
+# anew: whether what stands there now begins with this run.
+anew() { [ $(($(date +%s) - $(cut -d' ' -f1 "$kept"))) -lt 120 ] && echo anew || echo "goes on"; }
 : > "$T/journal"
 check "desktop, no hub: less than a day" "75 " "$(report; echo "$? $(undelivered)")"
-days_ago 3 0 90000; [ "$(cut -d. -f1 /proc/uptime)" -gt 90100 ] || days_ago 3 2 0 dead-beef
+noted 3 90000 90000
 since="no report delivered to the hub since $(date -d "@$(cut -d' ' -f1 "$kept")" '+%Y-%m-%d %H:%M')"
 check "desktop, no hub for days: told, and only in the journal" "" "$(report)"
 check "desktop, no hub for days: the line" "$since" "$(undelivered)"
 check "desktop, no hub for days: under stix's name" 1 "$(grep -c '^-t stix -p warning printf .* no report delivered' "$T/journal")"
-report; check "desktop, no hub for days: not in the next run" "$since" "$(undelivered)"
-days_ago 3 3 60; : > "$T/journal"; report
-check "desktop, no hub: a clock set ahead by days tells nothing" "" "$(undelivered)"
-days_ago 3 -5 60 dead-beef; report; report
-check "desktop, no hub: a clock set back tells nothing" "" "$(undelivered)"
-days_ago 3 2 0 dead-beef; report; report
-check "desktop, no hub: another boot, by the clock, once" 1 "$(undelivered | wc -l)"
+report; check "desktop, no hub for days: not in the next run" "$since goes on" "$(undelivered) $(anew)"
+# clock WHAT WANT NOTED...: what a run and the next one do with that record.
+clock() {
+  local what="$1" want="$2"; shift 2
+  noted "$@"; : > "$T/journal"; report; report
+  check "desktop, no hub: $what" "$want" "$(undelivered | wc -l) $(anew)"
+}
+clock "a clock set ahead by days" "0 anew" 3 259200 60
+clock "a clock set back by days" "0 anew" 3 60 259200
+clock "a clock that drifted" "1 goes on" 3 90100 90000
+clock "a delivery that is still to come" "0 anew" -2 60 60
+clock "another boot, and a day that is still to begin" "0 anew" 3 -432000 60 dead-beef
+clock "another boot, less than a day" "0 goes on" 3 3600 60 dead-beef
+noted 3 172800 0 dead-beef; : > "$T/journal"; report
+check "desktop, no hub: another boot, nothing in its first run" "0 goes on" "$(undelivered | wc -l) $(anew)"
+report; report
+check "desktop, no hub: another boot, then once" 1 "$(undelivered | wc -l)"
+# The clock was ahead by two days at that boot, and is right by the next run.
+noted 3 172800 0 dead-beef; : > "$T/journal"; report
+awk '{ $1 += 172800; $2 += 172800; print }' "$kept" > "$T/noted"; cp "$T/noted" "$kept"; report; report
+check "desktop, no hub: a clock that was wrong at boot" "0 anew" "$(undelivered | wc -l) $(anew)"
+mkfifo "$T/state/delivered.tmp" "$T/state/history.tmp"
+check "desktop: pipes in the state folder hold nothing up" "75 " "$(report; echo "$? $(undelivered)")"
+rm "$T/state/delivered.tmp"
 for bad in '' 'x y z 1' '1 2 3' "$(printf '9%.0s' $(seq 300))"; do
   : > "$T/journal"; echo "$bad" > "$kept"; report; report
   check "desktop, no hub: a record that is none begins anew: ${bad:0:20}" " 4" "$(undelivered) $(wc -w < "$kept")"
 done
 rm "$kept"; mkdir "$kept"; check "desktop, no hub: where it can't be kept nothing is told" "" "$(report; undelivered)"; rmdir "$kept"
-days_ago 3 2 0 dead-beef; stand_in scp ':'; report; fails 'ssh: connect to host 10.0.0.1 port 22: No route to host'; : > "$T/journal"; report
+noted 3 172800 172800; stand_in scp ':'; report; fails 'ssh: connect to host 10.0.0.1 port 22: No route to host'; : > "$T/journal"; report
 check "desktop: a delivery begins the day anew" "" "$(undelivered)"
 rm "$kept"
 role node; output=$(report); rc=$?

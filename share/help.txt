@@ -88,7 +88,7 @@ first file, and a retired one is removed with one command on the hub.
    without a report delivered its journal has a line, once a day: `journalctl -t stix`.
    Its last login is the last person at the login screen, whoever came over SSH since. Only when
    there is no record of one is it the last login of any kind.
-   The dashboard doesn't show desktops yet.
+   `stix status --desktops` prints the desktops' problems. The dashboard doesn't show them yet.
 
 4. Set up each machine you watch from, as your normal user (not root):
      stix setup client --hub 10.77.0.1
@@ -486,15 +486,21 @@ be reached. Then it exits with:
   3   could not check (the machine is not set up as a client, its files can't be read, or another
       stix hangs)
 
+`stix status --desktops` does the same for the desktops. A desktop that is switched off or away is no
+problem: the last line says how many report, such as `no problems (4 desktops, 2 reporting)`. What was
+wrong with one that doesn't report isn't listed, but stays open in the problem log until it reports
+again. How busy a desktop is and who logs in there is never a problem. `stix status` itself is about
+the servers only. When it says that this client reads no desktops, run `stix setup client` again.
+
 ## stix web
 
-`stix web` copies the reports from the hub and lists the web pages of all servers, one line each:
-the server, the program, its address, when that was reported, and a note. `stix web SERVER` lists
-those of one server. It is no check: it judges nothing and writes nothing to the problem log, and
-problems don't change how it exits:
+`stix web` copies the reports from the hub and lists the web pages of all servers and desktops, one
+line each: the machine (a desktop as `NAME (desktop)`), the program, its address, when that was
+reported, and a note. `stix web NAME` lists those of one machine. It is no check: it judges nothing and
+writes nothing to the problem log, and problems don't change how it exits:
   0   listed, also when there are none (a line says so)
-  1   there is no readable report from a server of that name, or the hub can't be reached (the
-      list is then from the last reports)
+  1   there is no readable report from a machine of that name, or the hub can't be reached, or its
+      desktops can't be read (what is missing is then from the last reports)
   3   could not check, for the same reasons as `stix status`
 
 ## The problem log

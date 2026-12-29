@@ -17,6 +17,7 @@ use crate::check::Check;
 use crate::clock::{HubTime, Local};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
+use crate::side::Side;
 use crate::since::Since;
 use crate::status::{self, HubView, ProblemKind, ServerView};
 
@@ -179,7 +180,8 @@ fn now() -> std::time::SystemTime {
 
 fn entry(at: &str, ev: Event, kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Entry {
     let at = Since::parse(at).unwrap();
-    Entry { at, event: ev, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
+    let side = Side::Servers;
+    Entry { at, event: ev, side, kind, server: server.into(), subject: subject.into(), detail: detail.into() }
 }
 
 fn sample_log() -> Vec<Entry> {

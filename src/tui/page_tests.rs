@@ -18,6 +18,7 @@ use super::tests::{cached, drawn, key, screen, vitals};
 use crate::check::Check;
 use crate::fetch::{Cached, HubError};
 use crate::problemlog::{Entry, Event};
+use crate::side::Side;
 use crate::since::Since;
 use crate::status::{self, Problem, ProblemKind};
 
@@ -157,6 +158,19 @@ fn nothing_vanishes_from_a_full_page() {
         // Each record is in Apps, and whole in Problems too.
         assert_eq!(all.matches("goes").count(), 2 * 16 * 5 * 9, "{all}");
     }
+}
+
+/// A desktop says when its last login wasn't one at the screen.
+#[test]
+fn a_last_login_over_ssh_says_so() {
+    let login = ("last_login", "ann 2026-12-17T14:10:00Z");
+    let line = |edits: &[(&str, &str)]| {
+        let all = whole(&page(edits), 120, 36);
+        all.lines().find(|l| l.contains("Last login")).unwrap_or_default().to_string()
+    };
+    assert!(line(&[login, ("last_login_via", "ssh")]).contains("over ssh"), "{}", line(&[login]));
+    assert!(!line(&[login]).contains("ssh"));
+    assert!(!line(&[login, ("last_login_via", "x")]).contains("over"), "no other word is known");
 }
 
 /// No file, none that can be read, an old one, or the hub away.
@@ -393,6 +407,7 @@ fn log(n: usize) -> App {
     let entry = |i: usize| Entry {
         at: Since::parse("2026-12-17T14:40:00Z").unwrap(),
         event: if i.is_multiple_of(2) { Event::Appeared } else { Event::Resolved },
+        side: Side::Servers,
         kind: ProblemKind::App,
         server: if i == 0 { "s".repeat(63) } else { "web01".into() },
         subject: if i == 0 { "an-app-with-a-long-name|x".into() } else { "demo|x".into() },
@@ -594,6 +609,7 @@ fn every_page() -> Vec<App> {
     let entry = |event| Entry {
         at: Since::parse("<=2025-12-16T20:30:00Z").unwrap(),
         event,
+        side: Side::Servers,
         kind: ProblemKind::App,
         server: name.into(),
         subject: long.clone(),

@@ -24,6 +24,7 @@ use crate::listing::{Known, Past, Plan, Turn};
 use crate::private::{self, shown};
 use crate::pull::{pull, Pulled};
 use crate::setup;
+use crate::side::Side;
 use crate::status;
 use crate::vitals::{key, ParseError, Vitals};
 use crate::waits;
@@ -57,6 +58,9 @@ pub struct Config {
     pub user: String,
     /// The servers that should have a file on the hub (`expect=` lines); MISSING when not.
     pub expect: BTreeSet<String>,
+    /// The same for the desktops (`desktop_user=`, `expect_desktop=`), where one without a file is no
+    /// problem. Only with an account for them; without it the client asks for no desktops.
+    pub desktops: Option<Box<Config>>,
 }
 
 /// The config key of a server that should be there.
@@ -72,6 +76,8 @@ pub struct Paths {
     pub known_hosts: PathBuf,
     pub cache: PathBuf,
     pub log: PathBuf,
+    /// Whose copies are in `cache`.
+    pub side: Side,
 }
 
 impl Paths {
@@ -86,7 +92,14 @@ impl Paths {
             known_hosts: conf.join("known_hosts"),
             cache,
             log: state.join("problems.log"),
+            side: Side::Servers,
         }
+    }
+
+    /// The same for the desktops: the copies, and all that is noted about them, have a folder of their
+    /// own in the cache. The lock and the log are the servers' too.
+    pub fn of_desktops(&self) -> Self {
+        Self { cache: self.cache.join(Side::Desktops.in_cache()), side: Side::Desktops, ..self.clone() }
     }
 }
 
@@ -174,23 +187,32 @@ impl Warning {
         }
     }
 
-    /// The HUB problem's detail.
-    pub fn detail(&self) -> String {
+    /// The HUB problem's detail, for a fetch of these machines.
+    pub fn detail(&self, side: Side) -> String {
+        let (machine, cache) = (side.machine(), side.in_cache());
         match self {
-            Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; servers already known go first)"),
+            Self::LeftOut(n) => format!("{n} not copied (over {MAX_SERVERS} files; {machine}s already known go first)"),
+            Self::ListingCut if side == Side::Desktops => {
+                "too many files in the desktops' folder to list them all".to_string()
+            }
             Self::ListingCut => "too many files in the folder to list them all".to_string(),
             Self::Unfinished { missing, of } => {
-                let servers = if *of == 1 { "server" } else { "servers" };
-                format!("fetch did not finish: {missing} of {of} {servers} not copied")
+                let s = if *of == 1 { "" } else { "s" };
+                format!("fetch did not finish: {missing} of {of} {machine}{s} not copied")
+            }
+            Self::ClockUnknown if side == Side::Desktops => {
+                "its clock can't be read in the desktops' folder; their ages use this computer's clock".to_string()
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
             Self::NoTimes(name) => {
-                format!("old reports may look new: {name} in this computer's stix cache is a folder; move it away")
+                format!(
+                    "old reports may look new: {cache}{name} in this computer's stix cache is a folder; move it away"
+                )
             }
             Self::NoRecord { server, record, more } => {
                 let others = if *more > 0 { format!(" (and {more} more)") } else { String::new() };
                 format!(
-                    "problems of {server} may not show: {record} in this computer's stix cache is a folder; \
+                    "problems of {server} may not show: {cache}{record} in this computer's stix cache is a folder; \
                      move it away{others}"
                 )
             }
@@ -214,27 +236,31 @@ pub struct Fetched {
     pub warnings: Vec<Warning>,
 }
 
-/// Parses `~/.config/stix/config` (`hub=`, optional `user=` and `expect=`). The lines about desktops
-/// are checked too, but nothing here shows desktops yet.
+/// Parses `~/.config/stix/config` (`hub=`, and optional `user=`, `expect=`, `desktop_user=` and
+/// `expect_desktop=`).
 ///
 /// # Errors
 /// [`ErrorKind::BadInput`] for a missing or invalid hub, a bad user, or a stray line.
 pub fn parse_config(text: &str) -> Result<Config> {
     let mut hub = None;
     let mut user = "vitals".to_string();
-    let mut expect = BTreeSet::new();
+    let (mut expect, mut expect_desktops) = (BTreeSet::new(), BTreeSet::new());
+    let mut desktop_user = None;
     config_lines(text, |_, line| {
         match line {
             ConfigLine::Hub(v) => hub = Some(setup::validate_host(v)?.to_string()),
             ConfigLine::User(v) => user = setup::validate_user(v)?.to_string(),
             ConfigLine::Expect(name) => _ = expect.insert(name.to_string()),
-            ConfigLine::DesktopUser(v) => _ = setup::validate_user(v)?,
-            ConfigLine::ExpectDesktop | ConfigLine::Comment => {}
+            ConfigLine::DesktopUser(v) => desktop_user = Some(setup::validate_user(v)?.to_string()),
+            ConfigLine::ExpectDesktop(name) => _ = expect_desktops.insert(name.to_string()),
+            ConfigLine::Comment => {}
         }
         Ok(())
     })?;
     let hub = hub.ok_or_else(|| Error::new(ErrorKind::BadInput, "config has no hub= line"))?;
-    Ok(Config { hub, user, expect })
+    let of_desktops = |user| Box::new(Config { hub: hub.clone(), user, expect: expect_desktops, desktops: None });
+    let desktops = desktop_user.map(of_desktops);
+    Ok(Config { hub, user, expect, desktops })
 }
 
 /// One line of the config; an address or a user not checked yet.
@@ -244,7 +270,7 @@ pub enum ConfigLine<'a> {
     Expect(&'a str),
     /// The hub's account for the desktops.
     DesktopUser(&'a str),
-    ExpectDesktop,
+    ExpectDesktop(&'a str),
     Comment,
 }
 
@@ -262,7 +288,7 @@ pub fn config_lines<'a>(text: &'a str, mut take: impl FnMut(&'a str, ConfigLine<
             Some(("desktop_user", v)) => Ok(ConfigLine::DesktopUser(v)),
             Some((key, v)) if key.trim() == EXPECT => expected(EXPECT, key, v).map(ConfigLine::Expect),
             Some((key, v)) if key.trim() == EXPECT_DESKTOP => {
-                expected(EXPECT_DESKTOP, key, v).map(|_| ConfigLine::ExpectDesktop)
+                expected(EXPECT_DESKTOP, key, v).map(ConfigLine::ExpectDesktop)
             }
             _ => Err(Error::new(ErrorKind::BadInput, format!("unexpected line in config: {}", quoted(line)))),
         };
@@ -313,20 +339,14 @@ pub fn load_config(paths: &Paths) -> Result<Config> {
 ///
 /// # Errors
 /// Only for local file problems; an unreachable hub is reported in
-/// [`Fetched::hub_error`] with the last good cache. The copying ends within `limit`; before it,
+/// [`Fetched::hub_error`] with the last good cache. The copying ends within the time; before it,
 /// `copies_read` is told that the copies in the cache are read.
-pub fn refresh(
-    cfg: &Config,
-    paths: &Paths,
-    now: SystemTime,
-    limit: Duration,
-    copies_read: &dyn Fn(),
-) -> Result<Fetched> {
+pub fn refresh(cfg: &Config, paths: &Paths, now: SystemTime, time: Time, copies_read: &dyn Fn()) -> Result<Fetched> {
     private::dir(&paths.cache)?;
     let incoming = download_folder(&paths.cache)?;
     let known = known_servers(&paths.cache)?;
     copies_read();
-    let taken = pull(cfg, paths, &incoming, limit, &known).and_then(|p| take_in(p, paths, &incoming, now));
+    let taken = pull_in(time, cfg, paths, &incoming, &known).and_then(|p| take_in(p, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
     let fetched = taken?;
@@ -334,9 +354,20 @@ pub fn refresh(
     Ok(fetched)
 }
 
-/// A server's newest file that can be read.
+/// How long the copying may take, or why the hub isn't to be asked at all.
+pub type Time = std::result::Result<Duration, HubError>;
+
+fn pull_in(time: Time, cfg: &Config, paths: &Paths, incoming: &Path, known: &Known) -> Result<Pulled> {
+    match time {
+        Ok(limit) => pull(cfg, paths, incoming, limit, known),
+        Err(why) => Ok(Pulled::Failed(why)),
+    }
+}
+
+/// A machine's newest file that can be read.
 #[derive(Debug, Clone)]
 pub struct Report {
+    pub side: Side,
     pub name: String,
     pub vitals: Vitals,
     /// When it was sent, by this client's clock, in epoch seconds.
@@ -350,14 +381,42 @@ pub struct Report {
 /// unreachable, and then the reason comes too.
 ///
 /// # Errors
-/// Local file problems, or another stix that hangs.
-pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<(Vec<Report>, Option<HubError>)> {
+/// Local file problems, or another stix that hangs. Those about the desktops' copies only say why
+/// there are none of them.
+pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<Reports> {
     let _lock = lock(paths, limits, &|_| ())?;
+    let began = Instant::now();
+    let (mut reports, hub_error) = reports_of(cfg, paths, Ok(limits.copying))?;
+    let desktops = cfg.desktops.as_deref();
+    let desktops = desktops.map(|own| reports_of(own, &paths.of_desktops(), limits.left(began, hub_error.as_ref())));
+    let desktops_error = match desktops {
+        None => None,
+        Some(Ok((more, why))) => {
+            reports.extend(more);
+            why.map(|why| why.reason().to_string())
+        }
+        Some(Err(e)) => Some(e.to_string()),
+    };
+    Ok(Reports { reports, hub_error, desktops_error })
+}
+
+/// What [`reports`] gives: the servers' first, then the desktops'.
+pub struct Reports {
+    pub reports: Vec<Report>,
+    /// Why nothing came from the hub's folder for the servers.
+    pub hub_error: Option<HubError>,
+    /// Why nothing came for the desktops.
+    pub desktops_error: Option<String>,
+}
+
+/// The newest reports of one side.
+fn reports_of(cfg: &Config, paths: &Paths, time: Time) -> Result<(Vec<Report>, Option<HubError>)> {
+    private::dir(&paths.cache)?;
     let incoming = download_folder(&paths.cache)?;
     let now = SystemTime::now();
     let found = known_servers(&paths.cache)
-        .and_then(|known| pull(cfg, paths, &incoming, limits.copying, &known))
-        .and_then(|pulled| newest(pulled, &paths.cache, &incoming, now));
+        .and_then(|known| pull_in(time, cfg, paths, &incoming, &known))
+        .and_then(|pulled| newest(pulled, paths, &incoming, now));
     // Whatever happened, nothing downloaded stays behind.
     let cleared = clear_folder(&incoming);
     let found = found?;
@@ -366,7 +425,8 @@ pub fn reports(cfg: &Config, paths: &Paths, limits: &Limits) -> Result<(Vec<Repo
 }
 
 /// What [`pull`] got, and the cached copy of what it didn't get. Reads only.
-fn newest(pulled: Pulled, cache: &Path, incoming: &Path, now: SystemTime) -> Result<(Vec<Report>, Option<HubError>)> {
+fn newest(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) -> Result<(Vec<Report>, Option<HubError>)> {
+    let cache = &paths.cache;
     let (names, offset, hub_error) = match pulled {
         Pulled::Listed { plan, hub_now, .. } => {
             (plan.listed(), hub_now.map_or(0, |h| clock::epoch(h.0) - clock::epoch(now)), None)
@@ -379,7 +439,7 @@ fn newest(pulled: Pulled, cache: &Path, incoming: &Path, now: SystemTime) -> Res
             Some((read_vitals(&path).ok()?, modified(&path).ok()?))
         };
         let (vitals, written) = file(incoming).or_else(|| file(cache))?;
-        Some(Report { name, vitals, sent: clock::epoch(written) - offset })
+        Some(Report { side: paths.side, name, vitals, sent: clock::epoch(written) - offset })
     };
     Ok((names.into_iter().filter_map(read).collect(), hub_error))
 }
@@ -428,7 +488,7 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     let known: BTreeSet<String> = servers.iter().map(|s| s.name.clone()).collect();
     let blocked = |n: &&String| copy_blocked(&paths.cache, n) && !known.contains(*n);
     let blocked: BTreeSet<&String> = listed.iter().flatten().filter(blocked).collect();
-    servers.extend(blocked.iter().map(|name| without_copy(name)));
+    servers.extend(blocked.iter().map(|name| without_copy(name, paths.side)));
     servers.sort_by(|a, b| a.name.cmp(&b.name));
     for s in &mut servers {
         let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
@@ -453,14 +513,17 @@ pub fn copy_blocked(cache: &Path, name: &str) -> bool {
 }
 
 /// A server that [`copy_blocked`] keeps stix from knowing.
-fn without_copy(name: &str) -> Cached {
+fn without_copy(name: &str, side: Side) -> Cached {
     Cached {
         name: name.to_string(),
         vitals: None,
         age: Duration::ZERO,
         ahead: Duration::ZERO,
         future: None,
-        unreadable: Some(format!("{name}{SUFFIX} in this computer's stix cache is a folder; move it away")),
+        unreadable: Some(format!(
+            "{}{name}{SUFFIX} in this computer's stix cache is a folder; move it away",
+            side.in_cache()
+        )),
         broken_ago: None,
         duplicate: None,
         left_out: false,
@@ -525,6 +588,19 @@ impl Limits {
     /// can take, after its limit, a [`cmd::GRACE`] for what it left behind and one for the kill.
     pub const fn longest_hold(&self) -> Duration {
         self.copying.saturating_add(cmd::GRACE.saturating_mul(2 * 2))
+    }
+
+    /// What the servers' part of a check that began then has left of the time for the desktops. Both
+    /// parts together take no longer than [`Limits::longest_hold`], which was there first: the desktops
+    /// get what their own two runs may need after the limit less.
+    pub fn left(&self, began: Instant, servers: Option<&HubError>) -> Time {
+        if let Some(why @ HubError::Unreachable(_)) = servers {
+            return Err(why.clone()); // It is the same hub.
+        }
+        match self.copying.saturating_sub(began.elapsed()).saturating_sub(cmd::GRACE * 2 * 2) {
+            Duration::ZERO => Err(HubError::FolderUnreadable("the servers took all the time of this check".into())),
+            left => Ok(left),
+        }
     }
 
     /// How long one check may hold the lock before the others say that it hangs. A slow link must
@@ -1142,7 +1218,7 @@ pub mod tests {
     fn config_parsing() {
         assert_eq!(
             parse_config("hub=10.77.0.1\nuser=vitals\n").unwrap(),
-            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new() }
+            Config { hub: "10.77.0.1".into(), user: "vitals".into(), expect: BTreeSet::new(), desktops: None }
         );
         assert_eq!(parse_config("# c\nhub=hub.lan\n").unwrap().user, "vitals");
         assert!(parse_config("user=vitals\n").is_err());
@@ -1170,6 +1246,12 @@ pub mod tests {
             let why = expect(&format!("expect={bad}\n")).unwrap_err().to_string();
             assert!(why.contains("is not a server name"), "{bad}: {why}");
         }
+        let desktops = |text: &str| parse_config(&format!("hub=a\n{text}")).unwrap().desktops;
+        let read = desktops("expect_desktop=pc1\ndesktop_user=people\nexpect=web01\n").unwrap();
+        assert_eq!((read.hub.as_str(), read.user.as_str()), ("a", "people"));
+        assert_eq!(read.expect.iter().collect::<Vec<_>>(), ["pc1"]);
+        assert!(read.desktops.is_none());
+        assert!(desktops("expect_desktop=pc1\n").is_none(), "nothing is read without an account");
         // The desktops' lines are checked alike, and are no servers.
         assert!(expect("desktop_user=vitals-desktops\nexpect_desktop=pc1\n").unwrap().is_empty());
         for (bad, says) in [
@@ -1394,7 +1476,7 @@ pub mod tests {
         assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
         assert_eq!(told.take(), [true, false]);
         match check {
-            Ok(c) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
+            Ok((c, _)) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
             Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
         }
         ends.join().unwrap();
@@ -1814,8 +1896,9 @@ pub mod tests {
             not_reached: vec!["late".into()],
             ..Plan::default()
         };
+        let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
         let minutes = |pulled| {
-            let (found, error) = newest(pulled, &d, &inc, now).unwrap();
+            let (found, error) = newest(pulled, &paths, &inc, now).unwrap();
             let age = |f: &Report| (f.name.clone(), (clock::epoch(now) - f.sent + 30).div_euclid(60));
             (found.iter().map(age).collect::<Vec<_>>(), error.is_some())
         };
@@ -1843,7 +1926,7 @@ pub mod tests {
         // Not an address ssh can use, so sftp fails without touching the network.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
         // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(refresh(&cfg, &paths, SystemTime::now(), Duration::from_secs(20), &|| ())
+        assert!(refresh(&cfg, &paths, SystemTime::now(), Ok(Duration::from_secs(20)), &|| ())
             .map_or(true, |f| f.hub_error.is_some()));
         assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
         fs::remove_dir_all(&d).unwrap();
