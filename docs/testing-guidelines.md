@@ -47,7 +47,9 @@ rule gets a fixture, or a test that edits one, never a hand-written file from sc
 ## 4. The testbed
 
 Four Ubuntu 26.04 VMs on one VM host: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
-(.2), `silly_server2` (.3) and `silly_client` (.4), with clean backups to reset from. A test
+(.2), `silly_server2` (.3) and `silly_client` (.4). They have clean backups, but hold another project's data:
+they are restored only with the owner's explicit yes for that run, and a round otherwise upgrades
+stix in place and puts the installed stable version back (`docs/test-bot.md`). A test
 bot runs the steps in `docs/test-bot.md` against a named commit and writes a report, which goes
 to the `odofad/test-evidence` repo. Each failed step becomes a Forgejo issue
 (`CONTRIBUTING.md`).

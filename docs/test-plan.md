@@ -16,7 +16,7 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 
 ## Machines: the Silly-VM testbed
 
-Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup, so every test run starts from the same state. Access details for that host are in the testbed notes, kept outside this public repo.
+Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup. **The VMs are not restored from it as a matter of course:** they hold another project's data, so a restore happens only with the owner's explicit yes for that run (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
 |---|---|---|---|---|---|---|
@@ -42,6 +42,8 @@ Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, an
 ## Phase gates
 
 Each gate lists the test IDs that must pass. IDs are stable; reports refer to them.
+
+**Named exception** (accepted by the designer). Two things need a VM that holds nothing else: the steps that need a clean machine (the first setup of a hub, node, client or desktop: P3-03, P3-07, P3-08, P3-09, the fresh-install parts of P3-02 and of the package checks, and phase 2) and MU-17's DISK line on a really full root disk. Where they can't be run, the report records them as **not run, accepted by the designer, needs a VM that holds nothing else**, and they don't hold the release gate. The exception ends when such a VM exists.
 
 ### Phase 1 · Collector and file contract
 
@@ -208,7 +210,7 @@ command again; nothing from a file or an argument is executed.
 | MU-14 | Command line under strain | every command with `| head -0`, `> /dev/full` and `< /dev/null`; and odd arguments: `stix status extra`, `stix --version --help`, `stix setup node --hub` (no value), `--hub=` (empty), a 10 000-character argument, non-ASCII text: no crash, a clear line, the documented exit code |
 | MU-15 | Dashboard under strain | in tmux: resized 150x42 → 100x30 → 120x36 while running; 200 key presses as fast as tmux sends them; WireGuard down on the hub for two checks and back: the screen follows each size, shows HUB and then clears it, never freezes, and `q` quits |
 | MU-16 | A node renamed without new setup | `hostnamectl set-hostname` on a node, no setup: a new server appears under the new name if its key still works, the old name goes OFFLINE; the help's "Rename a server" steps then leave one entry |
-| MU-17 | The hub's disk full | **Filling the root disk: run only on a VM that holds nothing else, or with the owner's yes. Not on the current testbed VMs while they hold the other project's data** ("How to run MU-17", below). On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
+| MU-17 | The hub's disk full | **Filling a real disk: run only on a VM that holds nothing else, or with the owner's yes. Not on the current testbed VMs while they hold the other project's data.** The small file system of "How to run MU-17", below, may run on them; it passes only if it is removed afterwards. On the hub, fill the root disk with `fallocate` until nothing is free: `sudo /usr/lib/stix/collect_vitals.sh` prints exactly one line, `collect_vitals: can't write …: disk full`, rc 1, and no `printf: write error`; with under 10 % free but room to write, the hub shows DISK for itself; after the file is deleted, everything recovers within one cycle. (A hub that filled before its last report shows STALE, not DISK: a known limit) |
 | MU-18 | The client's clock wrong | on the client, clock 2 hours ahead, then 2 hours behind: every server keeps its real state, and one line `CLOCK <client>  this client's clock is 120 min ahead of/behind the hub's` appears; after the clock is put right it resolves |
 
 | MU-19 | One odd entry on the hub (audit A-S2) | `sudo install -d -o vitals -g vitals /var/server-status/files/zz.vitals` and a server file set to mode 000: clients still show every other server as before, plus UNREADABLE for those two after two checks; never HUB. With the hub's own file as the server file, the dashboard says `✖ unreadable`, and not `fresh`, for it in the Servers pane and the Hub box while its last good report is under 35 minutes old |
@@ -220,7 +222,7 @@ command again; nothing from a file or an argument is executed.
 | MU-25 | SFTP restrictions (audit A-S2) | with a node key over `sftp -b -`: `rm`, `mkdir`, `symlink`, `chmod` and `rename` in `/files` are all refused. The node's own delivery prints no "fsetstat" line, and **a shorter file replaces a longer one**: with scp as the node's key, upload 5,000 bytes, then 1,000 bytes, to `/files/mu25.vitals`; the hub's copy is exactly 1,000 bytes and matches (then delete it as root) |
 | MU-26 | Quick runs are not 20 minutes | on silly_server1, load above 2 × cores (`stress-ng --cpu` or busy loops), then run the collector three times within a minute: no CPU line on the client. Keep the load up through three cron runs (about 20 minutes): `CPU  sillyserver1  load N on 1 core` appears, and only the dashboard says since when (`HH:MM` or `<HH:MM` under SINCE); stop the load: it clears on the next report |
 
-**How to run MU-17.** Preferred: fill a small file system mounted at the folders the collector writes, and leave the root disk alone. On the hub:
+**How to run MU-17.** Preferred: fill a small file system mounted at the folders the collector writes, and leave the root disk alone. This may run on the testbed VMs. On the hub:
 
 ```
 sudo systemctl stop cron
@@ -239,13 +241,22 @@ sudo rm /mnt/mu17/fill && sudo systemctl start cron
 sudo systemctl stop cron && sudo umount $DIR && sudo rm -r /mnt/mu17/copy
 ```
 
-Afterwards: `sudo umount /mnt/mu17`, `sudo rmdir /mnt/mu17`, `sudo rm /root/mu17.img`, `sudo systemctl start cron`.
+**Remove it afterwards, also when a step failed** (`umount` of a folder that isn't mounted only says so):
+
+```
+sudo systemctl stop cron
+sudo umount /var/lib/stix; sudo umount /var/server-status
+sudo umount /mnt/mu17 && sudo rmdir /mnt/mu17 && sudo rm /root/mu17.img
+sudo systemctl start cron
+```
+
+It passes only if, after that, `for d in /var/lib/stix /var/server-status /mnt/mu17; do findmnt "$d"; done` prints nothing, `/mnt/mu17` and `/root/mu17.img` are gone, cron is running, and one collector run exits 0 and prints nothing.
 
 - The line names `/var/lib/stix/out.…` in the first round and `/var/server-status/.HOST.tmp` in the second (`HOST` is the hub's name). Each round: one line, `disk full`, rc 1, no `printf: write error`.
 - Mount over `/var/server-status`, not over `files/`: a report is first written beside `files/` and then moved in. `cp -a` onto a subfolder keeps the owners and modes sshd needs (`root:vitals` 750 on the folder, `vitals:vitals` 750 on `files/`); check them with `stat -c '%U:%G %a'`. The root of a new file system has neither, so don't mount it there directly.
 - What this misses: the hub's DISK line, which only reads `/` and `/home`, and whatever else a full root disk breaks outside these two folders (the journal, cron, sshd logins). Reports that nodes deliver during the second round are gone at the unmount; the next cycle brings new ones.
 
-Where the root disk isn't filled, the report lists that part (the DISK line, and everything else if the small file system wasn't used either) as **not run**, with the reason: it fills the hub's root disk, and the VM holds another project's data.
+Where the root disk isn't filled, the report records the hub's DISK line as **not run, accepted by the designer, needs a VM that holds nothing else** ("Named exception"). If the small file system wasn't run either, the rest of MU-17 is not run and not covered by the exception.
 
 **Gate:** every MU test passes, or its failure is fixed and passes in a retest.
 
