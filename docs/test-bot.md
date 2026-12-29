@@ -22,7 +22,7 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `silly_2610`" says what may be done there), or needs a password you were not given.
-9. **On the VM host, touch only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. The console of `silly_2610` may be used for the steps that need it. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+9. **On the VM host, touch only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
@@ -128,7 +128,7 @@ The only VM on which these may run. It has no backup, so each step says how to u
 2. **Then the first-time setups.**
 3. **Then a throwaway hub,** and on it, last of all, the full disk.
 
-**Console.** AD-07 and the full disk need a working console login: open `virsh -c qemu:///system console silly_2610` from the VM host and check that you can log in there. Only check: **nobody sets or changes a password on this VM for it.** Without a working login, don't run those two; report them as **not run**, with that reason. The first-time setups and the throwaway hub run without it, except 3.5, which breaks `sshd`'s settings for a moment.
+**Safety net.** AD-07 and the full disk run on `silly_2610` only. Each sets a timer that undoes the risky part by itself ten minutes later, before that part starts, from a root session that stays open. If the timer can't be set, don't run the step: report it as **not run, accepted by the designer, the safety net couldn't be set**.
 
 Check that `hostname -s` says `silly2610` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
 
@@ -161,23 +161,30 @@ sudo rm -rf /var/server-status /var/desktop-status
 - DK-25 (K.23).
 - P3-09 (3.9), as `ubuntu`, which needs the same kind of key.
 
-**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; 3.5 only with a working console login) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
+**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; on 3.5, keep the session open as it says) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
 
-**The full disk (MU-17), last.** On the throwaway hub, and only with a working console login, which you keep open: a login over SSH may fail while the disk is full. Without one, report it as **not run**, with that reason; the small file system of "How to run MU-17" needs no console. First leave a little room:
-
-```bash
-A=$(df --output=avail -B1 / | tail -n 1); sudo fallocate -l $((A - 300000000)) /var/tmp/stixtest-fill.0; df -P /
-sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; stix status; echo "rc=$?"
-```
-
-`df` shows 90 % or more and `stix status` lists `DISK  silly2610  root disk N% full`. Then fill the rest and run the collector:
+**The full disk (MU-17), last: on `silly_2610` only,** on the throwaway hub. Do all of it in one root session (`sudo -i`) and keep it open until the timer is cancelled: a new login may fail while the disk is full. First set the safety net, which removes the fill file ten minutes later, even on a full disk:
 
 ```bash
-sudo sh -c 'n=0; for s in 1GiB 100MiB 10MiB 1MiB 4KiB; do while n=$((n+1)) && fallocate -l $s /var/tmp/stixtest-fill.$n 2>/dev/null; do :; done; done'
-sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+systemd-run --unit=stixtest-unfill --on-active=10min /usr/bin/rm -f /var/tmp/stixtest-fill
+systemctl is-active stixtest-unfill.timer      # must say active; if not, don't fill
 ```
 
-Pass as MU-17 says. **Undo at once, also after a failure:** `sudo rm -f /var/tmp/stixtest-fill.*; sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; stix status` (`rc=0`, no DISK line).
+Then leave a little room:
+
+```bash
+A=$(df --output=avail -B1 / | tail -n 1); fallocate -l $((A - 300000000)) /var/tmp/stixtest-fill; df -P /
+/usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo -u ubuntu -H stix status; echo "rc=$?"
+```
+
+`df` shows 90 % or more and `stix status` lists `DISK  silly2610  root disk N% full`. Then fill the rest, into the same file, and run the collector:
+
+```bash
+dd if=/dev/zero of=/var/tmp/stixtest-fill bs=1M oflag=append conv=notrunc      # ends "No space left on device"
+/usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+```
+
+Pass as MU-17 says. **Undo at once, also after a failure:** `rm -f /var/tmp/stixtest-fill; systemctl stop stixtest-unfill.timer; /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo -u ubuntu -H stix status` (`rc=0`, no DISK line). If the timer fired before you had finished, the file is gone: start again from the safety net.
 
 **Put `silly_2610` back.** Remove stix completely, the hub part too. Then, where it had the package:
 
@@ -938,23 +945,36 @@ Pass when both last lines start `20000 calls: hung 0, wrong 0`. Record the `slow
 
 #### D.7 · AD-07 · A `/home` disk fills up (`silly_2610`)
 
-> **On `silly_2610` only**, never on the four 26.04 VMs: a disk mounted over `/home` hides every user's home and ssh keys. Before the first command, open its console from the VM host and log in there ("Destructive steps on `silly_2610`"): while it is mounted, that may be the only way in. If you can't, don't run the step and report it as **not run**, with that reason. `silly_2610` is a node of `silly_hub` for it.
+> **On `silly_2610` only**, never on the four 26.04 VMs: a disk mounted over `/home` hides every user's home and ssh keys. `silly_2610` is a node of `silly_hub` for it.
 
-The disk is a file, mounted over `/home`. Your key is copied first, or no new login would work while it is mounted. Run each block in one session. `/etc/fstab` stays as it is, so a restart (`sudo reboot`, from the console if need be) undoes the mount.
+The disk is a file, mounted over `/home`. Your key is copied first, so that new logins still work while it is mounted. Do all of it on `silly_2610` in one root session (`sudo -i`), and keep it open until the timer is cancelled. `/etc/fstab` stays as it is, so a restart undoes the mount too.
 
 ```bash
 cd /; I=/var/tmp/stixtest-home.img; M=$(mktemp -d)
+deliver() { /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
 truncate -s 256M $I && mkfs.ext4 -q -m 0 $I
-sudo mount -o loop $I "$M" && (cd /home && sudo cp -a --parents ubuntu/.ssh "$M") && sudo umount "$M"; rmdir "$M"
-sudo mount -o loop $I /home
+mount -o loop $I "$M" && (cd /home && cp -a --parents ubuntu/.ssh "$M") && umount "$M"; rmdir "$M"
+```
+
+Set the safety net before mounting: it unmounts `/home` ten minutes later, also while something holds a file there.
+
+```bash
+systemd-run --unit=stixtest-umount --on-active=10min /usr/bin/umount -l /home
+systemctl is-active stixtest-umount.timer      # must say active; if not, don't mount: rm $I and stop
+```
+
+If the timer can't be set, report the step as **not run, accepted by the designer, the safety net couldn't be set**. Else:
+
+```bash
+mount -o loop $I /home
 deliver; df -P /home
 ```
 
-On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/silly2610.vitals`. On `silly_client`: `st`. Then on `silly_2610`: `sudo fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `sudo rm /home/stixtest-fill; deliver`, and `st; plog`.
+On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/silly2610.vitals`. On `silly_client`: `st`. Then on `silly_2610`: `mountpoint -q /home && fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `rm /home/stixtest-fill; deliver`, and `st; plog`.
 
 Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  silly2610  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
 
-**Put back:** `cd /; sudo umount /home && rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. The old contents are there again and the file has no `home_pct` line.
+**Put back:** `cd /; umount /home; systemctl stop stixtest-umount.timer; rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. If `umount` says busy, `umount -l /home`. The old contents are there again and the file has no `home_pct` line. If the timer fired before you had finished, `/home` is unmounted already: remove the image and run the step again.
 
 #### D.8 · AD-08 · No `/home` disk (`silly_server1`)
 
@@ -2211,4 +2231,4 @@ Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 <users, folders, files, keys, config changes still in place on each VM; the next run finds them there>
 ```
 
-Mark a test **PASS**, **FAIL**, **SKIP** (with the reason, e.g. "no ZFS on this machine") or **PENDING** (phase 3's soak, until it ends). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional. What is **not run** under the named exception (`docs/test-plan.md`) is written with exactly those words and does not hold the gate.
+Mark a test **PASS**, **FAIL**, **SKIP** (with the reason, e.g. "no ZFS on this machine") or **PENDING** (phase 3's soak, until it ends). The phase gate passes only when every test is PASS on both machines; SKIP counts as not passed unless the test plan marks the test optional. What is **not run** under the named exception (`docs/test-plan.md`) is written with exactly those words and does not hold the gate, and so is AD-07 or the full disk where the safety net couldn't be set.
