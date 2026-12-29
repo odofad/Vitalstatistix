@@ -41,8 +41,8 @@ check "one_line joins scp errors" "scp: Connection closed; Host key verification
 check "one_line single line unchanged" "timed out after 60 s" "$(one_line 'timed out after 60 s')"
 # scp -q would also hide ssh's own reason for a failure.
 check "deliver keeps ssh's error text (no scp -q)" 0 "$(grep -c 'scp -q' "$here/../scripts/collect_vitals.sh")"
-check "one_line keeps ssh reason" "ssh: connect to host 10.77.0.250 port 22: No route to host; scp: Connection closed" \
-  "$(one_line "$(printf 'ssh: connect to host 10.77.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
+check "one_line keeps ssh reason" "ssh: connect to host 10.0.0.250 port 22: No route to host; scp: Connection closed" \
+  "$(one_line "$(printf 'ssh: connect to host 10.0.0.250 port 22: No route to host\r\nscp: Connection closed\n')")"
 banner=$(for _ in $(seq 40); do echo '@ WARNING @'; done; echo 'Host key verification failed.'; echo 'scp: Connection closed')
 check "one_line keeps the end of a long banner" "Host key verification failed.; scp: Connection closed" \
   "$(one_line "$banner" | grep -o 'Host key.*')"
@@ -901,9 +901,9 @@ for text in "${no_verdict[@]}"; do
   check "smart: one never gave a verdict: $text" "healthy, kept healthy, noted " "$(one_smart)"
   odd_drives "$good" "$good"; probe smart > /dev/null
   odd_drives "$good" "$text"
-  check "smart: one gives no verdict any more: $text" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+  check "smart: one gives no verdict any more: $text" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
   odd_drives "$fails" "$text"
-  check "smart: and the other one fails: $text" "warning, kept healthy, noted " "$(one_smart)"
+  check "smart: and the other one fails: $text" "warning, kept no, noted " "$(one_smart)"
 done
 for text in "${no_smart[@]}"; do
   odd_drives "$good" "$text" first
@@ -939,7 +939,7 @@ check "smart: one warns and one fails" "warning, kept warning, noted " "$(warned
 odd_drives "$good" "$hot"
 check "smart: it only warns now" "$one, kept $one, noted " "$(warned)"
 odd_drives "$lost" "$hot"
-check "smart: one warns and one is lost" "unknown, kept $one, noted smart:smartctl" "$(warned)"
+check "smart: one warns and one is lost" "unknown, kept no, noted smart:smartctl" "$(warned)"
 odd_drives "$good" "$good"
 check "smart: all is well again" "healthy, kept healthy, noted " "$(warned)"
 # The result of an older stix, which didn't note the drives, doesn't keep them from being asked.
@@ -959,7 +959,7 @@ ln -sfn ../../sdb "$hang/links/ata-ONE"; ln -sfn ../../sda "$hang/links/ata-TWO"
 odd_drives "$lost" "$good"
 check "smart: they have changed names" "healthy, kept healthy, noted " "$(one_smart)"
 odd_drives "$good" "$lost"
-check "smart: and the one that told is lost" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+check "smart: and the one that told is lost" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
 # Gone: its error is no matter any more, but it is remembered for 30 days, in case it comes back.
 stub smartctl "case \"\$*\" in --scan) echo '/dev/sda -d scsi' ;; *) echo '$good' ;; esac"
 gone_for() { printf 'round\t9\t2026-01-01\n1\t5\t%s\tok\tata-ONE\n1\t-\t0\tok\tata-TWO\n' "$1" > "$hang/answered.smart"; }
@@ -975,9 +975,9 @@ check "smart: gone for 29 days" "healthy, kept healthy, noted " "$(again)"
 check "smart: counted" 29 "$(days_gone)"
 cp "$hang/smartctl" "$hang/one_drive"; mv "$hang/link" "$hang/links/ata-ONE"
 odd_drives "$good" "$lost"
-check "smart: it comes back unreadable" "unknown, kept healthy, noted smart:smartctl" "$(one_smart)"
+check "smart: it comes back unreadable" "unknown, kept no, noted smart:smartctl" "$(one_smart)"
 check "smart: and is there again" "- ok ata-ONE,- ok ata-TWO" "$(drives_noted)"
-check "smart: it still counts the next time" "unknown, kept healthy, noted smart:smartctl" "$(again)"
+check "smart: it still counts the next time" "unknown, kept no, noted smart:smartctl" "$(again)"
 mv "$hang/links/ata-ONE" "$hang/link"; cp "$hang/one_drive" "$hang/smartctl"
 gone_for 30
 check "smart: gone for 31 days" "healthy, kept healthy, noted " "$(again)"
@@ -1169,7 +1169,8 @@ forget_here() (
   PATH="$hang:$PATH" PROBE_SECONDS=20 DRIVE_LINKS="$hang/links" STATE_DIR="$hang" LOCK_FILE="$hang/lock" FORGET_WAIT_SECONDS=1
   forget_drives
 )
-forget() { forget_here 2>&1 | paste -sd'|'; }
+asking="Asking the drives. That can take a minute or more."
+forget() { forget_here 2>&1 | grep -vxF "$asking" | paste -sd'|'; }
 next="The next report says so."
 forgot_one="Forgot 1 failing drive that this machine doesn't see any more.|$next"
 forgot_it="Forgot that a drive was failing of which no name was noted.|$next"
@@ -1219,6 +1220,13 @@ for worse in lost none odd; do
 done
 upgraded warning ONE=ok TWO=fails > /dev/null
 check "forget: after an upgrade, and it is failing" "$nothing|$here_too" "$(forget)"
+check "forget: it says first that it asks the drives" "$asking" "$(forget_here 2>&1 | head -n 1)"
+# The daily check was a moment ago, and what the command finds is worse.
+for before in ok hot; do
+  new_server ONE=ok TWO=$before; disks ONE=lost TWO=fails
+  check "forget: a drive begins to fail, and one is silent: it was $before" "$nothing|$here_too" "$(forget)"
+  check "forget: and the next report says so: it was $before" "warning" "$(now_smart)"
+done
 stub smartctl 'exit 2'
 check "forget: no list of the drives" "collect_vitals: smartctl gives no list of the drives; nothing was forgotten" "$(forget)"
 new_server ONE=ok; check "forget: nothing" "$nothing" "$(forget)"
@@ -1265,7 +1273,7 @@ before=$(state)
 full_disk() { [ "$1" != -f ] || shift; case "$*" in *--output=avail*) printf 'Avail Inodes IFree\n0 9 9\n' ;; *) command df "$@" ;; esac; }
 stub df "$(declare -f full_disk | sed 's/^full_disk ()/full_disk()/; s/command df/exec \/usr\/bin\/df/'); full_disk \"\$@\""
 no_room="collect_vitals: can't write $hang/answered.smart: disk full; nothing was forgotten"
-check "full: forget" "$no_room" "$(full forget_here)"
+check "full: forget" "$no_room" "$(full forget)"
 check "full: forget: all is as before" "$before" "$(state)"
 rm "$hang/df"
 # There is room for the marks and not for the result: a folder in the way of its new file.

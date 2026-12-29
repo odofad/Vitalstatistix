@@ -1292,10 +1292,10 @@ ask_drives() {
   # The result only with its marks: without those of a failing drive, nobody would miss it later.
   those_answered smart "$(printf '%s\n' "${names[@]:2}")" || return 1
   if [ "${names[1]}" = ask ]; then
-    # An older result is over. That a drive was failing stays there, for when the marks are lost.
+    # An older result is over: it goes. That a drive was failing stays there, for when the marks are lost.
     case "$(head -n 2 "$result" 2>/dev/null)" in
       warning|warning$'\ngone '*|warning$'\nunsure '*|warning$'\nask') verdict=$'warning\nask' ;;
-      *) return 0 ;;
+      *) rm -f "$result" 2>/dev/null || true; return 0 ;;
     esac
   fi
   # No older result beside newer marks, where the new one can't be written: then the next run asks again.
@@ -1334,6 +1334,7 @@ forget_drives() {
   exec 9>"$LOCK_FILE"
   flock -w "$FORGET_WAIT_SECONDS" 9 || die "another run is busy; try again in a minute"
   if command -v smartctl >/dev/null 2>&1; then
+    echo "Asking the drives. That can take a minute or more."
     drives=$(list_drives) || die "smartctl gives no list of the drives; nothing was forgotten"
     ask_drives "$(drive_links)" "$drives" "$(drive_marks | sed 's/^/m\t/')" > /dev/null \
       || die "$no_room: $(write_reason "$STATE_DIR"); nothing was forgotten"
@@ -2558,7 +2559,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local uptime_h ips hung failed bans login current history_old history_count ring
+  local uptime_h ips hung failed bans login current history_old history_count ring said
 
   load_config
   case "$STIX_ROLE" in
@@ -2579,7 +2580,7 @@ main() {
   flock -n 9 || exit 0
 
   mkdir -p "$STATE_DIR" 2>/dev/null || die "can't make $STATE_DIR: $(write_reason "${STATE_DIR%/*}")"
-  chmod 700 "$STATE_DIR"
+  said=$(LC_ALL=C chmod 700 "$STATE_DIR" 2>&1) || die "can't write in $STATE_DIR: ${said##*: }"
   # Left by a run that was killed; the lock says that none is busy now.
   # A folder with such a name is no reason to stop.
   # The settings are good, so what `refuse` told of them is over.

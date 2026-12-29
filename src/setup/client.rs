@@ -135,7 +135,7 @@ mod tests {
     fn a_new_address_moves_no_line() {
         for (old, new) in [
             (
-                "# the hub at home, not the one at work\nhub=10.77.0.9\nuser=x\n\n# web\nexpect=web02\n  expect=web01 \n#end",
+                "# the hub at home, not the one at work\nhub=10.0.0.9\nuser=x\n\n# web\nexpect=web02\n  expect=web01 \n#end",
                 "# the hub at home, not the one at work\nhub=10.0.0.1\nuser=vitals\n\n# web\nexpect=web02\n  expect=web01 \n#end",
             ),
             ("expect=a\n\n\tuser=x\t\n#hub=old\n  hub=b  \n", "expect=a\n\n\tuser=vitals\t\n#hub=old\n  hub=10.0.0.1  \n"),
@@ -187,8 +187,8 @@ mod tests {
         const NEW: &str = "hub=new\nuser=vitals\n";
         assert_eq!(kept_in(&path).unwrap(), NEW, "no file yet");
         assert_eq!(kept(b"").unwrap(), NEW);
-        let old = "# mine\nhub=10.77.0.9\nuser=x\n\n# the web servers\nexpect=web02\n  expect=web01.lan \n#end";
-        let new = old.replace("10.77.0.9", "new").replace("user=x", "user=vitals");
+        let old = "# mine\nhub=10.0.0.9\nuser=x\n\n# the web servers\nexpect=web02\n  expect=web01.lan \n#end";
+        let new = old.replace("10.0.0.9", "new").replace("user=x", "user=vitals");
         assert_eq!(kept(old.as_bytes()).unwrap(), new);
         for (text, own) in [(old, true), ("#", true), ("expect=a", true), (NEW, false), ("\n", false), ("", false)] {
             assert_eq!(has_own_lines(text), own, "{text:?}");
