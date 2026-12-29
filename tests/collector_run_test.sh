@@ -165,7 +165,7 @@ hung_in() {
   kill -0 "$run" 2>/dev/null && { echo "run goes on"; kill -KILL -- "-$run"; }
   wait "$run" 2>/dev/null
 }
-for place in "df" "zpool" "systemctl" "journalctl *sudo*" "last" "tr *000"; do
+for place in "stat -f*" "zpool" "systemctl" "journalctl *sudo*" "last" "tr *000"; do
   read -r tool when <<<"$place"
   check "Ctrl-C in $place" $'tool gone\nlock free' "$(hung_in INT "$tool" "$when" 2>/dev/null)"
 done
@@ -184,15 +184,15 @@ check "an old temp file is cleared" "" "$(find "$T/state" -name 'out.*')"
 
 # The state folder is full, and a probe gives no answer: one line, and all is as it was. A limit on the size of
 # files stands in for that, because a really full folder needs root: nothing can be written to any file. So
-# what the run says comes through a pipe, and a stand-in for df tells that there is no room.
+# what the run says comes through a pipe, and a stand-in for `stat -f` tells that there is no room.
 stand_in journalctl 'exit 1'
-stand_in df "case \"\$*\" in *--output=avail*) printf 'Avail Inodes IFree\n0 9 9\n' ;; *) exec $(type -P df) \"\$@\" ;; esac"
+stand_in stat "case \"\$1\" in -f) echo 0 4096 9 9 ;; *) exec $(type -P stat) \"\$@\" ;; esac"
 before=$(cat "$T/state/history" "$file")
 output=$( (trap '' XFSZ; ulimit -f 0; exec timeout -k 5 120 bash "$here/../scripts/collect_vitals.sh") 2>&1); rc=$?
 check "a full disk and a silent probe: one line" "1 collect_vitals: can't write $T/state/out.X: disk full" "$rc $(sed -E 's/out\.[A-Za-z0-9]{6}/out.X/' <<<"$output")"
 check "a full disk: all is as before" "$before" "$(cat "$T/state/history" "$file")"
 check "a full disk: no file is left" "" "$(find "$T/state" -name 'out.*' -o -name '*.tmp')"
-rm "$T/web/journalctl" "$T/web/df"
+rm "$T/web/journalctl" "$T/web/stat"
 said bash "$here/../scripts/collect_vitals.sh"
 check "there is room again" "OK $file" "$(bash "$here/check_vitals.sh" "$file")"
 

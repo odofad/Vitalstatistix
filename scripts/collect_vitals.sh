@@ -87,7 +87,7 @@ PROBE_SECONDS=20
 PROBE_GRACE=2
 # The most a tool may write, in bytes. Far more than any of them has to say.
 OUTPUT_MAX=1000000
-# Every tool the probes run, by the name probes_hung uses for it.
+# Every tool the probes run, by the name probes_hung uses for it. `df` is the reading of a disk (see statfs).
 readonly PROBE_TOOLS="df ip zpool systemctl journalctl nvidia-smi rocm-smi smartctl last zcat apt-check apt-get fail2ban-client"
 # The tools that ran out of time in this run, one name per line, what `no_answer` notes, and what
 # journalctl says of files that it can't read. A file, because the probes run in subshells.
@@ -120,17 +120,23 @@ OUT_FILE=""
 
 die() { echo "collect_vitals: $*" >&2; exit 1; }
 
-# `df --output=avail,itotal,iavail` on stdin -> why a write there failed: "disk full" with
-# under 64 KB left (a vitals file may not fit), or no inodes left on a filesystem that
-# counts them; else "write error".
+# statfs FORMAT FOLDER: what the kernel says of the file system that the folder is on, in `stat -f`'s words. Not
+# by df: that of uutils (Ubuntu 26.10) looks at every mount on the machine, whichever folder it is asked for, so one
+# dead network mount makes it hang. This asks about the one folder. With a time limit, because that can hang too.
+# In reports it is called df, as it always was: clients know it by that name.
+statfs() { TOOL_NAME="df" run stat -f -c "$1" "$2"; }
+
+# "AVAILABLE BLOCKSIZE INODES FREE" on stdin -> why a write there failed: "disk full" with under
+# 64 KB left (a vitals file may not fit), or no inodes left on a filesystem that counts them; else
+# "write error".
 disk_reason() {
-  awk 'NR == 2 { full = ($1 < 64 || ($2 > 0 && $3 == 0)) }
+  awk 'NR == 1 && /^-?[0-9]+ [0-9]+ [0-9]+ [0-9]+$/ { full = ($1 * $2 < 65536 || ($3 > 0 && $4 == 0)) }
        END { print (full ? "disk full" : "write error") }'
 }
 
-# The same for a folder, asking df. With its time limit: a df that hangs must not hold the run
-# and the lock, and then the reason is "write error".
-write_reason() { TOOL_SUBJECT="$1" run df --output=avail,itotal,iavail "$1" | disk_reason || true; }
+# The same for a folder. When the answer hangs, it must not hold the run and the lock, and then the
+# reason is "write error".
+write_reason() { TOOL_SUBJECT="$1" statfs '%a %S %c %d' "$1" | disk_reason || true; }
 
 # The file being written, for on_exit: a write that fails under `set -e` ends the script
 # there, and on_exit turns that into the single error line.
@@ -1154,11 +1160,27 @@ probe_zfs() {
   echo "$out"
 }
 
-# used_pct FOLDER READING: how full its file system is, in percent. TOOL_SUBJECT, so that a df that is stuck
+# "BLOCKS FREE AVAILABLE" on stdin -> the percentage that df shows: what is used, of that and what is left for
+# everyone but root, rounded up. Fails when there is none.
+parse_used() {
+  local total free avail used
+  read -r total free avail || return 1
+  [[ "$total $free $avail" =~ ^[0-9]+\ [0-9]+\ -?[0-9]+$ ]] && [ "${#free}" -le "${#total}" ] || return 1
+  # Less than nothing is left: a negative number, which some versions of stat show as an enormous one.
+  if [[ "$avail" == -* ]] || [ "${#avail}" -gt "${#total}" ]; then avail=0; fi
+  # A hundred times 16 digits still fits in bash's numbers.
+  while [ "${#total}" -gt 16 ]; do total="${total%?}" free="${free%?}" avail="${avail%?}"; done
+  used=$((10#$total - 10#0$free)) avail=$((10#0$avail))
+  [ "$avail" -le "$((10#$total))" ] || avail=0
+  [ "$used" -ge 0 ] && [ "$((used + avail))" -gt 0 ] || return 1
+  echo $(((used * 100 + used + avail - 1) / (used + avail)))
+}
+
+# used_pct FOLDER READING: how full its file system is, in percent. TOOL_SUBJECT, so that an answer that is stuck
 # on /home doesn't keep the root from being asked.
 used_pct() {
   local pct
-  pct=$(TOOL_SUBJECT="${1#/}" run df -P "$1" | awk 'NR == 2 { gsub(/%/, "", $5); print $5 }') || pct=unknown
+  pct=$(TOOL_SUBJECT="${1#/}" statfs '%b %f %a' "$1" | parse_used) || pct=unknown
   [[ "$pct" =~ ^[0-9]+$ ]] || { pct=unknown; no_answer "$2" df; }
   echo "$pct"
 }
@@ -1193,7 +1215,7 @@ home_expected() {
 }
 
 # Nothing when /home has no local file system of its own; `unknown` when it should have a
-# value: df gave none, or it is in fstab and not mounted.
+# value: there was no answer, or it is in fstab and not mounted.
 probe_home_pct() {
   case "$(home_mount 2>/dev/null < "$MOUNTINFO" || true)" in
     own) used_pct /home home_pct ;;
