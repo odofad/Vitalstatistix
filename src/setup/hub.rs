@@ -244,9 +244,13 @@ esac"#,
   # The real one, with these settings.
   [ ! -e "$R/real" ] || exec /usr/sbin/sshd -T -f "$R/real" -C "$3"
   who="${3#user=}"; who="${who%%,*}"
-  awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = tolower($1); print }' "$R/etc/ssh/sshd_config.d/stix.conf"
-  echo 'subsystem sftp /usr/lib/openssh/sftp-server'
-  [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"; [ ! -e "$R/sshd_hangs" ] || sleep 60
+  { awk -v who="$who" '$1 == "Match" { on = $3 == who; next } on { $1 = $1; print }' "$R/etc/ssh/sshd_config.d/stix.conf"
+    printf '%s\n' 'Port 22' 'ListenAddress 0.0.0.0:22' 'MaxAuthTries 6' 'MaxSessions 10' 'PubkeyAuthentication yes' \
+      'GatewayPorts no' 'AllowStreamLocalForwarding yes' 'RefuseConnection no' 'PubkeyAcceptedAlgorithms ssh-ed25519' \
+      'AuthenticationMethods any' 'Subsystem sftp /usr/lib/openssh/sftp-server'
+    [ ! -e "$R/sshd_adds" ] || cat "$R/sshd_adds"
+  } | if [ -e "$R/capitals" ]; then cat; else awk '{ $1 = tolower($1); print }'; fi # as OpenSSH 10.5, or 10.2
+  [ ! -e "$R/sshd_hangs" ] || sleep 60
   [ ! -e "$R/sshd_fails" ] || . "$R/sshd_fails"; exit
 fi
 cp "$R/etc/ssh/sshd_config.d/stix.conf" "$R/tested"; [ ! -e "$R/sshd_says_no" ] || { echo "bad line" >&2; exit 255; }"#;
@@ -430,25 +434,33 @@ id -Gn vitals-desktops
     /// setup fails, with all in place.
     #[test]
     fn a_hub_whose_ssh_settings_keep_an_account_out() {
-        let on = scratch("shut");
+        kept_out(&scratch("shut"));
+        // In the words of OpenSSH 10.5.
+        let on = scratch("shut-10.5");
+        fs::write(on.at("/capitals"), "").unwrap();
+        make_hub(&on).unwrap();
+        kept_out(&on);
+    }
+
+    fn kept_out(on: &Machine) {
         for (allowed, out, fine) in [("vitals", &DESKTOPS, &SERVERS), ("vitals-desktops", &SERVERS, &DESKTOPS)] {
-            fs::write(on.at("/sshd_adds"), format!("allowusers admin\nallowusers {allowed}\n")).unwrap();
-            let why = make_hub(&on).unwrap_err().to_string();
+            fs::write(on.at("/sshd_adds"), format!("AllowUsers admin\nAllowUsers {allowed}\n")).unwrap();
+            let why = make_hub(on).unwrap_err().to_string();
             let want = format!("the hub's ssh settings do not let {} log in (AllowUsers or a similar line)", out.user);
             assert!(why.starts_with(&want) && !why.contains('\n'), "{why}");
-            assert_eq!(login_of(&on, fine, "thishub"), Login::Works);
-            assert_eq!(text(&on, DEFAULT_FILE), "STIX_ROLE=hub\n");
+            assert_eq!(login_of(on, fine, "thishub"), Login::Works);
+            assert_eq!(text(on, DEFAULT_FILE), "STIX_ROLE=hub\n");
         }
-        fs::write(on.at("/sshd_adds"), "allowusers admin\n").unwrap();
-        let why = make_hub(&on).unwrap_err().to_string();
+        fs::write(on.at("/sshd_adds"), "AllowUsers admin\n").unwrap();
+        let why = make_hub(on).unwrap_err().to_string();
         assert!(
             why.contains("let vitals log in") && why.contains("\nthe hub's ssh settings do not let vitals-desktops")
         );
         // sshd listens on two ports: asked for each, and on one of them all is well.
-        fs::write(on.at("/sshd_adds"), "listenaddress 0.0.0.0:22\nlistenaddress 0.0.0.0:2222\n").unwrap();
-        calls(&on);
-        make_hub(&on).unwrap();
-        let asked: Vec<String> = calls(&on).lines().filter(|l| l.contains("sshd -T")).map(str::to_string).collect();
+        fs::write(on.at("/sshd_adds"), "ListenAddress 0.0.0.0:2222\n").unwrap();
+        calls(on);
+        make_hub(on).unwrap();
+        let asked: Vec<String> = calls(on).lines().filter(|l| l.contains("sshd -T")).map(str::to_string).collect();
         assert_eq!(asked.len(), 4, "{asked:?}");
         assert!(asked[1].ends_with("user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=2222"));
         fs::remove_dir_all(&on.root).unwrap();
