@@ -107,6 +107,8 @@ Watching
   failure for 30 days, and from then on the warning "a listed drive may be failing", for as long as that
   drive is there. Look at your drives, and if none is failing, end it with the command that the server's
   page shows: `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`.
+- On Ubuntu 26.10 one dead network mount no longer holds up the report or leaves the root disk's figure
+  unknown.
 - On a full disk the collector says one clear line, "can't write ...: disk full", also when a tool gives no
   answer in the same run, and leaves its notes on the drives as they were.
 - While not every computer has this version, a client with 0.1.5 shows both of these warnings as a
