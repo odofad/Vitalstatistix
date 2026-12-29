@@ -47,7 +47,7 @@ const THIN: [&str; 6] = ["╭", "╮", "╰", "╯", "─", "│"];
 const DOUBLE: [&str; 6] = ["╔", "╗", "╚", "╝", "═", "║"];
 
 /// The names of all panes and windows; a number can follow, and in a ping window the server.
-const TITLES: [&str; 14] = [
+const TITLES: [&str; 16] = [
     "Hub",
     "Problems",
     "Servers",
@@ -58,6 +58,8 @@ const TITLES: [&str; 14] = [
     "Logins",
     "Recent sudo",
     "Web pages",
+    "Desktops",
+    "Problems when last seen 14 Dec 2026 18:05",
     "Problem log",
     "Help",
     "About stix",
@@ -127,7 +129,7 @@ fn every_box_is_closed() {
     for (title, depth, buf) in every_drawing() {
         let [thin, double] = boxes(&buf).unwrap_or_else(|why| panic!("{title}: {why}"));
         assert!(thin + double > 0, "{title}");
-        let in_use = !title.starts_with("Server detail");
+        let in_use = !title.starts_with("Server detail") && !title.starts_with("Detail of a desktop");
         assert_eq!(double > 0, in_use && depth == Depth::NoColour, "{title}: double only without colours");
     }
 }

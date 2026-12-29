@@ -11,6 +11,7 @@ use super::tests::{key, screen};
 use super::widgets::width;
 use crate::check::Check;
 use crate::fetch::HubError;
+use crate::side::Side;
 
 const SIZES: [(u16, u16); 2] = [(120, 36), (150, 42)];
 
@@ -138,8 +139,8 @@ fn long_names_are_cut_with_a_sign() {
 }
 
 /// What a key can change.
-fn state(a: &App) -> (Screen, usize, Pane, bool, bool) {
-    (a.screen, a.scroll, a.focus, a.ping.is_some(), a.confirm_clear)
+fn state(a: &App) -> (Screen, usize, Side, Pane, bool, bool) {
+    (a.screen, a.scroll, a.side, a.pane(), a.ping.is_some(), a.confirm_clear)
 }
 
 /// Presses the key that the foot line shows as `name`.

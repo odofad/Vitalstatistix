@@ -106,7 +106,8 @@ To build from source instead (developers, or before the package reaches you):
 ## Using it
 
 - `stix` — the dashboard: hub, Problems, Servers, details (Enter), the problem log (l),
-  ping (p), help (F1), About (`a` in help). At least 120 x 36.
+  ping (p), help (F1), About (`a` in help). At least 120 x 36. `2` opens the page of the desktops,
+  when this client reads them, and `1` the servers again.
 - `stix status` — the same answer as text. Exit 0: no problems; 1: problems; 3: could not
   check. Handy for cron mail (see the help, "Everyday tasks").
 - `stix status --desktops` — the same for the desktops, when this client reads them.

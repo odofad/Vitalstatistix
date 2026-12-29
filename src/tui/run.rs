@@ -14,6 +14,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use ratatui::layout::Rect;
 
 use super::app::{Action, App, Message};
+use super::desktops::DesktopsPage;
 use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
@@ -23,6 +24,7 @@ use super::view::{draw, fits};
 use super::REFRESH;
 use crate::check::{self, Check};
 use crate::clock::{self, Local};
+use crate::desktops::Desktops;
 use crate::error::{Error, ErrorKind, Result};
 use crate::fetch::{self, Config, Paths};
 use crate::signals::Signals;
@@ -37,6 +39,7 @@ pub fn run() -> Result<()> {
     let cfg = fetch::load_config(&paths)?;
     let mut app = App::new(&cfg.hub, Local { offset: clock::local_offset() }, clock::epoch(SystemTime::now()));
     app.depth = Depth::from_env();
+    app.desktops = cfg.desktops.is_some().then(DesktopsPage::default);
     // Without a usable name the header leaves it out.
     app.machine = setup::short_hostname().unwrap_or_default();
     use std::io::IsTerminal;
@@ -145,9 +148,18 @@ fn background<T: Send + 'static>(work: impl FnOnce(&dyn Fn(T)) + Send + 'static)
     rx
 }
 
-/// A check. It tells of the servers as soon as they are known, and goes on with the desktops, which are
-/// only recorded in the log.
-fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<Check>>> {
+/// What a check found, in the order in which it comes.
+enum Found {
+    Servers(Box<Check>),
+    /// Or why this computer could not do that part.
+    Desktops(Result<Box<Desktops>>),
+}
+
+/// A check on its way.
+type Checking = Receiver<Answer<Result<Found>>>;
+
+/// A check. It tells of the servers as soon as they are known, and goes on with the desktops.
+fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Checking {
     app.check_started();
     let (cfg, paths) = (cfg.clone(), paths.clone());
     let (waits, read) = (app.waits_for_other.clone(), app.copies_read.clone());
@@ -155,8 +167,10 @@ fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Receiver<Answer<Result<C
         let waiting = |now| waits.store(now, Ordering::Relaxed);
         match check::run_within(&cfg, &paths, &fetch::LIMITS, &waiting, &|| read.store(true, Ordering::Relaxed)) {
             Ok((check, rest)) => {
-                tell(Ok(check));
-                let _ = rest.desktops();
+                tell(Ok(Found::Servers(Box::new(check))));
+                if let Some(found) = rest.desktops() {
+                    tell(Ok(Found::Desktops(found.map(Box::new))));
+                }
             }
             Err(e) => tell(Err(e)),
         }
@@ -267,30 +281,44 @@ fn sent<T>(rx: &mut Option<Receiver<Answer<T>>>) -> Option<Answer<T>> {
     }
 }
 
-/// Shows what the check found, or one line saying why there is nothing. The check goes on after it, with
+/// Shows what the check found, or one line saying why there is nothing. After the servers it goes on with
 /// the desktops; until that is done, the next one can't start.
-fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Receiver<Answer<Result<Check>>>>) {
+fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Checking>) {
     let Some(said) = sent(pending) else { return };
     if app.refreshing {
+        app.refreshing = false;
+        app.local = Local { offset: clock::local_offset() };
         match said {
-            Ok(Ok(c)) => app.set_check(&c),
+            Ok(Ok(Found::Servers(c))) => app.set_check(&c),
+            Ok(Ok(Found::Desktops(_))) => {}
             Ok(Err(e)) => {
                 app.error = Some(format!("could not check: {e}"));
                 *pending = None;
             }
             Err(why) => app.error = Some(format!("the check stopped {why}")),
         }
-        app.local = Local { offset: clock::local_offset() };
-        app.refreshing = false;
-    } else if let Err(why) = said {
-        // What it had to tell is there: only its end, or the panic that ended it, comes after.
-        if why != NOTHING_MORE {
-            let text = format!("desktops could not be read: the check stopped {why}");
-            app.message = Some(Message::new(Mark::Stop, text).about_check());
+    } else {
+        match said {
+            Ok(Ok(Found::Desktops(Ok(found)))) => app.set_desktops(&found),
+            Ok(Ok(Found::Desktops(Err(e))) | Err(e)) => desktops_failed(app, &e.to_string()),
+            Ok(Ok(Found::Servers(_))) => {}
+            // What it had to tell is there: only its end, or the panic that ended it, comes after.
+            Err(why) if why == NOTHING_MORE => {}
+            Err(why) => desktops_failed(app, &format!("the check stopped {why}")),
         }
     }
     if app.screen == super::app::Screen::Log {
         load_log(app, paths);
+    }
+}
+
+/// The desktops' part ended without an answer, for a reason on this computer. Their page goes on saying
+/// so; the message is for who has the servers' page open.
+fn desktops_failed(app: &mut App, why: &str) {
+    let text = format!("desktops could not be read: {why}");
+    app.message = Some(Message::new(Mark::Stop, text.clone()).about_check());
+    if let Some(page) = &mut app.desktops {
+        page.error = Some(text);
     }
 }
 
@@ -370,7 +398,7 @@ fn event_loop(
     loop {
         take_check(app, paths, &mut pending);
         take_ping(app, &mut ping);
-        app.now = clock::epoch(SystemTime::now());
+        app.set_now(clock::epoch(SystemTime::now()));
         let size = terminal.size().map_err(|e| term_err(&e))?;
         let area = Rect::new(0, 0, size.width, size.height);
         app.scroll = app.scroll.min(pages::max_scroll(app, area));
@@ -414,6 +442,9 @@ fn event_loop(
                 if pending.is_none() {
                     pending = Some(start(app, cfg, paths));
                     last_start = Instant::now();
+                } else if !app.refreshing {
+                    let text = "the desktops are still being read; press r again in a moment";
+                    app.message = Some(Message::new(Mark::Now, text).about_check());
                 }
             }
             Some(a) => perform(app, paths, a, &mut ping),
@@ -475,7 +506,7 @@ mod tests {
     #[test]
     fn a_lost_check_makes_room_for_the_next() {
         let (mut app, paths) = dashboard();
-        let (tx, rx) = mpsc::channel::<Answer<Result<Check>>>();
+        let (tx, rx) = mpsc::channel::<Answer<Result<Found>>>();
         let mut pending = Some(rx);
         take_check(&mut app, &paths, &mut pending);
         assert!(pending.is_some() && app.refreshing && app.error.is_none(), "still working");
@@ -560,7 +591,7 @@ mod tests {
             let (mut app, paths) = dashboard();
             let (tx, rx) = mpsc::channel();
             let mut pending = Some(rx);
-            tx.send(Ok(Ok(crate::tui::mockups::sample()))).unwrap();
+            tx.send(Ok(Ok(Found::Servers(Box::new(crate::tui::mockups::sample()))))).unwrap();
             take_check(&mut app, &paths, &mut pending);
             assert!(!app.refreshing && !app.servers.is_empty() && app.error.is_none());
             take_check(&mut app, &paths, &mut pending);
@@ -575,6 +606,31 @@ mod tests {
             assert_eq!(message.is_some(), says.is_some());
             assert!(message.unwrap_or_default().starts_with(says.unwrap_or_default()));
         }
+    }
+
+    /// What comes of the desktops after the servers goes to their page: the answer, or why there is none.
+    #[test]
+    fn the_desktops_come_after_the_servers() {
+        let (mut app, paths) = dashboard();
+        app.desktops = Some(DesktopsPage::default());
+        let (tx, rx) = mpsc::channel();
+        let mut pending = Some(rx);
+        let servers = || Ok(Ok(Found::Servers(Box::new(crate::tui::mockups::sample()))));
+        tx.send(servers()).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        assert!(app.desktops.as_ref().is_some_and(|d| !d.answered));
+        tx.send(Ok(Ok(Found::Desktops(Ok(Box::new(crate::tui::mockups::sample_desktops())))))).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        assert_eq!(app.desktops.as_ref().unwrap().rows.len(), 5);
+        assert!(pending.is_some(), "until its end");
+        app.refreshing = true;
+        tx.send(servers()).unwrap();
+        tx.send(Ok(Ok(Found::Desktops(Err(Error::new(ErrorKind::Io, "disk full")))))).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        take_check(&mut app, &paths, &mut pending);
+        let page = app.desktops.unwrap();
+        assert_eq!(page.error.as_deref(), Some("desktops could not be read: disk full"));
+        assert_eq!((page.rows.len(), app.message.unwrap().text), (5, page.error.unwrap()));
     }
 
     #[test]

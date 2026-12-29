@@ -9,12 +9,14 @@ use std::time::{Duration, UNIX_EPOCH};
 use ratatui::crossterm::event::KeyCode;
 
 use super::app::{App, Pane};
+use super::desktops::DesktopsPage;
 use super::look::Depth;
 use super::pulse::Art;
 use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
 use crate::check::Check;
 use crate::clock::{HubTime, Local};
+use crate::desktops::{self, Desktop, Desktops, Seen};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::{Entry, Event};
 use crate::side::Side;
@@ -174,6 +176,94 @@ fn appeared(kind: ProblemKind, server: &str) -> Since {
     Since::parse(at).unwrap()
 }
 
+/// Six placeholder desktops: three that report, two that are off, and one that never came.
+pub(super) fn sample_desktops() -> Desktops {
+    let desktop = |name: &str, age_min: u64, ip: &str, login: &str, edits: &[(&str, &str)]| {
+        let sudo = [("sudo_recent", "none"), ("uptime", "0d 8h")];
+        server(name, age_min, ip, login, &[&sudo[..], edits].concat())
+    };
+    let servers = vec![
+        desktop("edit01", 1, "10.8.0.101", "user1 2026-12-17T07:02:00Z", &[("home_pct", "93")]),
+        desktop(
+            "edit02",
+            2,
+            "10.8.0.102",
+            "user2 2026-12-17T06:44:00Z",
+            &[("smart", "warning"), ("updates_available", "yes"), ("uptime", "2d 7h")],
+        ),
+        desktop(
+            "sound01",
+            6,
+            "10.8.0.105 192.168.1.71",
+            "admin 2026-12-17T12:20:00Z",
+            &[
+                &[
+                    ("last_login_via", "ssh"),
+                    ("failed_units", "jackd.service"),
+                    ("failed_units_ignored", "cups.service"),
+                    ("fail2ban", "banned 2"),
+                ][..],
+                &WEB_PAGES[2..5],
+            ]
+            .concat(),
+        ),
+        desktop(
+            "grade01",
+            4287,
+            "10.8.0.110",
+            "user2 2026-12-14T06:15:00Z",
+            &[("zfs", "not_healthy"), ("last_upgrade", "2026-12-02T06:00:00Z")],
+        ),
+        desktop(
+            "render03",
+            52_340,
+            "10.8.0.113",
+            "user3 2026-11-10T07:30:00Z",
+            &[("last_upgrade", "2026-11-08T06:00:00Z")],
+        ),
+    ];
+    let row = |c: &Cached| {
+        let then = NOW - i64::try_from(c.age.as_secs()).unwrap();
+        let reports = c.age < status::FRESH_UNDER;
+        let seen = if reports { Seen::Reporting(then) } else { Seen::Last(then) };
+        Desktop { name: c.name.clone(), seen, open: usize::from(c.name == "grade01"), long_ago: c.name == "render03" }
+    };
+    let never = Desktop { name: "cut04".into(), seen: Seen::Never, open: 0, long_ago: false };
+    let rows: Vec<Desktop> = servers.iter().map(row).chain([never]).collect();
+    // edit02's clock runs 9 minutes slow.
+    let judge = |c: &Cached| {
+        let skew = (c.name == "edit02").then_some(-9 * 60);
+        let view = ServerView { age: Duration::ZERO, skew, ..crate::check::view(c, HubTime(now())) };
+        let mut found = status::judge(HubView { address: "", error: None }, &[view]);
+        found.retain(|p| desktops::counts(p.kind));
+        found
+    };
+    let of = |reports: bool| {
+        let some = servers.iter().filter(|c| (c.age < status::FRESH_UNDER) == reports);
+        let mut found: Vec<_> = some.flat_map(judge).collect();
+        status::sort_stable(&mut found);
+        status::serious_first(&mut found);
+        found
+    };
+    let (problems, silent) = (of(true), of(false));
+    let at = |kind: ProblemKind| match kind {
+        ProblemKind::Smart => "2026-12-17T07:10:00Z",
+        ProblemKind::Disk => "2026-12-16T10:31:00Z",
+        ProblemKind::Unit => "2026-12-17T14:40:00Z",
+        ProblemKind::Zfs => "2026-12-14T09:30:00Z",
+        _ => "2026-12-17T15:20:00Z",
+    };
+    let since = problems.iter().chain(&silent).map(|p| {
+        let (k, s, sub) = p.identity();
+        ((k, s.to_string(), sub.to_string()), Since::parse(at(k)).unwrap())
+    });
+    let since = since.collect();
+    let listed = Some(servers.iter().map(|c| c.name.clone()).collect());
+    let hub_now = HubTime(now());
+    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now, listed, warnings: Vec::new() };
+    Desktops { rows, problems, silent, since, fetched, at: now() }
+}
+
 fn now() -> std::time::SystemTime {
     UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap_or(0))
 }
@@ -212,6 +302,14 @@ pub(super) fn sample_app() -> App {
     let mut a = App::new("10.8.0.1", Local { offset: 7200 }, NOW);
     a.machine = "laptop-1".into();
     checked(&mut a, &sample());
+    a
+}
+
+/// The same on a client that reads the desktops too, with their page open.
+pub(super) fn sample_with_desktops() -> App {
+    let mut a = App { desktops: Some(DesktopsPage::default()), ..sample_app() };
+    a.set_desktops(&sample_desktops());
+    a.on_key(key(KeyCode::Char('2')));
     a
 }
 
@@ -289,10 +387,52 @@ pub(super) fn screens() -> Vec<Drawing> {
     let mut a = sample_app();
     checked(&mut a, &c);
     out.push(("Hub unreachable, 120x36".into(), a.clone(), 120, 36));
+    out.extend(desktops_screens());
     let mut a = sample_app();
     a.depth = Depth::NoColour;
     out.push(("Dashboard in a terminal without colours, 120x36".into(), a.clone(), 120, 36));
     out.push(("Terminal too small".into(), a.clone(), 100, 12));
+    out
+}
+
+fn desktops_screens() -> Vec<Drawing> {
+    let mut out: Vec<Drawing> = Vec::new();
+    for (w, h) in [(150, 42), (120, 36)] {
+        let mut a = sample_with_desktops();
+        out.push((format!("Desktops page (2), {w}x{h}"), a.clone(), w, h));
+        if w == 150 {
+            continue;
+        }
+        a.on_key(key(KeyCode::Tab));
+        a.select(3);
+        out.push((format!("Desktops page, further down, {w}x{h}"), a.clone(), w, h));
+        a.on_key(key(KeyCode::Enter));
+        out.push((format!("Detail of a desktop that doesn't report, {w}x{h}"), a.clone(), w, h));
+        a.on_key(key(KeyCode::Esc));
+        a.select(2);
+        a.on_key(key(KeyCode::Enter));
+        out.push((format!("Detail of a desktop that reports, {w}x{h}"), a, w, h));
+    }
+    let mut found = sample_desktops();
+    found.problems.clear();
+    let mut a = sample_with_desktops();
+    a.set_desktops(&Desktops { silent: Vec::new(), ..found.clone() });
+    out.push(("Desktops page without problems, 120x36".into(), a, 120, 36));
+    found.rows.retain(|d| !matches!(d.seen, Seen::Reporting(_)));
+    found.fetched.servers.retain(|c| found.rows.iter().any(|d| d.name == c.name));
+    let mut a = sample_with_desktops();
+    a.set_desktops(&found);
+    out.push(("Desktops page while none is reporting, 120x36".into(), a, 120, 36));
+    let mut a = sample_with_desktops();
+    a.on_key(key(KeyCode::Char('1')));
+    out.push(("Dashboard of a client that reads desktops too, 120x36".into(), a, 120, 36));
+    let mut a = App { desktops: Some(DesktopsPage::default()), ..sample_app() };
+    let nobody = Fetched { servers: Vec::new(), listed: Some(BTreeSet::new()), ..sample_desktops().fetched };
+    let none = || Vec::new();
+    let (since, at) = (BTreeMap::new(), now());
+    a.set_desktops(&Desktops { rows: Vec::new(), problems: none(), silent: none(), since, fetched: nobody, at });
+    a.on_key(key(KeyCode::Char('2')));
+    out.push(("Desktops page before any desktop has reported, 120x36".into(), a, 120, 36));
     out
 }
 
@@ -334,6 +474,14 @@ the Problems list shows only what is wrong; every server stays visible in the Se
   can't be read or was left out are all in grey, marks too, under a line with their time. The problems are there with all their
   text. The programs on it with a web
   page have a pane below that, when there are any. When the page is higher than the screen, the last row counts the lines that don't show.
+- **Desktops** (2; 1 is the servers), only on a client that reads them: Problems of the desktops that
+  are reporting, with two lines at the bottom about the others, and every desktop with a file, the last
+  heard from first, then the expected ones that never reported. Silence is no problem: \"reporting\" is
+  blue and \"last seen\" grey. In yellow at the end of that line: how many problems it had then, and the
+  days once they are 30. A green tick only while one is
+  reporting; else \"— none yet\" or \"— none reporting\" in the header and a grey line in Problems. The
+  readings of a silent one are grey, without that line. The header has both pages with their counts, the open one bold; each keeps its
+  selection.
 - **Log** (l or L): a table whose heads stay when it scrolls; long texts go on in the next line.
   The last noticed first, in local time; a problem found late can carry an
   earlier time than the line below it, or \"before\" one. c clears but keeps open
@@ -357,6 +505,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 | Enter / d | Detail |
 | p | Ping |
 | r | Check the hub now (also every 10 minutes) |
+| 1 / 2 | Servers / Desktops, from the lists and the log; only with desktops |
 | l / L | Log; there c clear, e export |
 | F1 / ? | Help; there a About |
 ";

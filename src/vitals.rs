@@ -28,6 +28,7 @@ pub mod key {
     pub const LAST_LOGIN: &str = "last_login";
     /// Only from a desktop: `ssh` when its last login was one over SSH, not at the screen.
     pub const LAST_LOGIN_VIA: &str = "last_login_via";
+    pub const FAILED_UNITS_IGNORED: &str = "failed_units_ignored";
     pub const SUDO_RECENT: &str = "sudo_recent";
     pub const LAST_UPGRADE: &str = "last_upgrade";
     pub const UPDATES_AVAILABLE: &str = "updates_available";

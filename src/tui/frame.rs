@@ -15,10 +15,10 @@ use super::marks::Mark;
 use super::pages;
 use super::widgets::{cut, cut_line, width};
 use super::words;
+use crate::desktops::Quiet;
 use crate::fetch::HubError;
+use crate::side::Side;
 
-/// The pages that everything else is opened from.
-const MAIN_PAGES: [&str; 1] = ["Servers"];
 /// Between two parts of the header, and between two keys of the foot.
 const GAP: &str = "   ";
 /// The computer's name is cut to this before the open page's name is touched.
@@ -55,18 +55,30 @@ pub fn opened(app: &App) -> Option<&str> {
     }
 }
 
+/// The pages that everything else is opened from.
+fn page_name(side: Side) -> &'static str {
+    match side {
+        Side::Servers => "Servers",
+        Side::Desktops => "Desktops",
+    }
+}
+
 /// The header in `w` columns. When it gets too long, the computer's name is shortened first, and
 /// then the name of what is open.
 fn header_line(app: &App, w: usize) -> Line<'static> {
     let mut left = vec![Span::styled(" stix ", look::chip())];
-    for page in MAIN_PAGES {
-        left.push(Span::styled(format!("  {page}"), look::quiet()));
-    }
     let open = opened(app);
     if open.is_some() {
-        left.push(Span::styled(" > ", look::quiet()));
+        left.push(Span::styled(format!("  {} > ", page_name(app.side)), look::quiet()));
+    } else if app.desktops.is_none() {
+        left.push(Span::styled(format!("  {}", page_name(Side::Servers)), look::quiet()));
+        left.extend(problem_counts(app, Side::Servers));
     } else {
-        left.extend(problem_counts(app));
+        for (side, before) in [(Side::Servers, "  "), (Side::Desktops, GAP)] {
+            let style = if side == app.side { look::strong() } else { look::quiet() };
+            left.extend([Span::raw(before), Span::styled(page_name(side), style)]);
+            left.extend(problem_counts(app, side));
+        }
     }
     let mut right = state_of_checks(app);
     let taken = |spans: &[Span]| spans.iter().map(Span::width).sum::<usize>();
@@ -85,13 +97,17 @@ fn header_line(app: &App, w: usize) -> Line<'static> {
     cut_line(Line::from(left), w)
 }
 
-/// `✖ 6 ! 8`: how many problems are serious and how many are warnings; nothing before the first
-/// answer.
-fn problem_counts(app: &App) -> Vec<Span<'static>> {
-    if app.waiting().is_some() {
+/// `✖ 6 ! 8`: how many problems of this side are serious and how many are warnings; nothing before the
+/// first answer.
+fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
+    let (waiting, problems) = match (side, &app.desktops) {
+        (Side::Desktops, Some(d)) => (app.waiting_for_desktops(), &d.problems),
+        _ => (app.waiting(), &app.problems),
+    };
+    if waiting.is_some() {
         return Vec::new();
     }
-    let kinds = || app.problems.iter().map(|r| words::kind(r.problem.kind));
+    let kinds = || problems.iter().map(|r| words::kind(r.problem.kind));
     let mut counts = Vec::new();
     for mark in [Mark::Stop, Mark::Look] {
         let n = kinds().filter(|m| *m == mark).count();
@@ -99,8 +115,13 @@ fn problem_counts(app: &App) -> Vec<Span<'static>> {
             counts.push(mark.with(&n.to_string()));
         }
     }
+    let quiet = app.desktops.as_ref().filter(|_| side == Side::Desktops).and_then(|d| d.quiet(app.now));
     if counts.is_empty() {
-        counts.push(Mark::Good.with("no problems"));
+        counts.push(match quiet {
+            None => Mark::Good.with("no problems"),
+            Some(Quiet::NoneYet) => Mark::NoValue.with("none yet"),
+            Some(Quiet::NoneNow) => Mark::NoValue.with("none reporting"),
+        });
     }
     counts.into_iter().flat_map(|c| [Span::raw(" "), c]).collect()
 }
@@ -181,16 +202,28 @@ const PING: Key = ("p", "ping");
 const BACK: Key = ("Esc", "back");
 const SCROLL: Key = ("↑↓", "scroll");
 
+/// The key for the page that isn't open, for a client that has both.
+fn other_page(app: &App) -> (bool, Key) {
+    let key = if app.side == Side::Servers { ("2", "desktops") } else { ("1", "servers") };
+    (app.desktops.is_some(), key)
+}
+
 fn next_on_dashboard(app: &App) -> Vec<Key> {
     let selected = app.selected();
     let opens = selected.is_some_and(|name| app.has_file(name));
     let address = selected.and_then(|name| app.address(name));
-    let other = if app.focus == Pane::Problems { "servers" } else { "problems" };
-    let always = [ALL_KEYS, ("q", "quit")];
+    let other = match (app.pane(), app.side) {
+        (Pane::Servers, _) => "problems",
+        (Pane::Problems, Side::Servers) => "servers",
+        (Pane::Problems, Side::Desktops) => "desktops",
+    };
+    // With a page more there is no room for the key that everybody finds.
+    let always = if app.desktops.is_some() { vec![ALL_KEYS] } else { vec![ALL_KEYS, ("q", "quit")] };
     let mut keys = those_that_work(&[
         (opens, ("Enter", "details")),
-        (app.focus == Pane::Servers && address.is_some(), PING),
+        (app.pane() == Pane::Servers && address.is_some(), PING),
         (true, ("Tab", other)),
+        other_page(app),
         (true, ("l", "log")),
         (!app.refreshing, CHECK_NOW),
     ]);
@@ -217,6 +250,7 @@ fn next_on_log(app: &App, scrolls: bool) -> Vec<Key> {
         (scrolls, SCROLL),
         (any, ("e", "export")),
         (any, ("c", "clear")),
+        other_page(app),
         (!app.refreshing, CHECK_NOW),
         (true, ALL_KEYS),
     ])
