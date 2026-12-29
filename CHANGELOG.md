@@ -102,8 +102,15 @@ Watching
   gone", until it is back and well, a new drive is there, or 30 days have passed. Each failing drive
   needs a new one of its own. If you took it out on purpose, `sudo /usr/lib/stix/collect_vitals.sh
   --forget-drives` on that server ends it. The server's page says so too.
-- If 0.1.5 saw a failing drive, that isn't lost with the update: it stays a SMART problem until it is known
-  that every drive is well, and then "a drive that was failing is gone".
+- If 0.1.5 saw a failing drive, that isn't lost with the update. When every drive gives a good verdict it
+  becomes "a drive that was failing is gone". While one gives none, as a USB stick does, it stays a SMART
+  failure for 30 days, and from then on the warning "a listed drive may be failing", for as long as that
+  drive is there. Look at your drives, and if none is failing, end it with the command that the server's
+  page shows: `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`.
+- On Ubuntu 26.10 the root disk stays watched when a network mount is dead. With 0.1.5 one dead mount
+  holds up the report there and leaves the root disk's figure unknown.
+- On a full disk the collector says one clear line, "can't write ...: disk full", also when a tool gives no
+  answer in the same run, and leaves its notes on the drives as they were.
 - While not every computer has this version, a client with 0.1.5 shows both of these warnings as a
   SMART failure.
 - A problem no longer goes away because its reading is unknown. It stays, counts, and says so:

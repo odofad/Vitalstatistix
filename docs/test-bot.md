@@ -2047,7 +2047,7 @@ two()  { printf '/dev/stixa -d scsi # a\n/dev/stixb -d scsi # b\n' > "$T/scan"; 
 one()  { printf '/dev/stixa -d scsi # a\n' > "$T/scan"; }
 ok()   { echo 'SMART overall-health self-assessment test result: PASSED' > "$T/$1"; }
 old()  { sudo touch -d '-2 days' /var/lib/stix/smart; }
-run()  { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo grep -E '^history_1_(smart|smart_warning|smart_last_seen|probes_failed)=' /var/lib/stix/history; }
+run()  { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo grep -E '^history_1_(smart|smart_warning|smart_last_seen|smart_unsure|probes_failed)=' /var/lib/stix/history; }
 ```
 
 `run` shows the values of its own report, from the newest sample on the server (`history_1_…`).
@@ -2161,6 +2161,87 @@ cat /etc/default/stix; sudo stat -c '%n %a' /etc/stix/node_key /etc/stix/known_h
 Run the printed `sudo stix hub add-key '...' desktop-H` line on `silly_hub`, then on the new VM `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, on `silly_hub` `sudo ls /var/server-status/files /var/desktop-status/files`, and on `silly_client` `std; st`.
 
 Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST=10.77.0.1`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `silly_hub` `sudo stix hub forget H --desktop`; `silly_2610` itself is put back at the end of "Destructive steps on `silly_2610`".
+
+#### K.24 · DK-26 to DK-28 · A failing drive that is gone, and the command (`silly_server1`, `silly_client`)
+
+Set up as in K.17 (cron stopped, the stand-in and its functions), without its drive steps, and put back as there. Also:
+
+```bash
+bad()    { echo 'SMART overall-health self-assessment test result: FAILED!' > "$T/$1"; }
+reset()  { sudo rm -f /var/lib/stix/smart /var/lib/stix/answered.smart; }
+forget() { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh --forget-drives; echo "rc=$?"; }
+failing() { reset; two; ok stixa; bad stixb; run; }
+```
+
+The stand-in's drives have no name in `/dev/disk/by-id`, so the command names them by the arguments of `smartctl`. Run by root, `--forget-drives` prints `Asking the drives. That can take a minute or more.` first; every expected output below comes after that line.
+
+**DK-26, gone, then forgotten.** `failing; one; old; run; st`, and the server's page on `silly_client`. Then `forget; run; st; old; run`. Pass when: `smart=warning` with `smart_last_seen=` today (UTC); `! SMART … a drive that was failing is gone`, and the page shows `if the drive was replaced or removed on purpose:` and `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`; `forget` prints `Asking the drives. That can take a minute or more.`, `Forgot 1 failing drive that this machine doesn't see any more.`, `The next report says so.`, `rc=0`; then `smart=healthy`, also after `old`, and no SMART line.
+
+**DK-27, the command at once.** `failing; one; forget; run; st`, with no run between taking the drive out and the command. Pass when `forget` prints the same lines as in DK-26, then `smart=healthy` and no SMART line.
+
+**DK-28, a failing drive that is still there.** `failing; forget; : > "$T/stixb"; forget; run; st`. Then as your own user: `env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh --forget-drives; echo "rc=$?"`. Pass when both `forget` print `Asking the drives. That can take a minute or more.`, `Nothing to forget: no failing drive is gone.` and `A drive that is here is failing. That stays a problem.`, `rc=0`, and the report still has `smart=warning` without `smart_last_seen`; as your own user it prints only `collect_vitals: run it as root: sudo /usr/lib/stix/collect_vitals.sh --forget-drives`, `rc=1`.
+
+#### K.25 · DK-29, DK-30 · After 0.1.5 had seen a failing drive (`silly_server1`, `silly_client`)
+
+Set up and put back as in K.24. 0.1.5 left one word, `warning`, and no notes on the drives; write that in place of a real update.
+
+**DK-29, all drives well.** `reset; two; ok stixa; ok stixb; echo warning | sudo tee /var/lib/stix/smart >/dev/null; run; st; forget; run; st`. Pass when: `smart=warning` with `smart_last_seen`, and `! SMART … a drive that was failing is gone`; `forget` prints `Forgot that a drive was failing of which no name was noted.`, `The next report says so.`, `rc=0`; then `smart=healthy` and no SMART line.
+
+**DK-30, a stick is listed.** `reset; two; ok stixa; : > "$T/stixb"; echo warning | sudo tee /var/lib/stix/smart >/dev/null; run; st`, and the server's page. Then let the 30 days pass, by the notes, and run again:
+
+```bash
+sudo sed -i -E 's/^(round\t[0-9]+\t).*/\12000-01-01/; s/^[0-9]+(\t.*\t\?)$/30\1/' /var/lib/stix/answered.smart
+run; st
+```
+
+Then the server's page, `forget; run; st`. Pass when, in turn: `smart=warning`, `smart_unsure=failing`, `✖ SMART … a drive reports a SMART failure`, and the page shows `if no listed drive is failing:` and the command; `smart_unsure=maybe`, `! SMART … a listed drive may be failing`, the page with the same two lines; `forget` prints `Forgot that a drive was failing of which no name was noted.`, `The next report says so.` and `/dev/stixb -d scsi gives no verdict. If it was the failing one, look at it: sudo smartctl -H /dev/stixb -d scsi`, `rc=0`; then `smart=healthy` and no SMART line.
+
+#### K.26 · DK-31 · A full state folder, with a tool that gives no answer (`silly_server1`)
+
+Set up and put back as in K.24. The disk of the VM isn't filled: a small file system is mounted over `/var/lib/stix`. The drives answer first, so that there is a kept result to compare; only then does `stixb` stop answering, so that one tool gives no answer in the run on the full folder. No run comes between, and cron is stopped.
+
+```bash
+failing; sudo cat /var/lib/stix/smart      # warning: the drives have answered; go on only then
+: > "$T/stixb"; old
+sudo truncate -s 20M /root/dk31.img && sudo mkfs.ext4 -q -F -m 0 /root/dk31.img
+sudo mkdir /mnt/dk31 && sudo mount -o loop /root/dk31.img /mnt/dk31
+sudo cp -a /var/lib/stix /mnt/dk31/copy && sudo mount --bind /mnt/dk31/copy /var/lib/stix
+notes() { sudo head -v -n 100 /var/lib/stix/answered.smart /var/lib/stix/smart; }
+notes; sudo dd if=/dev/zero of=/mnt/dk31/fill bs=4k; run; notes
+```
+
+Then `sudo rm /mnt/dk31/fill; bad stixb; old; run; one; sudo dd if=/dev/zero of=/mnt/dk31/fill bs=4k; forget; notes`, and `sudo rm /mnt/dk31/fill; forget`. **Remove it, also when a step failed:** `sudo umount /var/lib/stix; sudo umount /mnt/dk31 && sudo rmdir /mnt/dk31 && sudo rm /root/dk31.img`.
+
+Pass when the run on the full folder prints exactly one line, `collect_vitals: can't write /var/lib/stix/…: disk full` (the file it names can differ), and `rc=1`, and the second `notes` shows both files whole (the lines of values that `run` then shows are the old ones). Small files may still fit, so the number in the `round` line of `answered.smart` may be higher and `smart` may have an `ask` line; nothing else differs, and no line is missing or cut.
+
+`forget` on the full folder prints `Asking the drives. That can take a minute or more.` first, and then either is right, as long as it is true:
+
+| the first `forget` | the second `forget`, with room |
+| --- | --- |
+| `collect_vitals: can't write /var/lib/stix/answered.smart: disk full; nothing was forgotten`, `rc=1`; `notes` still has the line of `/dev/stixb` with `failed` | `Forgot 1 failing drive that this machine doesn't see any more.`, `rc=0` |
+| `Forgot 1 failing drive that this machine doesn't see any more.`, `The next report says so.`, `rc=0` (there was just enough room); `notes` has no line of `/dev/stixb`, and says that `smart` isn't there | `Nothing to forget: no failing drive is gone.`, `rc=0` |
+
+With a message the other way round in the second column, the first one wasn't true: fail. Afterwards `findmnt /var/lib/stix` and `findmnt /mnt/dk31` print nothing and `/root/dk31.img` is gone.
+
+#### K.27 · DK-32 · A state folder that can't be written to (`silly_server1`)
+
+An empty read-only `tmpfs` is mounted over `/var/lib/stix`, so what the folder holds isn't touched and no disk is changed.
+
+```bash
+sudo systemctl stop cron
+sudo sh -c 'ls -lA /var/lib/stix | sha256sum'
+sudo mount -t tmpfs -o ro,size=1m tmpfs /var/lib/stix
+sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"
+```
+
+**Undo, also when the step failed:**
+
+```bash
+sudo umount /var/lib/stix
+sudo sh -c 'ls -lA /var/lib/stix | sha256sum'; sudo systemctl start cron; deliver
+```
+
+Pass when the run on the read-only folder prints exactly one line, `collect_vitals: can't write in /var/lib/stix: Read-only file system`, and `rc=1`; afterwards the two sums are alike, `findmnt /var/lib/stix` prints nothing and `deliver` gives only `rc=0`. A restart undoes the mount too.
 
 Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
