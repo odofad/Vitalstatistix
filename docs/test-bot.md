@@ -161,7 +161,7 @@ sudo rm -rf /var/server-status /var/desktop-status
 - DK-25 (K.23).
 - P3-09 (3.9), as `ubuntu`, which needs the same kind of key.
 
-**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; on 3.5, keep the session open as it says) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Report all of it as run on 26.10.
+**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; on 3.5, keep the session open as it says) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Then run DK-22 (K.20) there too, with `silly_2610` in the place of `silly_hub`: its sshd writes the names of its settings in capitals. Report all of it as run on 26.10.
 
 **The full disk (MU-17), last: on `silly_2610` only,** on the throwaway hub. Do all of it in one root session (`sudo -i`) and keep it open until the timer is cancelled: a new login may fail while the disk is full. First set the safety net, which removes the fill file ten minutes later, even on a full disk:
 
@@ -2096,7 +2096,7 @@ On `silly_hub`, before and after: `ip -o link show type tun`; after: `sudo find 
 
 Pass when, with both keys: `id` prints `This service allows sftp connections only.`, `rc=1`; `-W` says `stdio forwarding failed`, `rc=255`; `-R` says `remote port forwarding failed`, `rc=255`; `-w` reports that the open failed and the hub has no new `tun` device (quote what it says; `timeout` may end it); the other account answers `Permission denied (publickey)`, `rc=255`; the `put` fails, `rc=1`; and `find` shows nothing.
 
-#### K.20 · DK-22 · An ssh setting that keeps an account out (`silly_hub`)
+#### K.20 · DK-22 · An ssh setting that keeps an account out (`silly_hub`; also the throwaway hub on `silly_2610`)
 
 This can lock you out. **Keep the session you work in open** until the step is over, include your own account (`ubuntu`) in the line, and check every change with `sshd -t` before the reload. If other accounts log in to this hub, such as another project's, add them to both lines. A timer takes the file away after 10 minutes, whatever happens:
 
