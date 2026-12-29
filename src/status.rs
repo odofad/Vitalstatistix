@@ -560,18 +560,18 @@ mod tests {
             "healthy-resolute.vitals",
             &[
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "serve down|zmag-02 drive EXAMPLE0001 failing"),
+                ("app_magvault_problems", "serve down|pool-02 drive EXAMPLE0001 failing"),
                 ("app_resolve_sync", "unknown"),
                 ("app_resolve_sync_problems", "unknown format"),
                 ("apps_dir", "unsafe"),
             ],
         );
-        let p = content_problems("serval", &v);
+        let p = content_problems("store01", &v);
         assert_eq!(kinds(&p), vec![ProblemKind::Apps, ProblemKind::App, ProblemKind::App]);
-        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive EXAMPLE0001 failing");
+        assert_eq!(p[2].to_string(), "MAGVAULT  store01  pool-02 drive EXAMPLE0001 failing");
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
-        assert!(content_problems("serval", &ok).is_empty());
+        assert!(content_problems("store01", &ok).is_empty());
     }
 
     #[test]
@@ -663,11 +663,11 @@ mod tests {
     fn format_aligns_columns() {
         let p = vec![
             Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x"),
-            Problem::new(ProblemKind::App, "serval", "magvault|drive failing", "drive failing"),
+            Problem::new(ProblemKind::App, "store01", "magvault|drive failing", "drive failing"),
         ];
         assert_eq!(
             format_problems(&p, UTC, 0),
-            "HUB       10.77.0.1  unreachable: x\nMAGVAULT  serval     drive failing\n"
+            "HUB       10.77.0.1  unreachable: x\nMAGVAULT  store01    drive failing\n"
         );
     }
 }

@@ -2066,7 +2066,7 @@ pub mod tests {
         for bad in ["", ".hidden", "-x", "a b", "a/b", "a;b"] {
             assert!(!safe_name(bad), "{bad}");
         }
-        assert!(safe_name("sillyserver1") && safe_name("dl385.lan"));
+        assert!(safe_name("sillyserver1") && safe_name("store01.lan"));
         let d = tmp("names");
         drop_file(&d.join(INCOMING), ".sneaky", &healthy(), MIN);
         assert!(vitals_names(&d.join(INCOMING)).unwrap().is_empty());
