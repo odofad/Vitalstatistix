@@ -1,9 +1,11 @@
 stix (0.1.6~rc1-1~resolute1) resolute; urgency=medium
 
-  * Release candidate 0.1.6-rc.1 (commit c39e581) for the experimental PPA; see
+  * Release candidate 0.1.6-rc.1 (commit c1adfb3) for the experimental PPA; see
     "Unreleased" in CHANGELOG.md.
+  * debian/postinst, debian/README.Debian: name desktops and their account
+    beside the others.
 
- -- Wium Dörnbrack <odofad@gmail.com>  Mon, 28 Dec 2026 10:56:32 +0200
+ -- Wium Dörnbrack <odofad@gmail.com>  Tue, 29 Dec 2026 11:09:21 +0200
 
 stix (0.1.5-1~resolute1) resolute; urgency=medium
 
