@@ -19,8 +19,11 @@ check() { if [ "$2" = "$3" ]; then :; else fail=1; printf 'FAIL %s\n  want: %q\n
 
 ssh-keygen -q -t ed25519 -N '' -f "$T/host_key"
 { echo "HostKey $T/host_key"; cat "$here/../src/setup/stix.conf"; } > "$T/sshd_config"
+# asked FILE WHO: what sshd says of the settings there. OpenSSH 10.5 writes the names with capitals; here all are
+# in lower case, as up to 10.2.
+asked() { "$sshd" -T -f "$1" -C "$2" 2>&1 | awk '{ sub(/^[^ ]+/, tolower($1)); print }'; }
 # of ACCOUNT: the settings that hold for its connections.
-of() { "$sshd" -T -f "$T/sshd_config" -C "user=$1,host=pc1,addr=10.0.0.1" 2>&1; }
+of() { asked "$T/sshd_config" "user=$1,host=pc1,addr=10.0.0.1"; }
 # setting ACCOUNT NAME
 setting() { of "$1" | awk -v name="$2" '$1 == name { sub(/^[^ ]+ /, ""); print }'; }
 
@@ -37,7 +40,7 @@ for pair in vitals:/var/server-status vitals-desktops:/var/desktop-status; do
   check "$account: nothing is forwarded" yes "$(setting "$account" disableforwarding)"
 done
 check "a tunnel that others may have" "yes no" "$({ echo 'PermitTunnel yes'; cat "$T/sshd_config"; } > "$T/tunnel"
-  for who in admin vitals; do "$sshd" -T -f "$T/tunnel" -C "user=$who,host=pc1,addr=10.0.0.1" | sed -n 's/^permittunnel //p'; done | paste -sd ' ')"
+  for who in admin vitals; do asked "$T/tunnel" "user=$who,host=pc1,addr=10.0.0.1" | sed -n 's/^permittunnel //p'; done | paste -sd ' ')"
 check "both alike, but for the folder" "$(of vitals | grep -v '^chrootdirectory')" "$(of vitals-desktops | grep -v '^chrootdirectory')"
 # A name that only starts like one of them is nobody's account here.
 for other in admin vitals-desktop vitals-desktops2 vitals2; do
@@ -48,7 +51,7 @@ done
 # that it answers for each kind of Match line that a hub may have.
 { echo 'AllowUsers admin vitals'; echo 'AllowGroups ssh-users'; cat "$T/sshd_config"
   printf 'Match LocalPort 2222\n    PermitTTY no\nMatch LocalAddress 10.0.0.9\n    PermitTTY no\nMatch Host x Address 10.0.0.9\n    DenyUsers vitals\n'; } > "$T/more"
-more() { "$sshd" -T -f "$T/more" -C 'user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=22' 2>&1; }
+more() { asked "$T/more" 'user=vitals,host=10.0.0.1,addr=10.0.0.1,laddr=10.0.0.1,lport=22'; }
 check "a line for each user" $'allowusers admin\nallowusers vitals' "$(more | grep '^allowusers')"
 check "a line for each group" "allowgroups ssh-users" "$(more | grep '^allowgroups')"
 check "a list that isn't set has no line" "" "$(more | grep '^deny')"

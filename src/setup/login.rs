@@ -20,6 +20,29 @@ const ANSWER: Duration = if cfg!(test) { Duration::from_secs(5) } else { cmd::SH
 /// Those of stix's own lines that lock an account in, but for the ones about forwarding.
 const LOCKS: [&str; 4] = ["AuthorizedKeysFile", "ChrootDirectory", "ForceCommand", "PasswordAuthentication"];
 
+/// What `sshd -T` always has a line for, of all that is looked at here. An answer without one of them is in words
+/// that stix doesn't know. The others have no line where they aren't set.
+const ALWAYS: [&str; 18] = [
+    "Port",
+    "ListenAddress",
+    "MaxAuthTries",
+    "MaxSessions",
+    "PubkeyAuthentication",
+    "PasswordAuthentication",
+    "X11Forwarding",
+    "PermitTTY",
+    "GatewayPorts",
+    "AllowTcpForwarding",
+    "DisableForwarding",
+    "AllowStreamLocalForwarding",
+    "RefuseConnection",
+    "ForceCommand",
+    "ChrootDirectory",
+    "PubkeyAcceptedAlgorithms",
+    "AuthenticationMethods",
+    "PermitTunnel",
+];
+
 /// What sshd makes of an account, with what to tell the admin when that isn't what stix needs.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Login {
@@ -133,6 +156,8 @@ fn includes_ours(on: &Machine) -> bool {
 /// What is wrong with the settings for an account.
 #[derive(Debug, PartialEq, Eq)]
 enum Why {
+    /// sshd's answer has no line for these, which it always names. So nobody knows how the account stands.
+    NotRead(Vec<&'static str>),
     /// Lines of stix's own that lock the account in don't hold: `NAME is VALUE`.
     NotLockedIn(String),
     /// It could forward connections, which needs no command: the settings that allow it.
@@ -150,8 +175,9 @@ enum Why {
 }
 
 impl Why {
+    /// Whether it isn't locked in, or that can't be told.
     fn is_open(&self) -> bool {
-        matches!(self, Why::NotLockedIn(_) | Why::Forwards(_))
+        matches!(self, Why::NotRead(_) | Why::NotLockedIn(_) | Why::Forwards(_))
     }
 
     fn shuts_out(&self) -> bool {
@@ -164,6 +190,14 @@ impl Why {
         let before = format!("another ssh setting comes before stix's own for {user}");
         let again = "reload ssh, and run setup again";
         match self {
+            Why::NotRead(names) => {
+                let more = if names.len() > 3 { format!(" and {} more", names.len() - 3) } else { String::new() };
+                format!(
+                    "stix can't read what sshd says about {user}: there is nothing about {}{more}, so stix can't tell \
+                     whether the account is locked in; this sshd may be newer than stix: update stix, and run setup again",
+                    names[..names.len().min(3)].join(", ")
+                )
+            }
             Why::NotLockedIn(_) | Why::Forwards(_) if !included => format!(
                 "sshd does not read {SSHD_CONF}, so {user} can't log in as it should: {SSHD_CONFIG} has no line \
                  `Include /etc/ssh/sshd_config.d/*.conf`; add it at the top, {again}"
@@ -187,14 +221,15 @@ impl Why {
     }
 }
 
-/// What `sshd -T` prints: one setting a line, its name in lower case. One with several values has a
-/// line for each.
+/// What `sshd -T` prints: one setting a line. The names are in lower case up to OpenSSH 10.2, and as in the manual
+/// in 10.5 (`ForceCommand`); the values are the same in both. A list of users or groups has a line for each.
 struct Settings<'a>(&'a str);
 
 impl<'a> Settings<'a> {
     fn lines(&self, name: &str) -> impl Iterator<Item = &'a str> + use<'a, '_> {
-        let name = name.to_ascii_lowercase();
-        self.0.lines().filter_map(move |l| l.split_once(' ').filter(|(n, _)| *n == name).map(|(_, value)| value.trim()))
+        let name = name.to_string();
+        let named = move |l: &'a str| l.split_once(' ').filter(|(n, _)| n.eq_ignore_ascii_case(&name));
+        self.0.lines().filter_map(move |l| named(l).map(|(_, value)| value.trim()))
     }
 
     fn words(&self, name: &str) -> Vec<&'a str> {
@@ -203,9 +238,11 @@ impl<'a> Settings<'a> {
 
     /// The ports that sshd listens on.
     fn ports(&self) -> Vec<&'a str> {
-        let mut ports: Vec<&str> = self.lines("listenaddress").filter_map(|a| a.rsplit(':').next()).collect();
+        // `ADDRESS:PORT`, and maybe ` rdomain NAME`.
+        let port = |a: &'a str| a.split(' ').next()?.rsplit(':').next();
+        let mut ports: Vec<&str> = self.lines("ListenAddress").filter_map(port).collect();
         if ports.is_empty() {
-            ports = self.words("port");
+            ports = self.words("Port");
         }
         ports.retain(|p| p.parse::<u16>().is_ok());
         ports.sort_unstable();
@@ -219,6 +256,10 @@ impl<'a> Settings<'a> {
     /// What is wrong for `account`, which is in these groups: first what leaves it open, then what is in
     /// its way, in sshd's own order.
     fn against(&self, account: &Account, groups: &[&str]) -> Option<Why> {
+        let missing: Vec<&str> = ALWAYS.into_iter().filter(|n| self.lines(n).next().is_none()).collect();
+        if !missing.is_empty() {
+            return Some(Why::NotRead(missing));
+        }
         let there = |name: &str| self.lines(name).next().unwrap_or("not set");
         let is = |names: &[&str]| names.iter().map(|n| format!("{n} is {}", there(n))).collect::<Vec<_>>().join(", ");
         let (locks, others): (Vec<&str>, Vec<&str>) =
@@ -239,7 +280,7 @@ impl<'a> Settings<'a> {
         let mut open = Vec::new();
         // That one covers all of these. In OpenSSH 10.2 it covers tunnels too, but stix has a line of
         // its own against those, so that not all hangs on one, and asks for it by itself below.
-        if self.words("disableforwarding") != ["yes"] {
+        if self.words("DisableForwarding") != ["yes"] {
             open.extend(
                 ["AllowTcpForwarding", "AllowStreamLocalForwarding", "GatewayPorts"].iter().filter(|n| !off(n)),
             );
@@ -262,31 +303,31 @@ impl<'a> Settings<'a> {
             }
         }
         // stix's keys are all of this kind.
-        let kinds = self.words("pubkeyacceptedalgorithms");
+        let kinds = self.words("PubkeyAcceptedAlgorithms");
         if !kinds.is_empty() && !kinds.iter().flat_map(|k| k.split(',')).any(|k| k == "ssh-ed25519") {
             return Some(Why::NoKeys("PubkeyAcceptedAlgorithms is without ssh-ed25519".to_string()));
         }
-        let methods = self.words("authenticationmethods");
+        let methods = self.words("AuthenticationMethods");
         if !methods.is_empty() && !methods.iter().any(|m| matches!(*m, "any" | "publickey")) {
             return Some(Why::NoKeys(format!("AuthenticationMethods is {}", methods.join(" "))));
         }
         let user = account.user;
-        if self.words("denyusers").iter().any(|p| names_user(p, user, Host::Any)) {
+        if self.words("DenyUsers").iter().any(|p| names_user(p, user, Host::Any)) {
             return Some(Why::Denied("DenyUsers"));
         }
-        let allowed = self.words("allowusers");
+        let allowed = self.words("AllowUsers");
         if !allowed.is_empty() && !allowed.iter().any(|p| names_user(p, user, Host::Some)) {
             return Some(Why::NotAllowed);
         }
-        if names_group(&self.words("denygroups"), groups) {
+        if names_group(&self.words("DenyGroups"), groups) {
             return Some(Why::Denied("DenyGroups"));
         }
-        let allowed = self.words("allowgroups");
+        let allowed = self.words("AllowGroups");
         if !allowed.is_empty() && !names_group(&allowed, groups) {
             return Some(Why::GroupNotAllowed);
         }
         // What it runs doesn't matter, the forced command takes its place. But sshd has to know the name.
-        let sftp = self.lines("subsystem").any(|s| s.split_whitespace().next() == Some("sftp"));
+        let sftp = self.lines("Subsystem").any(|s| s.split_whitespace().next() == Some("sftp"));
         (!sftp).then_some(Why::NoSftp)
     }
 }
@@ -354,8 +395,28 @@ mod tests {
         )
     }
 
+    /// An answer in the words of OpenSSH 10.5, which writes the names as its manual does.
+    fn in_capitals(says: &str) -> String {
+        let not_always = ["AuthorizedKeysFile", "Subsystem", "AllowUsers", "DenyUsers", "AllowGroups", "DenyGroups"];
+        let names = || ALWAYS.into_iter().chain(not_always);
+        let line = |l: &str| {
+            let (name, value) = l.split_once(' ').unwrap();
+            let name = names().find(|n| n.eq_ignore_ascii_case(name)).unwrap_or_else(|| panic!("{name}?"));
+            format!("{name} {value}\n")
+        };
+        says.lines().map(line).collect()
+    }
+
+    /// What is wrong for the desktops' account, which has to be the same in the words of both versions.
+    fn judged(says: &str) -> Option<Why> {
+        let of = |says: &str| Settings(says).against(&DESKTOPS, &["vitals-desktops"]);
+        let (old, new) = (of(says), of(&in_capitals(says)));
+        assert_eq!(old, new, "in lower case, and as in the manual: {says}");
+        new
+    }
+
     fn why(more: &str) -> Option<Why> {
-        Settings(&sshd_says(&DESKTOPS, more)).against(&DESKTOPS, &["vitals-desktops"])
+        judged(&sshd_says(&DESKTOPS, more))
     }
 
     /// The same with some of the lines changed, each `NAME=VALUE`.
@@ -366,7 +427,85 @@ mod tests {
             let old = says.lines().find(|l| l.split(' ').next() == Some(name)).unwrap().to_string();
             says = says.replace(&old, &format!("{name} {value}"));
         }
-        Settings(&says).against(&DESKTOPS, &["vitals-desktops"])
+        judged(&says)
+    }
+
+    /// From an answer of OpenSSH 10.5p1 on Ubuntu 26.10, for the servers' account.
+    const SAYS_10_5: &str = "\
+Port 22
+AddressFamily any
+ListenAddress [::]:22
+ListenAddress 0.0.0.0:22
+UsePAM yes
+PAMServiceName sshd
+MaxAuthTries 6
+MaxSessions 10
+StrictModes yes
+PermitRootLogin prohibit-password
+HostbasedAuthentication no
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitTTY no
+PermitEmptyPasswords no
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding yes
+DisableForwarding yes
+AllowStreamLocalForwarding yes
+GatewayPorts no
+PermitTunnel no
+PermitOpen any
+PermitListen any
+PubkeyAcceptedAlgorithms ssh-ed25519-cert-v01@openssh.com,ssh-ed25519,rsa-sha2-512
+AuthenticationMethods any
+AuthorizedKeysFile /etc/stix/authorized_keys/%u
+ForceCommand internal-sftp -u 0027 -P setstat,lsetstat,mkdir,rmdir,remove,symlink,hardlink,rename,posix-rename
+ChrootDirectory /var/server-status
+AuthorizedKeysCommand none
+AuthorizedPrincipalsFile none
+TrustedUserCAKeys none
+Subsystem sftp /usr/lib/openssh/sftp-server
+RefuseConnection no
+PubkeyAuthOptions none
+";
+
+    #[test]
+    fn the_words_of_openssh_10_5() {
+        let of = |says: &str| Settings(says).against(&SERVERS, &["vitals"]);
+        assert_eq!(of(SAYS_10_5), None);
+        let old = |l: &str| l.split_once(' ').map(|(name, value)| format!("{} {value}\n", name.to_ascii_lowercase()));
+        assert_eq!(of(&SAYS_10_5.lines().filter_map(old).collect::<String>()), None, "10.2 would say it so");
+        assert_eq!(Settings(SAYS_10_5).ports(), ["22"]);
+        let opened = SAYS_10_5.replace("DisableForwarding yes", "DisableForwarding no");
+        let why = Why::Forwards("DisableForwarding is no, AllowStreamLocalForwarding is yes".into());
+        assert_eq!(of(&opened), Some(why));
+        assert_eq!(of(&format!("{SAYS_10_5}DenyUsers vitals\n")), Some(Why::Denied("DenyUsers")));
+        // The names of users and folders are as they are.
+        assert_eq!(of(&format!("{SAYS_10_5}AllowUsers Vitals\n")), Some(Why::NotAllowed));
+        let elsewhere = of(&SAYS_10_5.replace("/var/server-status", "/var/Server-status"));
+        assert_eq!(elsewhere, Some(Why::NotLockedIn("ChrootDirectory is /var/Server-status".into())));
+    }
+
+    /// An answer that lacks a name is not one in which all is well, and is no fault of the settings.
+    #[test]
+    fn an_answer_that_stix_cannot_read() {
+        for name in ALWAYS {
+            let says = sshd_says(&DESKTOPS, "");
+            let rest: String =
+                in_capitals(&says).lines().filter(|l| !l.starts_with(name)).fold(String::new(), |t, l| t + l + "\n");
+            let why = judged(&rest).unwrap();
+            assert_eq!(why, Why::NotRead(vec![name]));
+            assert!(matches!(of_all_ports(&DESKTOPS, true, &[("22", None), ("2222", Some(why))]), Login::Wrong(_)));
+        }
+        let all = judged("").unwrap().says(&SERVERS, false);
+        let want = "stix can't read what sshd says about vitals: there is nothing about Port, ListenAddress, MaxAuthTries \
+                    and 15 more, so stix can't tell whether the account is locked in; this sshd may be newer than stix: \
+                    update stix, and run setup again";
+        assert_eq!(all, want);
+        // `AuthorizedKeysFile none` has no line.
+        let no_list = sshd_says(&DESKTOPS, "").replace("authorizedkeysfile /etc/stix/authorized_keys/%u\n", "");
+        assert_eq!(judged(&no_list), Some(Why::NotLockedIn("AuthorizedKeysFile is not set".into())));
     }
 
     #[test]
@@ -424,7 +563,7 @@ mod tests {
     fn copying_needs_the_sftp_subsystem() {
         let says = |line: &str| {
             let says = sshd_says(&DESKTOPS, "").replace("subsystem sftp /usr/lib/openssh/sftp-server\n", line);
-            Settings(&says).against(&DESKTOPS, &["vitals-desktops"])
+            judged(&says)
         };
         assert_eq!(says("subsystem other /bin/true\nsubsystem sftp internal-sftp -l INFO\n"), None);
         for line in ["", "subsystem SFTP internal-sftp\n", "subsystem other sftp\n"] {
@@ -472,10 +611,15 @@ mod tests {
 
     #[test]
     fn each_port_counts() {
-        let ports = |says: &str| Settings(says).ports().join(" ");
+        let ports = |says: &str| {
+            let (old, new) = (Settings(says).ports().join(" "), Settings(&in_capitals(says)).ports().join(" "));
+            assert_eq!(old, new);
+            new
+        };
         assert_eq!(ports("port 22\nlistenaddress 0.0.0.0:22\nlistenaddress [::]:22\n"), "22");
         // sshd names the port of `Port` also where `ListenAddress` has another.
         assert_eq!(ports("port 22\nlistenaddress 10.0.0.1:2222\nlistenaddress [fd00::1]:2200\n"), "2200 2222");
+        assert_eq!(ports("port 22\nlistenaddress 10.0.0.1:2222 rdomain blue\n"), "2222");
         assert_eq!(ports("port 2222\n"), "2222");
         assert_eq!(ports(""), "22");
 
