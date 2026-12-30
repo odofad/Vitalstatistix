@@ -1,6 +1,6 @@
 # Vitalstatistix build plan
 
-Status: the design reference for stix (0.1.5 is the latest release; 0.1.6-rc.1 has been in `dev` since 29 December 2026, at `fd76c55`. What is added on `dev2` is for 0.1.6 too, and reaches the experimental component only as the next candidate, `0.1.6-rc.2`: see "Packaging and releasing"). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
+Status: the design reference for stix (0.1.5 is the latest published release. 0.1.6 has been in `dev` since 30 December 2026, at `ea8c6c6`, and is not yet recorded as built or published; `main` is still at 0.1.5). Phases 1 to 5, app health, the security audit and the small additions are closed. Phase 6 is open: 0.1.5 was released on 28 December 2026, to the owner's archive for 26.04 and 26.10 and to Launchpad; installing it on every real machine is what remains, with the points still open under phase 6. Written 17 December 2026 from the review in `docs/audits/technical-review-20261217.md`; kept up to date with every behaviour change since.
 
 ## Design on one page
 
@@ -481,8 +481,13 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] 0.1.5: released on 28 December 2026. `dev` at `2ba104e`, the `main` branch at `824e4ae`; `0.1.5-1~resolute1` and `0.1.5-1~stonking1` are in the archive's stable component, the first stable build there
 - [x] 0.1.5 on Launchpad: published in `ppa:odofad/stable` on 28 December 2026, for 26.04 and 26.10
 - [x] 0.1.5: the short check of the stable package (P6-01), with the upgrade from 0.1.4, on 26.04 and 26.10. Passed 2026-12-28 (`Vitalstatistix/2026-12-28_stable_0.1.5/REPORT.md` in the `odofad/test-evidence` repo)
-- [ ] 0.1.5: the tag `debian/0.1.5-1`
-- [ ] 0.1.6~rc1: in `dev` since 29 December 2026 (`fd76c55`); the nightly build and the testbed's checks of it are still to be recorded
+- [x] 0.1.5: the tag `debian/0.1.5-1` (`04ed93f`)
+- [x] 0.1.6~rc1: in `dev` since 29 December 2026 (`fd76c55`). The candidate passed its test round on all five testbed VMs (`Vitalstatistix/2026-12-29_0.1.6_full_round/` in the `odofad/test-evidence` repo, with `REPORT_release_candidate.md`)
+- [x] 0.1.6~rc1: the nightly built it for 26.04 and 26.10 into the experimental component, and that package passed its check over the stable 0.1.5 on 30 December 2026 (`Vitalstatistix/2026-12-30_0.1.6_published_package/REPORT.md`, test-evidence pull request 8)
+- [ ] 0.1.6: in `dev` since 30 December 2026 (`ea8c6c6`); not yet recorded as built
+- [ ] 0.1.6: released: the `main` branch published and the stable build in the archive's stable component
+- [ ] 0.1.6: the short check of the stable package (P6-01), on 26.04 and 26.10
+- [ ] 0.1.6: the tag `debian/0.1.6-1`
 - [ ] Install on every machine
 - [ ] **Gate:** every machine runs the stable `.deb` and reports
 
