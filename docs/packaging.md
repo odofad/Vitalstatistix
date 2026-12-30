@@ -2,7 +2,7 @@
 
 What the `stix` package must do, for whoever builds and publishes the `.deb`. Packages are
 built on the owner's package server. The released 0.1.5 is in the stable component of the owner's
-archive, and goes to Launchpad too. The release steps
+archive, and goes to Launchpad too. 0.1.6 is in `dev` and not yet released. The release steps
 are in `docs/PLAN.md`, "Packaging and releasing"; this page is the detail.
 `scripts/install-from-git.sh` (development builds) is the reference: an installed package
 must leave a machine exactly as that script does.
@@ -10,7 +10,8 @@ must leave a machine exactly as that script does.
 ## The package
 
 - One binary package, `stix`, for every role (hub, node, desktop, client). 0.1.4 was released for
-  Ubuntu 26.04 (resolute), 0.1.5 for 26.04 and 26.10 (stonking). The nightly and the stable build are both for
+  Ubuntu 26.04 (resolute), 0.1.5 for 26.04 and 26.10 (stonking); the 0.1.6 release
+  candidate was built for both in the experimental component. The nightly and the stable build are both for
   these two; the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
   1.89).
