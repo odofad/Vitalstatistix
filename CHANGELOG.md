@@ -3,7 +3,7 @@
 What changed in each release, for people running stix. The package's own history is in
 `debian/changelog`.
 
-## Unreleased
+## 0.1.6 — desktops, web pages, a new look, and readings that say "unknown" (December 2026)
 
 This will be 0.1.6: desktops, the web pages of your servers, a new look, and readings that say "unknown"
 where they used to say "fine".
