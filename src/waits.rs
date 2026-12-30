@@ -97,6 +97,7 @@ pub fn read(cache: &Path) -> BTreeMap<String, Wait> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::HubTime;
     use crate::fetch::{take_in, Paths, Warning};
     use crate::listing::{Entry, CUT_OFF};
     use crate::pull::Pulled;
@@ -144,13 +145,13 @@ mod tests {
         assert!(crate::fetch::known_servers(&d).unwrap().is_empty(), "the check goes on");
         // But not in silence: without the times, nothing is judged by them.
         let warnings = |plan: Plan| {
-            let pulled = Pulled::Listed { plan, hub_now: Some(at(0)), unfinished: false };
+            let pulled = Pulled::Listed { plan, hub_now: Some(HubTime(at(0))), unfinished: false };
             let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
             fs::create_dir_all(d.join("in")).unwrap();
             take_in(pulled, &paths, &d.join("in"), at(0)).unwrap().warnings
         };
         assert_eq!(warnings(Plan::default()), [Warning::NoTimes(WAITS)]);
-        assert!(Warning::NoTimes(WAITS).detail().contains(".waits"));
+        assert!(Warning::NoTimes(WAITS).detail(crate::side::Side::Servers).contains(".waits"));
         fs::remove_dir(d.join(WAITS).join("x")).unwrap();
         assert_eq!(warnings(Plan::default()), [], "an empty folder is in nobody's way");
         fs::create_dir_all(d.join(crate::future::FUTURE).join("x")).unwrap();
@@ -193,7 +194,7 @@ mod tests {
         let paths = Paths { cache: d.to_path_buf(), ..Paths::under(d, None, None) };
         let inc = d.join("in");
         fs::create_dir_all(&inc).unwrap();
-        let pulled = Pulled::Listed { plan, hub_now: Some(at(minute)), unfinished: true };
+        let pulled = Pulled::Listed { plan, hub_now: Some(HubTime(at(minute))), unfinished: true };
         let f = take_in(pulled, &paths, &inc, at(minute)).unwrap();
         assert!(f.warnings.iter().any(|w| matches!(w, Warning::Unfinished { .. })), "the HUB line shows either way");
         assert_eq!(f.servers[0].unreadable, None, "the link's fault is no bad fetch");

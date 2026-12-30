@@ -5,39 +5,30 @@
 //! without a hub or a terminal.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::time::Duration;
 
-use crate::vitals::{key, value, AppState, Vitals};
+use crate::clock::{self, Local};
+use crate::vitals::Vitals;
+
+mod held;
+mod problem;
+mod rules;
+
+pub use problem::{is_serious, Problem, ProblemKind, DRIVE_GONE, DRIVE_UNSURE, DRIVE_WARNS};
+#[cfg(test)]
+pub use rules::MAX_UNITS;
+pub use rules::{content_problems, shows, HOME_DISK};
 
 /// Under this age a file is fresh.
 pub const FRESH_UNDER: Duration = Duration::from_secs(15 * 60);
 /// Over this age a file is offline; between the two it is stale.
 pub const OFFLINE_OVER: Duration = Duration::from_secs(35 * 60);
-/// LOGINS is raised at this many failed logins in the collector's window.
-pub const LOGINS_AT: u64 = 5;
-/// CPU: load above this many times the core count, for three samples.
-pub const LOAD_PER_CORE_OVER: f64 = 2.0;
-/// MEM: used memory above this percentage, for three samples.
-pub const MEM_PCT_OVER: f64 = 90.0;
-/// GPU: busy above this percentage, for three samples.
-pub const GPU_PCT_OVER: f64 = 80.0;
-/// DISK from this root-disk use, in percent (no three-sample rule: disks fill, they don't spike).
-pub const DISK_PCT_AT: f64 = 90.0;
 /// CLOCK when a server's clock is further than this from the hub's. The collector
 /// takes a minute or two to finish and deliver, so smaller gaps are normal.
 pub const CLOCK_OFF_OVER: i64 = 5 * 60;
-/// Failed units shown one per line; more fold into one line.
-pub const MAX_UNITS: usize = 20;
-/// How long the collector gives a tool (`PROBE_SECONDS` in `collect_vitals.sh`: change them
-/// together), for CHECK.
-const PROBE_SECONDS: u32 = 20;
-/// The subject of a DISK problem about `/home`; the root disk has none.
-const HOME_DISK: &str = "home";
-/// The subject of the UNIT line for the units past [`MAX_UNITS`].
-const MORE_UNITS: &str = "+more";
-/// Separator between app name and record in an APP problem's subject.
-const APP_SUBJECT_SEP: char = '|';
+
+/// How the CLOCK line starts that is listed beside OFFLINE.
+const FROM_THE_FUTURE: &str = "file dated";
 
 /// How recent a server's file is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -78,105 +69,6 @@ pub fn in_future(ahead: Duration) -> bool {
     ahead.as_secs() > CLOCK_OFF_OVER.unsigned_abs()
 }
 
-/// Declares [`ProblemKind`] and its names in one list, so a new kind can never be
-/// left out of reading the log back (audit A-M12).
-macro_rules! problem_kinds {
-    ($($kind:ident => $name:literal),+ $(,)?) => {
-        /// Kinds of problem, in the order the Problems list shows them.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum ProblemKind {
-            $($kind),+
-        }
-
-        impl ProblemKind {
-            /// Upper-case name, as in the Problems list and the problem log.
-            pub fn as_str(self) -> &'static str {
-                match self {
-                    $(ProblemKind::$kind => $name),+
-                }
-            }
-
-            /// The kind for an [`as_str`](Self::as_str) name, for reading the log.
-            pub fn from_name(name: &str) -> Option<Self> {
-                match name {
-                    $($name => Some(ProblemKind::$kind),)+
-                    _ => None,
-                }
-            }
-        }
-
-        /// Every kind, in order (for tests).
-        #[cfg(test)]
-        const ALL_KINDS: &[ProblemKind] = &[$(ProblemKind::$kind),+];
-    };
-}
-
-problem_kinds! {
-    Hub => "HUB",
-    Offline => "OFFLINE",
-    Missing => "MISSING",
-    Stale => "STALE",
-    Unreadable => "UNREADABLE",
-    Duplicate => "DUPLICATE",
-    Zfs => "ZFS",
-    Smart => "SMART",
-    Disk => "DISK",
-    Unit => "UNIT",
-    Check => "CHECK",
-    Apps => "APPS",
-    App => "APP",
-    Logins => "LOGINS",
-    Fail2ban => "FAIL2BAN",
-    Clock => "CLOCK",
-    Cpu => "CPU",
-    Mem => "MEM",
-    Gpu => "GPU",
-}
-
-impl ProblemKind {
-    /// Whether every problem of this kind is about something named: a unit, a tool, an app's
-    /// record. In the log a subject `-` then is that name, not "none".
-    pub fn always_has_subject(self) -> bool {
-        matches!(self, Self::Unit | Self::Check | Self::App)
-    }
-}
-
-/// One current problem. Its identity is kind + server + subject; `detail`
-/// holds the changing numbers and is not part of it.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Problem {
-    pub kind: ProblemKind,
-    pub server: String,
-    /// Stable subject: the unit for UNIT, the tool for CHECK, `home` for that DISK, `app|record` for APP, empty otherwise.
-    pub subject: String,
-    pub detail: String,
-}
-
-impl Problem {
-    pub fn new(kind: ProblemKind, server: &str, subject: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { kind, server: server.to_string(), subject: subject.into(), detail: detail.into() }
-    }
-
-    /// The label shown first on a Problems line: the kind, or for APP the app's name.
-    pub fn label(&self) -> String {
-        match self.kind {
-            ProblemKind::App => self.subject.split(APP_SUBJECT_SEP).next().unwrap_or_default().to_ascii_uppercase(),
-            other => other.as_str().to_string(),
-        }
-    }
-
-    /// The identity used by the problem log.
-    pub fn identity(&self) -> (ProblemKind, &str, &str) {
-        (self.kind, &self.server, &self.subject)
-    }
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}  {}  {}", self.label(), self.server, self.detail)
-    }
-}
-
 /// What the client knows about one server.
 #[derive(Debug, Clone)]
 pub struct ServerView<'a> {
@@ -207,7 +99,7 @@ pub struct HubView<'a> {
     pub error: Option<&'a str>,
 }
 
-/// Every current problem, sorted for display.
+/// Every current problem, by kind and server.
 pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     if let Some(err) = hub.error {
         // Nothing new is known while the hub is unreachable; the caller adds
@@ -219,16 +111,26 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         let minutes = s.future.map_or(s.age, |f| f.seen_for).as_secs() / 60;
         if let Some(f) = s.future {
             // Beside OFFLINE too: it says why the file's own time is no help.
-            let detail = format!("file dated {} in the future", span(f.ahead.as_secs() / 60));
+            let detail = format!("{FROM_THE_FUTURE} {} in the future", clock::span(f.ahead.as_secs() / 60));
             out.push(Problem::new(ProblemKind::Clock, s.name, "", detail));
         }
         match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(ProblemKind::Offline, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Offline,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
                 continue;
             }
             State::Stale if s.future.is_none() => {
-                out.push(Problem::new(ProblemKind::Stale, s.name, "", format!("no vitals for {}", span(minutes))));
+                out.push(Problem::new(
+                    ProblemKind::Stale,
+                    s.name,
+                    "",
+                    format!("no vitals for {}", clock::span(minutes)),
+                ));
             }
             State::Stale | State::Fresh => {}
         }
@@ -251,6 +153,66 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
     out
 }
 
+/// What is open besides the problems that [`judge`] raises.
+#[derive(Debug, Default)]
+pub struct StillOpen {
+    /// Nothing newer is known about these: they are listed, and count.
+    pub listed: Vec<Problem>,
+    /// Those of a server that is offline: its OFFLINE line stands for them. They only stay open in the log.
+    pub silent: Vec<Problem>,
+}
+
+/// What is still open of these servers besides what was `raised`. `open` are the problems that the log has.
+pub fn still_open(servers: &[ServerView<'_>], raised: &[Problem], open: &[Problem]) -> StillOpen {
+    let new = |p: &Problem| raised.iter().all(|r| r.identity() != p.identity());
+    let mut out = StillOpen::default();
+    for s in servers {
+        if state(s.age, s.future) == State::Offline {
+            out.silent.extend(open.iter().filter(|p| p.server == s.name && offline_hides(p) && new(p)).cloned());
+        } else if let Some(v) = s.vitals {
+            out.listed.extend(held::held(s.name, v, open).into_iter().filter(new));
+        } else {
+            // None of its files could be read, so nothing is known about what they hold.
+            let kept = |p: &&Problem| {
+                p.server == s.name && offline_hides(p) && !p.detail.starts_with(FROM_THE_FUTURE) && new(p)
+            };
+            out.listed.extend(open.iter().filter(kept).cloned());
+        }
+    }
+    out
+}
+
+/// Whether a problem of a server is one that its OFFLINE line stands for. Not CLOCK about a client, which can
+/// have a server's name. STALE is over: the server went on to be offline.
+fn offline_hides(p: &Problem) -> bool {
+    use ProblemKind::{Clock, Hub, Missing, Offline, Stale};
+    !matches!(p.kind, Hub | Offline | Missing | Stale) && (p.kind != Clock || p.subject.is_empty())
+}
+
+/// The problems that the log has open, in those that were listed and those of offline servers that weren't.
+/// `ahead` tells whether a server's file is one from the future: that is said beside OFFLINE too.
+pub fn as_last_listed(open: Vec<Problem>, ahead: impl Fn(&str) -> bool) -> StillOpen {
+    let offline: BTreeSet<String> =
+        open.iter().filter(|p| p.kind == ProblemKind::Offline).map(|p| p.server.clone()).collect();
+    let (silent, listed) = open.into_iter().partition(|p| {
+        offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
+    });
+    StillOpen { listed, silent }
+}
+
+/// Gives problems shown last time the "reading unknown since" that they had: the log doesn't keep it, and the
+/// `file` of a server is still the one that they were judged from.
+pub fn mark_unknown<'a>(shown: &mut [Problem], file: impl Fn(&str) -> Option<&'a Vitals>) {
+    let servers: BTreeSet<String> = shown.iter().map(|p| p.server.clone()).collect();
+    for (name, v) in servers.iter().filter_map(|name| Some((name, file(name)?))) {
+        for held in held::held(name, v, shown) {
+            for p in shown.iter_mut().filter(|p| p.identity() == held.identity()) {
+                p.unknown = held.unknown;
+            }
+        }
+    }
+}
+
 /// The servers in `expect` that have no file on the hub, by the hub's own `listing`.
 pub fn missing(expect: &BTreeSet<String>, listing: &BTreeSet<String>) -> Vec<Problem> {
     expect.difference(listing).map(|n| Problem::new(ProblemKind::Missing, n, "", "no file on the hub")).collect()
@@ -258,7 +220,7 @@ pub fn missing(expect: &BTreeSet<String>, listing: &BTreeSet<String>) -> Vec<Pro
 
 /// The list for an unreachable hub: the HUB line from [`judge`] plus the
 /// problems shown last time, unchanged. Re-judging cached files would log
-/// changes that never happened (test report phase4-c77c696, P4-06).
+/// changes that never happened.
 pub fn with_last_shown(mut hub_only: Vec<Problem>, last: Vec<Problem>) -> Vec<Problem> {
     hub_only.extend(last.into_iter().filter(|p| p.kind != ProblemKind::Hub));
     sort_stable(&mut hub_only);
@@ -271,200 +233,47 @@ pub fn sort_stable(p: &mut [Problem]) {
     p.sort_by(|a, b| (a.kind, &a.server).cmp(&(b.kind, &b.server)));
 }
 
-/// A length of time, given in minutes: minutes up to two hours, then hours, then days.
-fn span(minutes: u64) -> String {
-    match minutes {
-        0..=119 => format!("{minutes} min"),
-        120..=2879 => format!("{} h", minutes / 60),
-        _ => format!("{} days", minutes / 1440),
-    }
-}
-
-/// Whether sample `n` of a file (0 is now) shows this problem, for the kinds that the history
-/// tells about; `None` for every other kind, and where the sample doesn't have the value.
-///
-/// The one place for these rules: [`content_problems`] asks it about now, and `since::start`
-/// about each earlier sample.
-pub fn shows(v: &Vitals, n: u32, kind: ProblemKind, subject: &str) -> Option<bool> {
-    let reads = |k: &str, bad: &str| known(v, n, k).map(|s| s == bad);
-    match kind {
-        ProblemKind::Zfs => reads(key::ZFS, value::NOT_HEALTHY),
-        ProblemKind::Smart => reads(key::SMART, value::WARNING),
-        ProblemKind::Disk => number(v, n, disk_key(subject)).map(|x| x >= DISK_PCT_AT),
-        ProblemKind::Unit => failed_units(v, n).map(|mut units| match subject {
-            MORE_UNITS => units.count() > MAX_UNITS,
-            _ => units.any(|u| u == subject),
-        }),
-        ProblemKind::Logins => failed_logins(v, n).map(|x| x >= LOGINS_AT),
-        ProblemKind::Cpu | ProblemKind::Mem | ProblemKind::Gpu => {
-            limit(v, kind).and_then(|(k, limit)| number(v, n, k).map(|x| x > limit))
-        }
-        _ => None,
-    }
-}
-
-/// The value of a sample; `None` when it is missing, empty or unknown.
-fn known<'a>(v: &'a Vitals, n: u32, k: &str) -> Option<&'a str> {
-    v.sample(n, k).filter(|s| !matches!(*s, "" | value::UNKNOWN))
-}
-
-fn number(v: &Vitals, n: u32, k: &str) -> Option<f64> {
-    v.sample(n, k)?.parse().ok()
-}
-
-fn disk_key(subject: &str) -> &'static str {
-    if subject == HOME_DISK {
-        key::HOME_PCT
-    } else {
-        key::ROOT_PCT
-    }
-}
-
-/// The failed units of a sample; `None` when it can't tell.
-fn failed_units(v: &Vitals, n: u32) -> Option<impl Iterator<Item = &str>> {
-    let units = known(v, n, key::FAILED_UNITS)?;
-    Some(if units == value::NONE { "" } else { units }.split_whitespace())
-}
-
-fn failed_logins(v: &Vitals, n: u32) -> Option<u64> {
-    v.sample(n, key::FAILED_LOGINS)?.parse().ok()
-}
-
-/// The value that CPU, MEM or GPU watches, and what it must stay over. The number of cores is
-/// the one of now; the samples don't have it.
-fn limit(v: &Vitals, kind: ProblemKind) -> Option<(&'static str, f64)> {
-    match kind {
-        ProblemKind::Cpu => cores(v).map(|n| (key::LOAD, LOAD_PER_CORE_OVER * n)),
-        ProblemKind::Mem => Some((key::MEM_USED_PCT, MEM_PCT_OVER)),
-        ProblemKind::Gpu => Some((key::GPU_UTIL, GPU_PCT_OVER)),
-        _ => None,
-    }
-}
-
-fn cores(v: &Vitals) -> Option<f64> {
-    number(v, 0, key::NPROC).filter(|n| *n > 0.0)
-}
-
-/// Problems read from one server's file.
-pub fn content_problems(server: &str, v: &Vitals) -> Vec<Problem> {
-    let mut out = Vec::new();
-    let now = |kind, subject: &str| shows(v, 0, kind, subject) == Some(true);
-    if now(ProblemKind::Zfs, "") {
-        out.push(Problem::new(ProblemKind::Zfs, server, "", "a ZFS pool is not healthy"));
-    }
-    if now(ProblemKind::Smart, "") {
-        out.push(Problem::new(ProblemKind::Smart, server, "", "a drive reports a SMART failure"));
-    }
-    for (subject, disk) in [("", "root"), (HOME_DISK, HOME_DISK)] {
-        if let Some(pct) = v.get(disk_key(subject)).filter(|_| now(ProblemKind::Disk, subject)) {
-            out.push(Problem::new(ProblemKind::Disk, server, subject, format!("{disk} disk {pct}% full")));
-        }
-    }
-    // One line per unit, up to a limit; the rest fold into one line (audit A-S3).
-    for unit in failed_units(v, 0).into_iter().flatten().take(MAX_UNITS) {
-        out.push(Problem::new(ProblemKind::Unit, server, unit, format!("{unit} failed")));
-    }
-    if now(ProblemKind::Unit, MORE_UNITS) {
-        let more = failed_units(v, 0).into_iter().flatten().count() - MAX_UNITS;
-        out.push(Problem::new(ProblemKind::Unit, server, MORE_UNITS, format!("and {more} more failed units")));
-    }
-    for tool in v.probes_hung() {
-        let detail = format!("{tool} did not answer in {PROBE_SECONDS} s");
-        out.push(Problem::new(ProblemKind::Check, server, tool, detail));
-    }
-    if let Some(n) = failed_logins(v, 0).filter(|_| now(ProblemKind::Logins, "")) {
-        out.push(Problem::new(ProblemKind::Logins, server, "", format!("{n} failed SSH logins in the last hour")));
-    }
-    if let Some(n) = banned(v).filter(|n| *n > 0) {
-        out.push(Problem::new(ProblemKind::Fail2ban, server, "", format!("{n} addresses banned")));
-    }
-    out.extend(prolonged(server, v));
-    if v.get(key::APPS_DIR) == Some(value::UNSAFE) {
-        out.push(Problem::new(ProblemKind::Apps, server, "", "/etc/stix/apps.d is unsafe; no app health read"));
-    }
-    for app in v.apps().into_iter().filter(|a| a.state == AppState::Problem) {
-        for record in app.records {
-            out.push(Problem::new(ProblemKind::App, server, format!("{}{APP_SUBJECT_SEP}{record}", app.name), record));
-        }
-    }
-    out
-}
-
-fn banned(v: &Vitals) -> Option<u64> {
-    v.get(key::FAIL2BAN)?.strip_prefix(value::BANNED_PREFIX)?.parse().ok()
-}
-
-/// How far back a value must have stayed over its limit: two 10-minute cron gaps, less a
-/// minute of slack each.
-const PROLONGED_SECS: i64 = 18 * 60;
-
-/// CPU, MEM and GPU: over their limit now and in every earlier sample back to the first one
-/// at least [`PROLONGED_SECS`] old. Under cron that is the two previous samples.
-fn prolonged(server: &str, v: &Vitals) -> Vec<Problem> {
-    let mut out = Vec::new();
-    let mut over = |kind, detail: &dyn Fn(&str) -> String| {
-        if let Some(now) = three_over(v, kind) {
-            out.push(Problem::new(kind, server, "", detail(now)));
-        }
-    };
-    let nproc = cores(v).unwrap_or_default() as u64;
-    over(ProblemKind::Cpu, &|load| format!("load {load} on {nproc} cores for 30 min"));
-    over(ProblemKind::Mem, &|mem| format!("memory {mem}% used for 30 min"));
-    over(ProblemKind::Gpu, &|gpu| format!("GPU {gpu}% busy for 30 min"));
-    out
-}
-
-/// The current value that `kind` watches, if it has been over its limit for long enough.
-///
-/// Judged by the samples' own times, never by how many there are: the collector run by hand
-/// three times in a minute is one moment, not half an hour. Every sample from now back to
-/// the first one at least [`PROLONGED_SECS`] older must be over the limit; a file whose
-/// history doesn't reach that far, or has a time that can't be read, raises nothing.
-fn three_over(v: &Vitals, kind: ProblemKind) -> Option<&str> {
-    let now = v.get(limit(v, kind)?.0)?;
-    if shows(v, 0, kind, "") != Some(true) {
-        return None;
-    }
-    let taken = crate::clock::parse_utc_iso(v.get(key::TIMESTAMP)?)?;
-    for n in 1..=v.history_count() {
-        if shows(v, n, kind, "") != Some(true) {
-            return None;
-        }
-        let then = crate::clock::parse_utc_iso(v.history(n, key::TIMESTAMP)?)?;
-        if taken - then >= PROLONGED_SECS {
-            return Some(now);
-        }
-    }
-    None
+/// Puts the serious problems first; within each group the order stays. The one order for people,
+/// on every screen and in `stix status`. The log is written before this, in its own order.
+pub fn serious_first(p: &mut [Problem]) {
+    p.sort_by_key(|p| !p.is_serious());
 }
 
 /// What `stix status` prints: the problems, then how many there are and how many servers
-/// have a file on the hub, so a missing server is noticed. `servers` is `None` when the hub
-/// could not be read: nothing was counted.
-pub fn report(problems: &[Problem], servers: Option<usize>) -> String {
-    let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    match servers {
-        Some(n) if problems.is_empty() => format!("no problems ({})\n", count(n, "server")),
-        Some(n) => {
-            format!("{}{} ({})\n", format_problems(problems), count(problems.len(), "problem"), count(n, "server"))
+/// have a file on the hub, so a missing server is noticed. `machines` says the latter, and is `None`
+/// when the hub could not be read: nothing was counted.
+pub fn report(problems: &[Problem], machines: Option<&str>, local: Local, now: i64) -> String {
+    let lines = format_problems(problems, local, now);
+    match machines {
+        Some(counted) if problems.is_empty() => format!("no problems ({counted})\n"),
+        Some(counted) => {
+            format!("{lines}{} ({counted})\n", count(problems.len(), "problem"))
         }
-        None => format_problems(problems),
+        None => lines,
     }
 }
 
+/// "1 server", "2 servers".
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 /// The Problems list as text: one line per problem, columns aligned.
-pub fn format_problems(problems: &[Problem]) -> String {
+pub fn format_problems(problems: &[Problem], local: Local, now: i64) -> String {
     let w_label = problems.iter().map(|p| p.label().len()).max().unwrap_or(0);
     let w_server = problems.iter().map(|p| p.server.len()).max().unwrap_or(0);
-    problems.iter().map(|p| format!("{:<w_label$}  {:<w_server$}  {}\n", p.label(), p.server, p.detail)).collect()
+    let line = |p: &Problem| format!("{:<w_label$}  {:<w_server$}  {}\n", p.label(), p.server, p.text(local, now));
+    problems.iter().map(line).collect()
 }
 
 #[cfg(test)]
 mod tests {
+    use super::problem::ALL_KINDS;
     use super::*;
     use std::fs;
     use std::path::PathBuf;
 
+    const UTC: Local = Local { offset: 0 };
     const MIN: Duration = Duration::from_secs(60);
 
     fn fixture(name: &str) -> Vitals {
@@ -491,7 +300,7 @@ mod tests {
         ServerView { name, vitals: Some(v), age: 3 * MIN, future: None, unreadable: None, skew: None, duplicate: None }
     }
 
-    const HUB: HubView<'static> = HubView { address: "10.77.0.1", error: None };
+    const HUB: HubView<'static> = HubView { address: "10.0.0.1", error: None };
 
     fn kinds(p: &[Problem]) -> Vec<ProblemKind> {
         p.iter().map(|x| x.kind).collect()
@@ -554,8 +363,8 @@ mod tests {
     fn hub_unreachable_shows_only_hub_and_last_shown() {
         let v = fixture("failed-unit.vitals");
         let hub = HubView {
-            address: "10.77.0.1",
-            error: Some("unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"),
+            address: "10.0.0.1",
+            error: Some("unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out"),
         };
         let old = ServerView { age: 120 * MIN, ..fresh("a", &v) };
         // The cached file (with a failed unit, two hours old) is not judged at all.
@@ -563,26 +372,26 @@ mod tests {
         assert_eq!(kinds(&p), vec![ProblemKind::Hub]);
         assert_eq!(
             p[0].to_string(),
-            "HUB  10.77.0.1  unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out"
+            "HUB  10.0.0.1  unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out"
         );
         let last = vec![
             Problem::new(ProblemKind::Offline, "a", "", "no vitals for 40 min"),
-            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "older hub line"),
+            Problem::new(ProblemKind::Hub, "10.0.0.1", "", "older hub line"),
         ];
         let shown = with_last_shown(p, last);
         assert_eq!(kinds(&shown), vec![ProblemKind::Hub, ProblemKind::Offline]);
-        assert_eq!(shown[0].detail, "unreachable: ssh: connect to host 10.77.0.1 port 22: Connection timed out");
+        assert_eq!(shown[0].detail, "unreachable: ssh: connect to host 10.0.0.1 port 22: Connection timed out");
     }
 
     #[test]
     fn app_records_keep_the_apps_order() {
         let v = edited(
             "healthy-resolute.vitals",
-            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive 314AKTRKFWCC failing")],
+            &[("app_demo", "problem"), ("app_demo_problems", "serve not accepting commits|drive EXAMPLE0001 failing")],
         );
         let p = judge(HUB, &[fresh("a", &v)]);
         let details: Vec<&str> = p.iter().map(|x| x.detail.as_str()).collect();
-        assert_eq!(details, vec!["serve not accepting commits", "drive 314AKTRKFWCC failing"]);
+        assert_eq!(details, vec!["serve not accepting commits", "drive EXAMPLE0001 failing"]);
     }
 
     #[test]
@@ -638,6 +447,40 @@ mod tests {
         assert_eq!(kinds(&content_problems("a", &both)), [ProblemKind::Smart, ProblemKind::Check]);
     }
 
+    /// A drive that only warns stands with the warnings, also from what the log says; one that fails doesn't.
+    #[test]
+    fn a_drive_that_warns_is_a_warning() {
+        let warns = |words| edited("healthy-resolute.vitals", &[("smart", "warning"), ("smart_warning", words)]);
+        let (hot, bare) = (warns("specified temperature exceeded"), warns("<b>"));
+        let fails = edited("healthy-resolute.vitals", &[("smart", "warning"), ("root_pct", "95")]);
+        let mut p = judge(HUB, &[fresh("a", &hot), fresh("b", &bare), fresh("c", &fails)]);
+        serious_first(&mut p);
+        let want = [
+            "SMART  c  a drive reports a SMART failure",
+            "DISK  c  root disk 95% full",
+            "SMART  a  a drive reports a warning: specified temperature exceeded",
+            "SMART  b  a drive reports a warning",
+        ];
+        assert_eq!(p.iter().map(ToString::to_string).collect::<Vec<_>>(), want);
+        assert_eq!(p.iter().map(Problem::is_serious).collect::<Vec<_>>(), [true, true, false, false]);
+        assert_eq!(p[0].identity(), (ProblemKind::Smart, "c", ""));
+        assert_eq!(p[2].identity(), (ProblemKind::Smart, "a", ""), "one problem, whatever its level");
+        let gone = edited("healthy-resolute.vitals", &[("smart", "warning"), ("smart_last_seen", "2026-12-14")]);
+        let p = judge(HUB, &[fresh("a", &gone)]);
+        assert_eq!(
+            p.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["SMART  a  a drive that was failing is gone"]
+        );
+        assert!(!p[0].is_serious() && p[0].identity() == (ProblemKind::Smart, "a", ""));
+        let unsure = |word| edited("healthy-resolute.vitals", &[("smart", "warning"), ("smart_unsure", word)]);
+        let p = judge(HUB, &[fresh("a", &unsure("failing")), fresh("b", &unsure("maybe"))]);
+        assert_eq!(
+            p.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            ["SMART  a  a drive reports a SMART failure", "SMART  b  a listed drive may be failing"]
+        );
+        assert_eq!(p.iter().map(Problem::is_serious).collect::<Vec<_>>(), [true, false]);
+    }
+
     /// A name the collector doesn't write is shown as it is, but a file can't flood the list.
     #[test]
     fn hung_checks_are_capped() {
@@ -667,15 +510,19 @@ mod tests {
         };
         // nproc=1 in the fixture, so CPU needs load > 2 now and in history 1 and 2.
         let all = [("load", "2.5"), ("history_1_load", "2.1"), ("history_2_load", "3.0")];
-        assert_eq!(kinds(&content_problems("s", &spaced(&all))), vec![ProblemKind::Cpu]);
+        let says = |edits: &[(&'static str, &'static str)]| {
+            content_problems("s", &spaced(edits)).iter().map(ToString::to_string).collect::<Vec<_>>()
+        };
+        assert_eq!(says(&all), ["CPU  s  load 2.5 on 1 core"]);
+        let two = [("nproc", "2"), ("load", "4.03"), ("history_1_load", "4.1"), ("history_2_load", "4.2")];
+        assert_eq!(says(&two), ["CPU  s  load 4.03 on 2 cores"]);
         let dip = [("load", "2.5"), ("history_1_load", "1.9"), ("history_2_load", "3.0")];
         assert!(content_problems("s", &spaced(&dip)).is_empty());
         let mem = [("mem_used_pct", "95"), ("history_1_mem_used_pct", "91"), ("history_2_mem_used_pct", "99")];
-        let p = content_problems("s", &spaced(&mem));
-        assert_eq!(p[0].to_string(), "MEM  s  memory 95% used for 30 min");
+        assert_eq!(says(&mem), ["MEM  s  memory 95% used"]);
         let gpu = [("gpu_util", "85"), ("history_1_gpu_util", "81"), ("history_2_gpu_util", "90")];
-        assert_eq!(kinds(&content_problems("s", &spaced(&gpu))), vec![ProblemKind::Gpu]);
-        // Three runs within a minute are one moment, not 30 minutes (0.1.3 testbed finding).
+        assert_eq!(says(&gpu), ["GPU  s  GPU 85% busy"]);
+        // Three runs within a minute are one moment, not 20 minutes.
         let quick = [
             ("load", "2.5"),
             ("timestamp", "2026-12-19T10:20:40Z"),
@@ -720,18 +567,18 @@ mod tests {
             "healthy-resolute.vitals",
             &[
                 ("app_magvault", "problem"),
-                ("app_magvault_problems", "serve down|zmag-02 drive 314AKTRKFWCC failing"),
+                ("app_magvault_problems", "serve down|pool-02 drive EXAMPLE0001 failing"),
                 ("app_resolve_sync", "unknown"),
                 ("app_resolve_sync_problems", "unknown format"),
                 ("apps_dir", "unsafe"),
             ],
         );
-        let p = content_problems("serval", &v);
+        let p = content_problems("store01", &v);
         assert_eq!(kinds(&p), vec![ProblemKind::Apps, ProblemKind::App, ProblemKind::App]);
-        assert_eq!(p[2].to_string(), "MAGVAULT  serval  zmag-02 drive 314AKTRKFWCC failing");
+        assert_eq!(p[2].to_string(), "MAGVAULT  store01  pool-02 drive EXAMPLE0001 failing");
         assert_eq!(p[1].subject, "magvault|serve down");
         let ok = edited("healthy-resolute.vitals", &[("app_magvault", "ok"), ("app_magvault_problems", "none")]);
-        assert!(content_problems("serval", &ok).is_empty());
+        assert!(content_problems("store01", &ok).is_empty());
     }
 
     #[test]
@@ -773,17 +620,9 @@ mod tests {
     }
 
     #[test]
-    fn span_reads_in_minutes_hours_or_days() {
-        assert_eq!(span(47), "47 min");
-        assert_eq!(span(119), "119 min");
-        assert_eq!(span(900), "15 h");
-        assert_eq!(span(3 * 1440 + 5), "3 days");
-    }
-
-    #[test]
     fn identity_ignores_changing_numbers() {
-        let a = Problem::new(ProblemKind::Cpu, "s", "", "load 2.5 on 1 cores for 30 min");
-        let b = Problem::new(ProblemKind::Cpu, "s", "", "load 3.1 on 1 cores for 30 min");
+        let a = Problem::new(ProblemKind::Cpu, "s", "", "load 2.5 on 1 core");
+        let b = Problem::new(ProblemKind::Cpu, "s", "", "load 3.1 on 1 core");
         assert_eq!(a.identity(), b.identity());
     }
 
@@ -800,24 +639,42 @@ mod tests {
     fn report_ends_with_the_counts() {
         let unit = Problem::new(ProblemKind::Unit, "a", "x.service", "x.service failed");
         let disk = Problem::new(ProblemKind::Disk, "b", "", "root disk 93% full");
-        let hub = Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x");
+        let hub = Problem::new(ProblemKind::Hub, "10.0.0.1", "", "unreachable: x");
         assert_eq!(
-            report(&[disk.clone(), unit.clone()], Some(3)),
+            report(&[disk.clone(), unit.clone()], Some("3 servers"), UTC, 0),
             "DISK  b  root disk 93% full\nUNIT  a  x.service failed\n2 problems (3 servers)\n"
         );
-        assert_eq!(report(std::slice::from_ref(&unit), Some(1)), "UNIT  a  x.service failed\n1 problem (1 server)\n");
-        assert_eq!(report(&[hub, unit], None), "HUB   10.77.0.1  unreachable: x\nUNIT  a          x.service failed\n");
+        assert_eq!(
+            report(std::slice::from_ref(&unit), Some("1 server"), UTC, 0),
+            "UNIT  a  x.service failed\n1 problem (1 server)\n"
+        );
+        assert_eq!(
+            report(&[hub, unit.clone()], None, UTC, 0),
+            "HUB   10.0.0.1  unreachable: x\nUNIT  a         x.service failed\n"
+        );
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
-            assert_eq!(report(&[], Some(n)), format!("no problems ({want})\n"));
+            assert_eq!(report(&[], Some(&count(n, "server")), UTC, 0), format!("no problems ({want})\n"));
         }
+        // 14:20 on a day, and the same time on the next.
+        let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });
+        let says = |unknown, now| report(&[Problem { unknown, ..unit.clone() }], None, UTC, now);
+        let day = 24 * 3600;
+        let known = "UNIT  a  x.service failed; reading unknown since";
+        assert_eq!(says(since(false), 1_797_603_660), format!("{known} 14:20\n"));
+        assert_eq!(says(since(true), 1_797_603_660), format!("{known} <14:20\n"));
+        assert_eq!(says(since(false), 1_797_603_600 + day), format!("{known} 18 Dec\n"));
+        assert_eq!(says(since(true), 1_797_603_600 + day), format!("{known} before 18 Dec\n"));
     }
 
     #[test]
     fn format_aligns_columns() {
         let p = vec![
-            Problem::new(ProblemKind::Hub, "10.77.0.1", "", "unreachable: x"),
-            Problem::new(ProblemKind::App, "serval", "magvault|drive failing", "drive failing"),
+            Problem::new(ProblemKind::Hub, "10.0.0.1", "", "unreachable: x"),
+            Problem::new(ProblemKind::App, "store01", "magvault|drive failing", "drive failing"),
         ];
-        assert_eq!(format_problems(&p), "HUB       10.77.0.1  unreachable: x\nMAGVAULT  serval     drive failing\n");
+        assert_eq!(
+            format_problems(&p, UTC, 0),
+            "HUB       10.0.0.1  unreachable: x\nMAGVAULT  store01   drive failing\n"
+        );
     }
 }

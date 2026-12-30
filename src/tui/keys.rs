@@ -1,9 +1,11 @@
 //! Keys, one handler per screen (README "Keys", the same as Magvault's: Esc back,
-//! q quit on the main screen only, F1 or ? help).
+//! q quit on the main screen only, F1 or ? help). Ctrl-C quits from everywhere; `run` sees to that.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::app::{Action, App, Pane, Screen};
+use super::app::{Action, App, Message, Pane, Screen};
+use super::marks::Mark;
+use crate::side::Side;
 
 /// Rows a PgUp / PgDn moves.
 const PAGE: usize = 20;
@@ -11,6 +13,7 @@ const PAGE: usize = 20;
 impl App {
     /// Handles one key press.
     pub fn on_key(&mut self, k: KeyEvent) -> Option<Action> {
+        self.message = None;
         // The ping overlay sits on top of everything: any key closes it.
         if self.ping.is_some() {
             self.ping = None;
@@ -44,6 +47,10 @@ impl App {
                     None
                 }
                 KeyCode::Char('e') => Some(Action::ExportLog),
+                KeyCode::Char(c @ ('1' | '2')) => {
+                    self.open_side(c);
+                    None
+                }
                 _ => self.page_key(k, Screen::Dashboard),
             },
         }
@@ -57,42 +64,50 @@ impl App {
     }
 
     fn dashboard_key(&mut self, k: KeyEvent) -> Option<Action> {
-        self.message = None;
         match k.code {
             KeyCode::Char('q') => Some(Action::Quit),
             KeyCode::Char('r') => Some(Action::Refresh),
             KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::BackTab => {
-                self.focus = if self.focus == Pane::Problems { Pane::Servers } else { Pane::Problems };
+                self.switch_pane();
                 None
             }
             KeyCode::Up => {
-                let s = self.sel_mut();
-                *s = s.saturating_sub(1);
+                self.select(self.selection(self.pane()).saturating_sub(1));
                 None
             }
             KeyCode::Down => {
-                let len = if self.focus == Pane::Problems { self.problems.len() } else { self.row_count() };
-                let s = self.sel_mut();
-                *s = (*s + 1).min(len.saturating_sub(1));
+                self.select(self.selection(self.pane()) + 1);
                 None
             }
             KeyCode::Home => {
-                *self.sel_mut() = 0;
+                self.select(0);
                 None
             }
             KeyCode::Enter | KeyCode::Char('d') => {
-                if let Some(name) = self.selected_server() {
+                if let Some(name) = self.selected_machine() {
                     self.detail = Some(name);
                     self.open(Screen::Detail);
                 }
                 None
             }
-            KeyCode::Char('p') if self.focus == Pane::Servers => self.ping_selected(),
+            KeyCode::Char('p') if self.pane() == Pane::Servers => self.ping_selected(),
             KeyCode::Char('l' | 'L') => {
                 self.open(Screen::Log);
                 Some(Action::LoadLog)
             }
+            KeyCode::Char(c @ ('1' | '2')) => {
+                self.open_side(c);
+                None
+            }
             _ => None,
+        }
+    }
+
+    /// `1` and `2`: the servers' and the desktops' page, for a client that reads both.
+    fn open_side(&mut self, key: char) {
+        if self.desktops.is_some() {
+            self.side = if key == '1' { Side::Servers } else { Side::Desktops };
+            self.open(Screen::Dashboard);
         }
     }
 
@@ -113,36 +128,30 @@ impl App {
         None
     }
 
-    /// The server under the cursor: the selected server, or the selected problem's server.
-    /// For one without a file there is nothing to open or ping, and the bottom line says so.
-    fn selected_server(&mut self) -> Option<String> {
-        let name = match self.focus {
-            Pane::Servers => self.row_name(self.srv_sel)?.to_string(),
-            Pane::Problems => self.problems.get(self.prob_sel)?.problem.server.clone(),
+    /// The machine under the cursor. For one without a file there is nothing to open or ping, and
+    /// the last line says so.
+    fn selected_machine(&mut self) -> Option<String> {
+        let name = self.selected()?.to_string();
+        let nothing = match self.desktops_open() {
+            Some(d) => d.never.contains(&name).then(|| Message::new(Mark::NotYet, format!("{name} never reported"))),
+            None => (self.no_file.contains(&name))
+                .then(|| Message::new(Mark::Look, format!("{name} has no file on the hub"))),
         };
-        if self.no_file.contains(&name) {
-            self.message = Some(format!("{name} has no file on the hub"));
-        }
-        self.servers.iter().any(|s| s.name == name).then_some(name)
+        self.message = nothing;
+        self.has_file(&name).then_some(name)
     }
 
-    /// Ping the selected server's first address. The address comes from a vitals file
-    /// (untrusted, rulebook §16), so only a real IP address is passed to ping.
+    /// Ping the selected machine's first address.
     fn ping_selected(&mut self) -> Option<Action> {
-        let name = if self.screen == Screen::Detail { self.detail.clone()? } else { self.selected_server()? };
-        let row = self.servers.iter().find(|s| s.name == name)?;
-        let Some(ip) = row.ips.iter().find_map(|i| i.parse::<std::net::IpAddr>().ok()) else {
-            self.message = Some(format!("{name} reports no address to ping"));
+        let name = if self.screen == Screen::Detail { self.detail.clone()? } else { self.selected_machine()? };
+        if !self.has_file(&name) {
+            return None;
+        }
+        let Some(ip) = self.address(&name) else {
+            self.message = Some(Message::new(Mark::Look, format!("{name} reports no address to ping")));
             return None;
         };
         self.ping = Some(super::app::Ping { target: format!("{name} {ip}"), lines: Vec::new(), done: false });
         Some(Action::Ping(ip))
-    }
-
-    fn sel_mut(&mut self) -> &mut usize {
-        match self.focus {
-            Pane::Problems => &mut self.prob_sel,
-            Pane::Servers => &mut self.srv_sel,
-        }
     }
 }

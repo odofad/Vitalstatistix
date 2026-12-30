@@ -1,6 +1,6 @@
 [package]
 name = "stix"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 rust-version = "1.89"
 description = "Simple, exception-only server monitor"
@@ -8,11 +8,13 @@ license = "Apache-2.0"
 repository = "https://github.com/odofad/Vitalstatistix"
 publish = false
 
-# One dependency: ratatui 0.30 for the dashboard, the same as Magvault (rulebook §11),
-# with only its crossterm backend (no default features: 81 crates instead of 163).
+# ratatui 0.30 for the dashboard, the same as Magvault (rulebook §11), with only its crossterm
+# backend (no default features: 81 crates instead of 163). signal-hook is one of those 81, in the
+# version that ratatui brings: the standard library can't take a signal without `unsafe`.
 # Everything else is the standard library.
 [dependencies]
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+signal-hook = { version = "0.3.18", default-features = false, features = ["iterator"] }
 
 [lints.clippy]
 too_many_lines = "warn"

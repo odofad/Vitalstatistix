@@ -28,7 +28,8 @@ identity.
 and client confirms it at setup.
 
 **Fresh, stale, offline** — a server's state from its file's age on the hub: under 15 minutes,
-15 to 35, over 35.
+15 to 35, over 35. In the dashboard a server whose newest files can't be read says unreadable
+instead, unless it is offline.
 
 **History** — the last 12 samples carried in each vitals file (`history_1_...` is the newest
 earlier one). Kept on the server in `/var/lib/stix/history`.
@@ -39,16 +40,26 @@ with `stix setup hub`. It reports on itself too.
 **Identity** — what makes two problems "the same": kind, server and subject (the unit for UNIT,
 the app and record for APP). The log records one appearance and one resolution per identity.
 
-**Key list** — `/etc/stix/authorized_keys/vitals` on the hub: the keys allowed to send and fetch
-files. Root-owned; only `stix hub add-key` and `stix hub forget` change it.
+**Key list** — `/etc/stix/authorized_keys/vitals` on the hub, and `vitals-desktops` beside it: the
+keys allowed to send and fetch files. Root-owned; only `stix hub add-key` and `stix hub forget`
+change them.
 
-**Label** — the name a key carries in the key list: `node-<host>` or `client-<host>-<user>`.
+**Label** — the name a key carries in the key list: `node-<host>`,
+`desktop-<host>` or `client-<host>-<user>`.
 
 **Machine id** — `/etc/machine-id`, sent as `machine_id` to tell two machines with one hostname
 apart (DUPLICATE).
 
+**Desktop** — a computer that people work at, watched like a server but reporting to the hub's
+`vitals-desktops` account. Set up with `stix setup desktop`. It is *reporting* when it was heard from
+within 15 minutes, else *last seen* at a date; that it is silent is never a problem.
+
+**Ignored unit** — a unit named in a desktop's `/etc/stix/ignored_units`: when it has failed, that is
+in the report but is no problem.
+
 **Expected server** — a name on an `expect=` line of a client's config. With no file on the hub
-it is MISSING.
+it is MISSING, and has a row of its own after the others in the Servers pane, not counted as a
+server.
 
 **Node** — a server being watched. Set up with `stix setup node`.
 
@@ -59,8 +70,9 @@ FAIL2BAN, CLOCK, CPU, MEM, GPU.
 **Problem log** — `~/.local/state/stix/problems.log` on each client: one line per appearance or
 resolution.
 
-**Role** — what a machine is to stix: `STIX_ROLE=hub` or `node` in `/etc/default/stix`, or a
-client (a user with `~/.config/stix/config`). A machine can have more than one.
+**Role** — what a machine is to stix: `STIX_ROLE=hub`, `node` or `desktop` in
+`/etc/default/stix`, or a client (a user with `~/.config/stix/config`). A machine can be a
+client beside one of the others.
 
 **Schema** — the vitals file's format version (`schema=1`). Adding an optional key keeps it;
 removing a key or changing what a value means bumps it.
@@ -68,11 +80,18 @@ removing a key or changing what a value means bumps it.
 **Skew** — a server's clock minus the hub's, from the file's `timestamp` against its arrival.
 More than 5 minutes is CLOCK.
 
-**Testbed** — the four Silly VMs on `elever` (`silly_hub`, `silly_server1`, `silly_server2`,
-`silly_client`) where every phase is tested (`docs/test-bot.md`).
+**Testbed** — the test VMs on one VM host (a hub, two servers and a client, and a fifth for
+desktops) where every phase is tested.
 
 **Vitals file** — `<hostname>.vitals`: one `key=value` per line, `schema=1` first, `end=1` last
 (`docs/formats.md`).
 
+**Web pages** — the programs on a server that have one, with their addresses, as its vitals file
+lists them (`web_1_name` and so on). Shown on the server's page and by `stix web`. A list to look
+things up in, never a problem.
+
+**Own list of web pages** — `/etc/stix/web_addresses` on a server, written by an admin: adds,
+corrects and hides web pages (`docs/formats.md`).
+
 **`vitals` account** — the hub's locked-down user: SFTP only, chrooted to `/var/server-status`,
-no shell, no forwarding.
+no shell, no forwarding. `vitals-desktops` is the same for desktops, in `/var/desktop-status`.

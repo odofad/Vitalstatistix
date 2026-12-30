@@ -1,10 +1,12 @@
-//! The About page, as Magvault's: the logo, the version and the commit it is built
-//! from, copyright and licence, where to find more, and the third-party software with
-//! its licences. `stix about` prints all of it; the dashboard's About (F1, then `a`)
-//! shows the same with the crates counted by licence.
+//! The About page, as Magvault's: the version and the commit it is built from, copyright
+//! and licence, where to find more, and the third-party software with its licences.
+//! `stix about` prints all of it under a logo; the dashboard's About (F1, then `a`) shows
+//! the same without the logo, which the splash has, and with the crates counted by licence.
 
-/// The logo: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
-pub const LOGO: [&str; 6] = [
+use crate::clock::{self, Local};
+
+/// The logo of `stix about`: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
+const LOGO: [&str; 6] = [
     r"                      /\",
     r"                     /  \          /\",
     r"   _________________/    \        /  \    ____________________",
@@ -15,6 +17,8 @@ pub const LOGO: [&str; 6] = [
 
 /// Under the logo.
 pub const NAME: &str = "   V I T A L S T A T I S T I X";
+pub const TAGLINE: &str = "exception-only server monitor";
+pub const COMPANY: &str = "Painted Dog TV (Pty) Ltd";
 
 /// The crates stix is built from (`share/third-party.txt`, written by
 /// `tests/third-party.sh` from Cargo.lock).
@@ -68,14 +72,11 @@ pub fn crates() -> Vec<Crate> {
         .collect()
 }
 
-/// The top of the page: the logo, the name, and who, what and which licence.
-fn head() -> Vec<String> {
-    let mut l: Vec<String> = LOGO.iter().map(|s| (*s).to_string()).collect();
-    l.push(String::new());
-    l.push(format!("{NAME}      exception-only server monitor"));
-    l.push(String::new());
-    l.push(format!("Version    {}, built from commit {COMMIT} of {COMMIT_DATE}", env!("CARGO_PKG_VERSION")));
-    l.push("Copyright  © 2026 Painted Dog TV (Pty) Ltd".into());
+/// The top of the page: the name, and who, what and which licence.
+fn head(commit_date: &str) -> Vec<String> {
+    let mut l = vec![format!("{NAME}      {TAGLINE}"), String::new()];
+    l.push(format!("Version    {}, built from commit {COMMIT} of {commit_date}", env!("CARGO_PKG_VERSION")));
+    l.push(format!("Copyright  © 2026 {COMPANY}"));
     l.push("Licence    Apache License 2.0, the LICENSE file in the source".into());
     l.push("Source     https://github.com/odofad/Vitalstatistix".into());
     l
@@ -94,7 +95,9 @@ fn tools(per_line: usize) -> Vec<String> {
 /// `stix about`: everything, every crate on its own line.
 pub fn full() -> Vec<String> {
     let crates = crates();
-    let mut l = head();
+    let mut l: Vec<String> = LOGO.iter().map(|s| (*s).to_string()).collect();
+    l.push(String::new());
+    l.extend(head(COMMIT_DATE));
     l.push(String::new());
     l.push(format!("Built from {} Rust crates, each under its own licence:", crates.len()));
     let w = crates.iter().map(|c| c.name.len() + c.version.len() + 1).max().unwrap_or(0) + 2;
@@ -104,7 +107,8 @@ pub fn full() -> Vec<String> {
     l
 }
 
-/// The dashboard's About: as [`full`], with the crates counted by licence.
+/// The dashboard's About: as [`full`] without the logo, with the crates counted by licence and
+/// the date as on every screen.
 pub fn short() -> Vec<String> {
     let crates = crates();
     let mut counts: Vec<(String, usize)> = Vec::new();
@@ -116,7 +120,8 @@ pub fn short() -> Vec<String> {
         }
     }
     counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut l = head();
+    let date = clock::parse_utc_iso(&format!("{COMMIT_DATE}T00:00:00Z")).map(|t| Local { offset: 0 }.day(t));
+    let mut l = head(date.as_deref().unwrap_or(COMMIT_DATE));
     l.push(String::new());
     l.push(format!("Built from {} Rust crates (every one by name: stix about):", crates.len()));
     l.extend(counts.iter().take(3).map(|(lic, n)| format!("  {n:>3}  {lic}")));
@@ -163,6 +168,7 @@ mod tests {
         }
         assert!(full.contains("\nCopyright  "), "stix about stays at the left edge");
         let short = short().join("\n");
+        assert!(full.contains("commit abc1234 of 2026-12-19\n") && short.contains("commit abc1234 of 19 Dec 2026\n"));
         assert!(!full.contains("Family") && !short.contains("Family"));
         assert!(short.contains(&format!("Built from {} Rust crates", crates.len())));
         assert!(short.contains("OpenSSH (scp, ssh, sshd)"));

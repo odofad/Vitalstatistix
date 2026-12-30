@@ -3,14 +3,21 @@
 //! I/O here; keys are in `keys`.
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use super::desktops::{DesktopRow, DesktopsPage};
+use super::look::Depth;
+use super::marks::Mark;
+use super::{words, REFRESH};
 use crate::check::Check;
 use crate::clock::{self, Local};
-use crate::fetch::{Cached, HubError};
+use crate::desktops::Desktops;
+use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::Entry;
-use crate::since::Since;
+use crate::side::Side;
+use crate::since::{Since, Starts};
 use crate::status::{self, Problem, ProblemKind, State};
 use crate::vitals::{key, value, Vitals};
 
@@ -18,7 +25,16 @@ use crate::vitals::{key, value, Vitals};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
     Problems,
+    /// The list of the servers, or of the desktops on their page.
     Servers,
+}
+
+/// How the first check stands, before any has ended with an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstCheck {
+    Running,
+    /// It ended without one.
+    Lost,
 }
 
 /// Which screen is open.
@@ -44,13 +60,13 @@ pub enum Action {
     ClearLog,
     ExportLog,
     /// Ping this address (already checked to be an IP address).
-    Ping(std::net::IpAddr),
+    Ping(IpAddr),
 }
 
 /// The ping overlay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ping {
-    /// `sillyserver1 10.77.0.2`
+    /// `node01.local 10.0.0.2`
     pub target: String,
     /// The output, once ping has finished.
     pub lines: Vec<String>,
@@ -66,8 +82,12 @@ pub struct ServerRow {
     /// The state while its age says nothing: the one shown last time, for a server this check
     /// left out, or stale, for a file dated in the future.
     pub held: Option<State>,
+    /// This check left it out and judged nothing of it; its copy is from an earlier one.
+    pub left_out: bool,
     /// Why its newest files could not be read, when that is so.
     pub unreadable: Option<String>,
+    /// When the newest of those was written, where stix has it.
+    pub broken: Option<i64>,
     /// No good copy at all.
     pub no_vitals: bool,
     pub ips: Vec<String>,
@@ -94,9 +114,32 @@ pub struct ProblemRow {
     pub since: Option<Since>,
 }
 
+/// A line for the person at the keys, and how it went. It stays until the next key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub mark: Mark,
+    pub text: String,
+    /// It is about a check, so the next one that starts takes it away.
+    pub about_check: bool,
+}
+
+impl Message {
+    pub fn new(mark: Mark, text: impl Into<String>) -> Self {
+        Self { mark, text: text.into(), about_check: false }
+    }
+
+    pub fn about_check(self) -> Self {
+        Self { about_check: true, ..self }
+    }
+}
+
 /// The dashboard.
 #[derive(Debug, Clone)]
 pub struct App {
+    /// How many colours the terminal shows.
+    pub depth: Depth,
+    /// This computer's name.
+    pub machine: String,
     /// The hub's address from the config.
     pub hub: String,
     pub local: Local,
@@ -112,13 +155,25 @@ pub struct App {
     /// When the last check ran; `None` before the first one finishes.
     pub checked: Option<i64>,
     pub refreshing: bool,
+    /// When a check last reached the hub.
+    pub reached: Option<i64>,
+    /// When the next check starts by itself.
+    pub next_check: Option<i64>,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
-    /// A local error from the last check (the cache or log could not be used).
+    /// Set by the first check once it has read the copies of the reports that this client keeps.
+    pub copies_read: Arc<AtomicBool>,
+    /// Why the last check gave no answer, when that is this computer's fault (its cache could not be used).
     pub error: Option<String>,
+    /// What is wrong with the problem log, by a check that did its work.
+    pub log_error: Option<String>,
     pub focus: Pane,
     pub prob_sel: usize,
     pub srv_sel: usize,
+    /// The desktops' page; `None` when this client doesn't read them.
+    pub desktops: Option<DesktopsPage>,
+    /// Which of the two pages is open, or what is open was opened from.
+    pub side: Side,
     pub screen: Screen,
     /// Where Esc in Help goes back to.
     pub help_back: Screen,
@@ -133,13 +188,15 @@ pub struct App {
     /// The log screen is asking whether to clear.
     pub confirm_clear: bool,
     /// A one-line message at the bottom (export done, clear failed, …).
-    pub message: Option<String>,
+    pub message: Option<Message>,
     pub ping: Option<Ping>,
 }
 
 impl App {
     pub fn new(hub: &str, local: Local, now: i64) -> Self {
         Self {
+            depth: Depth::Exact,
+            machine: String::new(),
             hub: hub.to_string(),
             local,
             now,
@@ -149,11 +206,17 @@ impl App {
             hub_error: None,
             checked: None,
             refreshing: false,
+            reached: None,
+            next_check: None,
             waits_for_other: Arc::default(),
+            copies_read: Arc::default(),
             error: None,
+            log_error: None,
             focus: Pane::Problems,
             prob_sel: 0,
             srv_sel: 0,
+            desktops: None,
+            side: Side::Servers,
             screen: Screen::Dashboard,
             help_back: Screen::Dashboard,
             detail: None,
@@ -166,47 +229,149 @@ impl App {
         }
     }
 
-    /// Whether no check has ever ended with an answer: `Some(true)` while the first one may still.
-    pub fn waiting(&self) -> Option<bool> {
-        self.checked.is_none().then_some(self.error.is_none())
+    /// The first check, for as long as none has ever ended with an answer.
+    pub fn waiting(&self) -> Option<FirstCheck> {
+        let first = if self.error.is_none() { FirstCheck::Running } else { FirstCheck::Lost };
+        self.checked.is_none().then_some(first)
+    }
+
+    /// The same for the desktops: their part of the first check comes after the servers'.
+    pub fn waiting_for_desktops(&self) -> Option<FirstCheck> {
+        let page = self.desktops.as_ref().filter(|d| !d.answered)?;
+        let lost = self.error.is_some() || page.error.is_some();
+        Some(if lost { FirstCheck::Lost } else { FirstCheck::Running })
+    }
+
+    /// The desktops' page, when that is the open one.
+    pub fn desktops_open(&self) -> Option<&DesktopsPage> {
+        self.desktops.as_ref().filter(|_| self.side == Side::Desktops)
+    }
+
+    fn desktops_open_mut(&mut self) -> Option<&mut DesktopsPage> {
+        self.desktops.as_mut().filter(|_| self.side == Side::Desktops)
+    }
+
+    /// The problems that the open page lists.
+    pub fn listed(&self) -> &[ProblemRow] {
+        self.desktops_open().map_or(&self.problems, |d| &d.problems)
+    }
+
+    /// The pane in use on the open page.
+    pub fn pane(&self) -> Pane {
+        self.desktops_open().map_or(self.focus, |d| d.focus)
+    }
+
+    /// Goes to the other pane of the open page.
+    pub fn switch_pane(&mut self) {
+        let other = if self.pane() == Pane::Problems { Pane::Servers } else { Pane::Problems };
+        match self.desktops_open_mut() {
+            Some(d) => d.focus = other,
+            None => self.focus = other,
+        }
+    }
+
+    /// The selected row of this pane of the open page.
+    pub fn selection(&self, pane: Pane) -> usize {
+        match (self.desktops_open(), pane) {
+            (None, Pane::Problems) => self.prob_sel,
+            (None, Pane::Servers) => self.srv_sel,
+            (Some(d), Pane::Problems) => d.prob_sel,
+            (Some(d), Pane::Servers) => d.row_sel,
+        }
+    }
+
+    /// Selects a row of the pane in use, or the last one when there are not so many.
+    pub fn select(&mut self, row: usize) {
+        let pane = self.pane();
+        let rows = if pane == Pane::Problems { self.listed().len() } else { self.row_count() };
+        let row = row.min(rows.saturating_sub(1));
+        match (self.desktops_open_mut(), pane) {
+            (None, Pane::Problems) => self.prob_sel = row,
+            (None, Pane::Servers) => self.srv_sel = row,
+            (Some(d), Pane::Problems) => d.prob_sel = row,
+            (Some(d), Pane::Servers) => d.row_sel = row,
+        }
+    }
+
+    /// The name in row `i` of the open page's list.
+    pub fn row_name(&self, i: usize) -> Option<&str> {
+        if let Some(d) = self.desktops_open() {
+            return d.row_name(i);
+        }
+        self.server_name(i)
     }
 
     /// The name in row `i` of the Servers pane.
-    pub fn row_name(&self, i: usize) -> Option<&str> {
+    fn server_name(&self, i: usize) -> Option<&str> {
         let names = self.servers.iter().map(|s| s.name.as_str());
         names.chain(self.no_file.iter().map(String::as_str)).nth(i)
     }
 
-    /// How many rows the Servers pane has.
+    /// How many rows the open page's list has.
     pub fn row_count(&self) -> usize {
-        self.servers.len() + self.no_file.len()
+        self.desktops_open().map_or(self.servers.len() + self.no_file.len(), DesktopsPage::row_count)
     }
 
-    /// A check starts. It takes the dashboard's message away, and not the check's end: that can come
-    /// before the message was ever drawn.
+    /// The machine under the cursor: the selected one, or the selected problem's.
+    pub fn selected(&self) -> Option<&str> {
+        let at = self.selection(self.pane());
+        match self.pane() {
+            Pane::Servers => self.row_name(at),
+            Pane::Problems => self.listed().get(at).map(|r| r.problem.server.as_str()),
+        }
+    }
+
+    /// What the open page has from this machine's report, if there is one.
+    pub fn row(&self, name: &str) -> Option<&ServerRow> {
+        match self.desktops_open() {
+            Some(d) => d.row(name).map(|r| &r.report),
+            None => self.servers.iter().find(|s| s.name == name),
+        }
+    }
+
+    /// The last good file of a machine of the open page.
+    pub fn vitals_of(&self, name: &str) -> Option<&Vitals> {
+        self.desktops_open().map_or(&self.vitals, |d| &d.vitals).get(name)
+    }
+
+    /// Whether there is anything to open for this name.
+    pub fn has_file(&self, name: &str) -> bool {
+        self.row(name).is_some()
+    }
+
+    /// The first address of a machine. It comes from a vitals file (untrusted, rulebook §16), so
+    /// only a real IP address counts.
+    pub fn address(&self, name: &str) -> Option<IpAddr> {
+        self.row(name)?.ips.iter().find_map(|ip| ip.parse().ok())
+    }
+
+    /// Whether a window is open over the page; it is then what is in use.
+    pub fn window_open(&self) -> bool {
+        self.ping.is_some() || self.confirm_clear
+    }
+
+    /// The time goes on, also between two checks.
+    pub fn set_now(&mut self, now: i64) {
+        self.now = now;
+        self.desktops.iter_mut().for_each(|d| d.at(now));
+    }
+
+    /// A check starts. It takes away what was said about the one before, and not the check's end:
+    /// that can come before the message was ever drawn.
     pub fn check_started(&mut self) {
         self.refreshing = true;
         self.waits_for_other = Arc::default();
-        if self.screen == Screen::Dashboard {
-            self.message = None;
-        }
+        self.next_check = i64::try_from(REFRESH.as_secs()).ok().map(|every| self.now + every);
+        self.message = self.message.take().filter(|m| !m.about_check);
     }
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
         let at = clock::epoch(c.at);
-        let keep = self.row_name(self.srv_sel).map(str::to_string);
-        self.problems = c
-            .problems
-            .iter()
-            .map(|p| {
-                let (kind, server, subject) = p.identity();
-                let since = c.since.get(&(kind, server.to_string(), subject.to_string())).copied();
-                ProblemRow { problem: p.clone(), since }
-            })
-            .collect();
+        let keep = self.server_name(self.srv_sel).map(str::to_string);
+        self.problems = problem_rows(&c.problems, &c.since);
         self.servers = c.fetched.servers.iter().map(|s| server_row(s, at, &c.problems)).collect();
-        self.vitals = c.fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect();
+        self.vitals = vitals_by_name(&c.fetched);
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
         // As the problem goes, so goes the row, also while the hub can't be reached.
         let missing = c.problems.iter().filter(|p| p.kind == ProblemKind::Missing).map(|p| p.server.clone());
@@ -214,9 +379,23 @@ impl App {
         self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
+        if self.hub_error.is_none() {
+            self.reached = self.checked;
+        }
         self.error = None;
-        self.srv_sel = (0..self.row_count()).find(|&i| self.row_name(i) == keep.as_deref()).unwrap_or(0);
+        self.log_error = c.log_error.as_ref().map(ToString::to_string);
+        let rows = self.servers.len() + self.no_file.len();
+        self.srv_sel = keep_selection(keep.as_deref(), rows, |i| self.server_name(i));
         self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
+    }
+
+    /// Takes in what the check found about the desktops, after the servers.
+    pub fn set_desktops(&mut self, found: &Desktops) {
+        let now = self.now;
+        if let Some(d) = &mut self.desktops {
+            d.set(found);
+            d.at(now);
+        }
     }
 
     /// The server whose file is the hub's own: it lists the hub's address among its
@@ -245,18 +424,52 @@ impl App {
         let age = u64::try_from(self.now - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
-}
 
-/// The word for a state, as the Servers pane shows it.
-pub fn state_word(s: State) -> &'static str {
-    match s {
-        State::Fresh => "fresh",
-        State::Stale => "stale",
-        State::Offline => "offline",
+    /// Whether its files arrive but can't be read, which is said in place of the state: that is no
+    /// good one, however new they are. A server that is offline is that first, as in its problems.
+    pub fn is_unreadable(&self, s: &ServerRow) -> bool {
+        s.unreadable.is_some() && self.state(s) != State::Offline
+    }
+
+    /// The mark and the word for how a server is, on every screen.
+    pub fn condition(&self, s: &ServerRow) -> (Mark, &'static str) {
+        if self.is_unreadable(s) {
+            (words::kind(ProblemKind::Unreadable), "unreadable")
+        } else {
+            words::state(self.state(s))
+        }
+    }
+
+    /// The same for a desktop, where silence is no problem.
+    pub fn desktop_condition(&self, d: &DesktopRow) -> (Mark, &'static str) {
+        match (d.is_reporting(self.now), &d.report.unreadable) {
+            (true, Some(_)) => (words::kind(ProblemKind::Unreadable), "unreadable"),
+            (true, None) => (Mark::Now, "reporting"),
+            (false, _) => (Mark::NotYet, "last seen"),
+        }
     }
 }
 
-fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
+/// These problems, each with when it appeared.
+pub(super) fn problem_rows(problems: &[Problem], since: &Starts) -> Vec<ProblemRow> {
+    let row = |p: &Problem| {
+        let (kind, server, subject) = p.identity();
+        let since = since.get(&(kind, server.to_string(), subject.to_string())).copied();
+        ProblemRow { problem: p.clone(), since }
+    };
+    problems.iter().map(row).collect()
+}
+
+pub(super) fn vitals_by_name(fetched: &Fetched) -> BTreeMap<String, Vitals> {
+    fetched.servers.iter().filter_map(|s| Some((s.name.clone(), s.vitals.clone()?))).collect()
+}
+
+/// The row that has the name `keep` now, or the first.
+pub(super) fn keep_selection<'a>(keep: Option<&str>, rows: usize, name: impl Fn(usize) -> Option<&'a str>) -> usize {
+    (0..rows).find(|&i| name(i) == keep).unwrap_or(0)
+}
+
+pub(super) fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
     // A left-out server's problems are the ones shown last time, and they name its state.
     let shown = |k: ProblemKind| problems.iter().any(|p| p.kind == k && p.server == c.name);
     // Its copy is dated in the future, and that is an open problem. A CLOCK problem alone may
@@ -286,7 +499,9 @@ fn server_row(c: &Cached, at: i64, problems: &[Problem]) -> ServerRow {
         name: c.name.clone(),
         seen,
         held: (c.left_out || in_future).then(last_state),
+        left_out: c.left_out,
         unreadable: c.unreadable.clone(),
+        broken: c.broken_ago.map(|ago| at - ago),
         no_vitals: v.is_none(),
         ips: get(key::IPS).split_whitespace().filter(|s| *s != value::UNKNOWN).map(str::to_string).collect(),
         uptime: get(key::UPTIME),
