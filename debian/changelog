@@ -1,3 +1,27 @@
+stix (0.1.6-1~resolute1) resolute; urgency=medium
+
+  * New upstream release 0.1.6. New since 0.1.5, in short; CHANGELOG.md has
+    the whole list:
+    - Desktops: "stix setup desktop" adds computers that people work at, with
+      an account of their own on the hub and a page of their own in the
+      dashboard.
+    - Web pages: "stix web" and each server's page list the web pages of the
+      programs on the servers.
+    - Drives: a SAS drive that is failing or warns is reported, and a failing
+      drive that stops answering no longer looks healthy.
+    - A reading that could not be taken says "unknown", and a problem stays
+      open until a report says that all is well.
+    - A new look for the dashboard, with serious problems first. The order of
+      the problems in "stix status" changes too.
+    - "stix setup hub" checks the hub's own ssh settings at the end.
+    - Nothing has to be set up again. Update the clients first, then the
+      servers and the hub.
+  * debian/postinst, debian/README.Debian: name desktops and their account
+    beside the others.
+  * The package itself is as in 0.1.6~rc1-1.
+
+ -- Wium Dörnbrack <odofad@gmail.com>  Wed, 30 Dec 2026 03:14:38 +0200
+
 stix (0.1.6~rc1-1~resolute1) resolute; urgency=medium
 
   * Release candidate 0.1.6-rc.1 (commit c1adfb3) for the experimental PPA; see
