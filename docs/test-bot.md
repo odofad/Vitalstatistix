@@ -2,7 +2,7 @@
 
 > **⚠ HOLD: the four 26.04 VMs are never restored, and their disks are never filled.**
 >
-> `silly_hub`, `silly_server1`, `silly_server2` and `silly_client` hold another project's data. No `silly-restore`, no `virsh snapshot-revert`, no converting a `*_clean.qcow2` back and no reinstall, on these or on `silly_2610`. No step fills one of their disks or mounts over `/home`.
+> `silly_hub`, `silly_server1`, `silly_server2` and `silly_client` hold another project's data. There is no way for agents to restore these VMs. Never restore or reset them or `silly_2610`, also if a way turns up: no snapshot revert, no copying a disk backup back and no reinstall, without the owner's yes. No step fills one of their disks or mounts over `/home`.
 >
 > **On the four:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run").
 >
