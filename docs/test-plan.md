@@ -16,7 +16,7 @@ Machine tests are run by the test bot, following `docs/test-bot.md`, and each ru
 
 ## Machines: the Silly-VM testbed
 
-Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. Each has a clean, compressed disk backup. **The VMs are not restored from it:** they hold another project's data (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
+Four small Ubuntu Server 26.04.1 VMs on one VM host, joined by WireGuard (10.77.0.0/24) with `silly_hub` as the hub. **The VMs are not restored from a backup,** and no test counts on one (a clean disk backup of each was made on the earlier VM host; whether those are kept is not recorded): they hold another project's data (`docs/test-bot.md`, the box at the top). A test round upgrades stix in place on the VMs as they are and puts the installed stable version back afterwards. Access details for that host are in the testbed notes, kept outside this public repo.
 
 | VM | `hostname -s` | NAT IP | WireGuard | Phase 1 | Phase 2 | Phase 3 on |
 |---|---|---|---|---|---|---|
@@ -35,7 +35,7 @@ A fifth VM, `silly_2610`, runs Ubuntu 26.10, the interim release, and stands in 
 |---|---|---|---|---|
 | `silly_2610` | `silly2610` | 192.168.122.14 | 10.77.0.5 | node, client, desktop (DK) |
 
-It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup and `silly-restore` doesn't cover it, so every test must put it right itself.
+It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean backup, so every test must put it right itself.
 
 Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, and for 26.10 (stonking), that of `silly_2610`. Tests of a package install it from the experimental component of the owner's archive, added to the VM's package sources beside the stable one (`docs/test-bot.md`, "Testbed").
 
