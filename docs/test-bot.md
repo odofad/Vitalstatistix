@@ -22,14 +22,14 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `silly_2610`" says what may be done there), or needs a password you were not given.
-9. **On the VM host, touch only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+9. **Test bots have no login on the VM host and no console of a VM;** ask the owner where a step would need one. **Whoever does work there touches only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
 
 ## Testbed
 
-The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from the VM host; reach each VM with:
+The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from the build machine, which reaches the VMs by their NAT addresses:
 
 ```bash
-K=~/.ssh/silly_vms_ed25519
+K=~/.ssh/id_ed25519
 ssh -i $K ubuntu@192.168.122.10   # silly_hub      (WireGuard 10.77.0.1)
 ssh -i $K ubuntu@192.168.122.11   # silly_server1  (10.77.0.2)
 ssh -i $K ubuntu@192.168.122.12   # silly_server2  (10.77.0.3)
@@ -38,7 +38,7 @@ ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
 
 The `ubuntu` user has passwordless sudo on every VM.
 
-A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node, a desktop or a client; it is a hub only as the throwaway hub of "Destructive steps on `silly_2610`". Reach it from the build machine, not with the key above:
+A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node, a desktop or a client; it is a hub only as the throwaway hub of "Destructive steps on `silly_2610`". Reach it with the same key:
 
 ```bash
 ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
@@ -72,10 +72,10 @@ Write the version in the report. If the installed package version isn't in the `
 
 Then upgrade in place. A round that tests the package installs it over what is there ("Testbed"). A round that builds from git can't build over the package (`install-from-git.sh` refuses): first `sudo NEEDRESTART_MODE=l apt-get remove -y stix`, which keeps the settings. Never `purge`, never `autoremove`.
 
-**3. Check the network (on the VM host).**
+**3. Check the network (on the build machine).**
 
 ```bash
-virsh -c qemu:///system list --all
+for i in 10 11 12 13; do ssh -i $K ubuntu@192.168.122.$i hostname -s; done
 ssh -i $K ubuntu@192.168.122.10 'for i in 2 3 4; do ping -c2 -W2 10.77.0.$i; done'
 ```
 
@@ -298,7 +298,7 @@ Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_cl
 
 This phase needs clean 26.04 machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node, and no VM may be restored. Report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With such machines: on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
 
-To copy public keys onto the hub, run these on the VM host once the keys exist (each adds one `restrict` line):
+To copy public keys onto the hub, run these on the build machine once the keys exist (each adds one `restrict` line):
 
 ```bash
 ssh -i $K ubuntu@192.168.122.11 'sudo cat /etc/stix/node_key.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
@@ -389,10 +389,10 @@ sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc
 
 On `silly_client` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
 
-**Admin access for the SSH steps (on the VM host).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys. A key that is there already is used, never overwritten. When the round ends, remove only the lines this run added to the hub's `~/.ssh/authorized_keys`, and list the keys that were made in the report.
+**Admin access for the SSH steps (on the build machine).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys. A key that is there already is used, never overwritten. When the round ends, remove only the lines this run added to the hub's `~/.ssh/authorized_keys`, and list the keys that were made in the report.
 
 ```bash
-K=~/.ssh/silly_vms_ed25519
+K=~/.ssh/id_ed25519
 ssh -i $K ubuntu@192.168.122.11 'sudo test -f /root/.ssh/id_ed25519 || sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
 ssh -i $K ubuntu@192.168.122.13 'test -f ~/.ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
 ```
@@ -444,7 +444,7 @@ Pass when `rc=0`, the output says `stix.conf already in place`, and both checksu
 
 #### 3.5 · P3-05 · `sshd -t` failure is rolled back (`silly_hub`)
 
-Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. If you lose access anyway, use `virsh -c qemu:///system console silly_hub` and report it. The hub is not restored from its backup.
+Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. There is no console to fall back on: if you lose access anyway, stop and tell the owner. The hub is not restored from its backup.
 
 ```bash
 sudo sh -c '
@@ -502,7 +502,7 @@ FP=<fingerprint from 3.3>
 sudo stix setup node --hub 10.77.0.1 --fingerprint "$FP" --no-ssh; echo "rc=$?"
 ```
 
-Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from the VM host: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
+Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from the build machine: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
 
 Pass when every `rc=0`, the hub prints `Added the key for node-sillyserver2`, and `OK`.
 
