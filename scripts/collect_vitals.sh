@@ -766,7 +766,8 @@ judge_drives() {
       for (i = 3; i <= NF && !d; i++) if ($i in owner) d = owner[$i]
       if (!d) { d = ++n; state[d] = "seen"; came[d] = round + 1; missed[d] = "-" }
       for (i = 3; i <= NF; i++) add(d, $i)
-      if (state[d] == "out") state[d] = "failed"
+      # It is back, so what came in its place before this is no account of it any more.
+      if (state[d] == "out") { state[d] = "failed"; since[d] = round + 1 }
       if (missed[d] != "-" && !told(d)) came[d] = round + 1
       here[d] = 1; missed[d] = "-"; days[d] = 0; nameless[d] = $3 ~ /^\//
       if ($2 == "failed") {
