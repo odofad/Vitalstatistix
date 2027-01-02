@@ -676,15 +676,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("stix-check-tries-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        let cfg = fetch::parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let cfg = fetch::parse_config("hub=host.invalid\n").unwrap(); // The tests have no way there.
         let check = |another: bool| one_try(&cfg, &paths, &fetch::LIMITS, &|_| (), &|| (), &|| another);
-        match check(true) {
-            Ok(found) => assert!(found.is_none()),
-            Err(e) => {
-                assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}");
-                return;
-            }
-        }
+        assert!(check(true).unwrap().is_none());
         assert!(!paths.log.exists());
         let (found, _) = check(false).unwrap().unwrap();
         assert_eq!(kinds(&found.problems), [ProblemKind::Hub]);

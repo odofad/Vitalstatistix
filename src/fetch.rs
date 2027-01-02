@@ -1670,15 +1670,13 @@ pub mod tests {
             drop(held);
         });
         let told = std::cell::RefCell::new(Vec::new());
-        let cfg = parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let cfg = parse_config("hub=host.invalid\n").unwrap(); // The tests have no way there.
         let start = Instant::now();
         let check = crate::check::run_within(&cfg, &paths, &SHORT, &|now| told.borrow_mut().push(now), &|| ());
         assert!(start.elapsed() > SHORT.copying, "longer than the copying may take, which starts only then");
         assert_eq!(told.take(), [true, false]);
-        match check {
-            Ok((c, _)) => assert!(c.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out"))),
-            Err(e) => assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}"),
-        }
+        let (found, _) = check.unwrap();
+        assert!(found.fetched.hub_error.is_some_and(|e| !e.reason().contains("timed out")));
         ends.join().unwrap();
         fs::remove_dir_all(&d).unwrap();
     }
@@ -1693,13 +1691,7 @@ pub mod tests {
         let cfg = parse_config("hub=host.invalid\ndesktop_user=vitals-desktops\n").unwrap();
         let start = Instant::now();
         let check = crate::check::run_within(&cfg, &paths, &SHORT, &|_| panic!("it waits"), &|| ());
-        let (_, rest) = match check {
-            Ok(found) => found,
-            Err(e) => {
-                assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}");
-                return;
-            }
-        };
+        let (_, rest) = check.unwrap();
         // What is still to come holds nothing either.
         drop(try_lock(&paths).unwrap().expect("free for the next check"));
         assert!(start.elapsed() < SHORT.hangs_after());
@@ -2172,10 +2164,9 @@ pub mod tests {
         let d = tmp("leftovers");
         let paths = Paths { cache: d.clone(), ..Paths::under(&d, None, None) };
         drop_file(&d.join(INCOMING), "a", &"x".repeat(70_000), MIN);
-        // Not an address ssh can use, so sftp fails without touching the network.
+        // The tests have no way there.
         let cfg = parse_config("hub=host.invalid\n").unwrap();
-        // An error where sftp isn't installed (a package build), an unreachable hub elsewhere.
-        assert!(refresh(&cfg, &paths, SystemTime::now(), Ok(LIMITS), &|| ()).map_or(true, |f| f.hub_error.is_some()));
+        assert!(refresh(&cfg, &paths, SystemTime::now(), Ok(LIMITS), &|| ()).unwrap().hub_error.is_some());
         assert!(!d.join(INCOMING).exists() && !d.join(format!("{INCOMING}.{}", std::process::id())).exists());
         fs::remove_dir_all(&d).unwrap();
     }

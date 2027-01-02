@@ -59,10 +59,21 @@ pub fn pull(cfg: &Config, paths: &Paths, incoming: &Path, limits: &Limits, known
         args.extend(ssh_options(&paths.key, &paths.known_hosts));
         args.push(target.clone());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        #[cfg(test)]
+        if cfg.hub == NO_HUB {
+            return cmd::capture("sh", &["-c", NO_WAY], None, limit);
+        }
         cmd::capture("sftp", &args, None, limit)
     };
     pull_with(sftp, REMOTE_DIR, paths.side, incoming, limits, known)
 }
+
+/// In the tests no sftp is started for this hub, which has no way to it: the real one would say what the ssh
+/// settings of this computer make of it, and a package build may have none.
+#[cfg(test)]
+const NO_HUB: &str = "host.invalid";
+#[cfg(test)]
+const NO_WAY: &str = "echo 'ssh: Could not resolve hostname host.invalid: Name or service not known' >&2; exit 255";
 
 /// sftp's own options for one run. No -q: it would also hide ssh's reason for a failed
 /// connection.
@@ -228,11 +239,12 @@ mod tests {
         (d, hub, inc)
     }
 
-    /// The package's build has it. A build by hand may not, and it refuses a user without a name.
+    /// The package's build has both. A build by hand may not, and they refuse a user without a name.
     fn sftp_server_works() -> bool {
-        let works = Path::new(SFTP_SERVER).exists() && cmd::capture("id", &["-un"], None, LIMIT).is_ok_and(|r| r.ok());
+        let named = || cmd::capture("id", &["-un"], None, LIMIT).is_ok_and(|r| r.ok());
+        let works = Path::new(SFTP_SERVER).exists() && cmd::capture("sftp", &["-h"], None, LIMIT).is_ok() && named();
         if !works {
-            eprintln!("not tested: no {SFTP_SERVER}, or a user without a name");
+            eprintln!("not tested: no sftp, no {SFTP_SERVER}, or a user without a name");
         }
         works
     }
