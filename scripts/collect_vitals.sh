@@ -107,6 +107,8 @@ PCI_DEVICES=/sys/bus/pci/devices
 NVIDIA_CARDS=/proc/driver/nvidia/gpus
 DRIVE_LINKS=/dev/disk/by-id
 UPTIME=/proc/uptime
+MEMINFO=/proc/meminfo
+ARCSTATS=/proc/spl/kstat/zfs/arcstats
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
@@ -1204,6 +1206,39 @@ home_mount() {
          else if (dev != root && (type == "zfs" || (source ~ /^\/dev\// && type !~ /^fuse\./))) print "own"
          else print "other"
        }'
+}
+
+# /proc/spl/kstat/zfs/arcstats on stdin -> how many kB of ZFS' cache it can give back to programs. The
+# kernel counts none of that as available, as it does with its own cache of files. By ZFS' own rule
+# (arc_evictable_memory in its source) that is what is clean, down to the least size of the cache. What
+# isn't clean is partly among the kernel's available memory already, so it must not count here.
+# 0 when a number is missing, or when they are about another amount of memory than $1, in kB: a
+# container sees the cache of the whole machine, beside its own share of the memory.
+zfs_cache_spare() {
+  awk -v total="$1" '
+    $3 !~ /^[0-9]+$/ { next }
+    $1 == "size" { size = $3; n++ }
+    $1 == "c_min" { least = $3; n++ }
+    $1 == "memory_all_bytes" { all = $3 / 1024; n++ }
+    $1 ~ /^m[rf]u_evictable_(data|metadata)$/ { clean += $3; n++ }
+    END {
+      spare = size - least
+      if (spare > clean) spare = clean
+      same = (all > total * 0.99 && all < total * 1.01)
+      printf "%.0f", (n == 7 && same && spare > 0) ? spare / 1024 : 0
+    }'
+}
+
+# The memory in use, in percent: what programs can't get, neither free nor from a cache.
+mem_used_pct() {
+  local total avail spare
+  total=$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO")
+  avail=$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO")
+  spare=$({ zfs_cache_spare "$total" < "$ARCSTATS"; } 2>/dev/null || true)
+  awk -v t="$total" -v a="$avail" -v z="${spare:-0}" 'BEGIN {
+    used = t - a - z
+    printf "%.0f", ((used > 0 ? used : 0) / t) * 100
+  }'
 }
 
 # /etc/fstab on stdin -> whether a local file system for /home should be mounted from boot.
@@ -2580,7 +2615,7 @@ deliver_hub() {
 # --- main ----------------------------------------------------------------------
 
 main() {
-  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
+  local host ts load1 nproc load_pct mem_used_pct root_pct home_pct
   local uptime_h ips hung failed bans login current history_old history_count ring said
 
   load_config
@@ -2617,9 +2652,7 @@ main() {
   load1=$(awk '{ print $1; exit }' /proc/loadavg)
   nproc=$(nproc)
   load_pct=$(awk -v l="$load1" -v n="$nproc" 'BEGIN { printf "%.0f", (l / n) * 100 }')
-  mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
-  mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
-  mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
+  mem_used_pct=$(mem_used_pct)
   root_pct=$(probe_root_pct)
   home_pct=$(probe_home_pct)
   uptime_now

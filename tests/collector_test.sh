@@ -54,6 +54,46 @@ check "used: more digits than bash can count" "52 100" \
   "$(used '18446744073709551614 9000000000000000000 9000000000000000000') $(used '18446744073709551614 5 0')"
 for odd in "" "100" "100 5" "100 5 5 5" "? 5 5" "100 -5 5" "10 50 5" "10 11 5"; do check "used: odd: $odd" none "$(used "$odd")"; done
 
+# --- mem_used_pct (a cache that can be given back isn't in use, that of ZFS too) ---
+mem=$(mktemp -d)
+MEMINFO="$mem/meminfo" ARCSTATS="$mem/arcstats"
+# memory TOTAL AVAILABLE in kB; cache SIZE C_MIN ALL CLEAN in MB, the clean part in four pieces.
+memory() { printf 'MemTotal:       %s kB\nMemFree:          5000 kB\nMemAvailable:   %s kB\n' "$1" "$2" > "$MEMINFO"; }
+cache() {
+  awk -v size="$1" -v least="$2" -v all="$3" -v clean="$4" '
+    function line(name, type, mb) { printf "%-31s %d    %.0f\n", name, type, mb * 1048576 }
+    BEGIN {
+      print "22 1 0x01 147 39984 20341938273062 21210093098280"
+      print "name                            type data"
+      line("c", 4, size); line("c_min", 4, least); line("c_max", 4, all); line("size", 4, size)
+      line("compressed_size", 4, size * 3); line("mru_size", 4, size)
+      line("mru_evictable_data", 4, clean / 2); line("mru_evictable_metadata", 4, clean / 8)
+      line("mru_ghost_evictable_data", 4, size * 9)
+      line("mfu_evictable_data", 4, clean / 4); line("mfu_evictable_metadata", 4, clean / 8)
+      line("memory_all_bytes", 4, all); print "memory_available_bytes          3    -5"
+    }' > "$ARCSTATS"
+}
+memory 48259836 8349156
+check "memory: no ZFS" 83 "$(mem_used_pct)"
+cache 16916 1475 47128.7 16500; check "memory: without the cache of ZFS" 50 "$(mem_used_pct)"
+cache 16916 1475 47128.7 4713; check "memory: what isn't clean is in use" 73 "$(mem_used_pct)"
+cache 1000 1475 47128.7 900; check "memory: a cache at its least size" 83 "$(mem_used_pct)"
+cache 46000 1475 47128.7 46000; check "memory: never below 0" 0 "$(mem_used_pct)"
+cache 16916 1475 257000 16500; check "memory: the cache is that of a larger machine" 83 "$(mem_used_pct)"
+memory 48259836 1000000; cache 2000 1475 47128.7 1900; check "memory: full without the cache too" 97 "$(mem_used_pct)"
+memory 48259836 8349156
+for name in size c_min memory_all_bytes mru_evictable_data mfu_evictable_metadata; do
+  cache 16916 1475 47128.7 16500; sed -i "/^$name /d" "$ARCSTATS"
+  check "memory: no $name" 83 "$(mem_used_pct)"
+  cache 16916 1475 47128.7 16500; sed -i "s/^\($name .* \)[0-9]*\$/\1?/" "$ARCSTATS"
+  check "memory: an odd $name" 83 "$(mem_used_pct)"
+done
+: > "$ARCSTATS"; check "memory: nothing about the cache" 83 "$(mem_used_pct 2>&1)"
+rm "$ARCSTATS"; mkdir "$ARCSTATS"; check "memory: the cache can't be read" 83 "$(mem_used_pct 2>&1)"
+MEMINFO=/proc/meminfo ARCSTATS=/proc/spl/kstat/zfs/arcstats
+check "memory: of this machine" "a number" "$(mem_used_pct | sed -E 's/^([0-9]|[1-9][0-9]|100)$/a number/')"
+rm -r "$mem"
+
 # --- one_line (scp's own error makes no second stderr line) ---
 check "one_line joins scp errors" "scp: Connection closed; Host key verification failed." \
   "$(one_line $'scp: Connection closed\n\nHost key verification failed.\r')"
