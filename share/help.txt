@@ -325,7 +325,8 @@ UNREADABLE - the server's file arrived broken twice in a row
   stix keeps showing the last good copy; the server's page says when the newest file arrived.
   A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
   server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
-  that file on the hub.
+  that file on the hub. "on the hub this is a folder" means that a folder has the report's name, such
+  as /var/server-status/files/web01.vitals. Move it away on the hub; the next report then arrives.
 
 "reading unknown since 14:20" after a problem
   The problem was there, and the server can't tell now whether it still is: the tool that checks it
