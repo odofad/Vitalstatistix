@@ -12,8 +12,10 @@
 # - a drive that says it has no SMART, once its name has changed;
 # - with `upgraded`: another drive that turns out to be failing at its first verdict.
 
-function chance(p) { return rand() < p }
-function pick(a, b, c, d) { r = int(rand() * 4); return r == 0 ? a : r == 1 ? b : r == 2 ? c : d }
+# The awks have random numbers of their own; with these, all of them make up the same histories.
+function random() { return (state = state * 16807 % 2147483647) / 2147483647 }
+function chance(p) { return random() < p }
+function pick(a, b, c, d) { r = int(random() * 4); return r == 0 ? a : r == 1 ? b : r == 2 ? c : d }
 function rename(d) { name[d] = "D" d "." (++names); if (here[d]) renamed[d] = 1 }
 function put(now) {
   n++; here[n] = 1; came[n] = now; smart[n] = chance(.85); links[n] = chance(.75); quiet[n] = chance(.1)
@@ -23,10 +25,10 @@ function put(now) {
 # One of those that are there, or of those that are not; 0 when there is none.
 function any(there,    d, k, found) {
   for (d = 1; d <= n; d++) if (here[d] == there) found[++k] = d
-  return k ? found[1 + int(rand() * k)] : 0
+  return k ? found[1 + int(random() * k)] : 0
 }
 function happens(now,    d, what) {
-  what = int(rand() * 15); d = any(1)
+  what = int(random() * 15); d = any(1)
   if (what < 2) put(now)
   else if (what == 2) { d = any(0); if (d) { here[d] = 1; used[d] = 0; if (went[d] < now) came[d] = now } }
   else if (!d) return
@@ -62,15 +64,15 @@ function replaced(    d, f, c, seen, mine, k) {
 }
 
 BEGIN {
-  srand(seed)
+  state = (seed * 7919 + 1) % 2147483647; for (k = 0; k < 20; k++) random()
   for (h = 1; h <= histories; h++) {
     print "history " h
     n = 0; before = 0
     split("", here); split("", told); split("", failed); split("", used); split("", bad); split("", went); split("", renamed)
-    for (k = 1 + int(rand() * 4); k > 0; k--) put(0)
+    for (k = 1 + int(random() * 4); k > 0; k--) put(0)
     if (upgraded) { before = any(1); smart[before] = bad[before] = failed[before] = told[before] = 1; quiet[before] = chance(.7) }
     for (now = 1; now <= 12; now++) {
-      if (now > 1 || upgraded) for (k = int(rand() * 4); k > 0; k--) happens(now)
+      if (now > 1 || upgraded) for (k = int(random() * 4); k > 0; k--) happens(now)
       round = ""
       for (d = 1; d <= n; d++) if (here[d]) {
         v = verdict(d)

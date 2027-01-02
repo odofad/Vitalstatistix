@@ -1,9 +1,20 @@
 stix (0.1.7~rc1-1~resolute1) resolute; urgency=medium
 
-  * Release candidate 0.1.7-rc.1 (commit 174e277) for the experimental PPA; see
-    "Unreleased" in CHANGELOG.md.
+  * Release candidate 0.1.7-rc.1 (commit 3fb0920) for the experimental PPA. New
+    since 0.1.6, in short; see "Unreleased" in CHANGELOG.md:
+    - "sudo stix hub pause NAME" says that a server is switched off on
+      purpose. Clients then show it as paused, and not as OFFLINE.
+    - After the computer slept, the dashboard checks at once, tries once more
+      when there is no network yet, and says what is from before the sleep.
+    - ZFS' cache no longer counts as memory in use, as far as ZFS can give it
+      back.
+    - A graphics card that stix can't read is named, instead of left out.
+    - A folder in the place of a server's report on the hub is named.
+    - A failing drive that comes back and goes again is a problem again.
+    - The dashboard always names the key that checks now, and its About page
+      has the logo again.
 
- -- Wium Dörnbrack <odofad@gmail.com>  Sat, 02 Jan 2027 02:50:47 +0200
+ -- Wium Dörnbrack <odofad@gmail.com>  Sat, 02 Jan 2027 07:45:28 +0200
 
 stix (0.1.6-1~resolute1) resolute; urgency=medium
 

@@ -149,6 +149,11 @@ Below it are three panes.
              A server you expect that has no file on the hub (see MISSING below) comes after
              the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
+             A server that is switched off on purpose says "paused" and since when, and after 30
+             days for how many, with the number of problems that it had at its last report. "pause
+             set 14:05" means that it still has to be shut down. While a paused server had a problem
+             there is no green tick, and the top line says "1 paused with a problem" when no other
+             server has one. When all are paused, it says "none reporting".
 
 The desktops have a page of their own: press 2, and 1 for the servers again. The top line then has
 both pages with their problems, and each keeps its place. A client that reads no desktops has no
@@ -241,7 +246,8 @@ stix checks the hub when it starts, every 10 minutes after that, and whenever yo
 The check runs in the background, so the screen never freezes; the top line says
 "checking" while it runs, or "waiting for another stix" while another one checks. The "ago"
 times go on in between. If this computer sleeps past the time of a check, stix checks when it
-wakes up.
+wakes up. When that check can't reach the hub, the network may still be coming up: the page stays
+as it was, and stix tries once more after a minute.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
@@ -258,6 +264,9 @@ and `stix status` always agree.
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
             readings can no longer be trusted (and CLOCK, if its report is dated in the future).
             Its other problems stay open, and show again when it reports, unless they are solved.
+  paused    switched off on purpose: set on the hub with `stix hub pause`. It is no problem, and
+            takes the place of stale, offline and MISSING, in the log too: there PAUSED ends them.
+            Its page has the problems it had last.
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -277,7 +286,7 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
-  Four HUB lines appear while the hub does work:
+  Some HUB lines appear while the hub does work:
     fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied go first next
@@ -290,6 +299,10 @@ HUB - the hub can't be reached
                                              machine's small clock file on the hub can't be
                                              written. Ages are right only as far as this
                                              machine's own clock is right
+    its list of paused servers ...           it can't be read, or some of its lines are wrong or
+                                             dated in the future. Those servers are not taken as
+                                             paused. On the hub, `sudo stix hub paused` shows the
+                                             list and takes out the lines that are wrong
     old reports may look new: ...            stix can't note how long it has missed a server,
                                              because a folder has the name of its record in
                                              ~/.cache/stix. Move that folder away
@@ -328,7 +341,9 @@ UNREADABLE - the server's file arrived broken twice in a row
   A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
   server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
   that file on the hub. "on the hub this is a folder" means that a folder has the report's name, such
-  as /var/server-status/files/web01.vitals. Move it away on the hub; the next report then arrives.
+  as /var/server-status/files/web01.vitals. Move it away on the hub. The server then leaves the list
+  until its next report, so check that it is back within 10 minutes. One that doesn't come back shows,
+  as MISSING, only where the client has an `expect=` line for it.
 
 "reading unknown since 14:20" after a problem
   The problem was there, and the server can't tell now whether it still is: the tool that checks it
@@ -444,6 +459,13 @@ Retire a server or a desktop
   says so and exits with an error, because the server could still report. When a server and a
   desktop have the same name, it asks which: add `--server` or `--desktop`. Add one of them
   also for a name that starts with node- or client-, which looks like a key's label.
+
+Switch a server off for a while
+  On the hub: `sudo stix hub pause NAME`. Then shut it down within the hour: its reports until
+  then don't end the pause. Every client shows it as paused and not as OFFLINE, and
+  `stix status` counts it apart and names it in its last line. The pause ends by itself when the
+  server reports again later than that; `sudo stix hub resume NAME` ends it at once, and
+  `sudo stix hub paused` lists all. An older stix on a client still shows OFFLINE.
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its

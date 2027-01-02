@@ -1,6 +1,7 @@
 //! The hub: `stix setup hub`. Its key lists are in `keys.rs`.
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
@@ -12,6 +13,7 @@ use super::{
 };
 use crate::cmd;
 use crate::error::{Ctx, Error, ErrorKind, Result};
+use crate::paused;
 
 pub(super) const SSHD: &str = "/usr/sbin/sshd";
 const HOST_KEY_PUB: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
@@ -128,10 +130,13 @@ fn prepare_chroot(on: &Machine, account: &Account) -> Result<()> {
         make_folder(on, "root", account.user, "750", &[&chroot])?;
     }
     if old_layout || chroot.exists() {
+        let owner = fs::metadata(&chroot).ctx(|| format!("checking {}", account.chroot))?.uid();
         for entry in fs::read_dir(&chroot).ctx(|| format!("reading {}", account.chroot))? {
             let path = entry.ctx(|| format!("reading {}", account.chroot))?.path();
             let meta = fs::symlink_metadata(&path).ctx(|| format!("checking {}", path.display()))?;
-            if path == files && meta.is_dir() {
+            // The list of `stix hub pause`. One that isn't root's own is something planted, as above.
+            let paused = *account == SERVERS && path == chroot.join(paused::FILE) && meta.is_file();
+            if path == files && meta.is_dir() || paused && meta.uid() == owner {
                 continue;
             }
             if meta.is_dir() || !old_layout {
@@ -343,6 +348,7 @@ id -Gn vitals-desktops
             ("/etc/stix/authorized_keys/vitals", "a key\n"),
             ("/etc/stix/authorized_keys/vitals-desktops", "another key\n"),
             ("/var/server-status/files/web01.vitals", "a report\n"),
+            ("/var/server-status/paused", "web03 1798350000\n"),
             ("/var/desktop-status/files/web01.vitals", "another report\n"),
         ];
         kept.iter().for_each(|(path, text)| fs::write(on.at(path), text).unwrap());
@@ -497,9 +503,11 @@ id -Gn vitals-desktops
     fn a_hub_that_another_ssh_setting_opens() {
         let on = scratch("open");
         let key = on.at("/host_key").display().to_string();
-        assert!(cmd::capture("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &key], None, cmd::SHORT)
-            .unwrap()
-            .ok());
+        let made = cmd::capture("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &key], None, cmd::SHORT);
+        if !made.is_ok_and(|r| r.ok()) {
+            eprintln!("skipped: no ssh-keygen that works here");
+            return;
+        }
         fs::write(on.at("/real"), format!("HostKey {key}\n")).unwrap();
         // None is here, or it refuses to work in a sandbox that calls itself root (a package build).
         if !cmd::capture(SSHD, &["-t", "-f", on.at("/real").to_str().unwrap()], None, cmd::SHORT).is_ok_and(|r| r.ok())
@@ -551,6 +559,8 @@ id -Gn vitals-desktops
         fs::write(on.at("/var/server-status/old.vitals"), "x").unwrap();
         fs::write(on.at("/kept"), "x").unwrap();
         std::os::unix::fs::symlink(on.at("/kept"), on.at("/var/server-status/link")).unwrap();
+        // No list of paused servers, whatever it is called.
+        std::os::unix::fs::symlink(on.at("/kept"), on.at("/var/server-status/paused")).unwrap();
         make_hub(&on).unwrap();
         let left: Vec<_> = fs::read_dir(on.at(SERVERS.chroot)).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, ["files"]);

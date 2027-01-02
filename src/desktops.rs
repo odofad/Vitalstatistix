@@ -414,13 +414,7 @@ pub mod tests {
         let limits = Limits { margin: Duration::from_secs(1), listing: Duration::from_secs(2), ..fetch::LIMITS };
         let cfg = parse_config("hub=host.invalid\ndesktop_user=vitals-desktops\n").unwrap();
         let run = || check::run_within(&cfg, &paths, &limits, &|_| panic!("it waits for itself"), &|| ());
-        let (check, rest) = match run() {
-            Ok(found) => found,
-            Err(e) => {
-                assert_eq!(e.kind(), crate::error::ErrorKind::Command, "no sftp here: {e}");
-                return;
-            }
-        };
+        let (check, rest) = run().unwrap();
         assert!(check.log_error.is_none() && check.problems[0].kind == ProblemKind::Hub, "{check:?}");
         assert!(rest.desktops().unwrap().unwrap().log_error.is_none());
         fs::remove_file(&paths.log).unwrap();

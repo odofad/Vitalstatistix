@@ -7,7 +7,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{fchown, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::cmd;
@@ -22,10 +22,12 @@ mod join;
 mod keys;
 mod login;
 mod node;
+mod pause;
 
 pub use hub::setup_hub;
 pub use join::{join, parse_join_opts, Role};
 pub use keys::{hub_add_key, hub_forget};
+pub use pause::{hub_pause, hub_paused, hub_resume};
 
 const DEFAULT_FILE: &str = "/etc/default/stix";
 const SSHD_CONF: &str = "/etc/ssh/sshd_config.d/stix.conf";
@@ -217,15 +219,21 @@ fn full_folder(path: &Path, why: &str) -> Error {
     Error::new(ErrorKind::BadInput, msg)
 }
 
-/// Creates the temp file that is to become `path`, in the same folder.
-fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
+/// Removes what a write of `path` that was stopped, or found the disk full, left behind. Gives its name.
+fn clear_temp(path: &Path) -> Result<PathBuf> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
     match fs::remove_file(&tmp) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", shown(&tmp))),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Err(Error::from(e)).ctx(|| format!("removing {}", shown(&tmp)))
+        }
+        _ => Ok(tmp),
     }
+}
+
+/// Creates the temp file that is to become `path`, in the same folder.
+fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
+    let tmp = clear_temp(path)?;
     let mut how = fs::OpenOptions::new();
     let f = how.write(true).create_new(true).mode(mode).open(&tmp).ctx(|| format!("creating {}", shown(&tmp)))?;
     Ok((f, tmp))
@@ -235,6 +243,11 @@ fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
 /// first and then created new, so a file or symlink planted there is never
 /// written through.
 fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
+    write_atomic_for(path, content, mode, None)
+}
+
+/// [`write_atomic`], with this group from the start when one is given.
+fn write_atomic_for(path: &Path, content: &str, mode: u32, group: Option<u32>) -> Result<()> {
     if path.is_dir() {
         // A folder where the file belongs. An empty one is removed, which is
         // all `remove_dir` can do; anything in it is someone's data and stays.
@@ -243,6 +256,9 @@ fn write_atomic(path: &Path, content: &str, mode: u32) -> Result<()> {
     }
     let (mut f, tmp) = temp_beside(path, mode)?;
     f.write_all(content.as_bytes()).ctx(|| format!("writing {}", shown(&tmp)))?;
+    if group.is_some() {
+        fchown(&f, None, group).ctx(|| format!("chgrp {}", shown(&tmp)))?;
+    }
     // On disk before the rename, so a power cut can't leave an empty key list.
     f.sync_all().ctx(|| format!("syncing {}", shown(&tmp)))?;
     drop(f);

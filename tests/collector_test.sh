@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for the parsing functions in scripts/collect_vitals.sh.
 # Feeds sample tool output to each parser; runs nothing on the system.
-# Usage: bash tests/collector_test.sh
+# Usage: bash tests/collector_test.sh [--drives]
+#   --drives: only the long run over made-up histories of drives, which takes about 15 minutes
 
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,6 +23,111 @@ check() {
   else fail=$((fail + 1)); printf 'FAIL %s\n  want: %q\n  got:  %q\n' "$name" "$want" "$got"
   fi
 }
+
+# --- a long run over made-up histories of drives (--drives) ---
+# judge_drives in one awk that stays, because millions of them take hours to start. A line `E` ends a round and `T DAY`
+# begins one; a `.` ends the answer.
+judge_that_stays() {
+  local program tool=(awk)
+  program=$(awk() { printf '%s' "${!#}"; }; judge_drives < /dev/null)
+  # mawk waits for more than one round otherwise.
+  ! awk -W version 2>&1 < /dev/null | grep -q '^mawk' || tool+=(-W interactive)
+  # shellcheck disable=SC2016 # These are awk's fields, not the shell's.
+  "${tool[@]}" -F'\t' -v max="$DRIVE_GONE_DAYS" '$1 == "T" { today = $2; next }
+    '"${program/END \{/\$1 == \"E\" \{}"'
+    $1 == "E" {
+      split("", owner); split("", names); split("", state); split("", here); split("", dropped); split("", missed)
+      split("", came); split("", since); split("", days); split("", day); split("", nameless); split("", judged)
+      n = lost = round = fails = ask = healthy = 0; last = warns = unsure = gone = ""
+      print "."; fflush()
+    }'
+}
+# long_histories SEED SEEDS N [upgraded]: N histories for each seed -> in how many of them the report looks well while a
+# failing drive is unaccounted for, and in how many it says that one is failing or gone when none is. With SHOW it
+# prints each result instead.
+long_histories() {
+  local what lines="" now=0 lost="" line seed result marks first="" missed=0 alarms=0 bad=0 false=0
+  [ -z "${4:-}" ] || first=$'m\t0\t0\t0\tfailed 1 2026-11-30\t?\n'
+  coproc JUDGE { judge_that_stays; }
+  judge() {
+    [ "$now" -gt 0 ] || return 0
+    printf 'T\t2026-12-%02d\n%sE\n' "$now" "$lines" >&"${JUDGE[1]}"
+    read -r result <&"${JUDGE[0]}"; read -r _ <&"${JUDGE[0]}"; marks=""
+    while IFS= read -r line <&"${JUDGE[0]}" && [ "$line" != . ]; do marks+="m"$'\t'"$line"$'\n'; done
+    lines=$marks
+    if [ -n "${SHOW:-}" ]; then echo "$result"; return; fi
+    case "$lost $result" in
+      "lost warning"* | "lost unknown") ;;
+      lost*) bad=1 ;;
+      "- warning" | "- warning"$'\t'gone* | "- warning"$'\t'unsure*) false=1 ;;
+    esac
+  }
+  ended() { judge; missed=$((missed + bad)); alarms=$((alarms + false)); now=0 bad=0 false=0 lines=$first; }
+  while IFS= read -r what; do
+    case "$what" in
+      history*) ended ;;
+      round*) judge; read -r _ now lost <<<"$what" ;;
+      d*) lines+="$what"$'\n' ;;
+    esac
+  done < <(for ((seed = $1; seed < $1 + $2; seed++)); do
+    awk -v seed="$seed" -v histories="$3" -v upgraded="${4:-}" -f "$here/drive_histories.awk"
+  done)
+  ended
+  line=${JUDGE[1]}; exec {line}>&-
+  [ -n "${SHOW:-}" ] || echo "$missed $alarms"
+}
+
+# histories SEED N [upgraded]: how often the report looks well while a failing drive is unaccounted for. With SHOW
+# it prints each result instead.
+histories() {
+  local what lines="" history="" now=0 lost="" wrong=0 word
+  date() { printf '2026-12-%02d\n' "$now"; }
+  judge() {
+    [ "$now" -gt 0 ] || return 0
+    mapfile -t word < <(printf '%s' "$lines" | judge_drives)
+    [ -z "${SHOW:-}" ] || echo "${word[0]}"
+    if [ "$lost" = lost ] && [[ "${word[0]}" != warning* ]] && [ "${word[0]}" != unknown ]; then
+      wrong=$((wrong + 1)); echo "seed $1: $history, round $now: ${word[0]}" >&2
+    fi
+    lines=$(printf 'm\t%s\n' "${word[@]:2}")$'\n'
+  }
+  while IFS= read -r what; do
+    case "$what" in
+      history*) judge "$1"; history="$what"; now=0; lines=""
+        [ -z "${3:-}" ] || lines=$'m\t0\t0\t0\tfailed 1 2026-11-30\t?\n' ;;
+      round*) judge "$1"; read -r _ now lost <<<"$what" ;;
+      d*) lines+="$what"$'\n' ;;
+    esac
+  done < <(awk -v seed="$1" -v histories="$2" -v upgraded="${3:-}" -f "$here/drive_histories.awk")
+  judge "$1"
+  [ -n "${SHOW:-}" ] || echo "$wrong"
+}
+# The long run: how many of 240,000 histories may go wrong, by what judge_drives did when this was written. Half of them
+# begin as after an upgrade. Fewer are welcome: then the limit comes down.
+MISSES_MAX=17 ALARMS_MAX=40050
+long_run() {
+  local part misses alarms all_misses=0 all_alarms=0 kind
+  for kind in "" upgraded; do
+    check "the awk that stays says the same as judge_drives${kind:+, $kind}" \
+      "$(SHOW=1 histories 1 60 "$kind" 2>/dev/null)" "$(SHOW=1 long_histories 1 1 60 "$kind")"
+  done
+  echo "240,000 histories, in four processes: this takes about 15 minutes."
+  while read -r misses alarms; do
+    all_misses=$((all_misses + misses)) all_alarms=$((all_alarms + alarms)) part=$((${part:-0} + 1))
+  done < <(
+    for kind in "" upgraded; do long_histories 1 500 120 "$kind" & long_histories 501 500 120 "$kind" & done
+    wait
+  )
+  echo "$all_misses times well with a failing drive unaccounted for, $all_alarms times an alarm without one."
+  check "all four parts came to an end" 4 "${part:-0}"
+  check "no more than $MISSES_MAX misses" yes "$([ "$all_misses" -le "$MISSES_MAX" ] && echo yes || echo "$all_misses")"
+  check "no more than $ALARMS_MAX false alarms" yes "$([ "$all_alarms" -le "$ALARMS_MAX" ] && echo yes || echo "$all_alarms")"
+}
+if [ "${1:-}" = --drives ]; then
+  long_run
+  printf '%d passed, %d failed\n' "$pass" "$fail"
+  [ "$fail" -eq 0 ]; exit
+fi
 
 # --- kv ---
 check "kv strips = newline and control chars" "sudo_recent=a COMMAND /usr/bin/apt b" \
@@ -1195,6 +1301,14 @@ disks ONE=ok FOUR=ok FIVE=ok
 check "two failing drives are out, and two new ones are there" "healthy" "$(now_smart)"
 disks ONE=ok FOUR=ok FIVE=ok TWO=lost
 check "a failing drive that was replaced is back without an answer" "warning" "$(next_day)"
+for back in fails lost; do
+  new_server ONE=ok TWO=fails; disks ONE=ok THREE=ok FOUR=ok
+  check "a failing drive is gone, and two came: $back" "healthy" "$(next_day)"
+  disks ONE=ok THREE=ok FOUR=ok TWO=$back; next_day > /dev/null; disks ONE=ok THREE=ok FOUR=ok
+  check "a failing drive that was replaced is back, then gone: those that came before don't count: $back" "$gone" "$(next_day)"
+  disks ONE=ok THREE=ok FOUR=ok FIVE=ok
+  check "a failing drive that was replaced is back, then gone: a new one counts: $back" "healthy" "$(next_day)"
+done
 new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null
 for worse in lost none; do
   disks ONE=ok TWO=$worse
@@ -1390,29 +1504,6 @@ check "the marks can't be kept: the next run asks again" "warning" "$(now_smart 
 rmdir "$hang/answered.smart.tmp"
 
 # --- random histories (tests/drive_histories.awk) ---
-# histories SEED N [upgraded]: how often the report looks well while a failing drive is unaccounted for.
-histories() {
-  local what lines="" history="" now=0 lost="" wrong=0 word
-  date() { printf '2026-12-%02d\n' "$now"; }
-  judge() {
-    [ "$now" -gt 0 ] || return 0
-    mapfile -t word < <(printf '%s' "$lines" | judge_drives)
-    if [ "$lost" = lost ] && [[ "${word[0]}" != warning* ]] && [ "${word[0]}" != unknown ]; then
-      wrong=$((wrong + 1)); echo "seed $1: $history, round $now: ${word[0]}" >&2
-    fi
-    lines=$(printf 'm\t%s\n' "${word[@]:2}")$'\n'
-  }
-  while IFS= read -r what; do
-    case "$what" in
-      history*) judge "$1"; history="$what"; now=0; lines=""
-        [ -z "${3:-}" ] || lines=$'m\t0\t0\t0\tfailed 1 2026-11-30\t?\n' ;;
-      round*) judge "$1"; read -r _ now lost <<<"$what" ;;
-      d*) lines+="$what"$'\n' ;;
-    esac
-  done < <(awk -v seed="$1" -v histories="$2" -v upgraded="${3:-}" -f "$here/drive_histories.awk")
-  judge "$1"
-  echo "$wrong"
-}
 check "drive histories: never well while a failing one is unaccounted for" 0 "$(histories 1 "${STIX_HISTORIES:-120}")"
 check "drive histories after an upgrade" 0 "$(histories 2 "${STIX_HISTORIES:-120}" upgraded)"
 # Something else in the place of the marks, or of the kept result, is neither read nor waited for.
@@ -1633,6 +1724,44 @@ echo 0x030200 > "$hang/pci/b/class"
 card() { PCI_DEVICES="$hang/pci" NVIDIA_NODE="$1" AMD_NODE="$1" "${2:-silent}" gpu; }
 check "nvidia-smi with a card" "gpu_util:nvidia-smi" "$(card "$here_is" never)"
 check "nvidia-smi, the driver isn't loaded" "" "$(card "$gone" never)"
+# Without any tool for it: the cards that are there, and none for a virtual machine's or a console's picture.
+# cards VENDOR[:DEVICE]...: the name for a machine with these, which is a container with this SIGN.
+# shellcheck disable=SC2030,SC2031  # for this machine only
+cards() {
+  local n=0 card dir
+  dir=$(mktemp -d "$hang/cards.XXXXXX")
+  for card in "$@"; do
+    mkdir "$dir/$((++n))"; echo "${card%:*}" > "$dir/$n/vendor"; echo 0x030000 > "$dir/$n/class"
+    [ "$card" = "${card%:*}" ] || echo "${card#*:}" > "$dir/$n/device"
+  done
+  CONTAINER_SIGNS=("${SIGN:-$gone}") INIT_ENV="${INIT:-$gone}"
+  PCI_DEVICES="$dir" NVIDIA_CARDS="${MODELS:-$hang/models}" probe gpu_card
+}
+check "card: Intel" Intel "$(cards 0x8086)"
+check "card: one of each, and two alike" "NVIDIA, AMD, Intel" "$(cards 0x8086 0x1002 0x10de 0x1002)"
+check "card: none" "" "$(cards)"
+check "card: no PCI" "" "$(CONTAINER_SIGNS=("$gone") INIT_ENV=$gone; PCI_DEVICES=$gone probe gpu_card)"
+for model in 0x515e 0x5969 0x5159 0x4752; do
+  check "card: an old server's console, $model" "" "$(cards "0x1002:$model")"
+done
+check "card: a console and a real one of the same maker" AMD "$(cards 0x1002:0x515e 0x1002:0x73bf)"
+check "card: the host's, in a container" "" "$(SIGN=$here_is cards 0x8086 0x10de)"
+printf 'HOME=/\0container=lxc\0' > "$hang/environ"
+check "card: the host's, by the first process" "" "$(INIT=$hang/environ cards 0x8086)"
+for vendor in 0x1af4 0x1b36 0x1234 0x1013 0x15ad 0x1a03 0x102b; do
+  check "card: only a picture, $vendor" "" "$(cards "$vendor")"
+done
+check "card: a real one in a virtual machine" AMD "$(cards 0x1af4 0x1002)"
+mkdir -p "$hang/models/0000:01:00.0" "$hang/models/0000:02:00.0" "$hang/models/0000:03:00.0"
+printf 'Model: \t\t NVIDIA RTX A2000\nIRQ:   \t\t 42\n' | tee "$hang/models/0000:01:00.0/information" > "$hang/models/0000:02:00.0/information"
+check "card: the driver names it" "NVIDIA RTX A2000, Intel" "$(cards 0x8086 0x10de)"
+printf 'Model: \t %0100d\n' 0 > "$hang/models/0000:03:00.0/information"
+check "card: a long name" 80 "$(cards 0x10de | tr -d '\n' | wc -c)"
+# A driver that never answers: a pipe that nobody writes to.
+mkdir -p "$hang/silent_models/a"; mkfifo "$hang/silent_models/a/information"
+: > "$hang/hung"
+check "card: the driver doesn't answer" "NVIDIA, Intel" "$(LIMIT=1 MODELS=$hang/silent_models quick cards 0x8086 0x10de)"
+check "card: and nothing is noted" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
 stub nvidia-smi 'echo "No devices were found"; exit 6'
 check "nvidia-smi finds no device" "" "$(card "$here_is" never)"
 for text in '[N/A]' '[Not Supported]'; do

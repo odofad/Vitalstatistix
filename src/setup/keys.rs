@@ -5,6 +5,7 @@ use std::io;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
+use super::pause::{is_paused, unpause};
 use super::{hostname_of, read_if_there, require, say, usage, write_atomic, Machine, RunBy};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch;
@@ -179,6 +180,11 @@ fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
             has.push(one);
         }
     }
+    // A pause can have been set for a name that has nothing else here.
+    if has.is_empty() && account.is_none_or(|a| *a == SERVERS) && is_paused(on, name)? && unpause(on, name)? {
+        say(&format!("{name} is not paused any more; this hub has no report and no key of it"));
+        return Ok(());
+    }
     let account = match has[..] {
         [account] => account,
         [] => return Err(nobody_of(name, account)),
@@ -192,6 +198,10 @@ fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
     };
     if *account == SERVERS && hostname_of(on)? == name {
         return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
+    }
+    // First: a server that gets this name later must not begin as a paused one.
+    if *account == SERVERS && unpause(on, name)? {
+        say(&format!("{name} is not paused any more"));
     }
     let (file_gone, removed) = forget_in(on, account, name)?;
     if file_gone {
@@ -231,7 +241,7 @@ fn labels_of(account: &Account, name: &str) -> Vec<String> {
 }
 
 /// Whether the account has a file or a key of the machine `name`.
-fn is_known(on: &Machine, account: &Account, name: &str) -> Result<bool> {
+pub(super) fn is_known(on: &Machine, account: &Account, name: &str) -> Result<bool> {
     let keys = read_if_there(&on.at(&account.keys()))?.unwrap_or_default();
     let file = on.at(account.files).join(format!("{name}.vitals"));
     Ok(file.symlink_metadata().is_ok() || labels_of(account, name).iter().any(|l| sshkey::has_label(&keys, l)))
@@ -420,7 +430,10 @@ mod tests {
         let gone = |name: &str, account| forget(&on, name, account).map_err(|e| e.to_string());
         add(&on, KEY, "node-old1").unwrap();
         fs::write(file(&SERVERS, "old1"), "x").unwrap();
+        let later = "old1 99999999999\nweb03 99999999999\n";
+        fs::write(on.at("/var/server-status/paused"), later).unwrap();
         gone("old1", None).unwrap();
+        assert_eq!(text(&on, "/var/server-status/paused"), "web03 99999999999\n");
         assert!(!file(&SERVERS, "old1").exists());
         assert_eq!(labels(&on)[0], [""; 0]);
         assert!(gone("old1", None).unwrap_err().contains("no server or desktop old1"), "safe to repeat");
@@ -464,6 +477,24 @@ mod tests {
         gone("desktop-7", None).unwrap();
         add(&on, KEY, "desktop-pc2").unwrap();
         assert!(gone("desktop-pc2", None).unwrap_err().contains("the label of the key of pc2"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn forget_ends_the_pause_of_a_name_with_nothing_else() {
+        let on = scratch("paused-only");
+        make_hub(&on).unwrap();
+        let list = on.at("/var/server-status/paused");
+        let set = || fs::write(&list, "web03 1798350000\nweb04 1798350000\n").unwrap();
+        set();
+        let gone = |account| forget(&on, "web03", account).map_err(|e| e.to_string());
+        assert!(gone(Some(&DESKTOPS)).unwrap_err().contains("no desktop web03"));
+        for account in [None, Some(&SERVERS)] {
+            set();
+            gone(account).unwrap();
+            assert_eq!(fs::read_to_string(&list).unwrap(), "web04 1798350000\n");
+            assert!(gone(account).unwrap_err().contains("web03 on this hub, no file and no key"));
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 

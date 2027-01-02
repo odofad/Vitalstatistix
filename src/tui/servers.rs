@@ -61,7 +61,10 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let widths = widths(app, app.servers.iter(), STATE_W, inner);
     let block = |i: usize, name: Vec<Span<'static>>| match app.servers.get(i) {
         Some(s) => server_lines(app, s, name, &widths),
-        None => no_file_lines(name, words::kind(ProblemKind::Missing).with("no file on the hub")),
+        None => match app.row_name(i).and_then(|name| app.off_since(name)) {
+            Some(since) => no_file_lines(name, paused(app, 0, since, room(&widths))),
+            None => no_file_lines(name, vec![words::kind(ProblemKind::Missing).with("no file on the hub")]),
+        },
     };
     draw_list(f, app, area, &format!("Servers {}", app.servers.len()), above, widths.name, &block);
 }
@@ -80,7 +83,7 @@ fn draw_desktops(f: &mut Frame, app: &App, d: &DesktopsPage, area: Rect) {
     let widths = widths(app, d.rows.iter().map(|r| &r.report), DESKTOP_STATE_W, inner);
     let block = |i: usize, name: Vec<Span<'static>>| match d.rows.get(i) {
         Some(row) => desktop_lines(app, d, row, name, &widths),
-        None => no_file_lines(name, Mark::NotYet.with("never reported")),
+        None => no_file_lines(name, vec![Mark::NotYet.with("never reported")]),
     };
     draw_list(f, app, area, &format!("Desktops {}", d.row_count()), above, widths.name, &block);
 }
@@ -173,15 +176,30 @@ fn filled(span: Span<'static>, w: usize) -> [Span<'static>; 2] {
 }
 
 fn server_lines(app: &App, s: &ServerRow, mut first: Vec<Span<'static>>, widths: &Widths) -> Vec<Line<'static>> {
+    if let Some(since) = app.off_since(&s.name) {
+        let open = app.problems_when_off(&s.name).len();
+        first.extend(paused(app, open, since, room(widths)));
+        return with_report(app, s, first, false, widths);
+    }
     let (mark, word) = app.condition(s);
-    if app.is_unreadable(s) {
+    let asleep = app.asleep_since.is_some();
+    let age = clock::ago(app.now - s.seen);
+    let note = app.pause_set(&s.name).map(|t| format!("  pause set {}", app.local.time(t)));
+    let state_w = if asleep { STATE_W + TIME_W } else { STATE_W };
+    if let Some(note) = note.filter(|n| state_w + width(&age) + width(n) <= room(widths)) {
+        // It needs the room of the clock time, as below. Nothing goes but what the age repeats.
+        first.extend(filled(mark.with(word), state_w));
+        first.push(quiet(&(age + &note)));
+        return with_report(app, s, first, true, widths);
+    }
+    if app.is_unreadable(s) || asleep {
         // It needs the room of the clock time, which the age repeats.
         first.extend(filled(mark.with(word), STATE_W + TIME_W));
     } else {
         first.extend(filled(mark.with(word), STATE_W));
         first.extend(filled(quiet(&app.local.time(s.seen)), TIME_W));
     }
-    first.push(quiet(&clock::ago(app.now - s.seen)));
+    first.push(quiet(&age));
     // Nobody knows whether a server that is silent is still up.
     with_report(app, s, first, app.state(s) != State::Offline, widths)
 }
@@ -193,18 +211,36 @@ fn desktop_lines(
     mut first: Vec<Span<'static>>,
     widths: &Widths,
 ) -> Vec<Line<'static>> {
-    let reporting = d.is_reporting(app.now);
+    let reporting = d.is_reporting(app.judged_at());
     if reporting {
         let (mark, word) = app.desktop_condition(d);
-        first.extend(filled(mark.with(word), DESKTOP_STATE_W));
-        first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        if app.asleep_since.is_some() {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W + TIME_W));
+        } else {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W));
+            first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        }
         first.push(quiet(&clock::ago(app.now - d.heard)));
     } else {
         let open = page.open_of(&d.report.name);
-        let room = widths.pane.saturating_sub(1 + marks::WIDTH + widths.name + 1);
-        first.extend(last_seen(app, d, open, room));
+        first.extend(last_seen(app, d, open, room(widths)));
     }
     with_report(app, &d.report, first, reporting, widths)
+}
+
+/// What is left of the pane after a name.
+fn room(widths: &Widths) -> usize {
+    widths.pane.saturating_sub(1 + marks::WIDTH + widths.name + 1)
+}
+
+/// Since when a server is switched off on purpose, and at the right end that it had `open` problems then, and
+/// that this is long: the second goes first when both don't fit.
+fn paused(app: &App, open: usize, since: i64, w: usize) -> Vec<Span<'static>> {
+    let problems = (open > 0).then(|| Mark::Look.with(&status::count(open, "problem")));
+    let days = app.days_paused(since).map(|n| Mark::Look.with(&format!("{n} days")));
+    let (day, short) = (app.local.day(since), app.local.day_month(since));
+    let texts = [format!("paused since {day}"), format!("paused since {short}"), "paused".to_string()];
+    with_marks(&texts, problems.into_iter().chain(days).collect(), w)
 }
 
 /// When a silent desktop was last seen, and at the right end of `w` columns what to look at: that it had
@@ -216,8 +252,14 @@ fn last_seen(app: &App, d: &DesktopRow, open: usize, w: usize) -> Vec<Span<'stat
     let marks: Vec<Span> = problems.into_iter().chain(days).collect();
     let when = app.local.day_time_near(d.heard, app.now);
     let day = when.split_once(':').and_then(|(day, _)| day.rsplit_once(' ')).map_or("", |(day, _)| day);
-    let one = marks.first().map_or(0, |m| 2 + m.width());
     let texts = [format!("last seen {when}"), format!("last seen {day}"), "last seen".to_string()];
+    with_marks(&texts, marks, w)
+}
+
+/// The longest of these texts that leaves room for the first of the marks, and at the right end of `w` columns
+/// the marks, as many as fit.
+fn with_marks(texts: &[String; 3], marks: Vec<Span<'static>>, w: usize) -> Vec<Span<'static>> {
+    let one = marks.first().map_or(0, |m| 2 + m.width());
     let fits = |text: &&String| marks::WIDTH + width(text.trim_end()) + one <= w;
     let text = texts.iter().find(fits).unwrap_or(&texts[2]);
     let text = Mark::NotYet.with(text.trim_end());
@@ -278,8 +320,8 @@ fn login(app: &App, login: &Login, w: usize) -> Vec<Span<'static>> {
 }
 
 /// The block of a name without a file: as high as the others, with a dash for what isn't known.
-fn no_file_lines(mut first: Vec<Span<'static>>, says: Span<'static>) -> Vec<Line<'static>> {
-    first.push(says);
+fn no_file_lines(mut first: Vec<Span<'static>>, says: Vec<Span<'static>>) -> Vec<Line<'static>> {
+    first.extend(says);
     let dash = || Mark::NoValue.alone();
     vec![
         Line::from(first),

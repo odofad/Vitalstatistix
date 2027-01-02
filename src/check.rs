@@ -3,7 +3,7 @@
 //! `stix status` and the dashboard both use this, so they always agree
 //! (docs/PLAN.md, "How problems combine").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -22,6 +22,28 @@ use crate::vitals::{key, Vitals};
 /// The subject of the line about this client's own clock, apart from a server's CLOCK.
 const CLIENT: &str = "client";
 
+/// A server that is switched off on purpose, or is about to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pause {
+    /// When it was set, by this client's clock, in epoch seconds.
+    pub since: i64,
+    /// Whether the server is silent by now. Until then it is judged as ever.
+    pub off: bool,
+    /// When something last came from it, by this client's clock, if this check could tell: it falls silent some
+    /// time after that.
+    pub heard: Option<i64>,
+}
+
+impl Pause {
+    /// Whether the server is off at `now`, which can be later than the check.
+    pub fn is_off(&self, now: i64) -> bool {
+        self.off || self.heard.is_some_and(|heard| now.saturating_sub(heard) >= QUIET)
+    }
+}
+
+/// After so many seconds without a report a server is no longer fresh.
+const QUIET: i64 = status::FRESH_UNDER.as_secs().cast_signed();
+
 /// The result of one check.
 #[derive(Debug, Clone)]
 pub struct Check {
@@ -29,6 +51,10 @@ pub struct Check {
     pub problems: Vec<Problem>,
     /// When each open problem appeared, from the problem log.
     pub since: Starts,
+    /// The problems that paused and offline servers had when they last reported: open, and not listed.
+    pub silent: Vec<Problem>,
+    /// The servers that are paused, by name.
+    pub paused: BTreeMap<String, Pause>,
     /// When the check ran.
     pub at: SystemTime,
     /// Why this check could not be written to the problem log. What it found is as good.
@@ -109,27 +135,56 @@ pub fn run_within<'a>(
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
 ) -> Result<(Check, Rest<'a>)> {
+    let check = one_try(cfg, paths, limits, waiting, copies_read, &|| false)?;
+    check.ok_or_else(|| Error::new(ErrorKind::Command, "the check ended without an answer"))
+}
+
+/// [`run_within`]. When there is no way to the hub and then `another` try follows, it gives `None`, and
+/// nothing of it is recorded.
+///
+/// # Errors
+/// As [`run`].
+pub fn one_try<'a>(
+    cfg: &'a Config,
+    paths: &'a Paths,
+    limits: &'a fetch::Limits,
+    waiting: &dyn Fn(bool),
+    copies_read: &dyn Fn(),
+    another: &dyn Fn() -> bool,
+) -> Result<Option<(Check, Rest<'a>)>> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log. It ends here,
     // so that another one never waits for the desktops' part of this one.
     let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?, now)?;
+    let fetched = fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?;
+    if fetched.hub_error.as_ref().is_some_and(fetch::HubError::is_no_way) && another() {
+        return Ok(None);
+    }
+    let check = judged(cfg, paths, fetched, now)?;
     let rest = Rest::new(cfg, paths, limits, check.fetched.hub_error.clone());
-    Ok((check, rest))
+    Ok(Some((check, rest)))
 }
 
 /// Judges what a fetch gave, and records it.
-fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
+pub(crate) fn judged(cfg: &Config, paths: &Paths, fetched: Fetched, now: SystemTime) -> Result<Check> {
     let (last, mut log_error) = last_open(&paths.log, Side::Servers);
-    let Found { listed: mut problems, silent } = found(cfg, last, &fetched);
+    let paused = pauses(cfg, &last, &fetched);
+    let last = resumed(cfg, last, &fetched, &paused);
+    let Found { listed: mut problems, mut silent } = found(cfg, last, &fetched, &paused);
     let open: Vec<Problem> = problems.iter().chain(&silent).cloned().collect();
-    let starts = starts(&fetched, &problems);
+    let mut starts = starts(&fetched, &problems);
+    starts.extend(
+        paused.iter().map(|(name, pause)| {
+            ((ProblemKind::Paused, name.clone(), String::new()), since::Since::exactly(pause.since))
+        }),
+    );
     if log_error.is_none() {
         log_error = recorded(problemlog::record(&paths.log, Side::Servers, &open, &starts, now));
     }
     let since = since(&paths.log, Side::Servers, starts);
     status::serious_first(&mut problems);
-    Ok(Check { fetched, problems, since, at: now, log_error })
+    silent.retain(|p| !p.kind.is_note());
+    Ok(Check { fetched, problems, since, silent, paused, at: now, log_error })
 }
 
 /// The problems that the log has open on one side, or none and why it can't be read. What a check finds
@@ -177,9 +232,10 @@ struct Found {
 /// Every problem after a fetch: judged from the files, or with the hub unreachable the
 /// ones shown last time.
 /// `last` are those that the log has open.
-fn found(cfg: &Config, last: Vec<Problem>, fetched: &Fetched) -> Found {
+fn found(cfg: &Config, last: Vec<Problem>, fetched: &Fetched, paused: &BTreeMap<String, Pause>) -> Found {
+    let off = |name: &str| paused.get(name).is_some_and(|p| p.off);
     let views: Vec<status::ServerView<'_>> =
-        fetched.servers.iter().filter(|c| !c.left_out).map(|c| view(c, fetched.hub_now)).collect();
+        fetched.servers.iter().filter(|c| !c.left_out && !off(&c.name)).map(|c| view(c, fetched.hub_now)).collect();
     let hub_detail = fetched.hub_error.as_ref().map(fetch::HubError::detail);
     let hub = status::HubView { address: &cfg.hub, error: hub_detail.as_deref() };
     let mut problems = status::judge(hub, &views);
@@ -204,16 +260,90 @@ fn found(cfg: &Config, last: Vec<Problem>, fetched: &Fetched) -> Found {
                 || p.kind == ProblemKind::Clock && p.subject == CLIENT
         };
         let keep = |p: &Problem| {
-            !settled(p) && server(&p.server).map_or_else(|| no_copy_yet(fetched, &p.server), |c| c.left_out)
+            !settled(p)
+                && !off(&p.server)
+                && server(&p.server).map_or_else(|| no_copy_yet(fetched, &p.server), |c| c.left_out)
         };
-        problems.extend(missing(cfg, fetched, &last));
+        problems.extend(missing(cfg, fetched, &last).into_iter().filter(|p| !off(&p.server)));
+        // Of a paused server nothing is listed. What was wrong with it stays open, as with an offline one.
+        let note = |name: &String| Problem::new(ProblemKind::Paused, name, "", "switched off on purpose");
+        let notes = paused.keys().filter(|name| off(name)).map(note);
+        let kept = last.iter().filter(|p| off(&p.server) && status::offline_hides(p)).cloned();
+        let of_paused: Vec<Problem> = notes.chain(kept).collect();
         let mut left_out = status::as_last_listed(last.into_iter().filter(keep).collect(), ahead);
         status::mark_unknown(&mut left_out.listed, file);
         problems.extend(left_out.listed);
-        silent = [still.silent, left_out.silent].concat();
+        silent = [still.silent, left_out.silent, of_paused].concat();
         status::sort_stable(&mut problems);
     }
     Found { listed: problems, silent }
+}
+
+/// The servers that are paused, of those that have a file or should have one. A pause hides only silence: where
+/// stix can't tell that a server is silent, it isn't paused, or it is off only if it was. `last` are the problems
+/// that the log has open.
+fn pauses(cfg: &Config, last: &[Problem], fetched: &Fetched) -> BTreeMap<String, Pause> {
+    let was_off = |name: &str| last.iter().any(|p| p.kind == ProblemKind::Paused && p.server == name);
+    let here = |t: i64| t.saturating_sub(fetched.clock_offset.unwrap_or(0));
+    let pause = |(name, since): (&String, &i64)| {
+        let since = here(*since);
+        let Some(c) = fetched.servers.iter().find(|c| c.name == *name) else {
+            // With a file that this client has nothing of yet, or a name that nobody here expects, there is no row.
+            let expected = cfg.expect.contains(name) && !no_copy_yet(fetched, name);
+            let gone = fetched.listed.is_some() || was_off(name);
+            return expected.then(|| (name.clone(), Pause { since, off: gone, heard: None }));
+        };
+        c.newest?;
+        let asked = fetched.hub_error.is_none() && c.newest_asked;
+        let quiet = quiet_for(c, fetched.hub_now).filter(|_| asked);
+        let off = if asked { quiet.is_some_and(|secs| secs >= QUIET) } else { was_off(name) };
+        let heard = quiet.map(|secs| here(clock::epoch(fetched.hub_now.0)).saturating_sub(secs));
+        Some((name.clone(), Pause { since, off, heard }))
+    };
+    fetched.paused.iter().filter_map(pause).collect()
+}
+
+/// For how many seconds nothing has come from a server, also nothing that can't be read; `None` when its newest
+/// file is dated ahead and that isn't known.
+fn quiet_for(c: &Cached, hub_now: HubTime) -> Option<i64> {
+    let (now, newest) = (clock::epoch(hub_now.0), c.newest?);
+    let secs = |d: std::time::Duration| i64::try_from(d.as_secs()).unwrap_or(i64::MAX);
+    let good = now.saturating_sub(secs(c.age)).saturating_add(secs(c.ahead));
+    // The date of such a file says nothing; for how long it has been the same does.
+    if let Some(future) = c.future.filter(|_| newest <= good.saturating_add(1)) {
+        return Some(secs(future.seen_for));
+    }
+    let quiet = now.saturating_sub(newest);
+    (quiet >= -status::CLOCK_OFF_OVER).then_some(quiet.max(0))
+}
+
+/// The problems that the log has open, where a pause is over that it still has, and this check didn't ask about
+/// the server, or not its file: that it was silent is known, so it is judged by when it was last heard.
+fn resumed(cfg: &Config, last: Vec<Problem>, fetched: &Fetched, paused: &BTreeMap<String, Pause>) -> Vec<Problem> {
+    let judge = |name: &str| {
+        let Some(c) = fetched.servers.iter().find(|c| c.name == name) else {
+            let missing = cfg.expect.contains(name) && !fetched.listed.iter().flatten().any(|n| n == name);
+            return if missing { status::missing(&[name.to_string()].into(), &BTreeSet::new()) } else { Vec::new() };
+        };
+        if fetched.hub_error.is_none() && !c.left_out {
+            return Vec::new();
+        }
+        let quiet = quiet_for(c, fetched.hub_now).and_then(|secs| u64::try_from(secs).ok());
+        let age = quiet.map_or(c.age, std::time::Duration::from_secs);
+        let seen = status::ServerView {
+            vitals: None,
+            unreadable: None,
+            duplicate: None,
+            skew: None,
+            age,
+            ..view(c, fetched.hub_now)
+        };
+        let mut found = status::judge(status::HubView { address: &cfg.hub, error: None }, &[seen]);
+        found.retain(|p| matches!(p.kind, ProblemKind::Stale | ProblemKind::Offline));
+        found
+    };
+    let over = |p: &Problem| p.kind.is_note() && !paused.get(&p.server).is_some_and(|pause| pause.off);
+    last.into_iter().flat_map(|p| if over(&p) { judge(&p.server) } else { vec![p] }).collect()
 }
 
 /// Whether the hub has, or can have, a file of `name` though this client knows nothing of it: there is no copy
@@ -241,7 +371,10 @@ mod tests {
     const UTC: clock::Local = clock::Local { offset: 0 };
 
     fn problems(cfg: &Config, paths: &Paths, fetched: &Fetched) -> Result<Vec<Problem>> {
-        Ok(found(cfg, problemlog::last_open(&paths.log, Side::Servers)?, fetched).listed)
+        let last = problemlog::last_open(&paths.log, Side::Servers)?;
+        let paused = pauses(cfg, &last, fetched);
+        let last = resumed(cfg, last, fetched, &paused);
+        Ok(found(cfg, last, fetched, &paused).listed)
     }
 
     fn config(expect: &str) -> Config {
@@ -317,6 +450,7 @@ mod tests {
             clock_offset: None,
             hub_now: HubTime(now),
             listed: None,
+            paused: crate::paused::List::new(),
             warnings: Vec::new(),
         };
         let check = judged(&config(""), &paths, fetched, now).unwrap();
@@ -335,6 +469,8 @@ mod tests {
             future: None,
             unreadable: None,
             broken_ago: None,
+            newest: None,
+            newest_asked: false,
             duplicate: None,
             left_out: false,
         };
@@ -366,6 +502,7 @@ mod tests {
             clock_offset: Some(0),
             hub_now: HubTime(now),
             listed: Some([].into()),
+            paused: crate::paused::List::new(),
             warnings: vec![Warning::LeftOut(1), Warning::Unfinished { missing: 11, of: 12 }],
         };
         let found = problems(&cfg, &paths, &fetched).unwrap();
@@ -533,6 +670,22 @@ mod tests {
         problems.iter().map(|p| p.kind).collect()
     }
 
+    /// Only the last try says in the log that the hub can't be reached.
+    #[test]
+    fn a_failure_before_another_try_is_not_recorded() {
+        let dir = std::env::temp_dir().join(format!("stix-check-tries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let cfg = fetch::parse_config("hub=host.invalid\n").unwrap(); // The tests have no way there.
+        let check = |another: bool| one_try(&cfg, &paths, &fetch::LIMITS, &|_| (), &|| (), &|| another);
+        assert!(check(true).unwrap().is_none());
+        assert!(!paths.log.exists());
+        let (found, _) = check(false).unwrap().unwrap();
+        assert_eq!(kinds(&found.problems), [ProblemKind::Hub]);
+        assert_eq!(problemlog::entries(&paths.log).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The cache was lost, and what the server sends since can't be read.
     #[test]
     fn a_file_that_can_not_be_read_ends_nothing() {
@@ -620,6 +773,8 @@ mod tests {
             future: None,
             unreadable: None,
             broken_ago: None,
+            newest: None,
+            newest_asked: false,
             duplicate: None,
             left_out: true,
         };
@@ -629,6 +784,7 @@ mod tests {
             clock_offset: Some(0),
             hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
+            paused: crate::paused::List::new(),
             warnings: Vec::new(),
         };
         let problems = problems(&cfg, &paths, &fetched).unwrap();
@@ -659,6 +815,8 @@ mod tests {
                 future: None,
                 unreadable: None,
                 broken_ago: None,
+                newest: None,
+                newest_asked: false,
                 duplicate: None,
                 left_out: true,
             }],
@@ -666,6 +824,7 @@ mod tests {
             clock_offset: Some(0),
             hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
+            paused: crate::paused::List::new(),
             warnings: Vec::new(),
         };
         assert_eq!(problems(&cfg, &paths, &fetched).unwrap(), std::slice::from_ref(&own));
@@ -700,6 +859,8 @@ mod tests {
             }),
             unreadable: None,
             broken_ago: None,
+            newest: None,
+            newest_asked: false,
             duplicate: None,
             left_out: false,
         };
@@ -709,6 +870,7 @@ mod tests {
             clock_offset: Some(0),
             hub_now: HubTime(now),
             listed: Some(["a".to_string()].into()),
+            paused: crate::paused::List::new(),
             warnings: Vec::new(),
         };
         let mut lines = || {
@@ -737,6 +899,8 @@ mod tests {
             future: None,
             unreadable: None,
             broken_ago: None,
+            newest: None,
+            newest_asked: false,
             duplicate: None,
             left_out: false,
         };
@@ -755,6 +919,7 @@ mod tests {
             clock_offset: Some(0),
             hub_now: HubTime(hub_now),
             listed: None,
+            paused: crate::paused::List::new(),
             warnings: Vec::new(),
         };
         let zfs = |name: &str| Problem::new(ProblemKind::Zfs, name, "", "a ZFS pool is not healthy");
@@ -857,6 +1022,8 @@ mod tests {
                     future: None,
                     unreadable: None,
                     broken_ago: None,
+                    newest: None,
+                    newest_asked: false,
                     duplicate: None,
                     left_out: false,
                 }
@@ -867,6 +1034,7 @@ mod tests {
                 clock_offset: Some(0),
                 hub_now: HubTime(at(minute)),
                 listed: Some(["a".to_string()].into()),
+                paused: crate::paused::List::new(),
                 warnings: Vec::new(),
             };
             let check = judged(&config(""), &self.paths, fetched, at(minute)).unwrap();
