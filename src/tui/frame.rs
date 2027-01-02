@@ -118,7 +118,7 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
     let page = app.desktops.as_ref().filter(|_| side == Side::Desktops);
     let silent = page.map_or(0, |d| d.silent_with_problems().len());
     if counts.is_empty() {
-        counts.push(match page.and_then(|d| d.quiet(app.now)) {
+        counts.push(match page.and_then(|d| d.quiet(app.judged_at())) {
             // Nobody knows that their problems are solved.
             None if silent > 0 => Mark::NotYet.with(&format!("{silent} silent with a problem")),
             None => Mark::Good.with("no problems"),
@@ -133,7 +133,10 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
 /// that of the last one that reached it.
 fn state_of_checks(app: &App) -> Vec<Span<'static>> {
     let mut parts = Vec::new();
-    if app.waiting().is_none() && app.error.is_none() {
+    if app.trying_again {
+        let at = app.next_check.filter(|_| !app.refreshing).map(|t| format!(", trying again at {}", app.local.time(t)));
+        parts.push(Mark::Look.with(&format!("hub not reached{}", at.unwrap_or_default())));
+    } else if app.waiting().is_none() && app.error.is_none() {
         parts.push(match &app.hub_error {
             None => Mark::Live.with("hub reachable"),
             Some(HubError::Unreachable(_)) => Mark::Stop.with("hub unreachable"),
@@ -144,6 +147,10 @@ fn state_of_checks(app: &App) -> Vec<Span<'static>> {
         let waits = app.waits_for_other.load(Ordering::Relaxed);
         parts.push(Mark::Now.with(if waits { "waiting for another stix" } else { "checking" }));
         return parts;
+    }
+    if app.trying_again {
+        let last = app.reached.map(|t| Mark::Look.with(&format!("last checked {}", app.local.time(t))));
+        return parts.into_iter().chain(last).collect();
     }
     if app.error.is_some() {
         parts.push(Mark::Stop.with("check failed"));

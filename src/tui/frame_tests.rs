@@ -117,6 +117,18 @@ fn the_header_claims_nothing_that_no_check_found() {
     assert_eq!(checks(&a), "✖ check failed   ! last checked 17:32   next 17:52");
 }
 
+/// After a sleep the network can still be coming up.
+#[test]
+fn the_header_says_when_it_tries_again() {
+    let mut a = App { machine: "laptop-1".into(), ..super::mockups::sample_with_desktops() };
+    a.now += 8 * 3600;
+    (a.trying_again, a.next_check) = (true, Some(a.now + 60));
+    let says = "! hub not reached, trying again at 01:33   ! last checked 17:32";
+    assert!(header(&a, 120, 36).ends_with(says), "{}", header(&a, 120, 36));
+    a.check_started();
+    assert!(header(&a, 120, 36).ends_with("! hub not reached   ● checking"), "{}", header(&a, 120, 36));
+}
+
 /// The computer's name gives way first, then the name of what is open; the rest never does.
 #[test]
 fn long_names_are_cut_with_a_sign() {

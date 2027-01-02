@@ -26,17 +26,43 @@ pub struct Schedule {
     every: Duration,
     started: Instant,
     due: SystemTime,
+    /// The last look at the clocks.
+    seen: Now,
+    /// The check came due while the computer slept.
+    late: bool,
+    /// This is the other try after such a check; there is no third.
+    again: bool,
 }
 
 impl Schedule {
     /// A check starts `now`, and the next one `every` after it.
     pub fn after(now: Now, every: Duration) -> Self {
-        Self { every, started: now.awake, due: now.clock + every }
+        Self { every, started: now.awake, due: now.clock + every, seen: now, late: false, again: false }
+    }
+
+    /// The check after a sleep didn't reach the hub: one more is due `soon` after `now`.
+    pub fn once_more(now: Now, soon: Duration) -> Self {
+        Self { again: true, ..Self::after(now, soon) }
+    }
+
+    /// Whether the check is due because the computer slept past its time, and has another try. To this
+    /// a clock that was set ahead looks the same.
+    pub fn is_late(&self) -> bool {
+        self.late && !self.again
     }
 
     /// How long until the next check is due; zero once it is. It is never longer than `every`, whatever
     /// became of the clock.
     pub fn left(&mut self, now: Now) -> Duration {
+        let left = self.until_due(now);
+        let passed = now.clock.duration_since(self.seen.clock).unwrap_or_default();
+        let slept = passed > now.awake.saturating_duration_since(self.seen.awake) + SLACK;
+        self.late |= slept && left.is_zero();
+        self.seen = now;
+        left
+    }
+
+    fn until_due(&mut self, now: Now) -> Duration {
         let awake = now.awake.saturating_duration_since(self.started);
         let longest = self.every.saturating_sub(awake);
         let left = self.due.duration_since(now.clock).unwrap_or_default();
@@ -135,5 +161,47 @@ mod tests {
         assert_eq!(c.checks(&mut s, 60 * MINUTE), 6, "and then as always");
         c.0.clock -= Duration::from_secs(90);
         assert_eq!(c.checks(&mut s, 60 * MINUTE), 6);
+    }
+
+    /// A check that a sleep made late has one other try, a minute after it failed: neither another sleep nor
+    /// a clock that is set takes it away, and it has no other try itself.
+    #[test]
+    fn one_other_try_after_a_sleep() {
+        let (mut c, mut s) = start();
+        c.works(10 * MINUTE);
+        assert!(s.left(c.0).is_zero() && !s.is_late(), "on time");
+        let (mut c, mut s) = start();
+        c.works(MINUTE);
+        c.sleeps(4 * MINUTE);
+        s.left(c.0);
+        c.works(5 * MINUTE);
+        assert!(s.left(c.0).is_zero() && !s.is_late(), "on time, though it slept before");
+        let (mut c, mut s) = start();
+        c.sleeps(60 * MINUTE);
+        assert!(s.left(c.0).is_zero() && s.is_late());
+        c.works(MINUTE);
+        assert!(s.left(c.0).is_zero() && s.is_late(), "until the check starts");
+
+        const YEAR: i64 = 365 * 24 * 3600;
+        // What goes on in that minute: seconds awake, and seconds that the clock alone goes on.
+        let cases = [
+            ("half of it", 30, 0, false),
+            ("all of it", 60, 0, true),
+            ("another sleep", 0, 8 * 3600, true),
+            ("set back", 0, -YEAR, false),
+            ("set ahead", 0, YEAR, true),
+        ];
+        for (what, awake, alone, due) in cases {
+            let mut s = Schedule::once_more(c.0, MINUTE);
+            assert_eq!(s.left(c.0), MINUTE);
+            c.works(Duration::from_secs(awake));
+            let by = Duration::from_secs(alone.unsigned_abs());
+            c.0.clock = if alone < 0 { c.0.clock - by } else { c.0.clock + by };
+            assert_eq!((s.left(c.0).is_zero(), s.is_late()), (due, false), "{what}");
+            c.works(MINUTE);
+            assert!(s.left(c.0).is_zero() && !s.is_late(), "{what}");
+            let mut s = Schedule::after(c.0, EVERY);
+            assert_eq!(c.checks(&mut s, 30 * MINUTE), 3, "{what}: and then as always");
+        }
     }
 }

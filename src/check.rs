@@ -109,13 +109,34 @@ pub fn run_within<'a>(
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
 ) -> Result<(Check, Rest<'a>)> {
+    let check = one_try(cfg, paths, limits, waiting, copies_read, false)?;
+    check.ok_or_else(|| Error::new(ErrorKind::Command, "the check ended without an answer"))
+}
+
+/// [`run_within`]. When there is `another` try after this one and the hub can't be reached, it gives
+/// `None`, and nothing of it is recorded.
+///
+/// # Errors
+/// As [`run`].
+pub fn one_try<'a>(
+    cfg: &'a Config,
+    paths: &'a Paths,
+    limits: &'a fetch::Limits,
+    waiting: &dyn Fn(bool),
+    copies_read: &dyn Fn(),
+    another: bool,
+) -> Result<Option<(Check, Rest<'a>)>> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log. It ends here,
     // so that another one never waits for the desktops' part of this one.
     let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
-    let check = judged(cfg, paths, fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?, now)?;
+    let fetched = fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?;
+    if another && matches!(fetched.hub_error, Some(fetch::HubError::Unreachable(_))) {
+        return Ok(None);
+    }
+    let check = judged(cfg, paths, fetched, now)?;
     let rest = Rest::new(cfg, paths, limits, check.fetched.hub_error.clone());
-    Ok((check, rest))
+    Ok(Some((check, rest)))
 }
 
 /// Judges what a fetch gave, and records it.
@@ -531,6 +552,28 @@ mod tests {
 
     fn kinds(problems: &[Problem]) -> Vec<ProblemKind> {
         problems.iter().map(|p| p.kind).collect()
+    }
+
+    /// Only the last try says in the log that the hub can't be reached.
+    #[test]
+    fn a_failure_before_another_try_is_not_recorded() {
+        let dir = std::env::temp_dir().join(format!("stix-check-tries-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::under(&dir, None, None);
+        let cfg = fetch::parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
+        let check = |another| one_try(&cfg, &paths, &fetch::LIMITS, &|_| (), &|| (), another);
+        match check(true) {
+            Ok(found) => assert!(found.is_none()),
+            Err(e) => {
+                assert_eq!(e.kind(), ErrorKind::Command, "no sftp here: {e}");
+                return;
+            }
+        }
+        assert!(!paths.log.exists());
+        let (found, _) = check(false).unwrap().unwrap();
+        assert_eq!(kinds(&found.problems), [ProblemKind::Hub]);
+        assert_eq!(problemlog::entries(&paths.log).unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The cache was lost, and what the server sends since can't be read.

@@ -211,7 +211,7 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let desktops = app.desktops_open();
     let waiting = if desktops.is_some() { app.waiting_for_desktops() } else { app.waiting() };
     let foot = desktops.map_or_else(|| vec![CURRENT_ONLY.to_string()], |d| who_is_listed(d, w));
-    let nobody = desktops.and_then(|d| d.quiet(app.now));
+    let nobody = desktops.and_then(|d| d.quiet(app.judged_at()));
     let mut lines = match waiting {
         Some(first) => vec![no_answer_yet(first)],
         None if problems.is_empty() => {
@@ -311,7 +311,7 @@ fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
     let (reported, all, side) = match app.desktops_open() {
-        Some(d) => (d.reporting(app.now), d.row_count(), Side::Desktops),
+        Some(d) => (d.reporting(app.judged_at()), d.row_count(), Side::Desktops),
         None => (app.servers.iter().filter(fresh).count(), app.servers.len(), Side::Servers),
     };
     let machine = side.machine();

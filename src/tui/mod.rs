@@ -36,6 +36,9 @@ pub const MIN_W: u16 = 120;
 pub const MIN_H: u16 = 36;
 /// How often the dashboard checks the hub by itself (docs/PLAN.md: every 10 minutes).
 pub const REFRESH: Duration = Duration::from_secs(600);
+/// How soon it tries again when the check after a sleep didn't reach the hub: the network may still be
+/// coming up.
+pub const AGAIN: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 mod dashboard_tests;

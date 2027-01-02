@@ -193,7 +193,7 @@ fn desktop_lines(
     mut first: Vec<Span<'static>>,
     widths: &Widths,
 ) -> Vec<Line<'static>> {
-    let reporting = d.is_reporting(app.now);
+    let reporting = d.is_reporting(app.judged_at());
     if reporting {
         let (mark, word) = app.desktop_condition(d);
         first.extend(filled(mark.with(word), DESKTOP_STATE_W));

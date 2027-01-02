@@ -22,7 +22,7 @@ use super::pulse::Art;
 use super::schedule::{Now, Schedule};
 use super::splash::{self, Marker, Splash};
 use super::view::{draw, fits};
-use super::REFRESH;
+use super::{AGAIN, REFRESH};
 use crate::check::{self, Check};
 use crate::clock::{self, Local};
 use crate::desktops::Desktops;
@@ -152,6 +152,8 @@ fn background<T: Send + 'static>(work: impl FnOnce(&dyn Fn(T)) + Send + 'static)
 /// What a check found, in the order in which it comes.
 enum Found {
     Servers(Box<Check>),
+    /// The hub wasn't reached, and there is another try.
+    NotReached,
     /// Or why this computer could not do that part.
     Desktops(Result<Box<Desktops>>),
 }
@@ -159,15 +161,18 @@ enum Found {
 /// A check on its way.
 type Checking = Receiver<Answer<Result<Found>>>;
 
-/// A check. It tells of the servers as soon as they are known, and goes on with the desktops.
-fn start(app: &mut App, cfg: &Config, paths: &Paths) -> Checking {
+/// A check. It tells of the servers as soon as they are known, and goes on with the desktops. `another`
+/// tells whether one more follows soon if it doesn't reach the hub.
+fn start(app: &mut App, cfg: &Config, paths: &Paths, another: bool) -> Checking {
     app.check_started();
     let (cfg, paths) = (cfg.clone(), paths.clone());
     let (waits, read) = (app.waits_for_other.clone(), app.copies_read.clone());
     background(move |tell| {
         let waiting = |now| waits.store(now, Ordering::Relaxed);
-        match check::run_within(&cfg, &paths, &fetch::LIMITS, &waiting, &|| read.store(true, Ordering::Relaxed)) {
-            Ok((check, rest)) => {
+        let copies_read = || read.store(true, Ordering::Relaxed);
+        match check::one_try(&cfg, &paths, &fetch::LIMITS, &waiting, &copies_read, another) {
+            Ok(None) => tell(Ok(Found::NotReached)),
+            Ok(Some((check, rest))) => {
                 tell(Ok(Found::Servers(Box::new(check))));
                 if let Some(found) = rest.desktops() {
                     tell(Ok(Found::Desktops(found.map(Box::new))));
@@ -291,18 +296,26 @@ fn take_check(app: &mut App, paths: &Paths, pending: &mut Option<Checking>) {
         app.local = Local { offset: clock::local_offset() };
         match said {
             Ok(Ok(Found::Servers(c))) => app.set_check(&c),
+            Ok(Ok(Found::NotReached)) => {
+                app.trying_again = true;
+                *pending = None;
+            }
             Ok(Ok(Found::Desktops(_))) => {}
             Ok(Err(e)) => {
+                app.sleep_is_over();
                 app.error = Some(format!("could not check: {e}"));
                 *pending = None;
             }
-            Err(why) => app.error = Some(format!("the check stopped {why}")),
+            Err(why) => {
+                app.sleep_is_over();
+                app.error = Some(format!("the check stopped {why}"));
+            }
         }
     } else {
         match said {
             Ok(Ok(Found::Desktops(Ok(found)))) => app.set_desktops(&found),
             Ok(Ok(Found::Desktops(Err(e))) | Err(e)) => desktops_failed(app, &e.to_string()),
-            Ok(Ok(Found::Servers(_))) => {}
+            Ok(Ok(Found::Servers(_) | Found::NotReached)) => {}
             // What it had to tell is there: only its end, or the panic that ended it, comes after.
             Err(why) if why == NOTHING_MORE => {}
             Err(why) => desktops_failed(app, &format!("the check stopped {why}")),
@@ -379,6 +392,20 @@ fn quits(k: KeyEvent, area: Rect) -> bool {
     }
 }
 
+/// The time goes on. When the computer slept past a check, the machines stay as they were before it until
+/// that check has an answer.
+///
+/// Gives how long until the next check is due.
+fn look_at_the_clock(app: &mut App, schedule: &mut Schedule, now: Now) -> Duration {
+    let left = schedule.left(now);
+    if schedule.is_late() && app.asleep_since.is_none() {
+        app.asleep_since = Some(app.now);
+    }
+    app.set_now(clock::epoch(now.clock));
+    app.next_check = Some(clock::epoch(now.clock + left));
+    left
+}
+
 /// Draws, takes keys and starts a check `every` so often, until `q`, Ctrl-C or a signal. Before the
 /// dashboard comes the splash.
 fn event_loop(
@@ -392,16 +419,18 @@ fn event_loop(
 ) -> Result<()> {
     let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
-    let mut pending = Some(start(app, cfg, paths));
+    let mut pending = Some(start(app, cfg, paths, false));
     let mut schedule = Schedule::after(Now::read(), every);
     let (mut splash, mut unseen) =
         splash.map(|(art, lasts, marker)| (Splash::new(art, Instant::now(), lasts), marker)).unzip();
     loop {
+        let tried = app.trying_again;
         take_check(app, paths, &mut pending);
+        if app.trying_again && !tried {
+            schedule = Schedule::once_more(Now::read(), AGAIN);
+        }
         take_ping(app, &mut ping);
-        let now = Now::read();
-        app.set_now(clock::epoch(now.clock));
-        app.next_check = Some(clock::epoch(now.clock + schedule.left(now)));
+        look_at_the_clock(app, &mut schedule, Now::read());
         let size = terminal.size().map_err(|e| term_err(&e))?;
         let area = Rect::new(0, 0, size.width, size.height);
         app.scroll = app.scroll.min(pages::max_scroll(app, area));
@@ -420,8 +449,9 @@ fn event_loop(
             return Ok(());
         }
         // Here, so that it can't take away a message that a key set and nobody saw yet.
-        if pending.is_none() && schedule.left(Now::read()).is_zero() {
-            pending = Some(start(app, cfg, paths));
+        let due = look_at_the_clock(app, &mut schedule, Now::read()).is_zero();
+        if pending.is_none() && due {
+            pending = Some(start(app, cfg, paths, schedule.is_late()));
             schedule = Schedule::after(Now::read(), every);
         }
         let Some(Event::Key(k)) = input else { continue };
@@ -443,7 +473,7 @@ fn event_loop(
             Some(Action::Quit) => return Ok(()),
             Some(Action::Refresh) => {
                 if pending.is_none() {
-                    pending = Some(start(app, cfg, paths));
+                    pending = Some(start(app, cfg, paths, false));
                     schedule = Schedule::after(Now::read(), every);
                 } else if !app.refreshing {
                     let text = "the desktops are still being read; press r again in a moment";
@@ -583,6 +613,46 @@ mod tests {
         take_check(&mut app, &paths, &mut pending);
         assert!(pending.is_none() && !app.refreshing);
         assert!(app.error.unwrap().starts_with("could not check: "));
+    }
+
+    /// The computer slept for eight hours, and the check after that doesn't reach the hub at first.
+    #[test]
+    fn a_check_that_has_another_try_leaves_all_as_it_was() {
+        const EVERY: Duration = Duration::from_secs(600);
+        const SLEPT: Duration = Duration::from_secs(8 * 3600);
+        let (mut app, paths) = dashboard();
+        let check = crate::tui::mockups::sample();
+        let mut now = Now { clock: check.at, awake: Instant::now() };
+        let mut schedule = Schedule::after(now, EVERY);
+        look_at_the_clock(&mut app, &mut schedule, now);
+        app.set_check(&check);
+        let states = |a: &App| a.servers.iter().map(|s| a.condition(s)).collect::<Vec<_>>();
+        let before = states(&app);
+        now.clock += SLEPT;
+        assert!(look_at_the_clock(&mut app, &mut schedule, now).is_zero() && schedule.is_late());
+        assert_eq!(states(&app), before, "nobody knows better yet");
+
+        app.check_started();
+        let (tx, rx) = mpsc::channel();
+        let mut pending = Some(rx);
+        tx.send(Ok(Ok(Found::NotReached))).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        assert!(pending.is_none() && !app.refreshing && app.trying_again && app.hub_error.is_none());
+        let mut schedule = Schedule::once_more(now, AGAIN);
+        assert_eq!(look_at_the_clock(&mut app, &mut schedule, now), AGAIN);
+        assert_eq!((states(&app), app.problems.len()), (before, check.problems.len()));
+
+        // Whatever the other try finds is the answer.
+        let (tx, rx) = mpsc::channel();
+        let mut pending = Some(rx);
+        app.check_started();
+        let gone = crate::fetch::HubError::Unreachable("no route".into());
+        let fetched = fetch::Fetched { hub_error: Some(gone), ..check.fetched };
+        let later = Check { fetched, at: now.clock, ..crate::tui::mockups::sample() };
+        tx.send(Ok(Ok(Found::Servers(Box::new(later))))).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        assert!(!app.trying_again && app.asleep_since.is_none() && app.hub_error.is_some());
+        assert_eq!(app.judged_at(), app.now);
     }
 
     /// The servers are shown as soon as they are known. The check goes on with the desktops, and only
