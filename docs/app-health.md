@@ -103,7 +103,7 @@ Each registered app adds two keys after `smart` and before `history_count`; a ma
 **Contract changes** in `docs/PLAN.md`:
 
 1. **Clients ignore keys they don’t know.** The parser was written that way from the start (phase 4).
-2. **Adding an optional key stays `schema=1`.** Removing a key or changing what an existing key’s values mean bumps `schema` (rulebook §8).
+2. **Adding an optional key stays `schema=1`.** `schema` changes when an older client would misread a file, such as when a key is removed or renamed or its values get a different unit, range or sense (rulebook §8).
 
 `tests/check_vitals.sh` learns the new keys; files without them check exactly as today.
 

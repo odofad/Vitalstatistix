@@ -40,7 +40,7 @@ The file is the only interface between the collector and the client, so it is fr
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
-- Clients ignore keys they don't know. Adding an optional key stays `schema=1`; removing a key, or changing what an existing key's values mean, bumps `schema` (rulebook §8).
+- Clients ignore keys they don't know. Adding an optional key stays `schema=1`, and so does measuring the same thing more correctly (the changelog names it); `schema` changes when an older client would misread a file: a different unit, range or sense, a key removed or renamed, or a changed order rule for `end=1` (rulebook §8, `docs/formats.md`).
 
 **Keys**
 
