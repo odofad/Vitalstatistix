@@ -800,7 +800,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │ Only desktops that are reporting are listed here.            ││                                                      │
 │ 1 other had a problem when last seen: grade01                ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
- Enter details   p ping   Tab problems   1 servers   l log   F1 all keys
+ Enter details   p ping   Tab problems   1 servers   l log   r check now   F1 all keys
 ```
 
 ## Detail of a desktop that doesn't report, 120x36
