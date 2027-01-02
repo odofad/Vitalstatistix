@@ -320,6 +320,7 @@ OFFLINE - no report for more than 35 minutes
   Only OFFLINE is shown for such a server, with one exception: if its last report is dated in
   the future, the CLOCK line stays too, until a report with a right date arrives. The minutes
   are then counted from when stix first saw that date.
+  "on the hub its name is a folder": nothing on the server helps. See UNREADABLE below.
 
 MISSING - a server you expect has no file on the hub
   You listed it in ~/.config/stix/config, and the hub has nothing from it: it never reported,
@@ -334,7 +335,8 @@ UNREADABLE - the server's file arrived broken twice in a row
   stix keeps showing the last good copy; the server's page says when the newest file arrived.
   A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
   server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
-  that file on the hub.
+  that file on the hub. "on the hub this is a folder" means that a folder has the report's name, such
+  as /var/server-status/files/web01.vitals. Move it away on the hub; the next report then arrives.
 
 "reading unknown since 14:20" after a problem
   The problem was there, and the server can't tell now whether it still is: the tool that checks it
@@ -423,9 +425,10 @@ CLOCK - the server's clock is more than 5 minutes off
   the same way. It clears with the next report once the hub's clock is right.
 
 CPU, MEM, GPU - busy for 20 minutes or longer
-  CPU: load above 2 x the number of cores. MEM: memory more than 90 % used. GPU: more than
-  80 % busy. Short spikes never show: every report of the last 20 minutes must be over the
-  line. Running the collector by hand a few times in a row does not count as longer.
+  CPU: load above 2 x the number of cores. MEM: memory more than 90 % used; a cache that can be
+  given back, that of ZFS too, doesn't count. GPU: more than 80 % busy. Short spikes never show:
+  every report of the last 20 minutes must be over the line. Running the collector by hand a few
+  times in a row does not count as longer.
   Use `top` or `htop` (or `nvidia-smi`) on the server to see what is using it.
 
 ## Everyday tasks

@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(
             listed,
             [
-                ("dir", Some("the hub's copy is not a regular file")),
+                ("dir", Some("on the hub this is a folder, not a report; move it away there")),
                 ("good", None),
                 ("huge", Some("file larger than 65536 bytes")),
             ]
@@ -325,6 +325,50 @@ mod tests {
         fs::write(list.join("x"), "").unwrap();
         assert_eq!(pulled(Side::Servers), (None, true), "a folder");
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A folder in the place of a report is a bad file of that name: UNREADABLE after two checks, with the last
+    /// good report kept, and the others are read as ever. The same for servers and desktops.
+    #[test]
+    fn a_folder_with_a_reports_name_touches_no_other_machine() {
+        if !sftp_server_works() {
+            return;
+        }
+        for (side, of) in [("servers", Side::Servers), ("desktops", Side::Desktops)] {
+            let (d, hub, inc) = folders(&format!("folder-{side}"));
+            let servers = Paths::under(&d, None, None);
+            let paths = if of == Side::Desktops { servers.of_desktops() } else { servers };
+            fs::create_dir_all(&paths.cache).unwrap();
+            let check = || {
+                let dir = hub.to_string_lossy().into_owned();
+                let known = fetch::known_servers(&paths.cache).unwrap();
+                let p = pull_with(|r, b, l| local_sftp(&d, r, b, l), &dir, of, &inc, &LIMITS, &known).unwrap();
+                let f = fetch::take_in(p, &paths, &inc, SystemTime::now()).unwrap();
+                assert_eq!(f.hub_error, None, "{side}");
+                let brief = |c: &fetch::Cached| (c.name.clone(), c.vitals.is_some(), c.unreadable.clone());
+                f.servers.iter().map(brief).collect::<Vec<_>>()
+            };
+            let good = |name: &str| (name.to_string(), true, None);
+            fs::write(hub.join("a.vitals"), healthy()).unwrap();
+            fs::write(hub.join("c.vitals"), healthy()).unwrap();
+            assert_eq!(check(), [good("a"), good("c")], "{side}");
+
+            fs::rename(hub.join("a.vitals"), d.join("a.old")).unwrap();
+            for name in ["a.vitals", "b.vitals"] {
+                fs::create_dir(hub.join(name)).unwrap();
+                fs::write(hub.join(name).join("x.vitals"), healthy()).unwrap();
+            }
+            assert_eq!(check(), [good("a"), good("c")], "{side}: one bad fetch is nothing yet");
+            let why = Some("on the hub this is a folder, not a report; move it away there".to_string());
+            let bad = [("a".to_string(), true, why.clone()), ("b".to_string(), false, why), good("c")];
+            assert_eq!(check(), bad, "{side}");
+
+            fs::rename(hub.join("a.vitals"), d.join("a.folder")).unwrap();
+            fs::rename(hub.join("b.vitals"), d.join("b.folder")).unwrap();
+            fs::write(hub.join("a.vitals"), healthy()).unwrap();
+            assert_eq!(check(), [good("a"), good("c")], "{side}: over once the folder is away");
+            fs::remove_dir_all(&d).unwrap();
+        }
     }
 
     /// An sftp that ends and leaves something behind that has its stdout or its stderr open, as a

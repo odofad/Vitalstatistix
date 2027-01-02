@@ -406,3 +406,21 @@ fn a_desktop_whose_files_cannot_be_read() {
         "{s}"
     );
 }
+
+/// A folder on the hub in the place of its report: once it counts as silent, only its own page says so.
+#[test]
+fn a_silent_desktop_whose_name_is_a_folder_on_the_hub() {
+    let why = crate::listing::A_FOLDER;
+    let mut found = sample_desktops();
+    let c = found.fetched.servers.iter_mut().find(|c| c.name == "render03").unwrap();
+    c.unreadable = Some(why.into());
+    let mut a = App { desktops: Some(DesktopsPage::default()), ..sample_app() };
+    a.set_desktops(&found);
+    let says = |s: &str| s.contains("on the hub this is a folder");
+    press(&mut a, &[KeyCode::Char('2'), KeyCode::Tab]);
+    assert!(!says(&screen(&a, 120, 36)), "{}", screen(&a, 120, 36));
+    let at = a.desktops.as_ref().unwrap().rows.iter().position(|d| d.report.name == "render03").unwrap();
+    a.select(at);
+    press(&mut a, &[KeyCode::Enter]);
+    assert!(says(&screen(&a, 120, 36)), "{}", screen(&a, 120, 36));
+}
