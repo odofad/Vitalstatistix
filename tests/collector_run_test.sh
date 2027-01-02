@@ -143,7 +143,7 @@ if [ -z "$(type -P nvidia-smi rocm-smi)" ]; then
   mkdir -p "$T/pci/a"; echo 0x8086 > "$T/pci/a/vendor"; echo 0x030000 > "$T/pci/a/class"
   for pci in "$T/pci" "$T/no_pci"; do
     # shellcheck disable=SC2016  # expanded by the inner shell
-    output=$(said bash -c '. "$1"; PCI_DEVICES="$2"; main' _ "$here/../scripts/collect_vitals.sh" "$pci")
+    output=$(said bash -c '. "$1"; PCI_DEVICES="$2" CONTAINER_SIGNS=() INIT_ENV=/dev/null; main' _ "$here/../scripts/collect_vitals.sh" "$pci")
     want=$'gpu_util=not_present\ngpu_card=Intel'; [ "$pci" = "$T/pci" ] || want="gpu_util=not_present"
     check "graphics card, ${pci##*/}" "OK $file, $want, " "$(bash "$here/check_vitals.sh" "$file"), $(grep '^gpu_' "$file"), $output"
   done

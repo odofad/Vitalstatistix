@@ -152,6 +152,16 @@ fn a_reading_has_the_mark_of_its_problem() {
     }
 }
 
+/// The name of a graphics card takes no more room than the collector gives it, whatever the report holds.
+#[test]
+fn a_long_name_of_a_graphics_card_is_cut() {
+    let shown = |n: usize| {
+        let a = page(&[("gpu_util", "not_present"), ("gpu_card", &"¤".repeat(n))]);
+        SIZES.map(|(w, h)| whole(&a, w, h).matches('¤').count())
+    };
+    assert_eq!((shown(80), shown(81), shown(2000)), ([80; 2], [79; 2], [79; 2]));
+}
+
 /// Far too much of everything: all of it is there when one scrolls, and the last row counts what
 /// is still to come.
 #[test]
