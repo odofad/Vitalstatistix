@@ -117,7 +117,8 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
     let silent = page.map_or(0, |d| d.silent_with_problems().len());
     let paused = if side == Side::Servers { app.paused_with_problems().len() } else { 0 };
     if counts.is_empty() {
-        counts.push(match page.and_then(|d| d.quiet(app.now)) {
+        let all_off = (side == Side::Servers && app.all_are_paused()).then_some(Quiet::NoneNow);
+        counts.push(match page.and_then(|d| d.quiet(app.now)).or(all_off) {
             // Nobody knows that their problems are solved.
             None if silent > 0 => Mark::NotYet.with(&format!("{silent} silent with a problem")),
             None if paused > 0 => Mark::NotYet.with(&format!("{paused} paused with a problem")),

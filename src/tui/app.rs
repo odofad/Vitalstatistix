@@ -460,11 +460,7 @@ impl App {
     }
 
     fn server_off_since(&self, name: &str) -> Option<i64> {
-        let pause = self.paused.get(name)?;
-        // Between two checks it can fall silent too; of one that was left out, only the last check knew.
-        let silent = |s: &ServerRow| !s.left_out && self.state(s) != State::Fresh;
-        let off = pause.off || self.servers.iter().any(|s| s.name == name && silent(s));
-        off.then_some(pause.since)
+        self.paused.get(name).filter(|pause| pause.is_off(self.now)).map(|pause| pause.since)
     }
 
     /// When the pause of a server that still reports was set.
@@ -482,6 +478,16 @@ impl App {
     /// The names of the paused servers that are off, in order.
     pub fn all_paused(&self) -> Vec<String> {
         self.paused.keys().filter(|name| self.server_off_since(name).is_some()).cloned().collect()
+    }
+
+    /// Of the servers with a file, how many aren't switched off.
+    pub fn servers_on(&self) -> usize {
+        self.servers.iter().filter(|s| self.server_off_since(&s.name).is_none()).count()
+    }
+
+    /// Whether every server is switched off: that none has a problem then says nothing.
+    pub fn all_are_paused(&self) -> bool {
+        self.servers_on() == 0 && !self.all_paused().is_empty()
     }
 
     /// The problems that a paused server had at its last report. A client that never saw it report has none of

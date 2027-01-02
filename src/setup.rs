@@ -219,15 +219,21 @@ fn full_folder(path: &Path, why: &str) -> Error {
     Error::new(ErrorKind::BadInput, msg)
 }
 
-/// Creates the temp file that is to become `path`, in the same folder.
-fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
+/// Removes what a write of `path` that was stopped, or found the disk full, left behind. Gives its name.
+fn clear_temp(path: &Path) -> Result<PathBuf> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.stix-tmp"));
     match fs::remove_file(&tmp) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(Error::from(e)).ctx(|| format!("removing {}", shown(&tmp))),
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            Err(Error::from(e)).ctx(|| format!("removing {}", shown(&tmp)))
+        }
+        _ => Ok(tmp),
     }
+}
+
+/// Creates the temp file that is to become `path`, in the same folder.
+fn temp_beside(path: &Path, mode: u32) -> Result<(fs::File, PathBuf)> {
+    let tmp = clear_temp(path)?;
     let mut how = fs::OpenOptions::new();
     let f = how.write(true).create_new(true).mode(mode).open(&tmp).ctx(|| format!("creating {}", shown(&tmp)))?;
     Ok((f, tmp))

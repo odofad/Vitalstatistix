@@ -5,7 +5,7 @@ use std::io;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
-use super::pause::unpause;
+use super::pause::{is_paused, unpause};
 use super::{hostname_of, read_if_there, require, say, usage, write_atomic, Machine, RunBy};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch;
@@ -179,6 +179,11 @@ fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
         if is_known(on, one, name)? {
             has.push(one);
         }
+    }
+    // A pause can have been set for a name that has nothing else here.
+    if has.is_empty() && account.is_none_or(|a| *a == SERVERS) && is_paused(on, name)? && unpause(on, name)? {
+        say(&format!("{name} is not paused any more; this hub has no report and no key of it"));
+        return Ok(());
     }
     let account = match has[..] {
         [account] => account,
@@ -472,6 +477,24 @@ mod tests {
         gone("desktop-7", None).unwrap();
         add(&on, KEY, "desktop-pc2").unwrap();
         assert!(gone("desktop-pc2", None).unwrap_err().contains("the label of the key of pc2"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn forget_ends_the_pause_of_a_name_with_nothing_else() {
+        let on = scratch("paused-only");
+        make_hub(&on).unwrap();
+        let list = on.at("/var/server-status/paused");
+        let set = || fs::write(&list, "web03 1798350000\nweb04 1798350000\n").unwrap();
+        set();
+        let gone = |account| forget(&on, "web03", account).map_err(|e| e.to_string());
+        assert!(gone(Some(&DESKTOPS)).unwrap_err().contains("no desktop web03"));
+        for account in [None, Some(&SERVERS)] {
+            set();
+            gone(account).unwrap();
+            assert_eq!(fs::read_to_string(&list).unwrap(), "web04 1798350000\n");
+            assert!(gone(account).unwrap_err().contains("web03 on this hub, no file and no key"));
+        }
         fs::remove_dir_all(&on.root).unwrap();
     }
 

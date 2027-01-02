@@ -48,6 +48,8 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         future: None,
         unreadable: None,
         broken_ago: None,
+        newest: None,
+        newest_asked: false,
         duplicate: None,
         left_out: false,
     }

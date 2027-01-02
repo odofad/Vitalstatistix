@@ -123,6 +123,11 @@ pub struct Cached {
     /// With `unreadable`: how many seconds ago the newest of those files was written, by the hub's
     /// clock; below zero when it is dated ahead. `None` where stix has no copy of it.
     pub broken_ago: Option<i64>,
+    /// When the newest file arrived, by the hub's clock in epoch seconds, whether or not it was copied or can be
+    /// read; `None` when that isn't known.
+    pub newest: Option<i64>,
+    /// Whether that was asked in this fetch. Else it is what an earlier one knew.
+    pub newest_asked: bool,
     /// Two machines write this server's file: their machine ids took turns lately.
     pub duplicate: Option<String>,
     /// Not copied by this fetch (see [`Plan::is_passed_over`]), so that its copy is old for that
@@ -495,15 +500,12 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         Pulled::Failed(why) => (Some(why), None),
     };
     let hub_now = HubTime(clock_offset.map_or(now, |off| shift(now, off)));
-    let paused = match listed {
-        Some(_) => {
-            let (list, warning) = paused_now(incoming, &passed_over, hub_now);
-            // Only for when the hub is away.
-            let _ = keep_record(&paths.cache.join(paused::INCOMING), &paused::text(&list));
-            warnings.extend(warning);
-            list
-        }
-        None => paused::parse(&read_small(&paths.cache.join(paused::INCOMING)).unwrap_or_default()).0,
+    let mut paused = if listed.is_some() {
+        let (list, warning) = paused_now(incoming, &passed_over, hub_now);
+        warnings.extend(warning);
+        list
+    } else {
+        paused_before(&paths.cache, now)
     };
     let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
@@ -521,6 +523,16 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     for s in &mut servers {
         let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
         s.left_out = not_judged && !overdue.contains(&s.name);
+        let told = passed_over.arrived(&s.name, s.newest, clock::epoch(now));
+        s.newest = told.or(s.newest);
+        s.newest_asked = listed.is_some() && (told.is_some() || !passed_over.is_passed_over(&s.name));
+        // A report that came after the first hour has ended the pause, also for when the hub is away.
+        if s.newest.zip(paused.get(&s.name)).is_some_and(|(newest, since)| paused::ended(*since, newest)) {
+            paused.remove(&s.name);
+        }
+    }
+    if listed.is_some() {
+        let _ = keep_record(&paths.cache.join(paused::INCOMING), &paused::text(&paused));
     }
     Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, paused, warnings })
 }
@@ -536,6 +548,14 @@ fn paused_now(incoming: &Path, plan: &Plan, hub_now: HubTime) -> (paused::List, 
     list.retain(|_, since| !paused::ahead(*since, clock::epoch(hub_now.0)));
     wrong += all - list.len();
     (list, (wrong > 0).then_some(Warning::Paused(Some(wrong))))
+}
+
+/// The list of the last fetch that worked, for while the hub is away. Its clock isn't known then, so a time may
+/// be a day ahead of the one here before it counts as wrong.
+fn paused_before(cache: &Path, now: SystemTime) -> paused::List {
+    let (mut list, _) = paused::parse(&read_small(&cache.join(paused::INCOMING)).unwrap_or_default());
+    list.retain(|_, since| !paused::ahead(*since, clock::epoch(now).saturating_add(24 * 3600)));
+    list
 }
 
 /// Where the cache keeps the good copy of the server `name`, and what it notes about it.
@@ -566,6 +586,8 @@ fn without_copy(name: &str, side: Side) -> Cached {
             side.in_cache()
         )),
         broken_ago: None,
+        newest: None,
+        newest_asked: false,
         duplicate: None,
         left_out: false,
     }
@@ -674,6 +696,16 @@ pub fn lock(paths: &Paths, limits: &Limits, waiting: &dyn Fn(bool)) -> Result<Lo
 
 /// [`lock`] on this file, which may be held for that long.
 pub fn lock_file(file: &Path, hangs_after: Duration, waiting: &dyn Fn(bool)) -> Result<Lock> {
+    lock_or(file, hangs_after, waiting, &|process| hangs(process, hangs_after))
+}
+
+/// [`lock_file`], with what to say when it is held for longer, by this process if it is known.
+pub fn lock_or(
+    file: &Path,
+    hangs_after: Duration,
+    waiting: &dyn Fn(bool),
+    held_by: &dyn Fn(Option<u32>) -> Error,
+) -> Result<Lock> {
     let mut held: Option<(Vec<u8>, Instant)> = None;
     loop {
         if let Some(lock) = try_lock_file(file)? {
@@ -690,7 +722,7 @@ pub fn lock_file(file: &Path, hangs_after: Duration, waiting: &dyn Fn(bool)) -> 
         match &held {
             Some((same, since)) if *same == line => {
                 if since.elapsed() >= hangs_after {
-                    return Err(hangs(holder_of(file), hangs_after));
+                    return Err(held_by(holder_of(file)));
                 }
             }
             _ => held = Some((line, Instant::now())),
@@ -947,7 +979,13 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
             }
             Err(why) => {
                 let n = read_bad(&counter)?.0 + 1;
-                unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n")))?;
+                let time = if entry.refused.is_none() && arrived.contains(name) {
+                    modified(&file).ok().map(clock::epoch)
+                } else {
+                    plan.arrived(name, newest_known(cache, name), now)
+                };
+                let time = time.map_or(NO_TIME.to_string(), |t| t.to_string());
+                unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n{time}\n")))?;
                 if entry.refused.is_some() {
                     // Nothing newer to keep, and an old bad copy can be of any size.
                     unless_blocked(&bad_copy, remove_if_there(&bad_copy))?;
@@ -1035,9 +1073,36 @@ pub fn load_cache(cache: &Path, hub_now: HubTime) -> Result<Vec<Cached>> {
         let ahead = if from_hub { ahead_of(&age_from, now)? } else { Duration::ZERO };
         let age = age_of(&age_from, now)?;
         let duplicate = duplicate_of(cache, &name, clock::epoch(now))?;
-        out.push(Cached { name, vitals, age, ahead, future: None, unreadable, broken_ago, duplicate, left_out: false });
+        let newest = newest_known(cache, &name);
+        out.push(Cached {
+            name,
+            vitals,
+            age,
+            ahead,
+            future: None,
+            unreadable,
+            broken_ago,
+            newest,
+            newest_asked: false,
+            duplicate,
+            left_out: false,
+        });
     }
     Ok(out)
+}
+
+/// When the newest file of `name` arrived that this client knows of, readable or not.
+fn newest_known(cache: &Path, name: &str) -> Option<i64> {
+    let [good, counter, bad_copy, _] = records(name).map(|record| cache.join(record));
+    let of = |file: &Path| file.is_file().then(|| modified(file).ok().map(clock::epoch)).flatten();
+    let noted = read_small(&counter).unwrap_or_default();
+    let bad = match noted.lines().nth(2) {
+        None if noted.is_empty() => return of(&good),
+        // Noted by an older stix.
+        None => of(&bad_copy),
+        Some(time) => time.parse().ok(),
+    }?;
+    Some(of(&good).map_or(bad, |good| good.max(bad)))
 }
 
 /// Creates a folder for records in the cache. A link in its place goes: the records are named after
@@ -1156,7 +1221,11 @@ pub fn read_vitals(path: &Path) -> std::result::Result<Vitals, String> {
     Vitals::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())
 }
 
-/// A bad-fetch counter: the count and the last reason; no file is (0, "").
+/// In a bad-fetch counter, where the time of the file isn't known.
+const NO_TIME: &str = "?";
+
+/// A bad-fetch counter: the count and the last reason; no file is (0, ""). The third line is when that file
+/// arrived (see [`newest_known`]).
 fn read_bad(counter: &Path) -> Result<(u32, String)> {
     let text = read_small(counter)?;
     let mut lines = text.lines();
@@ -2099,6 +2168,7 @@ pub mod tests {
             not_reached: vec!["late".into()],
             cut: false,
             no_paused: false,
+            ..Plan::default()
         };
         let unreadable = || {
             integrate(&inc, &d, &plan, 0).unwrap();
@@ -2120,6 +2190,7 @@ pub mod tests {
             left_out,
             cut: false,
             no_paused: false,
+            ..Plan::default()
         };
         integrate(&inc, &d, &plan, 0).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();

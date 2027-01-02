@@ -18,6 +18,15 @@ fn at(minute: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(START + minute * 60).unwrap())
 }
 
+/// What a server's file on the hub is.
+#[derive(Debug, Clone)]
+enum Sent {
+    Text(String),
+    /// Over the limit, so it isn't copied.
+    Huge,
+    Folder,
+}
+
 /// One client, and what its hub has.
 struct World {
     dir: PathBuf,
@@ -25,7 +34,11 @@ struct World {
     /// The list, as the hub has it.
     list: Option<String>,
     /// Each server's report, and when it arrived.
-    files: Vec<(&'static str, String, i64)>,
+    files: Vec<(&'static str, Sent, i64)>,
+    /// Whether the listing tells when.
+    times: bool,
+    /// By so many seconds after the full minute a pause is set and a check runs.
+    second: i64,
     expect: &'static str,
     /// The hub's clock against this client's, in minutes.
     hub_ahead: i64,
@@ -36,7 +49,7 @@ impl World {
         let dir = std::env::temp_dir().join(format!("stix-paused-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
-        Self { dir, paths, list: None, files: Vec::new(), expect: "", hub_ahead: 0 }
+        Self { dir, paths, list: None, files: Vec::new(), times: true, second: 0, expect: "", hub_ahead: 0 }
     }
 
     /// `web03` reported then, all well or with a pool that isn't.
@@ -49,11 +62,20 @@ impl World {
             Some((key, _)) if key.starts_with("history_") && key.ends_with("_zfs") => format!("{key}={zfs}\n"),
             _ => format!("{line}\n"),
         };
-        self.files = vec![("web03", healthy.lines().map(set).collect(), minute)];
+        self.sent(minute, Sent::Text(healthy.lines().map(set).collect()));
+    }
+
+    /// A report that is cut off.
+    fn broken(&mut self, minute: i64) {
+        self.sent(minute, Sent::Text("schema=1\n".into()));
+    }
+
+    fn sent(&mut self, minute: i64, what: Sent) {
+        self.files = vec![("web03", what, minute)];
     }
 
     fn paused(&mut self, minute: i64) {
-        self.list = Some(format!("web03 {}\n", START + minute * 60));
+        self.list = Some(format!("web03 {}\n", START + minute * 60 + self.second));
     }
 
     fn check(&self, minute: i64) -> Check {
@@ -66,17 +88,28 @@ impl World {
         let _ = fs::remove_dir_all(&inc);
         fs::create_dir_all(&inc).unwrap();
         let mut listing = String::new();
-        for (name, text, then) in &self.files {
-            let file = inc.join(format!("{name}.vitals"));
-            fs::write(&file, text).unwrap();
-            fs::File::options().write(true).open(&file).unwrap().set_modified(at(*then)).unwrap();
-            listing += &format!("-rw-r----- 1 999 988 900 Dec 27 10:00 /files/{name}.vitals\n");
+        for (name, what, then) in &self.files {
+            let (mode, size) = match what {
+                Sent::Text(_) => ("-rw-r-----", 900),
+                Sent::Huge => ("-rw-r-----", 70_000),
+                Sent::Folder => ("drwxr-x---", 1),
+            };
+            let time = if self.times { listed_time(*then) } else { "? ? ?".to_string() };
+            listing += &format!("{mode} 1 999 988 {size} {time} /files/{name}.vitals\n");
         }
         if let Some(list) = &self.list {
             fs::write(inc.join(crate::paused::INCOMING), list).unwrap();
         }
         let plan = how(Plan::new(&listing, "/files", false, &Known::new()));
-        let pulled = Pulled::Listed { plan, hub_now: Some(HubTime(at(minute))), unfinished: false };
+        for (name, what, then) in &self.files {
+            if let (Sent::Text(text), true) = (what, plan.wanted().contains(name)) {
+                let file = inc.join(format!("{name}.vitals"));
+                fs::write(&file, text).unwrap();
+                fs::File::options().write(true).open(&file).unwrap().set_modified(at(*then)).unwrap();
+            }
+        }
+        let hub_now = Some(HubTime(at(minute) + Duration::from_secs(self.second.unsigned_abs())));
+        let pulled = Pulled::Listed { plan, hub_now, unfinished: false };
         self.judge(pulled, minute)
     }
 
@@ -86,7 +119,7 @@ impl World {
 
     fn judge(&self, pulled: Pulled, minute: i64) -> Check {
         fs::create_dir_all(&self.paths.cache).unwrap();
-        let now = at(minute - self.hub_ahead);
+        let now = at(minute - self.hub_ahead) + Duration::from_secs(self.second.unsigned_abs());
         let fetched = fetch::take_in(pulled, &self.paths, &self.dir.join("in"), now).unwrap();
         let config = fetch::parse_config(&format!("hub=10.0.0.1\n{}", self.expect)).unwrap();
         check::judged(&config, &self.paths, fetched, now).unwrap()
@@ -98,6 +131,24 @@ impl World {
         let line = |e: &problemlog::Entry| format!("{} {:?} {}", minute(e.at.at), e.event, e.kind.as_str());
         problemlog::entries(&self.paths.log).unwrap().iter().map(line).collect()
     }
+}
+
+/// As sftp writes it.
+fn listed_time(minute: i64) -> String {
+    let time = clock::utc_iso(clock::epoch(at(minute)));
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!(
+        "{} {} {}",
+        month[time[5..7].parse::<usize>().unwrap() - 1],
+        time[8..10].trim_start_matches('0'),
+        &time[11..16]
+    )
+}
+
+/// A check whose time ran out before this server's turn.
+fn late(mut plan: Plan) -> Plan {
+    plan.set_not_reached(vec!["web03".into()]);
+    plan
 }
 
 impl Drop for World {
@@ -242,19 +293,225 @@ fn a_client_whose_clock_is_off() {
 #[test]
 fn a_paused_server_that_was_not_reached() {
     let mut w = World::new("not-reached");
-    let late = |mut plan: Plan| {
-        plan.set_not_reached(vec!["web03".into()]);
-        plan
-    };
     w.reported(0, "not_healthy");
     w.check(5);
     w.paused(6);
+    w.times = false;
     let c = w.check_with(20, late);
     assert!(lines(&c).contains(&ZFS.to_string()) && off(&c) == [("web03", false)], "{:?}", lines(&c));
+    w.times = true;
+    assert_eq!(off(&w.check_with(21, late)), [("web03", true)], "the listing tells that nothing came");
+    w.times = false;
     w.check(30);
     let c = w.check_with(40, late);
     assert_eq!((lines(&c), off(&c)), (vec![], vec![("web03", true)]));
     assert_eq!(w.log(), ["0 Appeared ZFS", "6 Appeared PAUSED"]);
+}
+
+/// It is back after the hour, and nothing that it sends can be read: that ends the pause as well.
+#[test]
+fn a_server_that_comes_back_unreadable() {
+    for (n, what) in [Sent::Text("schema=1\n".into()), Sent::Huge, Sent::Folder].into_iter().enumerate() {
+        let mut w = World::new(&format!("unreadable-{n}"));
+        w.reported(0, "healthy");
+        w.paused(5);
+        assert_eq!(off(&w.check(40)), [("web03", true)]);
+        w.sent(100, what.clone());
+        for minute in [101, 111, 121] {
+            let c = w.check(minute);
+            assert_eq!(off(&c), [], "{what:?} at {minute}");
+            assert!(lines(&c)[0].starts_with("OFFLINE  web03"), "{:?}", lines(&c));
+        }
+        assert_eq!(off(&w.away(131)), [], "{what:?}, and the hub away");
+        // Nothing tells when it came.
+        w.list = Some(format!("web03 {}\n", START + 90 * 60));
+        w.times = false;
+        let none = matches!(what, Sent::Text(_));
+        assert_eq!(off(&w.check(141)).is_empty(), !none, "{what:?}");
+    }
+}
+
+/// Reports that can't be read are reports: the server isn't off.
+#[test]
+fn unreadable_reports_in_the_first_hour() {
+    for what in [Sent::Text("schema=1\n".into()), Sent::Huge] {
+        let mut w = World::new("first-hour");
+        w.reported(0, "healthy");
+        w.check(5);
+        w.paused(6);
+        for minute in [10, 20, 30, 40, 50] {
+            w.sent(minute, what.clone());
+            let c = w.check(minute + 2);
+            assert_eq!(off(&c), [("web03", false)], "{what:?} at {minute}");
+            assert_eq!(c.paused["web03"].heard.map(|t| (t - START) / 60), Some(minute), "{what:?}");
+            assert_eq!(minute < 15, lines(&c).is_empty(), "{:?}", lines(&c));
+        }
+        // And shut down: now it is silent.
+        assert_eq!(off(&w.check(70)), [("web03", true)]);
+    }
+}
+
+/// The pause is over and this check didn't copy the file, or the hub is away: it was silent, and it is said.
+#[test]
+fn a_pause_that_ends_without_a_copy() {
+    for times in [true, false] {
+        let mut w = World::new("no-copy");
+        w.reported(0, "not_healthy");
+        w.check(3);
+        w.paused(5);
+        w.check(40);
+        w.times = times;
+        w.list = Some(String::new());
+        let c = w.check_with(50, late);
+        assert_eq!((lines(&c), off(&c)), (vec!["OFFLINE  web03  no vitals for 50 min".into()], vec![]), "{times}");
+        assert_eq!(kinds_open(&w), ["ZFS", "OFFLINE"]);
+        let said = lines(&w.away(60));
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].starts_with("OFFLINE  web03"), "{said:?}");
+    }
+    // The listing tells that it reports again.
+    let mut w = World::new("no-copy-fresh");
+    w.reported(0, "not_healthy");
+    w.check(3);
+    w.paused(5);
+    w.check(40);
+    w.reported(108, "not_healthy");
+    assert_eq!(lines(&w.check_with(110, late)), [ZFS]);
+    // Only the kept list is gone, with the hub away.
+    let mut w = World::new("no-list");
+    w.reported(0, "healthy");
+    w.paused(5);
+    w.check(40);
+    fs::remove_file(w.paths.cache.join(crate::paused::INCOMING)).unwrap();
+    assert!(lines(&w.away(50))[1].starts_with("OFFLINE  web03"));
+}
+
+/// The times in the list that is kept for while the hub is away are looked at as well.
+#[test]
+fn a_kept_list_with_a_wrong_time() {
+    let mut w = World::new("kept");
+    w.reported(0, "healthy");
+    w.paused(5);
+    w.check(40);
+    for (time, paused) in [(i64::MAX, 0), (START + 3 * 24 * 3600, 0), (START + 300, 1)] {
+        fs::write(w.paths.cache.join(crate::paused::INCOMING), format!("web03 {time}\n")).unwrap();
+        assert_eq!(off(&w.away(50)).len(), paused, "{time}");
+    }
+}
+
+/// A file that is dated ahead says nothing about silence, until it has stayed the same for long enough.
+#[test]
+fn a_paused_server_dated_ahead() {
+    let mut w = World::new("ahead");
+    w.reported(20, "healthy");
+    w.paused(5);
+    assert_eq!(off(&w.check(10)), [("web03", false)]);
+    assert_eq!(off(&w.check(20)), [("web03", false)]);
+    assert_eq!(off(&w.check(26)), [("web03", true)]);
+    w.broken(60);
+    assert_eq!(off(&w.check(50)), [("web03", false)], "of a file that can't be read nobody knows");
+}
+
+#[test]
+fn a_pause_hides_only_silence() {
+    made_up_checks(1000, 20_270_102);
+}
+
+/// `cargo test --release a_pause_in_10000_checks -- --ignored`.
+#[test]
+#[ignore = "takes half a minute"]
+fn a_pause_in_10000_checks() {
+    made_up_checks(10_000, 1);
+}
+
+/// Checks of made-up days against a simple model of them: a pause hides only silence, and whatever it hides or
+/// stops hiding is said.
+fn made_up_checks(n: i64, mut seed: u64) {
+    let mut random = |n: i64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        i64::try_from((seed >> 33) % u64::try_from(n).unwrap()).unwrap()
+    };
+    let (mut checks, mut times_off, mut ends) = (0, 0, 0);
+    while checks < n {
+        let mut w = World::new(&format!("model-{n}"));
+        // Then the minutes of the listing and the seconds of a file say the same.
+        w.second = 59;
+        w.reported(0, "healthy");
+        w.check(1);
+        let (mut minute, mut arrived, mut pause) = (1, 0, None::<i64>);
+        // What this client knows: the newest file it took in, if it knows when that came; the list; was it off.
+        let (mut taken, mut kept, mut was_off) = (Some(0), None::<i64>, false);
+        let mut story = Vec::new();
+        for _ in 0..50 {
+            minute += 1 + random(25);
+            match random(8) {
+                0 => (pause, _) = (Some(minute), w.paused(minute)),
+                1 => (pause, w.list) = (None, Some(String::new())),
+                _ => {}
+            }
+            minute += random(20);
+            let came = random(9);
+            if came < 5 {
+                arrived = minute;
+                match came {
+                    0 | 1 => w.reported(minute, "healthy"),
+                    2 => w.broken(minute),
+                    3 => w.sent(minute, Sent::Huge),
+                    _ => w.sent(minute, Sent::Folder),
+                }
+                minute += random(4);
+            }
+            w.times = random(4) != 0;
+            let (away, not_reached) = (random(6) == 0, random(4) == 0);
+            let c = match (away, not_reached) {
+                (true, _) => w.away(minute),
+                (false, true) => w.check_with(minute, late),
+                (false, false) => w.check(minute),
+            };
+            checks += 1;
+            let sent = match &w.files[0].1 {
+                Sent::Text(_) => "text",
+                Sent::Huge => "huge",
+                Sent::Folder => "folder",
+            };
+            let times = w.times;
+            story.push(format!(
+                "{minute}: pause {pause:?}, {sent} from {arrived}, times {times}, away {away}, not reached {not_reached}"
+            ));
+
+            if !away && !not_reached {
+                let copied = matches!(w.files[0].1, Sent::Text(_));
+                taken = (copied || w.times).then_some(arrived);
+            }
+            let known = if !away && w.times { Some(arrived) } else { taken };
+            let over = |since: i64| known.is_some_and(|t| t > since + 60);
+            let list = if away { kept } else { pause }.filter(|since| !over(*since));
+            kept = list;
+            let asked = !away && (w.times || !not_reached);
+            let want = list.is_some() && known.is_some_and(|t| if asked { minute - t >= 15 } else { was_off });
+            let is_off = c.paused.get("web03").is_some_and(|p| p.off);
+            let says = || format!("{}\n{:?}\n{:?}", story.join("\n"), lines(&c), w.log());
+            assert_eq!(is_off, want, "{}", says());
+            // Whatever the model: nothing that came within the last minutes is hidden.
+            assert!(!(is_off && asked && minute - arrived < 15), "{}", says());
+            let said = c.problems.iter().any(|p| p.server == "web03");
+            assert!(!(is_off && said), "{}", says());
+            if was_off && !is_off {
+                ends += 1;
+                let quiet = known.is_none_or(|t| minute - t > 35);
+                assert!(said || !quiet, "{}", says());
+            }
+            if asked && !not_reached && !is_off && minute - arrived > 35 {
+                assert!(said, "{}", says());
+            }
+            let open = kinds_open(&w);
+            assert_eq!(open.contains(&"PAUSED"), is_off, "{}", says());
+            assert!(!(is_off && open.contains(&"OFFLINE")), "{}", says());
+            times_off += i64::from(is_off);
+            was_off = is_off;
+        }
+    }
+    assert!(times_off > n / 10 && ends > n / 40, "{times_off} times off, {ends} ends");
 }
 
 #[test]

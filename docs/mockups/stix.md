@@ -31,7 +31,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - A server that is paused on the hub is grey (○) in its usual place, with when that was; in yellow at the
   end of that line: how many problems it had at its last report, and the days once they are 30. While one
-  had a problem there is no green tick ("○ 1 paused with a problem"), and Problems names it.
+  had a problem there is no green tick ("○ 1 paused with a problem"), and Problems names it. Nor is there
+  one when all are paused: then the header says "— none reporting". How many reported leaves them out.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,
@@ -730,7 +731,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Problems 0 ─────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
 │ No problems on servers that are reporting.                   ││                                                      │
 │                                                              ││   gw02         ✓ fresh    2 min ago  pause set 17:05 │
-│ 6 of 9 servers reported in the last 15 minutes.              ││   Address      10.8.0.20  203.0.113.7                │
+│ 6 of 8 servers reported in the last 15 minutes.              ││   Address      10.8.0.20  203.0.113.7                │
 │ paused with a problem when last seen: backup02               ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
 │ 2 servers are paused: backup02, web03                        ││   Upgraded     14 Dec 2026                           │
 │ Resolved problems are in the log.                            ││                                                      │
@@ -771,7 +772,7 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 ╭─ Problems 0 ─────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
 │ ✓ Nothing needs attention                                    ││                                                      │
 │                                                              ││   gw02         ✓ fresh    2 min ago  pause set 17:05 │
-│   6 of 9 servers reported in the last 15 minutes.            ││   Address      10.8.0.20  203.0.113.7                │
+│   6 of 8 servers reported in the last 15 minutes.            ││   Address      10.8.0.20  203.0.113.7                │
 │   2 servers are paused: backup02, web03                      ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
 │   Resolved problems are in the log.                          ││   Upgraded     14 Dec 2026                           │
 │                                                              ││                                                      │
@@ -795,6 +796,47 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
 │                                                              ││   Upgraded     14 Dec 2026                           │
 │                                                              ││   4 more below                                       │
+│                                                              ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab servers   l log   r check now   F1 all keys   q quit
+```
+
+## Every server paused, 120x36
+
+```text
+ stix   Servers — none reporting                              laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 2 ──────────────────────────────────────────╮
+│ Its own file   ! not there                                   ││ ▶ gw02         ○ paused since 17 Dec    ! 2 problems │
+│ Hub problems   none                                          ││   Address      10.8.0.20  203.0.113.7                │
+╰──────────────────────────────────────────────────────────────╯│   Up           —         Login  admin  17 Dec 16:10  │
+╭─ Problems 0 ─────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│ No server is reporting; 2 are paused: backup02, gw02         ││                                                      │
+│ paused with a problem when last seen: backup02, gw02         ││   backup02     ○ paused since 17 Dec     ! 1 problem │
+│ Resolved problems are in the log.                            ││   Address      10.8.0.18                             │
+│                                                              ││   Up           —         Login  none                 │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
+│                                                              ││                                                      │
 │                                                              ││                                                      │
 ╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
  Tab servers   l log   r check now   F1 all keys   q quit

@@ -175,7 +175,12 @@ fn all_fetched(servers: Vec<Cached>, listed: BTreeSet<String>) -> Fetched {
 /// has to be shut down. `calm` leaves out every problem.
 pub(super) fn sample_paused(calm: bool) -> Check {
     let mut c = sample();
-    let pause = |t: &str, off| Pause { since: crate::clock::parse_utc_iso(t).unwrap(), off };
+    let heard = crate::clock::epoch(now()) - 2 * 60;
+    let pause = |t: &str, off: bool| Pause {
+        since: crate::clock::parse_utc_iso(t).unwrap(),
+        off,
+        heard: (!off).then_some(heard),
+    };
     c.paused = BTreeMap::from([
         ("backup02".into(), pause("2026-12-17T00:20:00Z", true)),
         ("gw02".into(), pause("2026-12-17T15:05:00Z", false)),
@@ -188,6 +193,17 @@ pub(super) fn sample_paused(calm: bool) -> Check {
     c.silent = vec![status::Problem::new(ProblemKind::Disk, "backup02", "", "root disk 92% full")];
     let since = Since::parse("2026-12-15T04:10:00Z").unwrap();
     c.since.insert((ProblemKind::Disk, "backup02".into(), String::new()), since);
+    c
+}
+
+/// Every server there is, switched off: one of them had a problem.
+pub(super) fn sample_all_paused() -> Check {
+    let mut c = sample_paused(true);
+    c.fetched.servers.retain(|s| ["backup02", "gw02"].contains(&s.name.as_str()));
+    c.paused.retain(|name, pause| {
+        (pause.off, pause.heard) = (true, None);
+        name != "web03"
+    });
     c
 }
 
@@ -433,6 +449,8 @@ pub(super) fn screens() -> Vec<Drawing> {
     out.push(("Paused servers, one with a problem, and no other, 120x36".into(), a.clone(), 120, 36));
     checked(&mut a, &sample_paused_well());
     out.push(("Paused servers and no problem, 120x36".into(), a.clone(), 120, 36));
+    checked(&mut a, &sample_all_paused());
+    out.push(("Every server paused, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
@@ -539,7 +557,8 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
 - A server that is paused on the hub is grey (○) in its usual place, with when that was; in yellow at the
   end of that line: how many problems it had at its last report, and the days once they are 30. While one
-  had a problem there is no green tick (\"○ 1 paused with a problem\"), and Problems names it.
+  had a problem there is no green tick (\"○ 1 paused with a problem\"), and Problems names it. Nor is there
+  one when all are paused: then the header says \"— none reporting\". How many reported leaves them out.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,

@@ -312,7 +312,10 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
     let (reported, all, side) = match app.desktops_open() {
         Some(d) => (d.reporting(app.now), d.row_count(), Side::Desktops),
-        None => (app.servers.iter().filter(fresh).count(), app.servers.len(), Side::Servers),
+        None => {
+            let on = |s: &&ServerRow| app.off_since(&s.name).is_none();
+            (app.servers.iter().filter(on).filter(fresh).count(), app.servers_on(), Side::Servers)
+        }
     };
     let machine = side.machine();
     let machines = match (reported, all) {
@@ -329,24 +332,33 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     let others =
         !off_with_problems.is_empty() || app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty());
     // After a mark they stand under its text.
-    let indent = if others && app.error.is_none() { 0 } else { marks::WIDTH };
+    let none = app.desktops_open().is_none() && app.all_are_paused();
+    let indent = if (others || none) && app.error.is_none() { 0 } else { marks::WIDTH };
     let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(indent))));
+    let marked = |text| Line::from(vec![Span::raw(" "), text]);
     let first = match app.error {
-        None if others => below(&format!("No problems on {machine}s that are reporting.")),
-        None => Line::from(vec![Span::raw(" "), Mark::Good.with("Nothing needs attention")]),
-        Some(_) => Line::from(vec![Span::raw(" "), Mark::Look.with("The last check that worked found no problems")]),
+        None if none => None,
+        None if others => Some(below(&format!("No problems on {machine}s that are reporting."))),
+        None => Some(marked(Mark::Good.with("Nothing needs attention"))),
+        Some(_) => Some(marked(Mark::Look.with("The last check that worked found no problems"))),
     };
     let names = |start: String, names: &[String]| {
         let room = w.saturating_sub(indent + 2 + width(&start));
         (!names.is_empty()).then(|| below(&(start + &as_many_as_fit(names, ", ", room))))
     };
     let are = if off.len() == 1 { "is" } else { "are" };
+    let gap = first.is_some().then(|| Line::raw(""));
+    let (reported, paused) = if none {
+        (names(format!("No server is reporting; {} {are} paused: ", off.len()), &off), None)
+    } else {
+        (Some(below(&machines)), names(format!("{} {are} paused: ", count(off.len(), "server")), &off))
+    };
     let lines = [
-        Some(first),
-        Some(Line::raw("")),
-        Some(below(&machines)),
+        first,
+        gap,
+        reported,
         names("paused with a problem when last seen: ".to_string(), &off_with_problems),
-        names(format!("{} {are} paused: ", count(off.len(), "server")), &off),
+        paused,
         Some(below("Resolved problems are in the log.")),
     ];
     lines.into_iter().flatten().collect()

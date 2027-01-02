@@ -12,10 +12,12 @@ use ratatui::style::Modifier;
 use super::app::{App, Pane, Ping, ProblemRow, Screen};
 use super::look::Depth;
 use super::marks::Mark;
-use super::mockups::{checked, row_of, sample, sample_app, sample_paused, sample_paused_well};
+use super::mockups::{
+    checked, row_of, sample, sample_all_paused, sample_app, sample_paused, sample_paused_well, sample_with_desktops,
+};
 use super::pages::max_scroll;
 use super::tests::{cached, drawn, key, screen, vitals};
-use crate::check::Check;
+use crate::check::{Check, Pause};
 use crate::fetch::{Cached, HubError};
 use crate::problemlog::{Entry, Event};
 use crate::side::Side;
@@ -783,6 +785,45 @@ fn a_paused_server_that_had_a_problem() {
     a.on_key(key(KeyCode::Enter));
     let s = screen(&a, 120, 36);
     assert!(s.contains("Problems at its last report") && !s.contains("as of its last report"), "{s}");
+}
+
+/// That no server has a problem says nothing then: no tick anywhere.
+#[test]
+fn every_server_is_paused() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_all_paused());
+    a.silent.clear();
+    let s = screen(&a, 120, 36);
+    let nobody = "│ No server is reporting; 2 are paused: backup02, gw02 ";
+    assert!(s.contains("Servers — none reporting ") && s.contains(nobody), "{s}");
+    assert!(s.contains("│ paused with a problem when last seen: ") && !s.contains("✓ no problems"), "{s}");
+    assert!(!s.contains("Nothing needs") && !s.contains("in the last 15 minutes"), "{s}");
+    // One of them still reports: it counts, and isn't among the paused.
+    let heard = Some(a.now - 60);
+    *a.paused.get_mut("gw02").unwrap() = Pause { since: a.now - 120, off: false, heard };
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("The one server reported in the last 15 minutes.") && !s.contains("none reporting"), "{s}");
+    assert!(s.contains("1 server is paused: backup02 "), "{s}");
+    // A check that failed is said first.
+    checked(&mut a, &sample_all_paused());
+    a.error = Some("could not check".into());
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("The last check that worked") && s.contains("No server is reporting; 2 are paused"), "{s}");
+    // The other page open: the top line goes on saying it.
+    let mut a = sample_with_desktops();
+    checked(&mut a, &sample_all_paused());
+    assert!(screen(&a, 150, 42).contains("Servers — none reporting "), "{}", screen(&a, 150, 42));
+}
+
+/// What is said about how many reported leaves the paused servers out.
+#[test]
+fn paused_servers_are_counted_apart() {
+    let mut a = sample_app();
+    let mut c = sample_paused_well();
+    c.fetched.servers.retain(|s| !["nas01", "pve02"].contains(&s.name.as_str()));
+    checked(&mut a, &c);
+    let on = c.fetched.servers.len() - 1;
+    assert!(screen(&a, 120, 36).contains(&format!("All {on} servers reported in the last 15 minutes.")));
 }
 
 #[test]

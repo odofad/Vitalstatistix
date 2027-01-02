@@ -265,7 +265,11 @@ pub fn report_servers(
     now: i64,
 ) -> String {
     let off = |name: &String| paused.iter().any(|(p, _)| p == name);
-    let counted = listed.map(|names| count(names.iter().filter(|n| !off(n)).count(), "server"));
+    let on = listed.map(|names| names.iter().filter(|n| !off(n)).count());
+    if on == Some(0) && problems.is_empty() && !paused.is_empty() {
+        return format!("no servers reporting, {} paused\n{}", paused.len(), paused_line(paused, local));
+    }
+    let counted = on.map(|n| count(n, "server"));
     let mut text = report(problems, counted.as_deref(), local, now);
     if counted.is_some() && !paused.is_empty() {
         text.truncate(text.trim_end().len());
@@ -703,6 +707,11 @@ mod tests {
         let away = says(std::slice::from_ref(&unit), None);
         assert!(!away.contains("servers)") && away.ends_with(paused), "the hub away: {away}");
         assert_eq!(report_servers(&[], Some(&listed), &[], UTC, 0), "no problems (3 servers)\n");
+        let all = [("a", 0), ("b", 0), ("c", 0)];
+        let said = report_servers(&[], Some(&listed), &all, UTC, 0);
+        assert!(said.starts_with("no servers reporting, 3 paused\npaused: a (since "), "{said}");
+        let said = report_servers(std::slice::from_ref(&unit), Some(&listed), &all, UTC, 0);
+        assert!(said.contains("\n1 problem (0 servers), 3 paused\n"), "{said}");
         // 14:20 on a day, and the same time on the next.
         let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });
         let says = |unknown, now| report(&[Problem { unknown, ..unit.clone() }], None, UTC, now);

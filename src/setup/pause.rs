@@ -4,11 +4,12 @@
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use super::account::{DESKTOPS, SERVERS};
 use super::keys::is_known;
-use super::{hostname_of, read_if_there, require, say, usage, write_atomic_for, Machine, RunBy};
+use super::{clear_temp, hostname_of, read_if_there, require, say, usage, write_atomic_for, Machine, RunBy};
 use crate::clock::{self, Local};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch::{self, MAX_SERVERS};
@@ -121,6 +122,22 @@ pub(super) fn unpause(on: &Machine, name: &str) -> Result<bool> {
     change(on, |list| Ok(list.remove(name).is_some()))
 }
 
+/// Whether a server of that name is paused.
+pub(super) fn is_paused(on: &Machine, name: &str) -> Result<bool> {
+    Ok(paused::parse(&read_if_there(&list_of(on))?.unwrap_or_default()).0.contains_key(name))
+}
+
+fn list_of(on: &Machine) -> PathBuf {
+    on.at(SERVERS.chroot).join(paused::FILE)
+}
+
+fn busy(process: Option<u32>) -> Error {
+    let process = process.map(|id| format!(" (process {id})")).unwrap_or_default();
+    let msg =
+        format!("another `stix hub` command is running{process}; nothing was changed, try again when it has ended");
+    Error::new(ErrorKind::Timeout, msg)
+}
+
 /// What [`hub_paused`] says.
 fn shown(on: &Machine, local: Local, now: i64) -> Result<Vec<String>> {
     is_hub(on)?;
@@ -161,9 +178,13 @@ fn last_report(on: &Machine, name: &str) -> Result<Option<i64>> {
 /// Changes the list, as the only one at it, and writes it if something in it is another. What is over goes:
 /// the pauses that a report has ended, and lines that are none.
 fn change<T>(on: &Machine, how: impl FnOnce(&mut List) -> Result<T>) -> Result<T> {
-    let _lock = fetch::lock_file(&on.at(LOCK), LOCK_HANGS, &|_| ())?;
-    let chroot = on.at(SERVERS.chroot);
-    let file = chroot.join(paused::FILE);
+    change_within(LOCK_HANGS, on, how)
+}
+
+fn change_within<T>(longest: Duration, on: &Machine, how: impl FnOnce(&mut List) -> Result<T>) -> Result<T> {
+    let _lock = fetch::lock_or(&on.at(LOCK), longest, &|_| (), &busy)?;
+    let (chroot, file) = (on.at(SERVERS.chroot), list_of(on));
+    clear_temp(&file)?;
     let before = read_if_there(&file)?.unwrap_or_default();
     let (mut list, wrong) = paused::parse(&before);
     for (name, since) in list.clone() {
@@ -281,6 +302,32 @@ mod tests {
         fs::create_dir(on.at(LIST)).unwrap();
         fs::write(on.at(LIST).join("kept"), "x").unwrap();
         assert!(why(pause(&on, "web03", NOW)).contains("is a folder"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    /// A command that was killed, or found the disk full, leaves a part of the new list beside the old one.
+    #[test]
+    fn what_a_stopped_command_left_goes() {
+        let on = hub("left-over");
+        let left = on.at("/var/server-status/.paused.stix-tmp");
+        fs::write(on.at(LIST), format!("web03 {NOW}\n")).unwrap();
+        fs::write(&left, "web").unwrap();
+        assert_eq!(shown(&on, UTC, NOW).unwrap().len(), 1, "one that writes nothing itself");
+        assert!(!left.exists());
+        fs::write(&left, "web").unwrap();
+        assert!(why(resume(&on, "nosuch")).contains("is not paused"));
+        assert!(!left.exists() && text(&on, LIST) == format!("web03 {NOW}\n"));
+        fs::remove_dir_all(&on.root).unwrap();
+    }
+
+    #[test]
+    fn a_held_lock_says_who_has_it() {
+        let on = hub("held");
+        let held = fetch::lock_file(&on.at(LOCK), LOCK_HANGS, &|_| ()).unwrap();
+        let said = why(change_within(Duration::from_millis(200), &on, |list| Ok(list.len())));
+        let who = format!("another `stix hub` command is running (process {})", std::process::id());
+        assert!(said.starts_with(&who) && !said.contains("check"), "{said}");
+        drop(held);
         fs::remove_dir_all(&on.root).unwrap();
     }
 
