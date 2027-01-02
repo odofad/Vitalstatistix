@@ -56,8 +56,12 @@ for odd in "" "100" "100 5" "100 5 5 5" "? 5 5" "100 -5 5" "10 50 5" "10 11 5"; 
 
 # --- mem_used_pct (a cache that can be given back isn't in use, that of ZFS too) ---
 mem=$(mktemp -d)
-MEMINFO="$mem/meminfo" ARCSTATS="$mem/arcstats"
-# memory TOTAL AVAILABLE in kB; cache SIZE C_MIN ALL CLEAN in MB, the clean part in four pieces.
+real_signs=("${CONTAINER_SIGNS[@]}")
+MEMINFO="$mem/meminfo" ARCSTATS="$mem/arcstats" ABDSTATS="$mem/abdstats"
+CONTAINER_SIGNS=("$mem/sign" "$mem/other sign") INIT_ENV="$mem/environ" ZFS_NODE="$mem/zfs"
+: > "$ZFS_NODE"; printf 'HOME=/\0TERM=linux\0not_a_container=1\0' > "$INIT_ENV"
+# memory TOTAL AVAILABLE in kB; cache SIZE C_MIN ALL CLEAN [SMALL] in MB, the clean part in four pieces;
+# SMALL is what isn't in pages of its own.
 memory() { printf 'MemTotal:       %s kB\nMemFree:          5000 kB\nMemAvailable:   %s kB\n' "$1" "$2" > "$MEMINFO"; }
 cache() {
   awk -v size="$1" -v least="$2" -v all="$3" -v clean="$4" '
@@ -72,13 +76,30 @@ cache() {
       line("mfu_evictable_data", 4, clean / 4); line("mfu_evictable_metadata", 4, clean / 8)
       line("memory_all_bytes", 4, all); print "memory_available_bytes          3    -5"
     }' > "$ARCSTATS"
+  awk -v small="${5:-0}" 'BEGIN {
+    print "21 1 0x01 21 5712 20341938273062 21210093098280"; print "name                            type data"
+    printf "struct_size                     4    9999999999\nlinear_cnt                      4    999999999\n"
+    printf "linear_data_size                4    %.0f\nscatter_data_size               4    99999999999\n", small * 1048576
+  }' > "$ABDSTATS"
 }
 memory 48259836 8349156
 check "memory: no ZFS" 83 "$(mem_used_pct)"
 cache 16916 1475 47128.7 16500; check "memory: without the cache of ZFS" 50 "$(mem_used_pct)"
 cache 16916 1475 47128.7 4713; check "memory: what isn't clean is in use" 73 "$(mem_used_pct)"
 cache 1000 1475 47128.7 900; check "memory: a cache at its least size" 83 "$(mem_used_pct)"
-cache 46000 1475 47128.7 46000; check "memory: never below 0" 0 "$(mem_used_pct)"
+cache 46000 1475 47128.7 46000; check "memory: more to give back than is in use" 83 "$(mem_used_pct)"
+cache 16916 1475 47128.7 16500 100; check "memory: a few small blocks" 50 "$(mem_used_pct)"
+cache 16916 1475 47128.7 16500 12000; check "memory: mostly small blocks" 75 "$(mem_used_pct)"
+cache 16916 1475 47128.7 16500 16800; check "memory: only small blocks" 83 "$(mem_used_pct)"
+# In a container the same numbers say nothing, whatever its memory.
+cache 16916 1475 47128.7 16500
+for sign in "${CONTAINER_SIGNS[@]}"; do
+  : > "$sign"; check "memory: in a container, by ${sign##*/}" 83 "$(mem_used_pct)"; rm "$sign"
+done
+printf 'HOME=/\0container=lxc\0' > "$INIT_ENV"; check "memory: in a container, by its first process" 83 "$(mem_used_pct)"
+rm "$INIT_ENV"; check "memory: the first process can't be asked" 50 "$(mem_used_pct 2>&1)"
+rm "$ZFS_NODE"; check "memory: in a container, by ZFS' device" 83 "$(mem_used_pct)"
+: > "$ZFS_NODE"
 cache 16916 1475 257000 16500; check "memory: the cache is that of a larger machine" 83 "$(mem_used_pct)"
 memory 48259836 1000000; cache 2000 1475 47128.7 1900; check "memory: full without the cache too" 97 "$(mem_used_pct)"
 memory 48259836 8349156
@@ -88,9 +109,14 @@ for name in size c_min memory_all_bytes mru_evictable_data mfu_evictable_metadat
   cache 16916 1475 47128.7 16500; sed -i "s/^\($name .* \)[0-9]*\$/\1?/" "$ARCSTATS"
   check "memory: an odd $name" 83 "$(mem_used_pct)"
 done
+cache 16916 1475 47128.7 16500; sed -i '/^linear_data_size /d' "$ABDSTATS"
+check "memory: nothing about small blocks" 83 "$(mem_used_pct)"
+rm "$ABDSTATS"; check "memory: the small blocks can't be read" 83 "$(mem_used_pct 2>&1)"
+cache 16916 1475 47128.7 16500
 : > "$ARCSTATS"; check "memory: nothing about the cache" 83 "$(mem_used_pct 2>&1)"
 rm "$ARCSTATS"; mkdir "$ARCSTATS"; check "memory: the cache can't be read" 83 "$(mem_used_pct 2>&1)"
-MEMINFO=/proc/meminfo ARCSTATS=/proc/spl/kstat/zfs/arcstats
+MEMINFO=/proc/meminfo ARCSTATS=/proc/spl/kstat/zfs/arcstats ABDSTATS=/proc/spl/kstat/zfs/abdstats
+CONTAINER_SIGNS=("${real_signs[@]}") INIT_ENV=/proc/1/environ ZFS_NODE=/dev/zfs
 check "memory: of this machine" "a number" "$(mem_used_pct | sed -E 's/^([0-9]|[1-9][0-9]|100)$/a number/')"
 rm -r "$mem"
 
