@@ -122,7 +122,7 @@ Standard library only. Do not add `thiserror` or `anyhow` (§11).
 ## 8. Change & Extensibility
 
 - When behaviour in `docs/PLAN.md` changes, update it in the same commit.
-- The vitals file format is a contract once released. Changing a key or its values means bumping `schema` (§17) and updating the plan, the collector, the parser and the fixtures together.
+- The vitals file format is a contract once released. A change that an older client would misread (a value with a different unit, range or sense, a key removed or renamed, or a changed order rule for `end=1`) means bumping `schema` (§17) and updating the plan, the collector, the parser and the fixtures together. Measuring the same thing more correctly keeps `schema`, and the changelog names it: the same machine can report a different number after an upgrade (`docs/formats.md`).
 - Keep a module's public surface small.
 - Avoid deep trait hierarchies and heavy generics; concrete types are easier to read.
 - Formatting, refactoring and feature changes go in separate commits. Commit messages follow `docs/commit-rulebook.md` (the same as Magvault's).

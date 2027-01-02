@@ -40,7 +40,7 @@ The file is the only interface between the collector and the client, so it is fr
 - Times are UTC ISO 8601, e.g. `2026-12-17T17:30:00Z`.
 - The first line is `schema=1` (rulebook §17); the client refuses a schema it doesn't know.
 - The last line is `end=1`. A file without it is half-uploaded: the client keeps its previous copy.
-- Clients ignore keys they don't know. Adding an optional key stays `schema=1`; removing a key, or changing what an existing key's values mean, bumps `schema` (rulebook §8).
+- Clients ignore keys they don't know. Adding an optional key stays `schema=1`, and so does measuring the same thing more correctly (the changelog names it); `schema` changes when an older client would misread a file: a different unit, range or sense, a key removed or renamed, or a changed order rule for `end=1` (rulebook §8, `docs/formats.md`).
 
 **Keys**
 
@@ -79,6 +79,8 @@ The file is the only interface between the collector and the client, so it is fr
 | web\_&lt;N&gt;\_name | a program with a web page, `Syncthing (<account>)` for that of an account, or the name from the server's own list: up to 32 plain characters, without `=`, `@`, `://` or two spaces in a row. N from 1 to 20, without a gap; optional | `web_1_name=Forgejo` |
 | web\_&lt;N&gt;\_addr | its address: `http://` or `https://`, a host, a port from 1 to 65535 or none, and a path or none (`docs/formats.md`), up to 200 characters; no user name, password, query or fragment. Empty when it isn't known | `http://10.8.0.12:3000` |
 | web\_&lt;N&gt;\_note | `local` (only this machine can open it), `unknown` (no address, because the settings can’t be read or say something stix doesn’t know), `hand` (from the server's own list); otherwise not there | `local` |
+
+**Memory in use** (`mem_used_pct`) is `MemTotal - MemAvailable`, less what ZFS can give back of its cache, which the kernel doesn't count as available: the clean part of the cache (`mru_evictable_*`, `mfu_evictable_*`), never more than what is above its least size (`size - c_min`), less the blocks that ZFS doesn't keep in pages of their own (`linear_data_size`). Nothing is taken off in a container, where the cache shown is the whole machine's, when a number is missing, when ZFS and the kernel name different amounts of memory, or when it would be more than is in use.
 
 A percentage is a whole number from 0 to 100. The client reads anything else in `mem_used_pct`, `root_pct`, `home_pct` or `gpu_util`, in the history too, as `unknown`: it raises no problem, and the file is still good. `load_pct` can be over 100.
 
@@ -138,7 +140,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
 | CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
-| MEM | `mem_used_pct` > 90 in the same samples | any is under |
+| MEM | `mem_used_pct` > 90 in the same samples (ZFS's spare cache isn't in it) | any is under |
 | GPU | `gpu_util` > 80 in the same samples | any is under |
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not 20 minutes. A file whose history doesn’t reach 18 minutes back raises none of them.
