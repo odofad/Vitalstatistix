@@ -5,6 +5,7 @@ use std::io;
 use std::path::Path;
 
 use super::account::{Account, DESKTOPS, SERVERS};
+use super::pause::unpause;
 use super::{hostname_of, read_if_there, require, say, usage, write_atomic, Machine, RunBy};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::fetch;
@@ -193,6 +194,10 @@ fn forget(on: &Machine, name: &str, account: Option<&Account>) -> Result<()> {
     if *account == SERVERS && hostname_of(on)? == name {
         return Err(Error::new(ErrorKind::BadInput, format!("{name} is this hub; it can't be forgotten")));
     }
+    // First: a server that gets this name later must not begin as a paused one.
+    if *account == SERVERS && unpause(on, name)? {
+        say(&format!("{name} is not paused any more"));
+    }
     let (file_gone, removed) = forget_in(on, account, name)?;
     if file_gone {
         say(&format!("removed {}/{name}.vitals", account.files));
@@ -231,7 +236,7 @@ fn labels_of(account: &Account, name: &str) -> Vec<String> {
 }
 
 /// Whether the account has a file or a key of the machine `name`.
-fn is_known(on: &Machine, account: &Account, name: &str) -> Result<bool> {
+pub(super) fn is_known(on: &Machine, account: &Account, name: &str) -> Result<bool> {
     let keys = read_if_there(&on.at(&account.keys()))?.unwrap_or_default();
     let file = on.at(account.files).join(format!("{name}.vitals"));
     Ok(file.symlink_metadata().is_ok() || labels_of(account, name).iter().any(|l| sshkey::has_label(&keys, l)))
@@ -420,7 +425,10 @@ mod tests {
         let gone = |name: &str, account| forget(&on, name, account).map_err(|e| e.to_string());
         add(&on, KEY, "node-old1").unwrap();
         fs::write(file(&SERVERS, "old1"), "x").unwrap();
+        let later = "old1 99999999999\nweb03 99999999999\n";
+        fs::write(on.at("/var/server-status/paused"), later).unwrap();
         gone("old1", None).unwrap();
+        assert_eq!(text(&on, "/var/server-status/paused"), "web03 99999999999\n");
         assert!(!file(&SERVERS, "old1").exists());
         assert_eq!(labels(&on)[0], [""; 0]);
         assert!(gone("old1", None).unwrap_err().contains("no server or desktop old1"), "safe to repeat");
