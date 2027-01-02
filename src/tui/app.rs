@@ -2,7 +2,7 @@
 //! which screen is open, and where the focus and selection are. No drawing and no
 //! I/O here; keys are in `keys`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -359,7 +359,20 @@ impl App {
     /// The time goes on, also between two checks.
     pub fn set_now(&mut self, now: i64) {
         self.now = now;
+        self.paused_go_silent();
         self.desktops.iter_mut().for_each(|d| d.at(now));
+    }
+
+    /// A paused server that falls silent between two checks is off: its problems are then no longer listed.
+    fn paused_go_silent(&mut self) {
+        let off: BTreeSet<String> = self.all_paused().into_iter().collect();
+        let silent = |p: &ProblemRow| off.contains(&p.problem.server) && status::offline_hides(&p.problem);
+        if self.problems.iter().any(silent) {
+            let (went, stay) = std::mem::take(&mut self.problems).into_iter().partition(silent);
+            self.problems = stay;
+            self.silent.extend::<Vec<_>>(went);
+            self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
+        }
     }
 
     /// A check starts. It takes away what was said about the one before, and not the check's end:
@@ -442,7 +455,12 @@ impl App {
     /// Since when this server is switched off on purpose. One that still reports is not, though its pause is set
     /// (see [`pause_set`](Self::pause_set)).
     pub fn off_since(&self, name: &str) -> Option<i64> {
-        let pause = self.paused.get(name).filter(|_| self.desktops_open().is_none())?;
+        // A desktop can have a server's name.
+        self.desktops_open().map_or_else(|| self.server_off_since(name), |_| None)
+    }
+
+    fn server_off_since(&self, name: &str) -> Option<i64> {
+        let pause = self.paused.get(name)?;
         // Between two checks it can fall silent too; of one that was left out, only the last check knew.
         let silent = |s: &ServerRow| !s.left_out && self.state(s) != State::Fresh;
         let off = pause.off || self.servers.iter().any(|s| s.name == name && silent(s));
@@ -463,7 +481,25 @@ impl App {
 
     /// The names of the paused servers that are off, in order.
     pub fn all_paused(&self) -> Vec<String> {
-        self.paused.keys().filter(|name| self.off_since(name).is_some()).cloned().collect()
+        self.paused.keys().filter(|name| self.server_off_since(name).is_some()).cloned().collect()
+    }
+
+    /// The problems that a paused server had at its last report. A client that never saw it report has none of
+    /// them in its log: then they are those in the file, and since when isn't known.
+    pub fn problems_when_off(&self, name: &str) -> Vec<ProblemRow> {
+        let mut rows: Vec<ProblemRow> = self.silent.iter().filter(|p| p.problem.server == name).cloned().collect();
+        let of_file = self.vitals.get(name).map(|v| status::content_problems(name, v)).unwrap_or_default();
+        for problem in of_file {
+            if rows.iter().all(|r| r.problem.identity() != problem.identity()) {
+                rows.push(ProblemRow { problem, since: None });
+            }
+        }
+        rows
+    }
+
+    /// The paused servers that had a problem at their last report, in order.
+    pub fn paused_with_problems(&self) -> Vec<String> {
+        self.all_paused().into_iter().filter(|name| !self.problems_when_off(name).is_empty()).collect()
     }
 
     /// The mark and the word for how a server is, on every screen.

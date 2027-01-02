@@ -321,28 +321,35 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
         (n, _) if n == all => format!("All {all} {machine}s reported in the last {minutes} minutes."),
         (n, _) => format!("{n} of {all} {machine}s reported in the last {minutes} minutes."),
     };
-    if app.error.is_none() && app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty()) {
-        // The lines at the bottom name the others.
-        let first = "No problems on desktops that are reporting.";
-        return [first, "", &machines, "Resolved problems are in the log."].map(foot_line).to_vec();
-    }
+    let (off, off_with_problems) = match app.desktops_open() {
+        Some(_) => (Vec::new(), Vec::new()),
+        None => (app.all_paused(), app.paused_with_problems()),
+    };
+    // Lines further down name the others: nobody knows that their problems are solved.
+    let others =
+        !off_with_problems.is_empty() || app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty());
+    // After a mark they stand under its text.
+    let indent = if others && app.error.is_none() { 0 } else { marks::WIDTH };
+    let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(indent))));
     let first = match app.error {
-        None => Mark::Good.with("Nothing needs attention"),
-        Some(_) => Mark::Look.with("The last check that worked found no problems"),
+        None if others => below(&format!("No problems on {machine}s that are reporting.")),
+        None => Line::from(vec![Span::raw(" "), Mark::Good.with("Nothing needs attention")]),
+        Some(_) => Line::from(vec![Span::raw(" "), Mark::Look.with("The last check that worked found no problems")]),
     };
-    let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
-    let first = Line::from(vec![Span::raw(" "), first]);
-    let off = match app.desktops_open() {
-        Some(_) => Vec::new(),
-        None => app.all_paused(),
+    let names = |start: String, names: &[String]| {
+        let room = w.saturating_sub(indent + 2 + width(&start));
+        (!names.is_empty()).then(|| below(&(start + &as_many_as_fit(names, ", ", room))))
     };
-    let paused = (!off.is_empty()).then(|| {
-        let start = format!("{} {} paused: ", count(off.len(), "server"), if off.len() == 1 { "is" } else { "are" });
-        let room = w.saturating_sub(marks::WIDTH + 2 + width(&start));
-        below(&(start + &as_many_as_fit(&off, ", ", room)))
-    });
-    let lines = [first, Line::raw(""), below(&machines)].into_iter().chain(paused);
-    lines.chain([below("Resolved problems are in the log.")]).collect()
+    let are = if off.len() == 1 { "is" } else { "are" };
+    let lines = [
+        Some(first),
+        Some(Line::raw("")),
+        Some(below(&machines)),
+        names("paused with a problem when last seen: ".to_string(), &off_with_problems),
+        names(format!("{} {are} paused: ", count(off.len(), "server")), &off),
+        Some(below("Resolved problems are in the log.")),
+    ];
+    lines.into_iter().flatten().collect()
 }
 
 pub fn quiet(s: &str) -> Span<'static> {

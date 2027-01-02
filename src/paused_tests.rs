@@ -114,6 +114,14 @@ fn off(c: &Check) -> Vec<(&str, bool)> {
     c.paused.iter().map(|(name, p)| (name.as_str(), p.off)).collect()
 }
 
+/// What the log has open, by both of its readings.
+fn kinds_open(w: &World) -> Vec<&'static str> {
+    let open = problemlog::last_open(&w.paths.log, Side::Servers).unwrap();
+    let since = problemlog::open_since(&w.paths.log, Side::Servers).unwrap();
+    assert!(open.len() == since.len() && open.iter().all(|p| since.keys().any(|(kind, ..)| *kind == p.kind)));
+    open.iter().map(|p| p.kind.as_str()).collect()
+}
+
 const NONE: [&str; 0] = [];
 const ZFS: &str = "ZFS  web03  a ZFS pool is not healthy";
 
@@ -154,10 +162,26 @@ fn an_offline_server_is_paused_and_resumed() {
     assert_eq!(lines(&w.check(40)), ["OFFLINE  web03  no vitals for 40 min"]);
     w.paused(45);
     assert_eq!(lines(&w.check(50)), NONE);
-    assert_eq!(w.log(), ["40 Appeared OFFLINE", "45 Appeared PAUSED", "50 Resolved OFFLINE"]);
+    assert_eq!(w.log(), ["40 Appeared OFFLINE", "45 Appeared PAUSED"], "the pause alone ends it");
+    assert_eq!(kinds_open(&w), ["PAUSED"]);
+    assert_eq!(w.away(52).problems.len(), 1, "HUB, and no OFFLINE");
+    w.check(55);
+    assert_eq!(w.log().iter().filter(|l| !l.ends_with("HUB")).count(), 2, "nothing is said twice");
+    assert_eq!(problemlog::clear_keep_open(&w.paths.log).unwrap(), 1);
+    assert_eq!((kinds_open(&w), w.log()), (vec!["PAUSED"], vec!["45 Appeared PAUSED".to_string()]));
     w.list = Some(String::new());
     assert_eq!(lines(&w.check(60)), ["OFFLINE  web03  no vitals for 60 min"]);
-    assert_eq!(w.log()[3..], ["60 Appeared OFFLINE", "60 Resolved PAUSED"]);
+    assert_eq!(w.log()[1..], ["60 Appeared OFFLINE", "60 Resolved PAUSED"], "a new one");
+    assert_eq!(kinds_open(&w), ["OFFLINE"]);
+    // Paused anew, by a pause that is older than that OFFLINE, and resumed again.
+    w.paused(45);
+    w.check(65);
+    assert_eq!(kinds_open(&w), ["PAUSED"]);
+    w.list = Some(String::new());
+    w.check(68);
+    assert_eq!(kinds_open(&w), ["OFFLINE"]);
+    assert_eq!(w.log().last().unwrap(), "68 Resolved PAUSED");
+    assert!(w.log().iter().all(|l| !l.ends_with("Resolved OFFLINE")));
     // Nothing of the old list is kept.
     assert!(off(&w.away(70)).is_empty());
 }
@@ -166,8 +190,10 @@ fn an_offline_server_is_paused_and_resumed() {
 fn a_server_without_a_report() {
     let mut w = World::new("no-report");
     w.expect = "expect=web03\n";
+    assert_eq!(lines(&w.check(5)), ["MISSING  web03  no file on the hub"]);
     w.paused(0);
     let c = w.check(10);
+    assert_eq!(w.log()[1..], ["0 Appeared PAUSED"], "ends that one too");
     assert_eq!((lines(&c), off(&c)), (vec![], vec![("web03", true)]), "not MISSING");
     w.expect = "";
     assert_eq!(off(&w.check(20)), [], "a name that nobody here expects gets no row");

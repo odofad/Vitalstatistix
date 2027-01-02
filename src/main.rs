@@ -156,10 +156,9 @@ fn status(side: Side) -> Result<ExitCode> {
         let (check, rest) = check::run(cfg, paths)?;
         let (local, now) = (clock::Local { offset: clock::local_offset() }, clock::epoch(check.at));
         if side == Side::Servers {
-            let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
             let off = check.paused.iter().filter(|(_, p)| p.off).map(|(name, p)| (name.as_str(), p.since));
-            let paused = status::paused_line(&off.collect::<Vec<_>>(), local);
-            cmd::out(&(status::report(&check.problems, counted.as_deref(), local, now) + &paused))?;
+            let (off, listed) = (off.collect::<Vec<_>>(), check.fetched.listed.as_ref());
+            cmd::out(&status::report_servers(&check.problems, listed, &off, local, now))?;
             // Without a log the desktops' part has nothing to do here.
             if check.log_error.is_none() {
                 let _ = rest.desktops();

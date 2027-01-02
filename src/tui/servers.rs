@@ -62,7 +62,7 @@ fn draw_servers(f: &mut Frame, app: &App, area: Rect) {
     let block = |i: usize, name: Vec<Span<'static>>| match app.servers.get(i) {
         Some(s) => server_lines(app, s, name, &widths),
         None => match app.row_name(i).and_then(|name| app.off_since(name)) {
-            Some(since) => no_file_lines(name, paused(app, since, room(&widths))),
+            Some(since) => no_file_lines(name, paused(app, 0, since, room(&widths))),
             None => no_file_lines(name, vec![words::kind(ProblemKind::Missing).with("no file on the hub")]),
         },
     };
@@ -177,7 +177,8 @@ fn filled(span: Span<'static>, w: usize) -> [Span<'static>; 2] {
 
 fn server_lines(app: &App, s: &ServerRow, mut first: Vec<Span<'static>>, widths: &Widths) -> Vec<Line<'static>> {
     if let Some(since) = app.off_since(&s.name) {
-        first.extend(paused(app, since, room(widths)));
+        let open = app.problems_when_off(&s.name).len();
+        first.extend(paused(app, open, since, room(widths)));
         return with_report(app, s, first, false, widths);
     }
     let (mark, word) = app.condition(s);
@@ -226,12 +227,14 @@ fn room(widths: &Widths) -> usize {
     widths.pane.saturating_sub(1 + marks::WIDTH + widths.name + 1)
 }
 
-/// Since when a server is switched off on purpose, and at the right end that this is long.
-fn paused(app: &App, since: i64, w: usize) -> Vec<Span<'static>> {
+/// Since when a server is switched off on purpose, and at the right end that it had `open` problems then, and
+/// that this is long: the second goes first when both don't fit.
+fn paused(app: &App, open: usize, since: i64, w: usize) -> Vec<Span<'static>> {
+    let problems = (open > 0).then(|| Mark::Look.with(&status::count(open, "problem")));
     let days = app.days_paused(since).map(|n| Mark::Look.with(&format!("{n} days")));
     let (day, short) = (app.local.day(since), app.local.day_month(since));
     let texts = [format!("paused since {day}"), format!("paused since {short}"), "paused".to_string()];
-    with_marks(&texts, days.into_iter().collect(), w)
+    with_marks(&texts, problems.into_iter().chain(days).collect(), w)
 }
 
 /// When a silent desktop was last seen, and at the right end of `w` columns what to look at: that it had

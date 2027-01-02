@@ -9,10 +9,10 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 
-use super::app::{App, Pane, Ping, Screen};
+use super::app::{App, Pane, Ping, ProblemRow, Screen};
 use super::look::Depth;
 use super::marks::Mark;
-use super::mockups::{checked, row_of, sample, sample_app, sample_paused};
+use super::mockups::{checked, row_of, sample, sample_app, sample_paused, sample_paused_well};
 use super::pages::max_scroll;
 use super::tests::{cached, drawn, key, screen, vitals};
 use crate::check::Check;
@@ -728,14 +728,61 @@ fn a_paused_server_in_the_list() {
     assert!(!row(&a, "gw02").contains("pause set"), "{}", row(&a, "gw02"));
     // Silent between two checks: it is off then, and its page says so too.
     checked(&mut a, &sample_paused(true));
+    let with_problem = status::Problem::new(ProblemKind::Logins, "gw02", "", "14 failed SSH logins in the last hour");
+    a.problems = vec![ProblemRow { problem: with_problem, since: None }];
     a.set_now(a.now + 20 * 60);
-    assert!(row(&a, "gw02").contains("○ paused since 17 Dec 2026"), "{}", row(&a, "gw02"));
+    assert!(a.problems.is_empty(), "its problems go with it");
+    assert!(row(&a, "gw02").contains("○ paused since 17 Dec    ! 2 problems"), "{}", row(&a, "gw02"));
     assert!(screen(&a, 120, 36).contains("3 servers are paused: backup02, gw02, web03"));
     a.focus = Pane::Servers;
     a.srv_sel = row_of(&a, "gw02");
     a.on_key(key(KeyCode::Enter));
     let s = screen(&a, 120, 36);
     assert!(s.contains("○ paused since 17 Dec 2026 17:05") && s.contains("LOGINS"), "by its last report: {s}");
+}
+
+/// A problem that a paused server had takes the tick away, here and in the top line, on both pages.
+#[test]
+fn a_paused_server_that_had_a_problem() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    a.focus = Pane::Servers;
+    a.srv_sel = row_of(&a, "backup02");
+    let s = screen(&a, 120, 36);
+    for text in [
+        "Servers ○ 1 paused with a problem ",
+        "│ No problems on servers that are reporting. ",
+        "│ paused with a problem when last seen: backup02 ",
+        "│ 2 servers are paused: backup02, web03 ",
+        "○ paused since 17 Dec     ! 1 problem ",
+    ] {
+        assert!(s.contains(text), "{text}: {s}");
+    }
+    assert!(!s.contains("Nothing needs attention") && !s.contains("✓ no problems"), "{s}");
+    // This client never saw it report: its file says the same.
+    a.silent.clear();
+    assert_eq!(a.paused_with_problems(), ["backup02"]);
+    // Both marks when there is room, else the problem.
+    a.paused.get_mut("backup02").unwrap().since -= 40 * 24 * 3600;
+    assert!(screen(&a, 160, 36).contains("! 1 problem  ! 40 days"), "{}", screen(&a, 160, 36));
+    // A check that failed says so first.
+    a.error = Some("could not check".into());
+    let s = screen(&a, 120, 36);
+    assert!(
+        s.contains("The last check that worked found no problems") && s.contains("when last seen: backup02"),
+        "{s}"
+    );
+
+    checked(&mut a, &sample_paused_well());
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("✓ Nothing needs attention") && s.contains("Servers ✓ no problems"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03") && !s.contains("when last seen"), "{s}");
+
+    checked(&mut a, &sample_paused(true));
+    a.srv_sel = row_of(&a, "backup02");
+    a.on_key(key(KeyCode::Enter));
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("Problems at its last report") && !s.contains("as of its last report"), "{s}");
 }
 
 #[test]

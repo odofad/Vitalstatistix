@@ -255,8 +255,27 @@ pub fn report(problems: &[Problem], machines: Option<&str>, local: Local, now: i
     }
 }
 
+/// [`report`] about the servers: `listed` are the names with a file on the hub, and `paused` those that are switched
+/// off, which are counted apart.
+pub fn report_servers(
+    problems: &[Problem],
+    listed: Option<&BTreeSet<String>>,
+    paused: &[(&str, i64)],
+    local: Local,
+    now: i64,
+) -> String {
+    let off = |name: &String| paused.iter().any(|(p, _)| p == name);
+    let counted = listed.map(|names| count(names.iter().filter(|n| !off(n)).count(), "server"));
+    let mut text = report(problems, counted.as_deref(), local, now);
+    if counted.is_some() && !paused.is_empty() {
+        text.truncate(text.trim_end().len());
+        text += &format!(", {} paused\n", paused.len());
+    }
+    text + &paused_line(paused, local)
+}
+
 /// The line of `stix status` about the servers that are switched off on purpose, each with when it was paused.
-pub fn paused_line(paused: &[(&str, i64)], local: Local) -> String {
+fn paused_line(paused: &[(&str, i64)], local: Local) -> String {
     let names: Vec<String> = paused.iter().map(|(name, t)| format!("{name} (since {})", local.day(*t))).collect();
     if names.is_empty() {
         String::new()
@@ -673,6 +692,17 @@ mod tests {
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
             assert_eq!(report(&[], Some(&count(n, "server")), UTC, 0), format!("no problems ({want})\n"));
         }
+        // Those that are paused are counted apart, with a file on the hub or without.
+        let listed: BTreeSet<String> = ["a", "b", "c"].map(String::from).into();
+        let off = [("b", 0), ("new", 86_400)];
+        let paused = "paused: b (since 1 Jan 1970), new (since 2 Jan 1970)\n";
+        let says = |p: &[Problem], listed| report_servers(p, listed, &off, UTC, 0);
+        assert_eq!(says(&[], Some(&listed)), format!("no problems (2 servers), 2 paused\n{paused}"));
+        let one = says(std::slice::from_ref(&unit), Some(&listed));
+        assert!(one.ends_with(&format!("\n1 problem (2 servers), 2 paused\n{paused}")), "{one}");
+        let away = says(std::slice::from_ref(&unit), None);
+        assert!(!away.contains("servers)") && away.ends_with(paused), "the hub away: {away}");
+        assert_eq!(report_servers(&[], Some(&listed), &[], UTC, 0), "no problems (3 servers)\n");
         // 14:20 on a day, and the same time on the next.
         let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });
         let says = |unknown, now| report(&[Problem { unknown, ..unit.clone() }], None, UTC, now);

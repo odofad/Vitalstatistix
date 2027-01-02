@@ -191,6 +191,15 @@ pub(super) fn sample_paused(calm: bool) -> Check {
     c
 }
 
+/// The same without a problem, also none at a last report.
+pub(super) fn sample_paused_well() -> Check {
+    let mut c = sample_paused(true);
+    c.silent.clear();
+    let well = server("backup02", 15 * 60, "10.8.0.18", "none", &[]);
+    c.fetched.servers.iter_mut().filter(|s| s.name == "backup02").for_each(|s| *s = well.clone());
+    c
+}
+
 /// When each server's problems appeared.
 fn appeared(kind: ProblemKind, server: &str) -> Since {
     let at = match server {
@@ -421,6 +430,8 @@ pub(super) fn screens() -> Vec<Drawing> {
     out.push(("Server detail of a paused server, 120x36".into(), a.clone(), 120, 36));
     let mut a = sample_app();
     checked(&mut a, &sample_paused(true));
+    out.push(("Paused servers, one with a problem, and no other, 120x36".into(), a.clone(), 120, 36));
+    checked(&mut a, &sample_paused_well());
     out.push(("Paused servers and no problem, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
@@ -526,6 +537,9 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
+- A server that is paused on the hub is grey (○) in its usual place, with when that was; in yellow at the
+  end of that line: how many problems it had at its last report, and the days once they are 30. While one
+  had a problem there is no green tick (\"○ 1 paused with a problem\"), and Problems names it.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,

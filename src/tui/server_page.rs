@@ -103,8 +103,9 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let mut left = vec![("State".to_string(), state(app, server, desktop, room(half)))];
     let mut right = Vec::new();
     if let Some(v) = vitals {
-        // For a silent desktop the row above it says the same.
-        let said = silent.is_some_and(|d| d.report.unreadable.is_none());
+        // For a silent desktop or a paused server the row above it says the same.
+        let gone = silent.map(|d| &d.report).or(server.filter(|_| off.is_some()));
+        let said = gone.is_some_and(|s| s.unreadable.is_none());
         let as_of = old.as_ref().filter(|_| !said).map(|what| Line::from(quiet(&format!(" {what}"))));
         left[0].1.extend(as_of.into_iter().chain(shown(machine(v, room(half)))));
         // The rule that lists a problem also marks the reading that it is about.
@@ -119,20 +120,12 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
         right.push(("Logins".into(), shown(logins(app, v, &raised, desktop.is_some(), room(w - half)))));
         right.push(("Recent sudo".into(), shown(sudo(app, v, room(w - half)))));
     }
+    let when_off = off.map(|_| app.problems_when_off(name));
     let listed = match app.desktops_open().filter(|_| silent.is_some()) {
         Some(page) => &page.silent,
-        None if off.is_some() => &app.silent,
-        None => app.listed(),
+        None => when_off.as_deref().unwrap_or(app.listed()),
     };
-    let mut mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
-    // A client that never saw it report has nothing of it in its log.
-    let of_file = match (off, vitals) {
-        (Some(_), Some(v)) => status::content_problems(name, v),
-        _ => Vec::new(),
-    };
-    let of_file = of_file.into_iter().filter(|p| mine.iter().all(|m| m.problem.identity() != p.identity()));
-    let of_file: Vec<ProblemRow> = of_file.map(|problem| ProblemRow { problem, since: None }).collect();
-    mine.extend(&of_file);
+    let mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
     let (title, lines) = (format!("Problems {}", mine.len()), problems(app, &mine, room(w - half)));
     right.push(match silent {
         Some(d) => (format!("Problems when last seen {}", app.local.day_time(d.heard)), quieted(lines)),
