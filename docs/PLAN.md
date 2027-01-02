@@ -502,7 +502,7 @@ These wait until v1 has run on real machines; none blocks the build.
 | One hub account per node | Only matters if a node is compromised |
 | Alert outside the TUI (ntfy or email) | Nothing notices a dead hub unless a client is open; add once v1 is stable (`stix status` already gives the answer as an exit code) |
 | bats tests for the collector | `shellcheck` plus fixtures cover phase 1 |
-| Per-server expected-offline state | No enrolled server needs it yet; `stix hub forget` covers a machine that is off for long. If built, the setting must be one all clients agree on and must never hide a server from the Servers pane |
+| Per-server expected-offline state (issue 4) | No longer deferred: accepted by the owner on 2 January 2027, to be built now as a `paused` state set on the hub, so that all clients agree on it. Not built yet. It must never hide a server from the Servers pane |
 
 **Accepted risks**
 
