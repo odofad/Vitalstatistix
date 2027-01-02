@@ -37,7 +37,7 @@ A fifth VM, `{INTERIM}`, runs Ubuntu 26.10, the interim release, and stands in f
 |---|---|---|---|---|
 | `{INTERIM}` | `{INTERIM_HOST}` | {INTERIM_IP} | {INTERIM_WG} | node, client, desktop (DK) |
 
-It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean image: it can be power-cycled, not restored, so every test must put it right itself.
+It is the same size as the others. It has no graphical login, no real SMART, no GPU and no separate `/home`. It has no clean image: it can't be restored, so every test must put it right itself.
 
 Stix is built for Ubuntu 26.04 (resolute), the release of the first four VMs, and for 26.10 (stonking), that of `{INTERIM}`. Tests of a package install it from the experimental component of the owner's archive, added to the VM's package sources beside the stable one (`docs/test-bot.md`, "Testbed").
 
