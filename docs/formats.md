@@ -16,6 +16,7 @@ version line can only change by changing that line, together with its readers an
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
   `machine_id`, `home_pct`, `smart_warning`, `smart_last_seen`, `smart_unsure`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
+- **`mem_used_pct`:** since 0.1.7 the cache that ZFS can give back isn't counted as in use (`docs/PLAN.md`, "Vitals file contract"). The key and `schema=1` are as before.
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`,
   `smart_warning`, `smart_last_seen` and `smart_unsure` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
 - **Limits on reading:** 64 KB per file (a larger one is not copied from the hub), 4 KB per line.

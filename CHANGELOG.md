@@ -5,6 +5,15 @@ What changed in each release, for people running stix. The package's own history
 
 ## Unreleased
 
+Watching
+These need the new version on the server.
+- A server with ZFS shows a lower memory use than before, and no longer a false MEM warning: the cache
+  that ZFS can give back isn't counted as in use.
+
+Problems
+- When a report's name on the hub is a folder, UNREADABLE says so and to move it away there, and OFFLINE
+  keeps saying it. Update the computer you watch from to see these words.
+
 Dashboard
 - "r check now" is always in the bottom line. With a server or a desktop selected it could be left out.
   The width of the window decides now, not a number of keys, so the other keys that work there show too.

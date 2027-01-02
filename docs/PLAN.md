@@ -80,6 +80,8 @@ The file is the only interface between the collector and the client, so it is fr
 | web\_&lt;N&gt;\_addr | its address: `http://` or `https://`, a host, a port from 1 to 65535 or none, and a path or none (`docs/formats.md`), up to 200 characters; no user name, password, query or fragment. Empty when it isn't known | `http://10.8.0.12:3000` |
 | web\_&lt;N&gt;\_note | `local` (only this machine can open it), `unknown` (no address, because the settings can’t be read or say something stix doesn’t know), `hand` (from the server's own list); otherwise not there | `local` |
 
+**Memory in use** (`mem_used_pct`) is `MemTotal - MemAvailable`, less what ZFS can give back of its cache, which the kernel doesn't count as available: the clean part of the cache (`mru_evictable_*`, `mfu_evictable_*`), never more than what is above its least size (`size - c_min`), less the blocks that ZFS doesn't keep in pages of their own (`linear_data_size`). Nothing is taken off in a container, where the cache shown is the whole machine's, when a number is missing, when ZFS and the kernel name different amounts of memory, or when it would be more than is in use.
+
 A percentage is a whole number from 0 to 100. The client reads anything else in `mem_used_pct`, `root_pct`, `home_pct` or `gpu_util`, in the history too, as `unknown`: it raises no problem, and the file is still good. `load_pct` can be over 100.
 
 **When there is a `home_pct`.** The collector reads the kernel's list of mounts, so it never touches a network folder that could hang, and never wakes an automounted one.
@@ -138,7 +140,7 @@ State comes from the hub file’s modification time, which is the arrival time b
 | LOGINS | `failed_logins` ≥ 5 | below 5 |
 | FAIL2BAN | `banned` > 0 | 0 |
 | CPU | `load` > 2 × `nproc` now and in every earlier sample back to the first one at least 18 minutes older (by `timestamp`); under cron that is `history_1` and `history_2` | any of them is under |
-| MEM | `mem_used_pct` > 90 in the same samples | any is under |
+| MEM | `mem_used_pct` > 90 in the same samples (ZFS's spare cache isn't in it) | any is under |
 | GPU | `gpu_util` > 80 in the same samples | any is under |
 
 The three are judged by the samples’ own times, never their count: the collector run by hand three times in a minute is one moment, not 20 minutes. A file whose history doesn’t reach 18 minutes back raises none of them.
