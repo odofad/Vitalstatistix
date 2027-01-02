@@ -163,6 +163,11 @@ pub struct App {
     pub reached: Option<i64>,
     /// When the next check starts by itself; the run loop sets it every frame.
     pub next_check: Option<i64>,
+    /// The computer slept, and the check after that hasn't reached the hub yet: until it did, or gave up, the
+    /// machines are as they were at this time, for that they went silent since isn't known.
+    pub asleep_since: Option<i64>,
+    /// That check didn't reach the hub, and another one follows soon.
+    pub trying_again: bool,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
     /// Set by the first check once it has read the copies of the reports that this client keeps.
@@ -214,6 +219,8 @@ impl App {
             refreshing: false,
             reached: None,
             next_check: None,
+            asleep_since: None,
+            trying_again: false,
             waits_for_other: Arc::default(),
             copies_read: Arc::default(),
             error: None,
@@ -359,8 +366,19 @@ impl App {
     /// The time goes on, also between two checks.
     pub fn set_now(&mut self, now: i64) {
         self.now = now;
+        let at = self.judged_at();
         self.paused_go_silent();
-        self.desktops.iter_mut().for_each(|d| d.at(now));
+        self.desktops.iter_mut().for_each(|d| d.at(at));
+    }
+
+    /// The time by which a machine is fresh, silent or offline.
+    pub fn judged_at(&self) -> i64 {
+        self.asleep_since.unwrap_or(self.now)
+    }
+
+    /// The check after a sleep has its answer, or there will be none.
+    pub fn sleep_is_over(&mut self) {
+        (self.asleep_since, self.trying_again) = (None, false);
     }
 
     /// A paused server that falls silent between two checks is off: its problems are then no longer listed.
@@ -385,6 +403,7 @@ impl App {
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
+        self.sleep_is_over();
         let at = clock::epoch(c.at);
         let keep = self.server_name(self.srv_sel).map(str::to_string);
         self.problems = problem_rows(&c.problems, &c.since);
@@ -412,7 +431,7 @@ impl App {
 
     /// Takes in what the check found about the desktops, after the servers.
     pub fn set_desktops(&mut self, found: &Desktops) {
-        let now = self.now;
+        let now = self.judged_at();
         if let Some(d) = &mut self.desktops {
             d.set(found);
             d.at(now);
@@ -442,7 +461,7 @@ impl App {
         if let Some(held) = s.held {
             return held;
         }
-        let age = u64::try_from(self.now - s.seen).unwrap_or(0);
+        let age = u64::try_from(self.judged_at() - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
 
@@ -460,7 +479,7 @@ impl App {
     }
 
     fn server_off_since(&self, name: &str) -> Option<i64> {
-        self.paused.get(name).filter(|pause| pause.is_off(self.now)).map(|pause| pause.since)
+        self.paused.get(name).filter(|pause| pause.is_off(self.judged_at())).map(|pause| pause.since)
     }
 
     /// When the pause of a server that still reports was set.
@@ -515,14 +534,18 @@ impl App {
         } else if self.off_since(&s.name).is_some() {
             (Mark::NotYet, "paused")
         } else {
-            words::state(self.state(s))
+            match self.state(s) {
+                State::Fresh if self.asleep_since.is_some() => (Mark::NotYet, "was fresh"),
+                state => words::state(state),
+            }
         }
     }
 
     /// The same for a desktop, where silence is no problem.
     pub fn desktop_condition(&self, d: &DesktopRow) -> (Mark, &'static str) {
-        match (d.is_reporting(self.now), &d.report.unreadable) {
+        match (d.is_reporting(self.judged_at()), &d.report.unreadable) {
             (true, Some(_)) => (words::kind(ProblemKind::Unreadable), "unreadable"),
+            (true, None) if self.asleep_since.is_some() => (Mark::NotYet, "was reporting"),
             (true, None) => (Mark::Now, "reporting"),
             (false, _) => (Mark::NotYet, "last seen"),
         }

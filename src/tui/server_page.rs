@@ -95,7 +95,7 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let vitals = app.vitals_of(name);
     let server = app.row(name);
     let desktop = app.desktops_open().and_then(|d| d.row(name));
-    let silent = desktop.filter(|d| !d.is_reporting(app.now));
+    let silent = desktop.filter(|d| !d.is_reporting(app.judged_at()));
     let off = app.off_since(name);
     let old = server.and_then(|s| old(app, s, desktop));
     // Old readings are quiet, marks and all, so that none looks as if it were so now.
@@ -194,7 +194,7 @@ fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
 fn old(app: &App, s: &ServerRow, desktop: Option<&DesktopRow>) -> Option<String> {
     let silent = desktop.map_or_else(
         || app.state(s) == State::Offline || app.off_since(&s.name).is_some(),
-        |d| !d.is_reporting(app.now),
+        |d| !d.is_reporting(app.judged_at()),
     );
     let last = match &s.unreadable {
         Some(_) => "last readable report",
@@ -235,7 +235,7 @@ fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
 /// Whether the desktop reports, or when it was last seen; with a mark when that is long ago.
 fn desktop_condition(app: &App, d: &DesktopRow) -> Vec<Part> {
     let (mark, word) = app.desktop_condition(d);
-    if d.is_reporting(app.now) {
+    if d.is_reporting(app.judged_at()) {
         return vec![vec![mark.with(word)]];
     }
     let seen = mark.with(&format!("{word} {}", app.local.day_time_near(d.heard, app.now)));

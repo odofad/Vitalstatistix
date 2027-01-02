@@ -182,15 +182,17 @@ fn server_lines(app: &App, s: &ServerRow, mut first: Vec<Span<'static>>, widths:
         return with_report(app, s, first, false, widths);
     }
     let (mark, word) = app.condition(s);
+    let asleep = app.asleep_since.is_some();
     let age = clock::ago(app.now - s.seen);
     let note = app.pause_set(&s.name).map(|t| format!("  pause set {}", app.local.time(t)));
-    if let Some(note) = note.filter(|n| STATE_W + width(&age) + width(n) <= room(widths)) {
+    let state_w = if asleep { STATE_W + TIME_W } else { STATE_W };
+    if let Some(note) = note.filter(|n| state_w + width(&age) + width(n) <= room(widths)) {
         // It needs the room of the clock time, as below. Nothing goes but what the age repeats.
-        first.extend(filled(mark.with(word), STATE_W));
+        first.extend(filled(mark.with(word), state_w));
         first.push(quiet(&(age + &note)));
         return with_report(app, s, first, true, widths);
     }
-    if app.is_unreadable(s) {
+    if app.is_unreadable(s) || asleep {
         // It needs the room of the clock time, which the age repeats.
         first.extend(filled(mark.with(word), STATE_W + TIME_W));
     } else {
@@ -209,11 +211,15 @@ fn desktop_lines(
     mut first: Vec<Span<'static>>,
     widths: &Widths,
 ) -> Vec<Line<'static>> {
-    let reporting = d.is_reporting(app.now);
+    let reporting = d.is_reporting(app.judged_at());
     if reporting {
         let (mark, word) = app.desktop_condition(d);
-        first.extend(filled(mark.with(word), DESKTOP_STATE_W));
-        first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        if app.asleep_since.is_some() {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W + TIME_W));
+        } else {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W));
+            first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        }
         first.push(quiet(&clock::ago(app.now - d.heard)));
     } else {
         let open = page.open_of(&d.report.name);

@@ -153,6 +153,29 @@ impl HubError {
         }
     }
 
+    /// Whether there was no way to the hub, as before the network is up: not when the hub, or what this
+    /// computer knows of it, refused the login. What isn't known is no such case.
+    pub fn is_no_way(&self) -> bool {
+        const NO_WAY: [&str; 7] = [
+            "connect to host",
+            "Could not resolve hostname",
+            "timed out",
+            "did not finish within",
+            "banner exchange",
+            "Connection reset",
+            "Broken pipe",
+        ];
+        const REFUSED: [&str; 4] = [
+            "Permission denied",
+            "Host key verification failed",
+            "IDENTIFICATION HAS CHANGED",
+            "authentication failures",
+        ];
+        let Self::Unreachable(why) = self else { return false };
+        let says = |words: &[&str]| words.iter().any(|w| why.contains(w));
+        says(&NO_WAY) && !says(&REFUSED)
+    }
+
     /// The HUB problem's detail.
     pub fn detail(&self) -> String {
         match self {
@@ -1399,6 +1422,32 @@ pub mod tests {
             let why = expect(bad).unwrap_err().to_string();
             assert!(why.starts_with(says), "{why}");
         }
+    }
+
+    #[test]
+    fn a_refused_login_is_no_missing_way() {
+        let of = |why: &str| HubError::Unreachable(why.into()).is_no_way();
+        for why in [
+            "ssh: connect to host 10.0.0.1 port 22: Network is unreachable; Connection closed",
+            "ssh: connect to host 10.0.0.1 port 22: Connection timed out",
+            "ssh: Could not resolve hostname hub: Temporary failure in name resolution",
+            "sftp did not finish within 15 s",
+            "Connection timed out during banner exchange",
+            "client_loop: send disconnect: Broken pipe; Connection closed",
+        ] {
+            assert!(of(why), "{why}");
+        }
+        for why in [
+            "vitals@10.0.0.1: Permission denied (publickey).; Connection closed",
+            "Host key verification failed.; Connection closed",
+            "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!; Host key verification failed.",
+            "ssh: connect to host fd00::1 port 22: No route to host; vitals@10.0.0.1: Permission denied (publickey).",
+            "Connection closed",
+            "sftp exited with exit status: 255",
+        ] {
+            assert!(!of(why), "{why}");
+        }
+        assert!(!HubError::FolderUnreadable("timed out".into()).is_no_way());
     }
 
     /// What isn't a file is not opened: a pipe would hold `stix status` up for ever.

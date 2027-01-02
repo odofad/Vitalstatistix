@@ -815,6 +815,39 @@ fn every_server_is_paused() {
     assert!(screen(&a, 150, 42).contains("Servers — none reporting "), "{}", screen(&a, 150, 42));
 }
 
+/// After this computer slept, a pause hides no more than it did before: the silence since is this computer's own.
+#[test]
+fn a_sleep_switches_no_server_off() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    a.asleep_since = Some(a.now);
+    a.set_now(a.now + 8 * 3600);
+    let s = screen(&a, 120, 36);
+    assert_eq!(a.all_paused(), ["backup02", "web03"], "gw02 reported until then");
+    assert!(s.contains("No problems on servers that were reporting ") && s.contains("was fresh"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03 ") && s.contains("Nothing newer is known yet."), "{s}");
+    assert!(s.contains("Servers ○ 1 paused with a problem ") && !s.contains("in the last 15 minutes"), "{s}");
+    assert!(screen(&a, 160, 36).contains("pause set 17:05"), "{}", screen(&a, 160, 36));
+    // The hub still doesn't answer: now the silence counts.
+    a.sleep_is_over();
+    a.set_now(a.now);
+    assert_eq!(a.all_paused(), ["backup02", "gw02", "web03"]);
+
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused_well());
+    a.asleep_since = Some(a.now);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("There were no problems before this computer slept") && s.contains("had no problems"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03 "), "{s}");
+
+    let mut a = sample_app();
+    checked(&mut a, &sample_all_paused());
+    a.asleep_since = Some(a.now);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("No server was reporting; 2 are paused: backup02, gw02 "), "{s}");
+    assert!(s.contains("Servers — none reporting ") && !s.contains("that were reporting"), "{s}");
+}
+
 /// What is said about how many reported leaves the paused servers out.
 #[test]
 fn paused_servers_are_counted_apart() {

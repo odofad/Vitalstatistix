@@ -211,7 +211,7 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
     let desktops = app.desktops_open();
     let waiting = if desktops.is_some() { app.waiting_for_desktops() } else { app.waiting() };
     let foot = desktops.map_or_else(|| vec![CURRENT_ONLY.to_string()], |d| who_is_listed(d, w));
-    let nobody = desktops.and_then(|d| d.quiet(app.now));
+    let nobody = desktops.and_then(|d| d.quiet(app.judged_at()));
     let mut lines = match waiting {
         Some(first) => vec![no_answer_yet(first)],
         None if problems.is_empty() => {
@@ -311,7 +311,7 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
     let (reported, all, side) = match app.desktops_open() {
-        Some(d) => (d.reporting(app.now), d.row_count(), Side::Desktops),
+        Some(d) => (d.reporting(app.judged_at()), d.row_count(), Side::Desktops),
         None => {
             let on = |s: &&ServerRow| app.off_since(&s.name).is_none();
             (app.servers.iter().filter(on).filter(fresh).count(), app.servers_on(), Side::Servers)
@@ -331,16 +331,25 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     // Lines further down name the others: nobody knows that their problems are solved.
     let others =
         !off_with_problems.is_empty() || app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty());
-    // After a mark they stand under its text.
     let none = app.desktops_open().is_none() && app.all_are_paused();
-    let indent = if (others || none) && app.error.is_none() { 0 } else { marks::WIDTH };
+    // After a sleep nothing is said as if it were so now.
+    let asleep = app.asleep_since.is_some();
+    let failed = app.error.is_some() || (asleep && app.hub_error.is_some());
+    // After a mark they stand under its text.
+    let indent = if (none || (others && !asleep)) && !failed { 0 } else { marks::WIDTH };
     let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(indent))));
     let marked = |text| Line::from(vec![Span::raw(" "), text]);
-    let first = match app.error {
-        None if none => None,
-        None if others => Some(below(&format!("No problems on {machine}s that are reporting."))),
-        None => Some(marked(Mark::Good.with("Nothing needs attention"))),
-        Some(_) => Some(marked(Mark::Look.with("The last check that worked found no problems"))),
+    let found_none = "The last check that worked found no problems";
+    let first = match (asleep, failed) {
+        (_, false) if none => None,
+        (true, _) if others && !none => {
+            Some(marked(Mark::NotYet.with(&format!("No problems on {machine}s that were reporting"))))
+        }
+        (true, true) => Some(marked(Mark::NotYet.with(found_none))),
+        (true, false) => Some(marked(Mark::NotYet.with("There were no problems before this computer slept"))),
+        (false, true) => Some(marked(Mark::Look.with(found_none))),
+        (false, false) if others => Some(below(&format!("No problems on {machine}s that are reporting."))),
+        (false, false) => Some(marked(Mark::Good.with("Nothing needs attention"))),
     };
     let names = |start: String, names: &[String]| {
         let room = w.saturating_sub(indent + 2 + width(&start));
@@ -349,9 +358,10 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     let are = if off.len() == 1 { "is" } else { "are" };
     let gap = first.is_some().then(|| Line::raw(""));
     let (reported, paused) = if none {
-        (names(format!("No server is reporting; {} {are} paused: ", off.len()), &off), None)
+        let is = if asleep { "was" } else { "is" };
+        (names(format!("No server {is} reporting; {} {are} paused: ", off.len()), &off), None)
     } else {
-        (Some(below(&machines)), names(format!("{} {are} paused: ", count(off.len(), "server")), &off))
+        ((!asleep).then(|| below(&machines)), names(format!("{} {are} paused: ", count(off.len(), "server")), &off))
     };
     let lines = [
         first,
@@ -359,7 +369,7 @@ fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
         reported,
         names("paused with a problem when last seen: ".to_string(), &off_with_problems),
         paused,
-        Some(below("Resolved problems are in the log.")),
+        Some(below(if asleep { "Nothing newer is known yet." } else { "Resolved problems are in the log." })),
     ];
     lines.into_iter().flatten().collect()
 }

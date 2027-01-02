@@ -246,7 +246,8 @@ stix checks the hub when it starts, every 10 minutes after that, and whenever yo
 The check runs in the background, so the screen never freezes; the top line says
 "checking" while it runs, or "waiting for another stix" while another one checks. The "ago"
 times go on in between. If this computer sleeps past the time of a check, stix checks when it
-wakes up.
+wakes up. When that check can't reach the hub, the network may still be coming up: the page stays
+as it was, and stix tries once more after a minute.
 
 Servers report every 10 minutes, so a new problem can take up to 20 minutes to appear (up to
 10 for the server to report, up to 10 for the next check). Press r to check at once.
