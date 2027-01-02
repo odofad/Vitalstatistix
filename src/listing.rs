@@ -18,6 +18,9 @@ const FIELDS: usize = 8;
 const MODE: usize = 0;
 const SIZE: usize = 4;
 
+/// The reason for a folder that has the name of a report.
+pub const A_FOLDER: &str = "on the hub this is a folder, not a report; move it away there";
+
 /// One server's file as the hub lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -183,6 +186,7 @@ fn entry(attributes: &str, file: &str) -> Option<Entry> {
     }
     let size = f.get(SIZE).filter(|_| f.len() == FIELDS).and_then(|s| s.parse::<u64>().ok());
     let refused = match size {
+        _ if mode.starts_with('d') => Some(A_FOLDER.to_string()),
         _ if !mode.starts_with('-') => Some("the hub's copy is not a regular file".to_string()),
         Some(s) if s <= MAX_FILE as u64 => None,
         Some(_) => Some(ParseError::TooLarge.to_string()),
@@ -234,7 +238,7 @@ mod tests {
         assert_eq!(p.wanted(), ["atlimit", "good"]);
         assert_eq!(refusal(&p, "big").as_deref(), Some("file larger than 65536 bytes"));
         assert_eq!(refusal(&p, "huge").as_deref(), Some("file larger than 65536 bytes"));
-        assert_eq!(refusal(&p, "dir").as_deref(), Some("the hub's copy is not a regular file"));
+        assert_eq!(refusal(&p, "dir").as_deref(), Some(A_FOLDER));
         assert_eq!(refusal(&p, "link").as_deref(), Some("the hub's copy is not a regular file"));
         assert_eq!(p.take.len(), 6, "the text file is not a server");
     }

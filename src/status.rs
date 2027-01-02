@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::clock::{self, Local};
+use crate::listing::A_FOLDER;
 use crate::vitals::Vitals;
 
 mod held;
@@ -116,12 +117,12 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         }
         match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(
-                    ProblemKind::Offline,
-                    s.name,
-                    "",
-                    format!("no vitals for {}", clock::span(minutes)),
-                ));
+                let mut detail = format!("no vitals for {}", clock::span(minutes));
+                // Nothing that is done on the server helps then.
+                if s.unreadable == Some(A_FOLDER) {
+                    detail.push_str("; on the hub its name is a folder, move it away there");
+                }
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", detail));
                 continue;
             }
             State::Stale if s.future.is_none() => {
@@ -340,6 +341,12 @@ mod tests {
         let p = judge(HUB, &[offline]);
         assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
         assert_eq!(p[0].detail, "no vitals for 47 min");
+        let broken = ServerView { age: 47 * MIN, unreadable: Some("bad"), ..fresh("a", &v) };
+        assert_eq!(judge(HUB, &[broken])[0].detail, "no vitals for 47 min");
+        let folder = ServerView { age: 47 * MIN, unreadable: Some(A_FOLDER), ..fresh("a", &v) };
+        let p = judge(HUB, &[folder]);
+        assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
+        assert_eq!(p[0].detail, "no vitals for 47 min; on the hub its name is a folder, move it away there");
     }
 
     #[test]
