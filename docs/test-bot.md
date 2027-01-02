@@ -461,14 +461,14 @@ Pass when `rc=0`, the output says `stix.conf already in place`, and both checksu
 
 Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. There is no screen to fall back on: if you lose access anyway, stop and tell the owner. The hub is not restored.
 
-**On the throwaway hub on `{INTERIM}`**, which can't be restored, first set an undo, in a root session that stays open, and don't run the step unless the timer shows `active`:
+**On the throwaway hub on `{INTERIM}`**, which can't be restored, the guards of DK-22 apply. Do the whole step in **one root session (`sudo -i`) that stays open until the end**. Your own login must not stay shut out: the broken file is there only while the one command runs, and a timer takes it away if the command doesn't. **Nothing is reloaded by hand without `sshd -t` first.** Set the undo before the command below, and don't run the step unless the timer shows `active`:
 
 ```bash
-sudo systemd-run --unit=stixtest-unbreak --on-active=10min /usr/bin/rm -f /etc/ssh/sshd_config.d/zz-stix-broken.conf
+systemd-run --unit=stixtest-unbreak --on-active=10min sh -c 'rm -f /etc/ssh/sshd_config.d/zz-stix-broken.conf; sshd -t && systemctl reload ssh'
 systemctl is-active stixtest-unbreak.timer
 ```
 
-Afterwards: `sudo systemctl stop stixtest-unbreak.timer`.
+Then run the command in that session. Afterwards open a second login as `ubuntu` to prove that you still get in, and only then: `systemctl stop stixtest-unbreak.timer`.
 
 ```bash
 sudo sh -c '
