@@ -400,14 +400,15 @@ fn quits(k: KeyEvent, area: Rect) -> bool {
     }
 }
 
-/// The time goes on. When the computer sleeps while it is `checking`, or until a check is due or nearly so,
-/// the machines stay as they were before it until that check has an answer.
+/// The time goes on. When the computer sleeps while the servers are being checked, or until a check is due or
+/// nearly so, the machines stay as they were before it until that check has an answer. Not while only the
+/// desktops are still being read: nothing that follows soon would end it.
 ///
 /// Gives how long until the next check is due.
-fn look_at_the_clock(app: &mut App, schedule: &mut Schedule, now: Now, checking: bool) -> Duration {
+fn look_at_the_clock(app: &mut App, schedule: &mut Schedule, now: Now) -> Duration {
     let (left, jump) = schedule.left(now);
     match jump {
-        Jump::Slept if checking || left <= AGAIN => app.asleep_since = app.asleep_since.or(Some(app.now)),
+        Jump::Slept if app.refreshing || left <= AGAIN => app.asleep_since = app.asleep_since.or(Some(app.now)),
         Jump::Undone if !app.trying_again => app.sleep_is_over(),
         _ => {}
     }
@@ -438,7 +439,7 @@ fn event_loop(
             schedule = Schedule::once_more(Now::read(), AGAIN);
         }
         take_ping(app, &mut ping);
-        look_at_the_clock(app, &mut schedule, Now::read(), pending.is_some());
+        look_at_the_clock(app, &mut schedule, Now::read());
         let size = terminal.size().map_err(|e| term_err(&e))?;
         let area = Rect::new(0, 0, size.width, size.height);
         app.scroll = app.scroll.min(pages::max_scroll(app, area));
@@ -458,7 +459,7 @@ fn event_loop(
         }
         // Here, so that it can't take away a message that a key set and nobody saw yet.
         let now = Now::read();
-        let due = look_at_the_clock(app, &mut schedule, now, pending.is_some()).is_zero();
+        let due = look_at_the_clock(app, &mut schedule, now).is_zero();
         if pending.is_none() && due {
             pending = Some(start(app, cfg, paths, schedule.just_woke(now, AGAIN)));
             schedule = Schedule::after(Now::read(), every);
@@ -633,14 +634,14 @@ mod tests {
         let check = crate::tui::mockups::sample();
         let mut now = Now { clock: check.at, awake: Instant::now() };
         let mut schedule = Schedule::after(now, EVERY);
-        look_at_the_clock(&mut app, &mut schedule, now, false);
+        look_at_the_clock(&mut app, &mut schedule, now);
         app.set_check(&check);
         let states = |a: &App| a.servers.iter().map(|s| a.condition(s)).collect::<Vec<_>>();
         let before = states(&app);
         let fresh = before.iter().filter(|(_, word)| *word == "fresh").count();
         assert!(fresh > 0);
         now.clock += SLEPT;
-        assert!(look_at_the_clock(&mut app, &mut schedule, now, false).is_zero() && schedule.just_woke(now, AGAIN));
+        assert!(look_at_the_clock(&mut app, &mut schedule, now).is_zero() && schedule.just_woke(now, AGAIN));
         // Nobody knows better yet, and nothing says that it is so now.
         let kept: Vec<_> =
             before.iter().map(|s| if s.1 == "fresh" { (Mark::NotYet, "was fresh") } else { *s }).collect();
@@ -653,7 +654,7 @@ mod tests {
         assert!(take_check(&mut app, &paths, &mut pending));
         assert!(pending.is_none() && !app.refreshing && app.trying_again && app.hub_error.is_none());
         let mut schedule = Schedule::once_more(now, AGAIN);
-        assert_eq!(look_at_the_clock(&mut app, &mut schedule, now, false), AGAIN);
+        assert_eq!(look_at_the_clock(&mut app, &mut schedule, now), AGAIN);
         assert_eq!((states(&app), app.problems.len()), (kept, check.problems.len()));
 
         // Whatever the other try finds is the answer.
@@ -677,16 +678,24 @@ mod tests {
         let (mut app, paths) = dashboard();
         let mut now = Now::read();
         let mut schedule = Schedule::after(now, EVERY);
-        look_at_the_clock(&mut app, &mut schedule, now, true);
+        look_at_the_clock(&mut app, &mut schedule, now);
         let asleep = app.now;
+        // The servers are known, and the desktops are still being read.
+        let (tx, rx) = mpsc::channel();
+        let mut pending = Some(rx);
+        app.check_started();
+        tx.send(Ok(Ok(Found::Servers(Box::new(crate::tui::mockups::sample()))))).unwrap();
+        take_check(&mut app, &paths, &mut pending);
+        assert!(pending.is_some() && !app.refreshing);
         now.clock += Duration::from_secs(120);
-        look_at_the_clock(&mut app, &mut schedule, now, false);
+        look_at_the_clock(&mut app, &mut schedule, now);
         assert_eq!(app.asleep_since, None);
+        app.check_started();
         now.clock += Duration::from_secs(120);
-        look_at_the_clock(&mut app, &mut schedule, now, true);
+        look_at_the_clock(&mut app, &mut schedule, now);
         assert_eq!(app.asleep_since, Some(asleep + 120));
         now.clock -= Duration::from_secs(240);
-        look_at_the_clock(&mut app, &mut schedule, now, true);
+        look_at_the_clock(&mut app, &mut schedule, now);
         assert_eq!((app.asleep_since, app.now), (None, asleep), "it was none");
 
         let (tx, rx) = mpsc::channel();

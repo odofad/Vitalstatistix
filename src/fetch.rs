@@ -150,13 +150,14 @@ impl HubError {
     /// Whether there was no way to the hub, as before the network is up: not when the hub, or what this
     /// computer knows of it, refused the login. What isn't known is no such case.
     pub fn is_no_way(&self) -> bool {
-        const NO_WAY: [&str; 6] = [
+        const NO_WAY: [&str; 7] = [
             "connect to host",
             "Could not resolve hostname",
             "timed out",
             "did not finish within",
             "banner exchange",
             "Connection reset",
+            "Broken pipe",
         ];
         const REFUSED: [&str; 4] = [
             "Permission denied",
@@ -1325,6 +1326,7 @@ pub mod tests {
             "ssh: Could not resolve hostname hub: Temporary failure in name resolution",
             "sftp did not finish within 15 s",
             "Connection timed out during banner exchange",
+            "client_loop: send disconnect: Broken pipe; Connection closed",
         ] {
             assert!(of(why), "{why}");
         }

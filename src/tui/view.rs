@@ -308,7 +308,15 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String])
 /// What the Problems pane says without a problem, and nothing that isn't so.
 fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     if app.asleep_since.is_some() {
-        let first = Mark::NotYet.with("There were no problems before this computer slept");
+        let silent = app.desktops_open().is_some_and(|d| !d.silent_with_problems().is_empty());
+        let first = Mark::NotYet.with(if silent {
+            // The lines at the bottom name the others.
+            "No problems on desktops that were reporting"
+        } else if app.error.is_some() || app.hub_error.is_some() {
+            "The last check that worked found no problems"
+        } else {
+            "There were no problems before this computer slept"
+        });
         let then = quiet(&format!(" {}Nothing newer is known yet.", " ".repeat(marks::WIDTH)));
         return vec![Line::from(vec![Span::raw(" "), first]), Line::raw(""), Line::from(then)];
     }

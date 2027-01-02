@@ -133,7 +133,9 @@ fn the_header_says_when_it_tries_again() {
 #[test]
 fn nothing_from_before_a_sleep_looks_fresh() {
     let mut a = super::mockups::sample_with_desktops();
-    a.desktops.as_mut().unwrap().problems.clear();
+    let page = a.desktops.as_mut().unwrap();
+    page.problems.clear();
+    page.silent.clear();
     a.problems.clear();
     let claims = ["fresh", "reporting", "reported in the last", "Nothing needs", "✓ no problems", "hub reachable"];
     let (awake, slept) = (a.now, a.now + 8 * 3600);
@@ -156,6 +158,38 @@ fn nothing_from_before_a_sleep_looks_fresh() {
         }
         a.trying_again = false;
     }
+}
+
+/// After a sleep the pane claims no more than was known before it.
+#[test]
+fn what_a_sleep_leaves_of_no_problems() {
+    const ALL: &str = "There were no problems before this computer slept";
+    const CHECKED: &str = "The last check that worked found no problems";
+    const REPORTING: &str = "No problems on desktops that were reporting";
+    let mut a = super::mockups::sample_with_desktops();
+    a.problems.clear();
+    a.asleep_since = Some(a.now);
+    let page = a.desktops.as_mut().unwrap();
+    page.problems.clear();
+    assert!(!page.silent_with_problems().is_empty());
+    let says = |a: &App, text: &str| {
+        let s = screen(a, 120, 36);
+        for other in [ALL, CHECKED, REPORTING] {
+            assert_eq!(s.contains(other), other == text, "{other}: {s}");
+        }
+    };
+    says(&a, REPORTING);
+    a.error = Some("could not check: disk full".into());
+    says(&a, REPORTING);
+    a.side = Side::Servers;
+    says(&a, CHECKED);
+    a.error = None;
+    says(&a, ALL);
+    a.side = Side::Desktops;
+    a.desktops.as_mut().unwrap().silent.clear();
+    says(&a, ALL);
+    a.hub_error = Some(crate::fetch::HubError::Unreachable("no route".into()));
+    says(&a, CHECKED);
 }
 
 /// The computer's name gives way first, then the name of what is open; the rest never does.
