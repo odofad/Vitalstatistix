@@ -274,7 +274,8 @@ fn about_lines(inner: Rect) -> Vec<Line<'static>> {
         }
         _ => Line::from(plain(&s)),
     };
-    let block = about::short().into_iter().map(line).collect();
+    let logo = about::LOGO.map(|drawn| Line::styled(drawn, look::accent()));
+    let block = logo.into_iter().chain([Line::raw("")]).chain(about::short().into_iter().map(line)).collect();
     centred_block(block, usize::from(inner.width), usize::from(inner.height))
 }
 
