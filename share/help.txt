@@ -311,6 +311,7 @@ OFFLINE - no report for more than 35 minutes
   Only OFFLINE is shown for such a server, with one exception: if its last report is dated in
   the future, the CLOCK line stays too, until a report with a right date arrives. The minutes
   are then counted from when stix first saw that date.
+  "on the hub its name is a folder": nothing on the server helps. See UNREADABLE below.
 
 MISSING - a server you expect has no file on the hub
   You listed it in ~/.config/stix/config, and the hub has nothing from it: it never reported,

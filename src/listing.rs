@@ -19,7 +19,7 @@ const MODE: usize = 0;
 const SIZE: usize = 4;
 
 /// The reason for a folder that has the name of a report.
-const A_FOLDER: &str = "on the hub this is a folder, not a report; move it away there";
+pub const A_FOLDER: &str = "on the hub this is a folder, not a report; move it away there";
 
 /// One server's file as the hub lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]

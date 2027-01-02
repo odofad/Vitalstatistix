@@ -402,6 +402,23 @@ mod tests {
         Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into(), unknown: None }
     }
 
+    /// An OFFLINE that goes on is one problem, whatever its words say now.
+    #[test]
+    fn other_words_are_no_new_problem() {
+        let path = temp_log("words");
+        let offline = |detail: &str| [p(ProblemKind::Offline, "a", "", detail)];
+        let reason = "no vitals for 36 min; on the hub its name is a folder, move it away there";
+        assert_eq!(record(&path, Side::Servers, &offline(reason), UNIX_EPOCH).unwrap().len(), 1);
+        let later = UNIX_EPOCH + Duration::from_secs(600);
+        for other in
+            ["no vitals for 46 min; on the hub its name is a folder, move it away there", "no vitals for 46 min"]
+        {
+            assert!(record(&path, Side::Servers, &offline(other), later).unwrap().is_empty());
+        }
+        assert_eq!(last_open(&path, Side::Servers).unwrap()[0].detail, reason);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
     /// A link in the place of the temp file: what it leads to is someone's, and stays.
     #[test]
     fn a_link_in_the_temp_files_place_costs_no_file() {
