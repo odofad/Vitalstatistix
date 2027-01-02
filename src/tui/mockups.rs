@@ -14,7 +14,7 @@ use super::look::Depth;
 use super::pulse::Art;
 use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
-use crate::check::Check;
+use crate::check::{Check, Pause};
 use crate::clock::{HubTime, Local};
 use crate::desktops::{self, Desktop, Desktops, Seen};
 use crate::fetch::{Cached, Fetched, HubError};
@@ -154,10 +154,41 @@ pub(super) fn sample() -> Check {
             ((k, s.to_string(), sub.to_string()), appeared(k, s))
         })
         .collect();
-    let listed = Some(listed);
-    let (offset, hub_now) = (Some(0), HubTime(now()));
-    let fetched = Fetched { servers, hub_error: None, clock_offset: offset, hub_now, listed, warnings: Vec::new() };
-    Check { fetched, problems, since, at: now(), log_error: None }
+    let fetched = all_fetched(servers, listed);
+    Check { fetched, problems, since, silent: Vec::new(), paused: BTreeMap::new(), at: now(), log_error: None }
+}
+
+/// A fetch that went well, now.
+fn all_fetched(servers: Vec<Cached>, listed: BTreeSet<String>) -> Fetched {
+    Fetched {
+        servers,
+        hub_error: None,
+        clock_offset: Some(0),
+        hub_now: HubTime(now()),
+        listed: Some(listed),
+        paused: crate::paused::List::new(),
+        warnings: Vec::new(),
+    }
+}
+
+/// The same with three of them paused: one is off and had a problem, one was never heard from, and one still
+/// has to be shut down. `calm` leaves out every problem.
+pub(super) fn sample_paused(calm: bool) -> Check {
+    let mut c = sample();
+    let pause = |t: &str, off| Pause { since: crate::clock::parse_utc_iso(t).unwrap(), off };
+    c.paused = BTreeMap::from([
+        ("backup02".into(), pause("2026-12-17T00:20:00Z", true)),
+        ("gw02".into(), pause("2026-12-17T15:05:00Z", false)),
+        ("web03".into(), pause("2026-11-11T08:00:00Z", true)),
+    ]);
+    let full = server("backup02", 15 * 60, "10.8.0.18", "none", &[("root_pct", "92")]);
+    c.fetched.servers.iter_mut().filter(|s| s.name == "backup02").for_each(|s| *s = full.clone());
+    let off = |p: &status::Problem| ["backup02", "web03"].contains(&p.server.as_str());
+    c.problems.retain(|p| !calm && !off(p));
+    c.silent = vec![status::Problem::new(ProblemKind::Disk, "backup02", "", "root disk 92% full")];
+    let since = Since::parse("2026-12-15T04:10:00Z").unwrap();
+    c.since.insert((ProblemKind::Disk, "backup02".into(), String::new()), since);
+    c
 }
 
 /// When each server's problems appeared.
@@ -258,9 +289,8 @@ pub(super) fn sample_desktops() -> Desktops {
         ((k, s.to_string(), sub.to_string()), Since::parse(at(k)).unwrap())
     });
     let since = since.collect();
-    let listed = Some(servers.iter().map(|c| c.name.clone()).collect());
-    let hub_now = HubTime(now());
-    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now, listed, warnings: Vec::new() };
+    let listed = servers.iter().map(|c| c.name.clone()).collect();
+    let fetched = all_fetched(servers, listed);
     Desktops { rows, problems, silent, since, fetched, at: now(), log_error: None }
 }
 
@@ -381,6 +411,17 @@ pub(super) fn screens() -> Vec<Drawing> {
     a.srv_sel = a.row_count() - 1;
     a.on_key(key(KeyCode::Enter));
     out.push(("Enter on an expected server without a file, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(false));
+    a.focus = Pane::Servers;
+    a.srv_sel = a.row_count() - 1;
+    out.push(("Dashboard with paused servers, 120x36".into(), a.clone(), 120, 36));
+    a.srv_sel = row_of(&a, "backup02");
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Server detail of a paused server, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    out.push(("Paused servers and no problem, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =

@@ -184,18 +184,19 @@ pub fn still_open(servers: &[ServerView<'_>], raised: &[Problem], open: &[Proble
 
 /// Whether a problem of a server is one that its OFFLINE line stands for. Not CLOCK about a client, which can
 /// have a server's name. STALE is over: the server went on to be offline.
-fn offline_hides(p: &Problem) -> bool {
-    use ProblemKind::{Clock, Hub, Missing, Offline, Stale};
-    !matches!(p.kind, Hub | Offline | Missing | Stale) && (p.kind != Clock || p.subject.is_empty())
+pub fn offline_hides(p: &Problem) -> bool {
+    use ProblemKind::{Clock, Hub, Missing, Offline, Paused, Stale};
+    !matches!(p.kind, Hub | Offline | Missing | Stale | Paused) && (p.kind != Clock || p.subject.is_empty())
 }
 
 /// The problems that the log has open, in those that were listed and those of offline servers that weren't.
 /// `ahead` tells whether a server's file is one from the future: that is said beside OFFLINE too.
 pub fn as_last_listed(open: Vec<Problem>, ahead: impl Fn(&str) -> bool) -> StillOpen {
     let offline: BTreeSet<String> =
-        open.iter().filter(|p| p.kind == ProblemKind::Offline).map(|p| p.server.clone()).collect();
+        open.iter().filter(|p| p.kind == ProblemKind::Offline || p.kind.is_note()).map(|p| p.server.clone()).collect();
     let (silent, listed) = open.into_iter().partition(|p| {
-        offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
+        p.kind.is_note()
+            || offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
     });
     StillOpen { listed, silent }
 }
@@ -250,6 +251,16 @@ pub fn report(problems: &[Problem], machines: Option<&str>, local: Local, now: i
             format!("{lines}{} ({counted})\n", count(problems.len(), "problem"))
         }
         None => lines,
+    }
+}
+
+/// The line of `stix status` about the servers that are switched off on purpose, each with when it was paused.
+pub fn paused_line(paused: &[(&str, i64)], local: Local) -> String {
+    let names: Vec<String> = paused.iter().map(|(name, t)| format!("{name} (since {})", local.day(*t))).collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("paused: {}\n", names.join(", "))
     }
 }
 

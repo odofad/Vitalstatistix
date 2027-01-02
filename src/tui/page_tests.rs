@@ -12,7 +12,7 @@ use ratatui::style::Modifier;
 use super::app::{App, Pane, Ping, Screen};
 use super::look::Depth;
 use super::marks::Mark;
-use super::mockups::{checked, sample, sample_app};
+use super::mockups::{checked, row_of, sample, sample_app, sample_paused};
 use super::pages::max_scroll;
 use super::tests::{cached, drawn, key, screen, vitals};
 use crate::check::Check;
@@ -696,4 +696,56 @@ fn every_page_takes_every_width_and_height() {
 #[ignore = "takes minutes"]
 fn every_page_takes_every_size() {
     takes_sizes(&(1..=160).flat_map(|w| (1..=50).map(move |h| (w, h))).collect::<Vec<_>>());
+}
+
+/// What the row of a paused server says, in the smallest window and with names of any length.
+#[test]
+fn a_paused_server_in_the_list() {
+    let row = |a: &App, name: &str| {
+        let s = screen(a, 120, 36);
+        let found = |l: &&str| l.contains(&format!(" {name} ")) && !l.contains("servers are paused:");
+        s.lines().find(found).unwrap_or_else(|| panic!("{name}: {s}")).to_string()
+    };
+    let long = |n: usize| format!("web03{}", "x".repeat(n - 5));
+    for (n, says) in
+        [(12, "○ paused since 11 Nov 2026  ! 36 days"), (16, "○ paused since 11 Nov   ! 36 days"), (20, "! 36 days")]
+    {
+        let (name, mut c, mut a) = (long(n), sample_paused(true), sample_app());
+        let pause = c.paused.remove("web03").unwrap();
+        c.paused.insert(name.clone(), pause);
+        checked(&mut a, &c);
+        a.focus = Pane::Servers;
+        a.srv_sel = a.row_count() - 1;
+        assert!(row(&a, &name).contains(says) && row(&a, &name).contains("○ paused"), "{}", row(&a, &name));
+    }
+    // One that still reports is judged as ever; the note goes first when its row has no room.
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    assert!(row(&a, "gw02").contains("✓ fresh    2 min ago  pause set 17:05"), "{}", row(&a, "gw02"));
+    let mut c = sample_paused(true);
+    c.fetched.servers[0].name = "hub01xxxxxxxxxxxx".into();
+    checked(&mut a, &c);
+    assert!(!row(&a, "gw02").contains("pause set"), "{}", row(&a, "gw02"));
+    // Silent between two checks: it is off then, and its page says so too.
+    checked(&mut a, &sample_paused(true));
+    a.set_now(a.now + 20 * 60);
+    assert!(row(&a, "gw02").contains("○ paused since 17 Dec 2026"), "{}", row(&a, "gw02"));
+    assert!(screen(&a, 120, 36).contains("3 servers are paused: backup02, gw02, web03"));
+    a.focus = Pane::Servers;
+    a.srv_sel = row_of(&a, "gw02");
+    a.on_key(key(KeyCode::Enter));
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("○ paused since 17 Dec 2026 17:05") && s.contains("LOGINS"), "by its last report: {s}");
+}
+
+#[test]
+fn a_pause_in_the_log_is_no_problem() {
+    let mut a = sample_app();
+    let at = Since::parse("2026-12-17T10:00:00Z").unwrap();
+    let (server, subject, detail) = ("web03".to_string(), String::new(), "switched off on purpose".to_string());
+    let (event, side, kind) = (Event::Appeared, Side::Servers, ProblemKind::Paused);
+    a.log = vec![Entry { at, event, side, kind, server, subject, detail }];
+    a.screen = Screen::Log;
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("PAUSED  web03   ○ APPEARED"), "{s}");
 }

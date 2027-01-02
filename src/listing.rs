@@ -95,6 +95,8 @@ pub struct Plan {
     pub not_reached: Vec<String>,
     /// The listing was too long to read whole.
     pub cut: bool,
+    /// The hub has a list of paused servers, and it didn't come.
+    pub no_paused: bool,
 }
 
 impl Plan {
@@ -113,7 +115,7 @@ impl Plan {
             take.split_off(take.len().min(MAX_SERVERS)).into_iter().map(|e| e.name).collect();
         left_out.extend(unlisted);
         take.sort_by(|a, b| a.name.cmp(&b.name));
-        Self { take, left_out, not_reached: Vec::new(), cut }
+        Self { take, left_out, not_reached: Vec::new(), cut, no_paused: false }
     }
 
     /// The names to copy, in the order to copy them.

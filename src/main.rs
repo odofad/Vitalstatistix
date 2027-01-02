@@ -14,6 +14,8 @@ mod fetch;
 mod future;
 mod listing;
 mod paused;
+#[cfg(test)]
+mod paused_tests;
 mod private;
 mod problemlog;
 mod pull;
@@ -155,7 +157,9 @@ fn status(side: Side) -> Result<ExitCode> {
         let (local, now) = (clock::Local { offset: clock::local_offset() }, clock::epoch(check.at));
         if side == Side::Servers {
             let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
-            cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
+            let off = check.paused.iter().filter(|(_, p)| p.off).map(|(name, p)| (name.as_str(), p.since));
+            let paused = status::paused_line(&off.collect::<Vec<_>>(), local);
+            cmd::out(&(status::report(&check.problems, counted.as_deref(), local, now) + &paused))?;
             // Without a log the desktops' part has nothing to do here.
             if check.log_error.is_none() {
                 let _ = rest.desktops();

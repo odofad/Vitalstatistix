@@ -149,6 +149,8 @@ Below it are three panes.
              A server you expect that has no file on the hub (see MISSING below) comes after
              the others, with a ! and dashes. The number at the top doesn't count it, and it
              has nothing to open or ping.
+             A server that is switched off on purpose says "paused" and since when, and after 30
+             days for how many. "pause set 14:05" means that it still has to be shut down.
 
 The desktops have a page of their own: press 2, and 1 for the servers again. The top line then has
 both pages with their problems, and each keeps its place. A client that reads no desktops has no
@@ -258,6 +260,8 @@ and `stix status` always agree.
   offline   nothing for more than 35 minutes. Only OFFLINE is shown for it, because its old
             readings can no longer be trusted (and CLOCK, if its report is dated in the future).
             Its other problems stay open, and show again when it reports, unless they are solved.
+  paused    switched off on purpose: set on the hub with `stix hub pause`. It is no problem, and
+            takes the place of stale, offline and MISSING. Its page has the problems it had last.
 
 Ages are measured by the hub's clock, which stix reads at every check. So a server with a
 wrong clock still shows the right state (and gets a CLOCK problem), and so does this
@@ -277,7 +281,7 @@ HUB - the hub can't be reached
                                              setup again and confirm the new fingerprint
   While the hub is away, stix keeps showing the problems it showed last time, unchanged. It
   can't tell a dead server from a dead hub, so it doesn't guess.
-  Four HUB lines appear while the hub does work:
+  Some HUB lines appear while the hub does work:
     fetch did not finish: N of N ...         the copy took over 90 seconds: a slow
                                              connection, or a file on the hub that keeps
                                              growing. Servers not copied go first next
@@ -290,6 +294,10 @@ HUB - the hub can't be reached
                                              machine's small clock file on the hub can't be
                                              written. Ages are right only as far as this
                                              machine's own clock is right
+    its list of paused servers ...           it can't be read, or some of its lines are wrong or
+                                             dated in the future. Those servers are not taken as
+                                             paused. On the hub, `sudo stix hub paused` shows the
+                                             list and takes out the lines that are wrong
     old reports may look new: ...            stix can't note how long it has missed a server,
                                              because a folder has the name of its record in
                                              ~/.cache/stix. Move that folder away
@@ -441,6 +449,13 @@ Retire a server or a desktop
   says so and exits with an error, because the server could still report. When a server and a
   desktop have the same name, it asks which: add `--server` or `--desktop`. Add one of them
   also for a name that starts with node- or client-, which looks like a key's label.
+
+Switch a server off for a while
+  On the hub: `sudo stix hub pause NAME`. Then shut it down within the hour: its reports until
+  then don't end the pause. Every client shows it as paused and not as OFFLINE, and
+  `stix status` names it in its last line. The pause ends by itself when the server reports
+  again later than that; `sudo stix hub resume NAME` ends it at once, and
+  `sudo stix hub paused` lists all. An older stix on a client still shows OFFLINE.
 
 Rename a server
   Change its hostname, then run `sudo stix setup node --hub ADDR` on it again (this moves its

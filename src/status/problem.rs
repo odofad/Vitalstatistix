@@ -62,6 +62,7 @@ problem_kinds! {
     Cpu => "CPU",
     Mem => "MEM",
     Gpu => "GPU",
+    Paused => "PAUSED",
 }
 
 impl ProblemKind {
@@ -70,6 +71,11 @@ impl ProblemKind {
     pub fn is_serious(self) -> bool {
         use ProblemKind::{Disk, Duplicate, Hub, Offline, Smart, Unreadable, Zfs};
         matches!(self, Hub | Offline | Unreadable | Duplicate | Zfs | Smart | Disk)
+    }
+
+    /// Whether it is no problem and never listed: it only has the log note when it began and ended.
+    pub fn is_note(self) -> bool {
+        self == Self::Paused
     }
 
     /// Whether every problem of this kind is about something named: a unit, a tool, an app's

@@ -101,12 +101,15 @@ fn testbed(hub_error: Option<&str>) -> Check {
         clock_offset: Some(0),
         hub_now: HubTime(UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap())),
         listed: None,
+        paused: crate::paused::List::new(),
         warnings: Vec::new(),
     };
     Check {
         fetched,
         problems,
         since,
+        silent: Vec::new(),
+        paused: BTreeMap::new(),
         at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
         log_error: None,
     }

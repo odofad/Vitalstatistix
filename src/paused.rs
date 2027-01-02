@@ -12,6 +12,8 @@ use crate::status::CLOCK_OFF_OVER;
 
 /// The list's name, in the folder above the one of the reports.
 pub const FILE: &str = "paused";
+/// The name of a client's copy, in its download folder and in its cache.
+pub const INCOMING: &str = ".paused";
 /// For this long after the pause was set, a report doesn't end it: the server still has to be shut down.
 pub const TO_SHUT_DOWN: i64 = 3600;
 

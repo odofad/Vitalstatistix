@@ -78,6 +78,7 @@ fn is_top(cells: &[&str], flat: &str) -> bool {
     let known = |title: &str| {
         TITLES.contains(&title) || title.rsplit_once(' ').is_some_and(|(name, n)| TITLES.contains(&name) && number(n))
     };
+    let named = |title: &str| title.starts_with("Ping ") || title.starts_with("Problems at its last report ");
     let after = match after.iter().position(|c| *c == " ") {
         Some(at) if after[at..].concat().starts_with(" reported ") => match after[at..].concat().strip_suffix(flat) {
             Some(text) if text.ends_with(' ') && !text.contains(flat) => &after[..at],
@@ -85,7 +86,7 @@ fn is_top(cells: &[&str], flat: &str) -> bool {
         },
         _ => after,
     };
-    *first == flat && closed(after) && title.strip_suffix(' ').is_some_and(|t| known(t) || t.starts_with("Ping "))
+    *first == flat && closed(after) && title.strip_suffix(' ').is_some_and(|t| known(t) || named(t))
 }
 
 /// How many boxes are on the screen, thin and double. Every sign that belongs to the border of a

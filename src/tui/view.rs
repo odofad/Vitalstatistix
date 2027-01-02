@@ -19,7 +19,7 @@ use crate::clock;
 use crate::desktops::Quiet;
 use crate::fetch::HubError;
 use crate::side::Side;
-use crate::status::{Problem, ProblemKind, State, FRESH_UNDER};
+use crate::status::{count, Problem, ProblemKind, State, FRESH_UNDER};
 
 /// The labels in the Hub box; a long name of the hub gets more, up to the second.
 const LABEL_W: usize = 15;
@@ -217,7 +217,7 @@ fn draw_problems(f: &mut Frame, app: &App, area: Rect) {
         None if problems.is_empty() => {
             let mut lines = match nobody {
                 Some(quiet) => vec![foot_line(quiet.says())],
-                None => nothing_wrong(app),
+                None => nothing_wrong(app, w),
             };
             if desktops.is_some() && nobody != Some(Quiet::NoneYet) {
                 lines.resize(h.saturating_sub(foot.len()).max(lines.len()), Line::raw(""));
@@ -306,7 +306,7 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String])
 }
 
 /// What the Problems pane says without a problem, and nothing that isn't so.
-fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
+fn nothing_wrong(app: &App, w: usize) -> Vec<Line<'static>> {
     let minutes = FRESH_UNDER.as_secs() / 60;
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);
@@ -332,7 +332,17 @@ fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
     };
     let below = |text: &str| Line::from(quiet(&format!(" {}{text}", " ".repeat(marks::WIDTH))));
     let first = Line::from(vec![Span::raw(" "), first]);
-    vec![first, Line::raw(""), below(&machines), below("Resolved problems are in the log.")]
+    let off = match app.desktops_open() {
+        Some(_) => Vec::new(),
+        None => app.all_paused(),
+    };
+    let paused = (!off.is_empty()).then(|| {
+        let start = format!("{} {} paused: ", count(off.len(), "server"), if off.len() == 1 { "is" } else { "are" });
+        let room = w.saturating_sub(marks::WIDTH + 2 + width(&start));
+        below(&(start + &as_many_as_fit(&off, ", ", room)))
+    });
+    let lines = [first, Line::raw(""), below(&machines)].into_iter().chain(paused);
+    lines.chain([below("Resolved problems are in the log.")]).collect()
 }
 
 pub fn quiet(s: &str) -> Span<'static> {

@@ -21,12 +21,13 @@ use crate::config::{self, quoted, Found, Purpose};
 use crate::error::{Ctx, Error, ErrorKind, Result};
 use crate::future;
 use crate::listing::{Known, Past, Plan, Turn};
+use crate::paused;
 use crate::private::{self, shown};
 use crate::pull::{pull, Pulled};
 use crate::setup;
 use crate::side::Side;
 use crate::status;
-use crate::vitals::{key, ParseError, Vitals};
+use crate::vitals::{key, ParseError, Vitals, MAX_FILE};
 use crate::waits;
 
 /// Folder of vitals files on the hub.
@@ -166,6 +167,8 @@ pub enum Warning {
     /// The time limit passed before every file was copied: `missing` of the `of` this check
     /// was to copy didn't come, whatever the reason.
     Unfinished { missing: usize, of: usize },
+    /// The hub's list of paused servers didn't come, or this many of its lines don't count.
+    Paused(Option<usize>),
     /// This client's probe file could not be written or read back.
     ClockUnknown,
     /// The cache's record of this name can't be kept, because a folder is in its place.
@@ -182,6 +185,7 @@ impl Warning {
             Self::ListingCut => "listing",
             Self::Unfinished { .. } => "fetch",
             Self::ClockUnknown => "clock",
+            Self::Paused(_) => "paused",
             Self::NoTimes(_) => "times",
             Self::NoRecord { .. } => "records",
         }
@@ -204,6 +208,14 @@ impl Warning {
                 "its clock can't be read in the desktops' folder; their ages use this computer's clock".to_string()
             }
             Self::ClockUnknown => "its clock can't be read; ages use this computer's clock".to_string(),
+            Self::Paused(None) => {
+                "its list of paused servers can't be read, so none counts as paused; see `sudo stix hub paused` there"
+                    .to_string()
+            }
+            Self::Paused(Some(n)) => {
+                let (lines, count) = if *n == 1 { ("line", "counts") } else { ("lines", "count") };
+                format!("{n} {lines} of its list of paused servers no longer {count}; see `sudo stix hub paused` there")
+            }
             Self::NoTimes(name) => {
                 format!(
                     "old reports may look new: {cache}{name} in this computer's stix cache is a folder; move it away"
@@ -232,6 +244,9 @@ pub struct Fetched {
     pub hub_now: HubTime,
     /// The servers that have a file on the hub, by its listing; `None` when it wasn't read.
     pub listed: Option<BTreeSet<String>>,
+    /// The servers that are paused on the hub, and since when by the hub's clock; those of the last fetch
+    /// that worked.
+    pub paused: paused::List,
     /// What the fetch had to leave out, when it worked.
     pub warnings: Vec<Warning>,
 }
@@ -480,6 +495,16 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         Pulled::Failed(why) => (Some(why), None),
     };
     let hub_now = HubTime(clock_offset.map_or(now, |off| shift(now, off)));
+    let paused = match listed {
+        Some(_) => {
+            let (list, warning) = paused_now(incoming, &passed_over, hub_now);
+            // Only for when the hub is away.
+            let _ = keep_record(&paths.cache.join(paused::INCOMING), &paused::text(&list));
+            warnings.extend(warning);
+            list
+        }
+        None => paused::parse(&read_small(&paths.cache.join(paused::INCOMING)).unwrap_or_default()).0,
+    };
     let mut servers = load_cache(&paths.cache, hub_now)?;
     future::note(&paths.cache, &mut servers, copied.as_ref(), hub_now, now);
     if listed.is_some() {
@@ -497,7 +522,20 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
         let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
         s.left_out = not_judged && !overdue.contains(&s.name);
     }
-    Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, warnings })
+    Ok(Fetched { servers, hub_error, clock_offset, hub_now, listed, paused, warnings })
+}
+
+/// The list of paused servers that came with this fetch, without what doesn't count, and what to say about that.
+fn paused_now(incoming: &Path, plan: &Plan, hub_now: HubTime) -> (paused::List, Option<Warning>) {
+    let file = incoming.join(paused::INCOMING);
+    let size = fs::metadata(&file).map_or(0, |about| about.len());
+    let text = if size > MAX_FILE as u64 { Err(()) } else { read_small(&file).map_err(|_| ()) };
+    let (false, Ok(text)) = (plan.no_paused, text) else { return (paused::List::new(), Some(Warning::Paused(None))) };
+    let (mut list, mut wrong) = paused::parse(&text);
+    let all = list.len();
+    list.retain(|_, since| !paused::ahead(*since, clock::epoch(hub_now.0)));
+    wrong += all - list.len();
+    (list, (wrong > 0).then_some(Warning::Paused(Some(wrong))))
 }
 
 /// Where the cache keeps the good copy of the server `name`, and what it notes about it.
@@ -2060,6 +2098,7 @@ pub mod tests {
             left_out: vec!["left".into()],
             not_reached: vec!["late".into()],
             cut: false,
+            no_paused: false,
         };
         let unreadable = || {
             integrate(&inc, &d, &plan, 0).unwrap();
@@ -2075,7 +2114,13 @@ pub mod tests {
         // Listed and copied once, but it never parsed.
         drop_file(&inc, "junk", "garbage", MIN);
         let left_out = vec!["big".into(), "left".into()];
-        let plan = Plan { take: vec![listed("junk")], not_reached: vec!["late".into()], left_out, cut: false };
+        let plan = Plan {
+            take: vec![listed("junk")],
+            not_reached: vec!["late".into()],
+            left_out,
+            cut: false,
+            no_paused: false,
+        };
         integrate(&inc, &d, &plan, 0).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
         let [big, late, left] = names;

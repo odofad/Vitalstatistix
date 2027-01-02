@@ -96,6 +96,7 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let server = app.row(name);
     let desktop = app.desktops_open().and_then(|d| d.row(name));
     let silent = desktop.filter(|d| !d.is_reporting(app.now));
+    let off = app.off_since(name);
     let old = server.and_then(|s| old(app, s, desktop));
     // Old readings are quiet, marks and all, so that none looks as if it were so now.
     let shown = |lines: Vec<Line<'static>>| if old.is_some() { quieted(lines) } else { lines };
@@ -120,13 +121,25 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     }
     let listed = match app.desktops_open().filter(|_| silent.is_some()) {
         Some(page) => &page.silent,
+        None if off.is_some() => &app.silent,
         None => app.listed(),
     };
-    let mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
+    let mut mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
+    // A client that never saw it report has nothing of it in its log.
+    let of_file = match (off, vitals) {
+        (Some(_), Some(v)) => status::content_problems(name, v),
+        _ => Vec::new(),
+    };
+    let of_file = of_file.into_iter().filter(|p| mine.iter().all(|m| m.problem.identity() != p.identity()));
+    let of_file: Vec<ProblemRow> = of_file.map(|problem| ProblemRow { problem, since: None }).collect();
+    mine.extend(&of_file);
     let (title, lines) = (format!("Problems {}", mine.len()), problems(app, &mine, room(w - half)));
     right.push(match silent {
         Some(d) => (format!("Problems when last seen {}", app.local.day_time(d.heard)), quieted(lines)),
-        None => (title, lines),
+        None => match server.filter(|_| off.is_some()) {
+            Some(s) => (format!("Problems at its last report {}", app.local.day_time(s.seen)), quieted(lines)),
+            None => (title, lines),
+        },
     });
     let height = |panes: &[(String, Vec<Line>)]| panes.iter().map(|(_, l)| l.len() + 2).sum::<usize>();
     let all = height(&left).max(height(&right));
@@ -186,7 +199,10 @@ fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
 /// What to say over the readings of a server when they are from before: it is silent, its newest
 /// files can't be read, or the last check left it out.
 fn old(app: &App, s: &ServerRow, desktop: Option<&DesktopRow>) -> Option<String> {
-    let silent = desktop.map_or_else(|| app.state(s) == State::Offline, |d| !d.is_reporting(app.now));
+    let silent = desktop.map_or_else(
+        || app.state(s) == State::Offline || app.off_since(&s.name).is_some(),
+        |d| !d.is_reporting(app.now),
+    );
     let last = match &s.unreadable {
         Some(_) => "last readable report",
         None if s.left_out || silent => "last report",
@@ -205,8 +221,14 @@ fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
 fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
     let (mark, word) = app.condition(s);
     let word = vec![mark.with(word)];
+    if let Some(since) = app.off_since(&s.name) {
+        let days = app.days_paused(since).map(|n| vec![Mark::Look.with(&format!("{n} days"))]);
+        let since = vec![mark.with(&format!("paused since {}", app.local.day_time(since)))];
+        return [since].into_iter().chain(days).collect();
+    }
     if !app.is_unreadable(s) {
-        return vec![word];
+        let note = app.pause_set(&s.name).map(|t| vec![quiet(&format!("pause set {}", app.local.time(t)))]);
+        return [word].into_iter().chain(note).collect();
     }
     let day = |t| app.local.day(t);
     let arrived = s.broken.map(|t| match day(t) == day(app.now) {

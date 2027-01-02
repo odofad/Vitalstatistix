@@ -633,6 +633,129 @@ the Problems list shows only what is wrong; every server stays visible in the Se
  ! web03 has no file on the hub
 ```
 
+## Dashboard with paused servers, 120x36
+
+```text
+ stix   Servers ✖ 4 ! 9                                       laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││   media01      ✓ fresh    17:29   3 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.40  192.168.1.60               │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  16 Dec 21:48  │
+╭─ Problems 13 ────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│     KIND      SERVER   PROBLEM                         SINCE ││                                                      │
+│ ▶ ✖ OFFLINE   nas01    no vitals for 47 min            16:58 ││   ai01         ✓ fresh    17:28   4 min ago          │
+│   ✖ ZFS       store01  a ZFS pool is not healthy       16:50 ││   Address      10.8.0.55                             │
+│   ✖ SMART     store01  a drive reports a SMART failure 16:50 ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│   ✖ DISK      media01  root disk 93% full             <16:40 ││   Upgraded     14 Dec 2026                           │
+│   ! STALE     pve02    no vitals for 26 min            17:22 ││                                                      │
+│   ! UNIT      media01  jellyfin.service failed        <16:40 ││   pve02        ! stale    17:06   26 min ago         │
+│   ! MAGVAULT  store01  pool-02 drive EXAMPLE0001 fail… 17:10 ││   Address      10.8.0.14  192.168.1.51               │
+│   ! LOGINS    gw02     14 failed SSH logins in the la… 17:05 ││   Up           41d 2h    Login  admin   9 Dec 20:11  │
+│   ! FAIL2BAN  gw02     3 addresses banned              17:05 ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│   ! CLOCK     build01  clock 7 min ahead of the hub's  17:00 ││                                                      │
+│   ! CPU       build01  load 19.5 on 8 cores            17:00 ││   nas01        ✖ offline  16:45   47 min ago         │
+│   ! MEM       build01  memory 93% used                 17:00 ││   Address      10.8.0.16                             │
+│   ! GPU       ai01     GPU 91% busy                    17:00 ││   Up           —         Login  admin  15 Dec 10:00  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   backup02     ○ paused since 17 Dec 2026            │
+│                                                              ││   Address      10.8.0.18                             │
+│                                                              ││   Up           —         Login  none                 │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││ ▶ web03        ○ paused since 11 Nov 2026  ! 36 days │
+│                                                              ││   Address      —                                     │
+│                                                              ││   Up           —         Login  —                    │
+│                                                              ││   Upgraded     —                                     │
+│                                                              ││   4 more above                                       │
+│ Current problems only. Resolved ones are in the log.         ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab problems   l log   r check now   F1 all keys   q quit
+```
+
+## Server detail of a paused server, 120x36
+
+```text
+ stix   Servers > backup02                                    laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ State ──────────────────────────────────────────────────╮╭─ Logins ─────────────────────────────────────────────────╮
+│ State           ○ paused since 17 Dec 2026 02:20         ││ Last login      none                                     │
+│ Last report     17 Dec 2026 02:32   15 h ago             ││ Failed logins   0 in the last hour                       │
+│ as of its last report, 17 Dec 2026 02:32                 ││ fail2ban        — not installed                          │
+│ Hostname        backup02                                 │╰──────────────────────────────────────────────────────────╯
+│ Uptime          41d 2h                                   │╭─ Recent sudo ────────────────────────────────────────────╮
+│ Addresses       10.8.0.18                                ││ WHEN               WHO                                   │
+╰──────────────────────────────────────────────────────────╯│ 17 Dec 2026 16:11  admin                                 │
+╭─ Resources ──────────────────────────────────────────────╮│ 17 Dec 2026 16:14  admin                                 │
+│ Load            0.76   1 core                            │╰──────────────────────────────────────────────────────────╯
+│ Load %          76 %                                     │╭─ Problems at its last report 17 Dec 2026 02:32 ──────────╮
+│ Memory used     22 %                                     ││   KIND  PROBLEM                                    SINCE │
+│ Root disk       ✖ 92 %                                   ││ ✖ DISK  root disk 92% full             15 Dec 2026 06:10 │
+│ GPU             — none fitted                            ││                                                          │
+╰──────────────────────────────────────────────────────────╯│                                                          │
+╭─ Health ─────────────────────────────────────────────────╮│                                                          │
+│ ZFS             — not used                               ││                                                          │
+│ Failed units    none                                     ││                                                          │
+│ SMART           — not checked: no disk smartctl can read ││                                                          │
+│ Updates         last 14 Dec 2026   none waiting          ││                                                          │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+
+
+
+ Esc back   p ping   r check now   F1 all keys
+```
+
+## Paused servers and no problem, 120x36
+
+```text
+ stix   Servers ✓ no problems                                 laptop-1   ● hub reachable   ✓ checked 17:32   next 17:42
+
+╭─ Hub ────────────────────────────────────────────────────────╮╭─ Servers 9 ──────────────────────────────────────────╮
+│ hub01 file     ✓ fresh   1 min ago                           ││ ▶ hub01        ✓ fresh    17:31   1 min ago          │
+│ Hub problems   none                                          ││   Address      10.8.0.1                              │
+╰──────────────────────────────────────────────────────────────╯│   Up           41d 2h    Login  admin  17 Dec 09:05  │
+╭─ Problems 0 ─────────────────────────────────────────────────╮│   Upgraded     14 Dec 2026                           │
+│ ✓ Nothing needs attention                                    ││                                                      │
+│                                                              ││   gw02         ✓ fresh    2 min ago  pause set 17:05 │
+│   6 of 9 servers reported in the last 15 minutes.            ││   Address      10.8.0.20  203.0.113.7                │
+│   2 servers are paused: backup02, web03                      ││   Up           62d 9h    Login  admin  17 Dec 16:10  │
+│   Resolved problems are in the log.                          ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   store01      ✓ fresh    17:30   2 min ago          │
+│                                                              ││   Address      10.8.0.12  192.168.1.50               │
+│                                                              ││   Up           14d 3h    Login  admin  17 Dec 14:22  │
+│                                                              ││   Upgraded     14 Dec 2026   ! updates waiting       │
+│                                                              ││                                                      │
+│                                                              ││   build01      ✓ fresh    17:29   3 min ago          │
+│                                                              ││   Address      10.8.0.31                             │
+│                                                              ││   Up           5d 1h     Login  ci     17 Dec 17:02  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   media01      ✓ fresh    17:29   3 min ago          │
+│                                                              ││   Address      10.8.0.40  192.168.1.60               │
+│                                                              ││   Up           41d 2h    Login  admin  16 Dec 21:48  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││                                                      │
+│                                                              ││   ai01         ✓ fresh    17:28   4 min ago          │
+│                                                              ││   Address      10.8.0.55                             │
+│                                                              ││   Up           3d 20h    Login  admin  17 Dec 13:40  │
+│                                                              ││   Upgraded     14 Dec 2026                           │
+│                                                              ││   4 more below                                       │
+│                                                              ││                                                      │
+╰──────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────╯
+ Tab servers   l log   r check now   F1 all keys   q quit
+```
+
 ## Hub unreachable, 120x36
 
 ```text

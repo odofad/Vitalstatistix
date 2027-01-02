@@ -134,8 +134,10 @@ impl App {
         let name = self.selected()?.to_string();
         let nothing = match self.desktops_open() {
             Some(d) => d.never.contains(&name).then(|| Message::new(Mark::NotYet, format!("{name} never reported"))),
-            None => (self.no_file.contains(&name))
-                .then(|| Message::new(Mark::Look, format!("{name} has no file on the hub"))),
+            None => (self.no_file.contains(&name)).then(|| {
+                let mark = if self.off_since(&name).is_some() { Mark::NotYet } else { Mark::Look };
+                Message::new(mark, format!("{name} has no file on the hub"))
+            }),
         };
         self.message = nothing;
         self.has_file(&name).then_some(name)

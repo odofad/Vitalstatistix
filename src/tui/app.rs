@@ -11,9 +11,9 @@ use super::desktops::{DesktopRow, DesktopsPage};
 use super::look::Depth;
 use super::marks::Mark;
 use super::words;
-use crate::check::Check;
+use crate::check::{Check, Pause};
 use crate::clock::{self, Local};
-use crate::desktops::Desktops;
+use crate::desktops::{Desktops, LONG_AGO};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::Entry;
 use crate::side::Side;
@@ -150,6 +150,10 @@ pub struct App {
     pub servers: Vec<ServerRow>,
     /// The names that belong on the list but have no file: a row each, after `servers`.
     pub no_file: Vec<String>,
+    /// The servers that are paused on the hub, by name.
+    pub paused: BTreeMap<String, Pause>,
+    /// The problems that silent servers had when they last reported: not listed.
+    pub silent: Vec<ProblemRow>,
     /// The hub's reason, while it can't be reached.
     pub hub_error: Option<HubError>,
     /// When the last check ran; `None` before the first one finishes.
@@ -203,6 +207,8 @@ impl App {
             problems: Vec::new(),
             servers: Vec::new(),
             no_file: Vec::new(),
+            paused: BTreeMap::new(),
+            silent: Vec::new(),
             hub_error: None,
             checked: None,
             refreshing: false,
@@ -374,7 +380,10 @@ impl App {
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
         // As the problem goes, so goes the row, also while the hub can't be reached.
         let missing = c.problems.iter().filter(|p| p.kind == ProblemKind::Missing).map(|p| p.server.clone());
-        self.no_file = missing.filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        let paused = c.paused.iter().filter(|(_, p)| p.off).map(|(name, _)| name.clone());
+        self.no_file = missing.chain(paused).filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        self.paused = c.paused.clone();
+        self.silent = problem_rows(&c.silent, &c.since);
         self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
@@ -427,13 +436,42 @@ impl App {
     /// Whether its files arrive but can't be read, which is said in place of the state: that is no
     /// good one, however new they are. A server that is offline is that first, as in its problems.
     pub fn is_unreadable(&self, s: &ServerRow) -> bool {
-        s.unreadable.is_some() && self.state(s) != State::Offline
+        s.unreadable.is_some() && self.state(s) != State::Offline && self.off_since(&s.name).is_none()
+    }
+
+    /// Since when this server is switched off on purpose. One that still reports is not, though its pause is set
+    /// (see [`pause_set`](Self::pause_set)).
+    pub fn off_since(&self, name: &str) -> Option<i64> {
+        let pause = self.paused.get(name).filter(|_| self.desktops_open().is_none())?;
+        // Between two checks it can fall silent too; of one that was left out, only the last check knew.
+        let silent = |s: &ServerRow| !s.left_out && self.state(s) != State::Fresh;
+        let off = pause.off || self.servers.iter().any(|s| s.name == name && silent(s));
+        off.then_some(pause.since)
+    }
+
+    /// When the pause of a server that still reports was set.
+    pub fn pause_set(&self, name: &str) -> Option<i64> {
+        let pause = self.paused.get(name).filter(|_| self.desktops_open().is_none())?;
+        self.off_since(name).is_none().then_some(pause.since)
+    }
+
+    /// For how many days a server has been paused, once they are many.
+    pub fn days_paused(&self, since: i64) -> Option<u64> {
+        let secs = u64::try_from(self.now - since).unwrap_or(0);
+        (secs >= LONG_AGO.as_secs()).then_some(secs / (24 * 3600))
+    }
+
+    /// The names of the paused servers that are off, in order.
+    pub fn all_paused(&self) -> Vec<String> {
+        self.paused.keys().filter(|name| self.off_since(name).is_some()).cloned().collect()
     }
 
     /// The mark and the word for how a server is, on every screen.
     pub fn condition(&self, s: &ServerRow) -> (Mark, &'static str) {
         if self.is_unreadable(s) {
             (words::kind(ProblemKind::Unreadable), "unreadable")
+        } else if self.off_since(&s.name).is_some() {
+            (Mark::NotYet, "paused")
         } else {
             words::state(self.state(s))
         }
