@@ -133,6 +133,13 @@ fn a_reading_has_the_mark_of_its_problem() {
             long(&[("nproc", "8"), ("load", "19.5"), ("history_1_load", "18.2"), ("history_2_load", "17.9")]),
             "│ Load            ! 19.5   8 cores ",
         ),
+        (vec![("gpu_util", "not_present")], "│ GPU             — none fitted "),
+        (
+            vec![("gpu_util", "not_present"), ("gpu_card", "Intel")],
+            "│ GPU             — not checked: no supported GPU tool ",
+        ),
+        (vec![("gpu_util", "not_present"), ("gpu_card", "Intel")], " Intel "),
+        (vec![("gpu_util", "7"), ("gpu_card", "Intel")], "│ GPU             7 % "),
         (vec![("updates_available", "yes")], "   ! updates waiting "),
         (vec![("updates_available", "no")], "   none waiting "),
     ] {

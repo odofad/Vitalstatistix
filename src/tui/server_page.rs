@@ -286,7 +286,10 @@ fn resources(v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
     if v.get(key::HOME_PCT).is_some() {
         l.extend(pct("Home disk", key::HOME_PCT, Some((ProblemKind::Disk, status::HOME_DISK))));
     }
-    l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, ""))));
+    match v.get(key::GPU_CARD).filter(|_| v.get(key::GPU_UTIL) == Some(value::NOT_PRESENT)) {
+        Some(card) => l.extend(row("GPU", vec![vec![words::unread_gpu()], vec![quiet(card)]], w)),
+        None => l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, "")))),
+    }
     l
 }
 

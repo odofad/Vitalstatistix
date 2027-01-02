@@ -140,6 +140,18 @@ unknown|ssh
 ann 2026-12-17T20:19:58Z|
 ann 2026-12-17T20:19:58Z|telnet
 EOF
+# A graphics card that no tool can read: only without a use, and never empty.
+while IFS='|' read -r want use card; do
+  sed "s/^gpu_util=.*/gpu_util=$use\ngpu_card=$card/" "$base" > "$tmp/card.vitals"
+  out=$(bash "$here/check_vitals.sh" "$tmp/card.vitals") && got=good || got=bad
+  [ "$got" = "$want" ] || { echo "FAIL gpu_util=$use gpu_card=$card is $got: $out"; fail=1; }
+done <<'EOF'
+good|not_present|Intel
+good|not_present|NVIDIA GeForce RTX 3060, Intel
+bad|not_present|
+bad|unknown|Intel
+bad|12|Intel
+EOF
 # A desktop's ignored units: names, and none that counts as well.
 ignored() { sed "s/^failed_units=.*/failed_units=$1\nfailed_units_ignored=$2/" "$base" > "$tmp/units.vitals"; bash "$here/check_vitals.sh" "$tmp/units.vitals"; }
 ignored none a.service > /dev/null || { echo "FAIL ignored unit rejected"; fail=1; }

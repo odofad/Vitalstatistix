@@ -17,6 +17,7 @@
 #     gives no verdict: failing for 30 days, then maybe);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   probes_failed (the readings that were asked for and got no answer, READING:TOOL, or none);
+#   gpu_card (only with gpu_util=not_present: the graphics cards that no tool here can read, by model or maker);
 #   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe;
@@ -1046,6 +1047,26 @@ has_card() {
     { read -r vendor < "$dev/vendor" && read -r class < "$dev/class"; } 2>/dev/null || continue
     case "$class:$vendor" in 0x03*:"$1") echo yes; return ;; esac
   done
+}
+
+# The graphics cards, where there is no tool to ask for their use: a model when NVIDIA's driver names it,
+# else the maker, each once. What only gives a virtual machine or a server's console its picture, which
+# other makers' numbers stand for, is none.
+probe_gpu_card() {
+  local maker number name model file out=""
+  for maker in 0x10de:NVIDIA 0x1002:AMD 0x8086:Intel; do
+    number="${maker%%:*}" name="${maker#*:}"
+    [ -n "$(has_card "$number")" ] || continue
+    if [ "$name" = NVIDIA ]; then
+      model=$(for file in "$NVIDIA_CARDS"/*/information; do
+        sed -n 's/^Model:[[:space:]]*//p' "$file" 2>/dev/null || true
+      done | sort -u | paste -sd, | sed 's/,/, /g')
+      name="${model:-$name}"
+    fi
+    out+="${out:+, }$name"
+  done
+  out=$(one_line "$out")
+  echo "${out:0:80}"
 }
 
 # The highest use among these lines of `parse_nvidia`, `none` when no card has one to tell, or nothing: also
@@ -2581,7 +2602,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local uptime_h ips hung failed bans login current history_old history_count ring said
+  local uptime_h ips hung failed bans login current history_old history_count ring said card
 
   load_config
   case "$STIX_ROLE" in
@@ -2673,6 +2694,9 @@ main() {
     hung=$(probes_hung)
     [ -z "$hung" ] || kv probes_hung "$hung"
     [ -z "$FAILED_IGNORED" ] || kv failed_units_ignored "$FAILED_IGNORED"
+    case "$current" in
+      *$'\ngpu_util=not_present\n'*) card=$(probe_gpu_card); [ -z "$card" ] || kv gpu_card "$card" ;;
+    esac
     probe_apps
     # Not when nothing could be noted, or `none` would be made up.
     failed=""
