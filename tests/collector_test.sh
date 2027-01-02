@@ -1641,6 +1641,44 @@ echo 0x030200 > "$hang/pci/b/class"
 card() { PCI_DEVICES="$hang/pci" NVIDIA_NODE="$1" AMD_NODE="$1" "${2:-silent}" gpu; }
 check "nvidia-smi with a card" "gpu_util:nvidia-smi" "$(card "$here_is" never)"
 check "nvidia-smi, the driver isn't loaded" "" "$(card "$gone" never)"
+# Without any tool for it: the cards that are there, and none for a virtual machine's or a console's picture.
+# cards VENDOR[:DEVICE]...: the name for a machine with these, which is a container with this SIGN.
+# shellcheck disable=SC2030,SC2031  # for this machine only
+cards() {
+  local n=0 card dir
+  dir=$(mktemp -d "$hang/cards.XXXXXX")
+  for card in "$@"; do
+    mkdir "$dir/$((++n))"; echo "${card%:*}" > "$dir/$n/vendor"; echo 0x030000 > "$dir/$n/class"
+    [ "$card" = "${card%:*}" ] || echo "${card#*:}" > "$dir/$n/device"
+  done
+  CONTAINER_SIGNS=("${SIGN:-$gone}") INIT_ENV="${INIT:-$gone}"
+  PCI_DEVICES="$dir" NVIDIA_CARDS="${MODELS:-$hang/models}" probe gpu_card
+}
+check "card: Intel" Intel "$(cards 0x8086)"
+check "card: one of each, and two alike" "NVIDIA, AMD, Intel" "$(cards 0x8086 0x1002 0x10de 0x1002)"
+check "card: none" "" "$(cards)"
+check "card: no PCI" "" "$(CONTAINER_SIGNS=("$gone") INIT_ENV=$gone; PCI_DEVICES=$gone probe gpu_card)"
+for model in 0x515e 0x5969 0x5159 0x4752; do
+  check "card: an old server's console, $model" "" "$(cards "0x1002:$model")"
+done
+check "card: a console and a real one of the same maker" AMD "$(cards 0x1002:0x515e 0x1002:0x73bf)"
+check "card: the host's, in a container" "" "$(SIGN=$here_is cards 0x8086 0x10de)"
+printf 'HOME=/\0container=lxc\0' > "$hang/environ"
+check "card: the host's, by the first process" "" "$(INIT=$hang/environ cards 0x8086)"
+for vendor in 0x1af4 0x1b36 0x1234 0x1013 0x15ad 0x1a03 0x102b; do
+  check "card: only a picture, $vendor" "" "$(cards "$vendor")"
+done
+check "card: a real one in a virtual machine" AMD "$(cards 0x1af4 0x1002)"
+mkdir -p "$hang/models/0000:01:00.0" "$hang/models/0000:02:00.0" "$hang/models/0000:03:00.0"
+printf 'Model: \t\t NVIDIA RTX A2000\nIRQ:   \t\t 42\n' | tee "$hang/models/0000:01:00.0/information" > "$hang/models/0000:02:00.0/information"
+check "card: the driver names it" "NVIDIA RTX A2000, Intel" "$(cards 0x8086 0x10de)"
+printf 'Model: \t %0100d\n' 0 > "$hang/models/0000:03:00.0/information"
+check "card: a long name" 80 "$(cards 0x10de | tr -d '\n' | wc -c)"
+# A driver that never answers: a pipe that nobody writes to.
+mkdir -p "$hang/silent_models/a"; mkfifo "$hang/silent_models/a/information"
+: > "$hang/hung"
+check "card: the driver doesn't answer" "NVIDIA, Intel" "$(LIMIT=1 MODELS=$hang/silent_models quick cards 0x8086 0x10de)"
+check "card: and nothing is noted" "" "$(HUNG_FILE="$hang/hung" probes_hung)"
 stub nvidia-smi 'echo "No devices were found"; exit 6'
 check "nvidia-smi finds no device" "" "$(card "$here_is" never)"
 for text in '[N/A]' '[Not Supported]'; do

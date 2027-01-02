@@ -16,7 +16,7 @@ use super::desktops::DesktopRow;
 use super::look;
 use super::marks::{self, Mark};
 use super::view::{plain, quiet};
-use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
+use super::widgets::{columns, cut, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
 use super::words;
 use crate::clock;
 use crate::desktops;
@@ -29,6 +29,8 @@ use crate::web::{self, WebPage};
 const LABEL_W: usize = 16;
 /// The widest KIND, as on the dashboard; a longer name goes on in the next line.
 const KIND_MAX: usize = 12;
+/// As much of a graphics card's name as the collector writes; a report can hold more.
+const CARD_MAX: usize = 80;
 /// `27 Dec 2026 17:22`.
 const TIME_W: usize = 17;
 
@@ -301,7 +303,10 @@ fn resources(v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
     if v.get(key::HOME_PCT).is_some() {
         l.extend(pct("Home disk", key::HOME_PCT, Some((ProblemKind::Disk, status::HOME_DISK))));
     }
-    l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, ""))));
+    match v.get(key::GPU_CARD).filter(|_| v.get(key::GPU_UTIL) == Some(value::NOT_PRESENT)) {
+        Some(card) => l.extend(row("GPU", vec![vec![words::unread_gpu()], vec![quiet(&cut(card, CARD_MAX))]], w)),
+        None => l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, "")))),
+    }
     l
 }
 

@@ -47,6 +47,11 @@ pub fn says(key: &str, stored: Option<&str>) -> Span<'static> {
     Span::styled(words, look::text())
 }
 
+/// For a graphics card that is there and that none of the tools stix asks can read.
+pub fn unread_gpu() -> Span<'static> {
+    Mark::NoValue.with("not checked: no supported GPU tool")
+}
+
 fn banned(n: &str) -> String {
     format!("{n} {} banned", if n == "1" { "address" } else { "addresses" })
 }

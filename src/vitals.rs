@@ -22,6 +22,8 @@ pub mod key {
     pub const FAILED_UNITS: &str = "failed_units";
     pub const FAILED_LOGINS: &str = "failed_logins";
     pub const GPU_UTIL: &str = "gpu_util";
+    /// Optional, with `gpu_util=not_present`: the graphics cards that no tool there can read.
+    pub const GPU_CARD: &str = "gpu_card";
     pub const SMART: &str = "smart";
     /// Optional: `smart` is `warning` because a drive warns, and none is failing. Its words, or empty.
     pub const SMART_WARNING: &str = "smart_warning";

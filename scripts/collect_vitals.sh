@@ -17,6 +17,7 @@
 #     gives no verdict: failing for 30 days, then maybe);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   probes_failed (the readings that were asked for and got no answer, READING:TOOL, or none);
+#   gpu_card (only with gpu_util=not_present: the graphics cards that no tool here can read, by model or maker);
 #   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe;
@@ -1046,13 +1047,39 @@ probe_updates() {
   esac
 }
 
-# "yes" when a graphics card of one of these makers is there (PCI vendor numbers).
+# "yes" when a graphics card of this maker is there (its PCI number). ATI's Rage, Radeon 7000 and ES1000 are
+# none: in a server they only give its console a picture, and no tool was ever made for them.
 has_card() {
-  local dev vendor class
+  local dev vendor class model
   for dev in "$PCI_DEVICES"/*; do
     { read -r vendor < "$dev/vendor" && read -r class < "$dev/class"; } 2>/dev/null || continue
-    case "$class:$vendor" in 0x03*:"$1") echo yes; return ;; esac
+    case "$class:$vendor" in 0x03*:"$1") ;; *) continue ;; esac
+    model=""
+    { read -r model < "$dev/device"; } 2>/dev/null || true
+    case "$vendor:$model" in 0x1002:0x47*|0x1002:0x5159|0x1002:0x515e|0x1002:0x5969) continue ;; esac
+    echo yes; return
   done
+}
+
+# The graphics cards, where there is no tool to ask for their use: a model when NVIDIA's driver names it,
+# else the maker, each once. What only gives a virtual machine or a server's console its picture, which
+# other makers' numbers stand for, is none. In a container the cards are the host's: nothing about them.
+# A driver that doesn't answer leaves the maker, and isn't named as a hung tool: no reading is lost.
+probe_gpu_card() {
+  local maker number name model out=""
+  ! in_container || return 0
+  for maker in 0x10de:NVIDIA 0x1002:AMD 0x8086:Intel; do
+    number="${maker%%:*}" name="${maker#*:}"
+    [ -n "$(has_card "$number")" ] || continue
+    if [ "$name" = NVIDIA ]; then
+      model=$(guarded nvidia-driver "" "$PROBE_SECONDS" \
+        sed -n 's/^Model:[[:space:]]*//p' "$NVIDIA_CARDS"/*/information | sort -u | paste -sd, | sed 's/,/, /g') || true
+      name="${model:-$name}"
+    fi
+    out+="${out:+, }$name"
+  done
+  out=$(one_line "$out")
+  echo "${out:0:80}"
 }
 
 # The highest use among these lines of `parse_nvidia`, `none` when no card has one to tell, or nothing: also
@@ -1213,13 +1240,11 @@ home_mount() {
        }'
 }
 
-# Whether this is a container: by what its manager leaves there for programs to see, or because the host's
-# ZFS shows and its device doesn't.
+# Whether this is a container: by what its manager leaves there for programs to see.
 in_container() {
   local sign
   for sign in "${CONTAINER_SIGNS[@]}"; do [ ! -e "$sign" ] || return 0; done
-  ! grep -qz '^container=' "$INIT_ENV" 2>/dev/null || return 0
-  [ ! -e "$ZFS_NODE" ]
+  grep -qz '^container=' "$INIT_ENV" 2>/dev/null
 }
 
 # arcstats and abdstats of /proc/spl/kstat/zfs on stdin -> how many kB of ZFS' cache it can give back to
@@ -1253,7 +1278,8 @@ mem_used_pct() {
   local total avail spare=""
   total=$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO")
   avail=$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO")
-  in_container || spare=$(cat "$ARCSTATS" "$ABDSTATS" 2>/dev/null | zfs_cache_spare "$total") || true
+  # Where ZFS shows and its device doesn't, it is the host's as well.
+  in_container || [ ! -e "$ZFS_NODE" ] || spare=$(cat "$ARCSTATS" "$ABDSTATS" 2>/dev/null | zfs_cache_spare "$total") || true
   awk -v t="$total" -v a="$avail" -v z="${spare:-0}" 'BEGIN {
     used = t - a
     if (z <= used) used -= z
@@ -2636,7 +2662,7 @@ deliver_hub() {
 
 main() {
   local host ts load1 nproc load_pct mem_used_pct root_pct home_pct
-  local uptime_h ips hung failed bans login current history_old history_count ring said
+  local uptime_h ips hung failed bans login current history_old history_count ring said card
 
   load_config
   case "$STIX_ROLE" in
@@ -2726,6 +2752,9 @@ main() {
     hung=$(probes_hung)
     [ -z "$hung" ] || kv probes_hung "$hung"
     [ -z "$FAILED_IGNORED" ] || kv failed_units_ignored "$FAILED_IGNORED"
+    case "$current" in
+      *$'\ngpu_util=not_present\n'*) card=$(probe_gpu_card); [ -z "$card" ] || kv gpu_card "$card" ;;
+    esac
     probe_apps
     # Not when nothing could be noted, or `none` would be made up.
     failed=""
