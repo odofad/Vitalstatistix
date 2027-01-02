@@ -51,8 +51,8 @@ impl Schedule {
         self.late && !self.again
     }
 
-    /// How long until the next check is due; zero once it is. It is never longer than `every`, whatever
-    /// became of the clock.
+    /// How long until the next check is due; zero once it is. It is never longer than what is left
+    /// of `every` awake, and [`SLACK`], whatever became of the clock.
     pub fn left(&mut self, now: Now) -> Duration {
         let left = self.until_due(now);
         let passed = now.clock.duration_since(self.seen.clock).unwrap_or_default();
