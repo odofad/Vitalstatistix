@@ -174,7 +174,7 @@ fn filled(span: Span<'static>, w: usize) -> [Span<'static>; 2] {
 
 fn server_lines(app: &App, s: &ServerRow, mut first: Vec<Span<'static>>, widths: &Widths) -> Vec<Line<'static>> {
     let (mark, word) = app.condition(s);
-    if app.is_unreadable(s) {
+    if app.is_unreadable(s) || app.asleep_since.is_some() {
         // It needs the room of the clock time, which the age repeats.
         first.extend(filled(mark.with(word), STATE_W + TIME_W));
     } else {
@@ -196,8 +196,12 @@ fn desktop_lines(
     let reporting = d.is_reporting(app.judged_at());
     if reporting {
         let (mark, word) = app.desktop_condition(d);
-        first.extend(filled(mark.with(word), DESKTOP_STATE_W));
-        first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        if app.asleep_since.is_some() {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W + TIME_W));
+        } else {
+            first.extend(filled(mark.with(word), DESKTOP_STATE_W));
+            first.extend(filled(quiet(&app.local.time(d.heard)), TIME_W));
+        }
         first.push(quiet(&clock::ago(app.now - d.heard)));
     } else {
         let open = page.open_of(&d.report.name);

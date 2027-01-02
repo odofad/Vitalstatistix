@@ -454,7 +454,10 @@ impl App {
         if self.is_unreadable(s) {
             (words::kind(ProblemKind::Unreadable), "unreadable")
         } else {
-            words::state(self.state(s))
+            match self.state(s) {
+                State::Fresh if self.asleep_since.is_some() => (Mark::NotYet, "was fresh"),
+                state => words::state(state),
+            }
         }
     }
 
@@ -462,6 +465,7 @@ impl App {
     pub fn desktop_condition(&self, d: &DesktopRow) -> (Mark, &'static str) {
         match (d.is_reporting(self.judged_at()), &d.report.unreadable) {
             (true, Some(_)) => (words::kind(ProblemKind::Unreadable), "unreadable"),
+            (true, None) if self.asleep_since.is_some() => (Mark::NotYet, "was reporting"),
             (true, None) => (Mark::Now, "reporting"),
             (false, _) => (Mark::NotYet, "last seen"),
         }

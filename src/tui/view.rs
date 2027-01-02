@@ -307,6 +307,11 @@ fn problem_table(app: &App, focused: bool, w: usize, h: usize, below: &[String])
 
 /// What the Problems pane says without a problem, and nothing that isn't so.
 fn nothing_wrong(app: &App) -> Vec<Line<'static>> {
+    if app.asleep_since.is_some() {
+        let first = Mark::NotYet.with("There were no problems before this computer slept");
+        let then = quiet(&format!(" {}Nothing newer is known yet.", " ".repeat(marks::WIDTH)));
+        return vec![Line::from(vec![Span::raw(" "), first]), Line::raw(""), Line::from(then)];
+    }
     let minutes = FRESH_UNDER.as_secs() / 60;
     // By its age now: a check that left a server out, or none lately, says nothing about it.
     let fresh = |s: &&ServerRow| s.held.is_none() && app.state(s) == State::Fresh && !app.is_unreadable(s);

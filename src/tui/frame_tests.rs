@@ -129,6 +129,35 @@ fn the_header_says_when_it_tries_again() {
     assert!(header(&a, 120, 36).ends_with("! hub not reached   ● checking"), "{}", header(&a, 120, 36));
 }
 
+/// What is kept from before a sleep is never said as if it were so now, on neither page.
+#[test]
+fn nothing_from_before_a_sleep_looks_fresh() {
+    let mut a = super::mockups::sample_with_desktops();
+    a.desktops.as_mut().unwrap().problems.clear();
+    a.problems.clear();
+    let claims = ["fresh", "reporting", "reported in the last", "Nothing needs", "✓ no problems", "hub reachable"];
+    let (awake, slept) = (a.now, a.now + 8 * 3600);
+    for side in [Side::Servers, Side::Desktops] {
+        a.side = side;
+        (a.asleep_since, a.refreshing) = (None, false);
+        a.set_now(awake);
+        let s = screen(&a, 120, 36);
+        assert!(claims.iter().any(|c| s.contains(c)), "{s}");
+        a.asleep_since = Some(awake);
+        a.set_now(slept);
+        for (refreshing, trying) in [(true, false), (false, true), (true, true)] {
+            (a.refreshing, a.trying_again) = (refreshing, trying);
+            let s = screen(&a, 120, 36).replace("was fresh", "").replace("was reporting", "");
+            let s = s.replace("Only desktops that are reporting are listed here.", "");
+            for claim in claims {
+                assert!(!s.contains(claim), "{claim}: {s}");
+            }
+            assert!(s.contains("no problems before this computer slept"), "{s}");
+        }
+        a.trying_again = false;
+    }
+}
+
 /// The computer's name gives way first, then the name of what is open; the rest never does.
 #[test]
 fn long_names_are_cut_with_a_sign() {

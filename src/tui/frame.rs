@@ -121,6 +121,7 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
         counts.push(match page.and_then(|d| d.quiet(app.judged_at())) {
             // Nobody knows that their problems are solved.
             None if silent > 0 => Mark::NotYet.with(&format!("{silent} silent with a problem")),
+            None if app.asleep_since.is_some() => Mark::NotYet.with("had no problems"),
             None => Mark::Good.with("no problems"),
             Some(Quiet::NoneYet) => Mark::NoValue.with("none yet"),
             Some(Quiet::NoneNow) => Mark::NoValue.with("none reporting"),
@@ -136,7 +137,7 @@ fn state_of_checks(app: &App) -> Vec<Span<'static>> {
     if app.trying_again {
         let at = app.next_check.filter(|_| !app.refreshing).map(|t| format!(", trying again at {}", app.local.time(t)));
         parts.push(Mark::Look.with(&format!("hub not reached{}", at.unwrap_or_default())));
-    } else if app.waiting().is_none() && app.error.is_none() {
+    } else if app.waiting().is_none() && app.error.is_none() && app.asleep_since.is_none() {
         parts.push(match &app.hub_error {
             None => Mark::Live.with("hub reachable"),
             Some(HubError::Unreachable(_)) => Mark::Stop.with("hub unreachable"),

@@ -109,12 +109,12 @@ pub fn run_within<'a>(
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
 ) -> Result<(Check, Rest<'a>)> {
-    let check = one_try(cfg, paths, limits, waiting, copies_read, false)?;
+    let check = one_try(cfg, paths, limits, waiting, copies_read, &|| false)?;
     check.ok_or_else(|| Error::new(ErrorKind::Command, "the check ended without an answer"))
 }
 
-/// [`run_within`]. When there is `another` try after this one and the hub can't be reached, it gives
-/// `None`, and nothing of it is recorded.
+/// [`run_within`]. When there is no way to the hub and then `another` try follows, it gives `None`, and
+/// nothing of it is recorded.
 ///
 /// # Errors
 /// As [`run`].
@@ -124,14 +124,14 @@ pub fn one_try<'a>(
     limits: &'a fetch::Limits,
     waiting: &dyn Fn(bool),
     copies_read: &dyn Fn(),
-    another: bool,
+    another: &dyn Fn() -> bool,
 ) -> Result<Option<(Check, Rest<'a>)>> {
     // One check at a time: the dashboard and a cron `stix status` share the cache and log. It ends here,
     // so that another one never waits for the desktops' part of this one.
     let _lock = fetch::lock(paths, limits, waiting)?;
     let now = SystemTime::now();
     let fetched = fetch::refresh(cfg, paths, now, Ok(*limits), copies_read)?;
-    if another && matches!(fetched.hub_error, Some(fetch::HubError::Unreachable(_))) {
+    if fetched.hub_error.as_ref().is_some_and(fetch::HubError::is_no_way) && another() {
         return Ok(None);
     }
     let check = judged(cfg, paths, fetched, now)?;
@@ -561,7 +561,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let paths = Paths::under(&dir, None, None);
         let cfg = fetch::parse_config("hub=host.invalid\n").unwrap(); // Fails without touching the network.
-        let check = |another| one_try(&cfg, &paths, &fetch::LIMITS, &|_| (), &|| (), another);
+        let check = |another: bool| one_try(&cfg, &paths, &fetch::LIMITS, &|_| (), &|| (), &|| another);
         match check(true) {
             Ok(found) => assert!(found.is_none()),
             Err(e) => {
