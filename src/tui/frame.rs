@@ -23,8 +23,6 @@ use crate::side::Side;
 const GAP: &str = "   ";
 /// The computer's name is cut to this before the open page's name is touched.
 const SHORTEST_NAME: usize = 4;
-/// The most keys in the foot line.
-const MOST_KEYS: usize = 6;
 
 /// The header, the page and the foot; an empty line is under the header.
 pub fn areas(area: Rect) -> [Rect; 3] {
@@ -186,7 +184,7 @@ pub fn next(app: &App, area: Rect) -> Vec<Key> {
     }
     let scrolls = pages::max_scroll(app, area) > 0;
     match app.screen {
-        Screen::Dashboard => next_on_dashboard(app),
+        Screen::Dashboard => those_that_fit(next_on_dashboard(app), usize::from(area.width)),
         Screen::Detail => next_on_detail(app, scrolls),
         Screen::Log => next_on_log(app, scrolls),
         Screen::Help => next_on_help(scrolls),
@@ -197,6 +195,17 @@ pub fn next(app: &App, area: Rect) -> Vec<Key> {
 /// The keys of `all` whose condition holds.
 fn those_that_work(all: &[(bool, Key)]) -> Vec<Key> {
     all.iter().filter(|(works, _)| *works).map(|(_, key)| *key).collect()
+}
+
+/// The dashboard's keys in `w` columns. Ping goes first, then the last ones; checking now and the list of
+/// all keys always stay.
+fn those_that_fit(mut keys: Vec<Key>, w: usize) -> Vec<Key> {
+    while keys_line(&keys).width() > w {
+        let ping = keys.iter().position(|k| *k == PING);
+        let Some(least) = ping.or_else(|| keys.iter().rposition(|k| ![CHECK_NOW, ALL_KEYS].contains(k))) else { break };
+        keys.remove(least);
+    }
+    keys
 }
 
 const CHECK_NOW: Key = ("r", "check now");
@@ -220,19 +229,17 @@ fn next_on_dashboard(app: &App) -> Vec<Key> {
         (Pane::Problems, Side::Servers) => "servers",
         (Pane::Problems, Side::Desktops) => "desktops",
     };
-    // With a page more there is no room for the key that everybody finds.
-    let always = if app.desktops.is_some() { vec![ALL_KEYS] } else { vec![ALL_KEYS, ("q", "quit")] };
-    let mut keys = those_that_work(&[
+    those_that_work(&[
         (opens, ("Enter", "details")),
         (app.pane() == Pane::Servers && address.is_some(), PING),
         (true, ("Tab", other)),
         other_page(app),
         (true, ("l", "log")),
         (!app.refreshing, CHECK_NOW),
-    ]);
-    keys.truncate(MOST_KEYS - always.len());
-    keys.extend(always);
-    keys
+        (true, ALL_KEYS),
+        // With a page more, the key that everybody finds stays out.
+        (app.desktops.is_none(), ("q", "quit")),
+    ])
 }
 
 fn next_on_detail(app: &App, scrolls: bool) -> Vec<Key> {

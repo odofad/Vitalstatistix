@@ -1,3 +1,10 @@
+stix (0.1.7~rc1-1~resolute1) resolute; urgency=medium
+
+  * Release candidate 0.1.7-rc.1 (commit 174e277) for the experimental PPA; see
+    "Unreleased" in CHANGELOG.md.
+
+ -- Wium Dörnbrack <odofad@gmail.com>  Sat, 02 Jan 2027 02:50:47 +0200
+
 stix (0.1.6-1~resolute1) resolute; urgency=medium
 
   * New upstream release 0.1.6. New since 0.1.5, in short; CHANGELOG.md has

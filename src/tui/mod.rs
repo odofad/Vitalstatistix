@@ -5,7 +5,8 @@
 //! line of every page), `view` (the dashboard) with `servers` (its list of servers or desktops),
 //! `server_page` (one server or desktop), `pages` (Log, Help, About and the overlays), `splash` (the first
 //! screen) with `pulse` (its drawing), `run` (the
-//! terminal loop, checks and ping in background threads, the log's Clear and Export),
+//! terminal loop, checks and ping in background threads, the log's Clear and Export) with `schedule` (when
+//! the next check is due),
 //! `widgets` (helpers), `look` (the colours), `marks` (✓ and the others), `words` (what the
 //! screens say for what is stored), `tests`.
 
@@ -18,6 +19,7 @@ mod marks;
 mod pages;
 mod pulse;
 mod run;
+mod schedule;
 mod server_page;
 mod servers;
 mod splash;

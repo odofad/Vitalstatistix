@@ -108,6 +108,12 @@ PCI_DEVICES=/sys/bus/pci/devices
 NVIDIA_CARDS=/proc/driver/nvidia/gpus
 DRIVE_LINKS=/dev/disk/by-id
 UPTIME=/proc/uptime
+MEMINFO=/proc/meminfo
+ARCSTATS=/proc/spl/kstat/zfs/arcstats
+ABDSTATS=/proc/spl/kstat/zfs/abdstats
+# What systemd, Docker and Podman put into a container, and the environment of its first process.
+CONTAINER_SIGNS=(/run/systemd/container /run/host/container-manager /.dockerenv /run/.containerenv)
+INIT_ENV=/proc/1/environ
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
@@ -1225,6 +1231,54 @@ home_mount() {
          else if (dev != root && (type == "zfs" || (source ~ /^\/dev\// && type !~ /^fuse\./))) print "own"
          else print "other"
        }'
+}
+
+# Whether this is a container: by what its manager leaves there for programs to see, or because the host's
+# ZFS shows and its device doesn't.
+in_container() {
+  local sign
+  for sign in "${CONTAINER_SIGNS[@]}"; do [ ! -e "$sign" ] || return 0; done
+  ! grep -qz '^container=' "$INIT_ENV" 2>/dev/null || return 0
+  [ ! -e "$ZFS_NODE" ]
+}
+
+# arcstats and abdstats of /proc/spl/kstat/zfs on stdin -> how many kB of ZFS' cache it can give back to
+# programs, and that the kernel doesn't count as available. By ZFS' own rule (arc_evictable_memory in its
+# source) it can give back what is clean, down to the least size of the cache. What isn't clean is partly
+# among the kernel's available memory already. So are the blocks that ZFS doesn't keep in pages of their
+# own, since 2.3: by default those under 1536 bytes, and by its settings up to all of them. Those
+# are taken off whole, clean or not, in every version: rather too much memory in use than too little.
+# 0 when a number is missing, or when they are about another amount of memory than $1, in kB.
+zfs_cache_spare() {
+  awk -v total="$1" '
+    $3 !~ /^[0-9]+$/ { next }
+    $1 == "size" { size = $3; n++ }
+    $1 == "c_min" { least = $3; n++ }
+    $1 == "memory_all_bytes" { all = $3 / 1024; n++ }
+    $1 == "linear_data_size" { small = $3; n++ }
+    $1 ~ /^m[rf]u_evictable_(data|metadata)$/ { clean += $3; n++ }
+    END {
+      spare = size - least
+      if (spare > clean) spare = clean
+      spare -= small
+      same = (all > total * 0.99 && all < total * 1.01)
+      printf "%.0f", (n == 8 && same && spare > 0) ? spare / 1024 : 0
+    }'
+}
+
+# The memory in use, in percent: what programs can't get, neither free nor from a cache. A container sees
+# the cache of the whole machine, so there it isn't asked. More to give back than is in use can't be
+# right, and then it doesn't count either.
+mem_used_pct() {
+  local total avail spare=""
+  total=$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO")
+  avail=$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO")
+  in_container || spare=$(cat "$ARCSTATS" "$ABDSTATS" 2>/dev/null | zfs_cache_spare "$total") || true
+  awk -v t="$total" -v a="$avail" -v z="${spare:-0}" 'BEGIN {
+    used = t - a
+    if (z <= used) used -= z
+    printf "%.0f", (used / t) * 100
+  }'
 }
 
 # /etc/fstab on stdin -> whether a local file system for /home should be mounted from boot.
@@ -2601,7 +2655,7 @@ deliver_hub() {
 # --- main ----------------------------------------------------------------------
 
 main() {
-  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
+  local host ts load1 nproc load_pct mem_used_pct root_pct home_pct
   local uptime_h ips hung failed bans login current history_old history_count ring said card
 
   load_config
@@ -2638,9 +2692,7 @@ main() {
   load1=$(awk '{ print $1; exit }' /proc/loadavg)
   nproc=$(nproc)
   load_pct=$(awk -v l="$load1" -v n="$nproc" 'BEGIN { printf "%.0f", (l / n) * 100 }')
-  mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
-  mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
-  mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
+  mem_used_pct=$(mem_used_pct)
   root_pct=$(probe_root_pct)
   home_pct=$(probe_home_pct)
   uptime_now

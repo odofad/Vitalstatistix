@@ -3,6 +3,14 @@
 What changed in each release, for people running stix. The package's own history is in
 `debian/changelog`.
 
+## Unreleased
+
+Dashboard
+- "r check now" is always in the bottom line. With a server or a desktop selected it could be left out.
+  The width of the window decides now, not a number of keys, so the other keys that work there show too.
+- After the computer has slept past the time of a check, the dashboard checks as soon as it wakes up.
+  Before, it could show old data for a long time, with a "next" time that had passed.
+
 ## 0.1.6 — desktops, web pages, a new look, and readings that say "unknown" (December 2026)
 
 This is 0.1.6: desktops, the web pages of your servers, a new look, and readings that say "unknown"

@@ -294,6 +294,7 @@ fn sample_log() -> Vec<Entry> {
 /// One whole check, as the loop runs it.
 pub(super) fn checked(a: &mut App, c: &Check) {
     a.check_started();
+    a.next_check = Some(a.now + 600);
     a.set_check(c);
     a.refreshing = false;
 }
