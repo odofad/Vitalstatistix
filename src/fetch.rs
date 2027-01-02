@@ -511,7 +511,13 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
                     of: plan.take.len() + plan.not_reached.len(),
                 });
             }
-            overdue = integrate(incoming, &paths.cache, &plan, clock::epoch(now))?;
+            overdue = integrate(
+                incoming,
+                &paths.cache,
+                &plan,
+                clock::epoch(now),
+                clock::epoch(hub_now.map_or(now, |h| h.0)),
+            )?;
             listed = Some(plan.listed());
             copied = Some(plan.take.iter().filter(|e| e.refused.is_none()).map(|e| e.name.clone()).collect());
             if hub_now.is_none() {
@@ -546,7 +552,10 @@ pub fn take_in(pulled: Pulled, paths: &Paths, incoming: &Path, now: SystemTime) 
     for s in &mut servers {
         let not_judged = passed_over.is_passed_over(&s.name) || blocked.contains(&s.name);
         s.left_out = not_judged && !overdue.contains(&s.name);
-        let told = passed_over.arrived(&s.name, s.newest, clock::epoch(now));
+        // A file that this check took in, or tried to, has its time by now.
+        let taken = s.newest.filter(|_| copied.as_ref().is_some_and(|names| names.contains(&s.name)));
+        let listed_at = || passed_over.arrived(&s.name, s.newest, clock::epoch(now), clock::epoch(hub_now.0));
+        let told = taken.or_else(listed_at);
         s.newest = told.or(s.newest);
         s.newest_asked = listed.is_some() && (told.is_some() || !passed_over.is_passed_over(&s.name));
         // A report that came after the first hour has ended the pause, also for when the hub is away.
@@ -975,7 +984,7 @@ pub fn ssh_options(key: &Path, known_hosts: &Path) -> Vec<String> {
 ///
 /// # Errors
 /// File-system failures only.
-fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTreeSet<String>> {
+fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64, hub_now: i64) -> Result<BTreeSet<String>> {
     let bad_dir = cache.join(BAD);
     record_folder(&bad_dir)?;
     let arrived = vitals_names(incoming)?;
@@ -1005,7 +1014,7 @@ fn integrate(incoming: &Path, cache: &Path, plan: &Plan, now: i64) -> Result<BTr
                 let time = if entry.refused.is_none() && arrived.contains(name) {
                     modified(&file).ok().map(clock::epoch)
                 } else {
-                    plan.arrived(name, newest_known(cache, name), now)
+                    plan.arrived(name, newest_known(cache, name), now, hub_now)
                 };
                 let time = time.map_or(NO_TIME.to_string(), |t| t.to_string());
                 unless_blocked(&counter, write_small(&counter, &format!("{n}\n{why}\n{time}\n")))?;
@@ -1362,7 +1371,7 @@ pub mod tests {
     fn take_all(d: &Path) {
         let inc = d.join(INCOMING);
         let take = vitals_names(&inc).unwrap().iter().map(|n| listed(n)).collect();
-        integrate(&inc, d, &Plan { take, ..Plan::default() }, 0).unwrap();
+        integrate(&inc, d, &Plan { take, ..Plan::default() }, 0, 0).unwrap();
     }
 
     /// Where the client keeps its files under a new home, with the config's folder made.
@@ -1828,7 +1837,7 @@ pub mod tests {
             drop_file(&inc, name, &text, MIN);
         }
         let plan = Plan { take: vec![listed("a"), listed("b")], ..Plan::default() };
-        integrate(&inc, &cache, &plan, 0).unwrap();
+        integrate(&inc, &cache, &plan, 0, 0).unwrap();
         assert!(cache.join(IDS).join("a").is_file() && !cache.join("b.vitals").is_symlink());
         assert_eq!(fs::read_to_string(&mine).unwrap(), "precious");
         assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "precious");
@@ -2082,7 +2091,7 @@ pub mod tests {
         assert!(s[0].vitals.is_none() && s[0].unreadable.is_some() && s[0].broken_ago.is_some());
         // Refused before it was copied: stix knows nothing of when it was written.
         let refused = Entry { refused: Some("too large".into()), ..listed("b") };
-        integrate(&inc, &d, &Plan { take: vec![refused], ..Plan::default() }, 0).unwrap();
+        integrate(&inc, &d, &Plan { take: vec![refused], ..Plan::default() }, 0, 0).unwrap();
         let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
         assert_eq!((s[0].unreadable.as_deref(), s[0].broken_ago), (Some("too large"), None));
         fs::remove_dir_all(&d).unwrap();
@@ -2220,7 +2229,7 @@ pub mod tests {
             ..Plan::default()
         };
         let unreadable = || {
-            integrate(&inc, &d, &plan, 0).unwrap();
+            integrate(&inc, &d, &plan, 0, 0).unwrap();
             let s = load_cache(&d, HubTime(SystemTime::now())).unwrap();
             assert!(s.iter().all(|c| c.vitals.is_some()));
             s.into_iter().map(|c| (c.name, c.unreadable)).collect::<Vec<_>>()
@@ -2241,7 +2250,7 @@ pub mod tests {
             no_paused: false,
             ..Plan::default()
         };
-        integrate(&inc, &d, &plan, 0).unwrap();
+        integrate(&inc, &d, &plan, 0, 0).unwrap();
         let known: Vec<_> = known_servers(&d).unwrap().into_iter().map(|(n, p)| (n, p.turn, p.good)).collect();
         let [big, late, left] = names;
         assert_eq!(

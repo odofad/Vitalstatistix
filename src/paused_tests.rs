@@ -94,7 +94,7 @@ impl World {
                 Sent::Huge => ("-rw-r-----", 70_000),
                 Sent::Folder => ("drwxr-x---", 1),
             };
-            let time = if self.times { listed_time(*then) } else { "? ? ?".to_string() };
+            let time = if self.times { listed_time(*then, minute - self.hub_ahead) } else { "? ? ?".to_string() };
             listing += &format!("{mode} 1 999 988 {size} {time} /files/{name}.vitals\n");
         }
         if let Some(list) = &self.list {
@@ -133,15 +133,15 @@ impl World {
     }
 }
 
-/// As sftp writes it.
-fn listed_time(minute: i64) -> String {
+/// As sftp writes it, by the clock of the client: without the hour for what is ahead of that.
+fn listed_time(minute: i64, now: i64) -> String {
     let time = clock::utc_iso(clock::epoch(at(minute)));
     let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     format!(
         "{} {} {}",
         month[time[5..7].parse::<usize>().unwrap() - 1],
         time[8..10].trim_start_matches('0'),
-        &time[11..16]
+        if minute > now { &time[..4] } else { &time[11..16] }
     )
 }
 
@@ -289,6 +289,43 @@ fn a_client_whose_clock_is_off() {
     assert!(lines(&c).iter().all(|l| l.starts_with("CLOCK")), "{:?}", lines(&c));
 }
 
+/// This client's clock is behind, so sftp leaves out the hour of what just came: that isn't the file from before.
+#[test]
+fn a_client_whose_clock_is_behind() {
+    for (behind, what) in [(1, Sent::Huge), (2, Sent::Huge), (3, Sent::Folder), (5, Sent::Huge), (600, Sent::Huge)] {
+        let mut w = World::new("behind");
+        w.hub_ahead = behind;
+        w.reported(0, "healthy");
+        w.paused(5);
+        assert_eq!(off(&w.check(40)), [("web03", true)], "a copied file has its time");
+        for minute in (100..700).step_by(10) {
+            w.sent(minute, what.clone());
+            let c = w.check(minute + 1);
+            assert_eq!(off(&c), [], "{what:?} at {minute}, {behind} min behind");
+        }
+        // Paused anew and off: once the listing has the hour again, it is known.
+        // Hours behind, that takes as long, and until then it isn't hidden.
+        w.paused(700);
+        assert_eq!(off(&w.check(720)).is_empty(), behind > 30, "{behind} min behind");
+        assert_eq!(off(&w.check(690 + behind + 20)), [("web03", true)], "{behind} min behind");
+    }
+}
+
+/// A report that arrives between the listing and the copy has the time of the copy.
+#[test]
+fn a_report_that_is_newer_than_the_listing() {
+    let mut w = World::new("newer");
+    w.reported(0, "healthy");
+    w.paused(5);
+    w.check(40);
+    w.reported(100, "healthy");
+    let before = |mut plan: Plan| {
+        plan.times.insert("web03".into(), listed_time(0, 100));
+        plan
+    };
+    assert_eq!(off(&w.check_with(101, before)), []);
+}
+
 /// Not copied by this check, so nothing new is known: it stays as it was.
 #[test]
 fn a_paused_server_that_was_not_reached() {
@@ -427,6 +464,7 @@ fn a_pause_in_10000_checks() {
 /// Checks of made-up days against a simple model of them: a pause hides only silence, and whatever it hides or
 /// stops hiding is said.
 fn made_up_checks(n: i64, mut seed: u64) {
+    let end_of_day = |minute: i64| (START / 60 + minute).div_euclid(24 * 60) * 24 * 60 + 24 * 60 - 1 - START / 60;
     let mut random = |n: i64| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         i64::try_from((seed >> 33) % u64::try_from(n).unwrap()).unwrap()
@@ -436,6 +474,7 @@ fn made_up_checks(n: i64, mut seed: u64) {
         let mut w = World::new(&format!("model-{n}"));
         // Then the minutes of the listing and the seconds of a file say the same.
         w.second = 59;
+        w.hub_ahead = random(6);
         w.reported(0, "healthy");
         w.check(1);
         let (mut minute, mut arrived, mut pause) = (1, 0, None::<i64>);
@@ -476,14 +515,18 @@ fn made_up_checks(n: i64, mut seed: u64) {
             };
             let times = w.times;
             story.push(format!(
-                "{minute}: pause {pause:?}, {sent} from {arrived}, times {times}, away {away}, not reached {not_reached}"
+                "{minute}: pause {pause:?}, {sent} from {arrived}, times {times}, away {away}, not reached {not_reached}, behind {}",
+                w.hub_ahead
             ));
 
+            let copied = !not_reached && matches!(w.files[0].1, Sent::Text(_));
+            // Without the hour it can be as late as the end of the day.
+            let no_hour = !copied && arrived > minute - w.hub_ahead;
+            let came = if no_hour { end_of_day(arrived) } else { arrived };
             if !away && !not_reached {
-                let copied = matches!(w.files[0].1, Sent::Text(_));
-                taken = (copied || w.times).then_some(arrived);
+                taken = (copied || w.times).then_some(came);
             }
-            let known = if !away && w.times { Some(arrived) } else { taken };
+            let known = if !away && w.times { Some(came) } else { taken };
             let over = |since: i64| known.is_some_and(|t| t > since + 60);
             let list = if away { kept } else { pause }.filter(|since| !over(*since));
             kept = list;

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::clock;
 use crate::fetch::{safe_name, MAX_SERVERS, SUFFIX};
+use crate::status::FRESH_UNDER;
 use crate::vitals::{ParseError, MAX_FILE};
 
 /// Fields before the path on an `ls -ln` line: mode, links, owner, group, size, month,
@@ -160,10 +161,13 @@ impl Plan {
     /// When `name`'s file arrived at the hub, in epoch seconds, as far as the listing tells; `now` is the time
     /// here. `known` is that of the newest file that this client had, or has now: the listing leaves out the
     /// seconds, and after half a year the hours. Where they could be the same file they are, else it is the
-    /// latest time that it can be.
-    pub fn arrived(&self, name: &str, known: Option<i64>, now: i64) -> Option<i64> {
-        let (first, last) = when(self.times.get(name)?, now)?;
-        Some(known.filter(|t| (first..=last).contains(t)).unwrap_or(last))
+    /// latest time that it can be. sftp also leaves out the hours of a time ahead of the clock here: when that is
+    /// behind the hub's, `hub_now`, a file that just came has only the day, so then it isn't taken for a known one.
+    pub fn arrived(&self, name: &str, known: Option<i64>, now: i64, hub_now: i64) -> Option<i64> {
+        let time = self.times.get(name)?;
+        let (first, last) = when(time, now)?;
+        let just_came = !time.contains(':') && last >= hub_now - FRESH_UNDER.as_secs().cast_signed();
+        Some(known.filter(|t| !just_came && (first..=last).contains(t)).unwrap_or(last))
     }
 
     /// The servers that have a file on the hub, copied or not.
@@ -173,7 +177,7 @@ impl Plan {
 }
 
 /// The first and the last second that a time in a listing can mean. sftp writes `Dec 27 00:58` for a time within
-/// half a year of `now`, else `Dec 27  2025`; in UTC, as `crate::cmd` asks of it.
+/// half a year before `now`, else `Dec 27  2025`; in UTC, as `crate::cmd` asks of it.
 fn when(time: &str, now: i64) -> Option<(i64, i64)> {
     let f: Vec<&str> = time.split(' ').collect();
     let &[month, day, rest] = f.as_slice() else { return None };
@@ -357,9 +361,34 @@ mod tests {
         let p = plan(&listing);
         let (first, last) = (at("2026-12-27T00:58:00Z"), at("2026-12-27T00:58:59Z"));
         for (known, want) in [(None, last), (Some(first + 7), first + 7), (Some(first - 1), last), (Some(now), last)] {
-            assert_eq!(p.arrived("big", known, now), Some(want), "{known:?}");
+            assert_eq!(p.arrived("big", known, now, now), Some(want), "{known:?}");
         }
-        assert_eq!((p.arrived("dir", None, now), p.arrived("other", None, now)), (Some(last), None));
+        assert_eq!((p.arrived("dir", None, now, now), p.arrived("other", None, now, now)), (Some(last), None));
+    }
+
+    /// What sftp printed in UTC at 05:34, of files that came three minutes later, then, and eleven months before.
+    /// It leaves out the hour of what is ahead of the clock here.
+    #[test]
+    fn a_time_without_an_hour() {
+        let listing = "sftp> ls -ln /files\n\
+            -rw-r--r--    ? 999      988         70000 Jan  2  2027 /files/ahead.vitals\n\
+            drwxr-xr-x    ? 999      988          4096 Jan  2  2027 /files/dir.vitals\n\
+            -rw-r--r--    ? 999      988           900 Jan  2 05:34 /files/now.vitals\n\
+            -rw-r--r--    ? 999      988           900 Feb  3  2026 /files/old.vitals\n";
+        let at = |t: &str| clock::parse_utc_iso(t).unwrap();
+        let (p, now, hub) = (plan(listing), at("2027-01-02T05:34:16Z"), at("2027-01-02T05:37:30Z"));
+        let (end, morning, old) = (at("2027-01-02T23:59:59Z"), at("2027-01-02T01:00:00Z"), at("2026-02-03T04:05:00Z"));
+        for name in ["ahead", "dir"] {
+            for known in [None, Some(morning), Some(end)] {
+                assert_eq!(p.arrived(name, known, now, hub), Some(end), "{name}: not the one of {known:?}");
+            }
+        }
+        assert_eq!(p.arrived("now", Some(morning), now, hub), Some(at("2027-01-02T05:34:59Z")));
+        assert_eq!(p.arrived("old", Some(old), now, hub), Some(old));
+        // The day before is over for longer than a server is fresh.
+        let (now, hub) = (at("2027-01-02T20:00:00Z"), at("2027-01-03T00:14:00Z"));
+        assert_eq!(p.arrived("ahead", Some(morning), now, hub), Some(end));
+        assert_eq!(p.arrived("ahead", Some(morning), now, hub + 120), Some(morning));
     }
 
     #[test]
