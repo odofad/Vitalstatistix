@@ -10,7 +10,7 @@ use std::sync::Arc;
 use super::desktops::{DesktopRow, DesktopsPage};
 use super::look::Depth;
 use super::marks::Mark;
-use super::{words, REFRESH};
+use super::words;
 use crate::check::Check;
 use crate::clock::{self, Local};
 use crate::desktops::Desktops;
@@ -157,7 +157,7 @@ pub struct App {
     pub refreshing: bool,
     /// When a check last reached the hub.
     pub reached: Option<i64>,
-    /// When the next check starts by itself.
+    /// When the next check starts by itself; the run loop sets it every frame.
     pub next_check: Option<i64>,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
@@ -361,7 +361,6 @@ impl App {
     pub fn check_started(&mut self) {
         self.refreshing = true;
         self.waits_for_other = Arc::default();
-        self.next_check = i64::try_from(REFRESH.as_secs()).ok().map(|every| self.now + every);
         self.message = self.message.take().filter(|m| !m.about_check);
     }
 

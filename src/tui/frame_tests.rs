@@ -100,6 +100,7 @@ fn the_header_claims_nothing_that_no_check_found() {
     assert_eq!(checks(&a), "● waiting for another stix");
     a.refreshing = false;
     a.error = Some("could not check: disk full".into());
+    a.next_check = Some(a.now + 600);
     assert_eq!(checks(&a), "✖ check failed   next 17:42");
     checked(&mut a, &unreachable());
     assert_eq!(checks(&a), "✖ hub unreachable   next 17:42");
