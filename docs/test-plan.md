@@ -154,7 +154,7 @@ The mockups in `docs/mockups/stix.md` are drawn by the code with placeholder ser
 | ID | Test | Pass when |
 |---|---|---|
 | P5-01 | Rust checks | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (the `mockups` test included) and `tests/third-party.sh` pass |
-| P5-02 | Version and About | `stix --version` prints `stix <version> (<commit>)` with the version in `Cargo.toml` and the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt` |
+| P5-02 | Version and About | `stix --version` prints `stix <version> (<commit>)` with the version in `Cargo.toml` and the checkout's short commit; `stix about` shows the logo, the licence and every crate of `share/third-party.txt`; the dashboard's About (F1, then `a`) shows the same logo above its text |
 | P5-03 | Dashboard at 150×42 | against the live hub: the top line has `Servers ✓ no problems`, `{CLIENT_HOST}`, `● hub reachable`, `✓ checked HH:MM` and `next HH:MM`; the Hub box `{HUB_HOST} file` with `✓ fresh` and its age, and `Hub problems   none`; `Problems 0` with `✓ Nothing needs attention` and `All 3 servers reported in the last 15 minutes.`; `Servers 3` with the three testbed servers freshest first, each `✓ fresh`; the bottom line only keys: `Tab servers   l log   r check now   F1 all keys   q quit`; the layout as the mockup (titles, borders, columns), every date like `27 Dec 2026` |
 | P5-04 | 120×36 and too small | 120×36 draws the same panes; 119×36 shows only `The terminal is 119×36; stix needs at least 120×36. Make the window larger, or press q to quit.`, where `l` does nothing and `q` quits |
 | P5-05 | A problem and its detail | a failed unit on `{SERVER1}`, then `r`: under Problems a line `! UNIT  {SERVER1_HOST}  stix-fail.service failed`, with `HH:MM` or `<HH:MM` under SINCE, and `! 1` in the top line; Enter on it opens a page with `Servers > {SERVER1_HOST}` in the top line, `Failed units    ! stix-fail.service` under Health, and `Problems 1` with the same problem; Esc returns |
@@ -371,6 +371,7 @@ Desktops (`vitals-desktops`, `setup desktop`, `stix status --desktops` and the d
 | DK-30 | The same with a listed drive that gives no verdict (`{SERVER1}`, `{CLIENT}`) | red with `smart_unsure=failing`; after 30 days yellow `a listed drive may be failing`; the command ends it and names the drive |
 | DK-31 | A full state folder with a tool that gives no answer (`{SERVER1}`) | one line, `disk full`; the drive notes stay whole (the round number and `ask` may change); what `--forget-drives` says is true: it forgot, or `nothing was forgotten`, and a second run bears that out; on a small file system that is removed afterwards |
 | DK-32 | A state folder that can't be written to (`{SERVER1}`) | one line naming the folder and `Read-only file system`, exit 1; on a read-only `tmpfs` over the folder, unmounted afterwards |
+| DK-33 | The long run over made-up drive histories (on the build machine) | `bash tests/collector_test.sh --drives`: at most 17 misses and 40,050 false alarms (the accepted limit in `docs/PLAN.md`), about 15 minutes |
 
 **Not covered by a step:** a login at a desktop's login screen (no VM has a screen), real drives that warn, fail or vanish and a real graphics card or ZFS pool (the DK tests use stand-ins), and swapped or renamed failing drives (the collector tests make up such histories).
 
@@ -387,6 +388,21 @@ Before each release the testbed installs the nightly's build from the archive's 
 | ID | Test | Pass when |
 |---|---|---|
 | P6-01 | The stable package itself (`{SERVER1}` on 26.04, `{INTERIM}` on 26.10) | installed from the archive's stable component as an upgrade from the previous stable version, which asks nothing and keeps the settings; `stix about` shows the release's version; one collector run ends with exit 0 and prints nothing; `stix status` lists the server count as before, exit 0 or 1. A failure goes to the owner at once, because real machines can already see the package |
+
+## Paused servers (0.1.7)
+
+Hub, clients and `{SERVER1}` on the version under test. "Stop its reports" is moving `/etc/cron.d/stix`
+on `{SERVER1}` aside, and starting them is putting it back: do that before ending, and `resume` what is
+still paused. A pause ends by a report only when an hour has passed since it was set.
+
+| ID | Test | Pass when |
+|---|---|---|
+| PA-01 | Set and list (`{HUB}`) | `sudo stix hub pause {SERVER1_HOST}`, then `hub paused` lists it; `stat -c '%U:%G %a' /var/server-status/paused` is `root:vitals 640`, also after `setup hub` |
+| PA-02 | No key can change the list (`{HUB}`, `{CLIENT}`) | over `sftp` with a server's and a client's key: writing, removing and renaming `/paused` fail and it is unchanged; the desktops' account can't see it |
+| PA-03 | Refusals (`{HUB}`) | the hub's own name and a desktop's are refused; an unknown name is taken with a warning, and `hub forget` of it ends that pause |
+| PA-04 | Paused, then silent (`{SERVER1}`, `{CLIENT}`) | paused: its row says `pause set`; reports stopped for over 35 minutes: `paused since`, no OFFLINE or STALE, `stix status` says `no problems (2 servers), 1 paused` and then `paused: {SERVER1_HOST} (since …)`, and the log has one PAUSED line |
+| PA-05 | It reports again (`{SERVER1}`, `{HUB}`, `{CLIENT}`) | more than an hour after the pause: fresh, `resolved` PAUSED in the log, and `hub paused` says `No server is paused.` |
+| PA-06 | Resumed while silent (`{SERVER1}`, `{HUB}`, `{CLIENT}`) | at the next check OFFLINE is back |
 
 ## Rules
 
