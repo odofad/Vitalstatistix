@@ -3,6 +3,44 @@
 What changed in each release, for people running stix. The package's own history is in
 `debian/changelog`.
 
+## Unreleased
+
+Servers that are switched off on purpose
+Update the hub for the commands, and the computers you watch from to see it.
+- New: on the hub, `sudo stix hub pause NAME` says that a server is switched off on purpose, `sudo stix
+  hub resume NAME` ends that, and `sudo stix hub paused` lists all. Set it first, then shut the server
+  down within the hour: a report after that hour ends the pause by itself.
+- A paused server shows "paused" and since when, and not STALE, OFFLINE or MISSING, with the problems it
+  had at its last report on its page. `stix status` counts it apart. The problem log gets a PAUSED line.
+- `stix hub forget` ends a pause too.
+- An older stix on a client still shows OFFLINE. Going back to an older version on the hub and running
+  `sudo stix setup hub` there deletes the list of paused servers.
+
+Watching
+These need the new version on the server.
+- A server with ZFS shows a lower memory use than before, and no longer a false MEM warning: the cache
+  that ZFS can give back isn't counted as in use.
+- A graphics card that stix has no tool to read isn't called "none fitted" any more: the server's page
+  says "not checked: no supported GPU tool", with the card's maker or model. Update the computer you
+  watch from too.
+- A failing drive that was replaced, then plugged in again while still failing, starts failing anew:
+  when it is taken out again, only a drive that comes after that counts as its replacement. Before, the
+  server could show as healthy although that drive was never replaced.
+
+Problems
+- When a report's name on the hub is a folder, UNREADABLE says so and to move it away there, and OFFLINE
+  keeps saying it. Update the computer you watch from to see these words.
+
+Dashboard
+- "r check now" is always in the bottom line. With a server or a desktop selected it could be left out.
+  The width of the window decides now, not a number of keys, so the other keys that work there show too.
+- After the computer has slept past the time of a check, the dashboard checks as soon as it wakes up.
+  Before, it could show old data for a long time, with a "next" time that had passed.
+- When that check can't reach the hub, as before the network is up, the screen stays as it was and stix
+  tries once more a minute later; r checks at once. The failure is shown and logged only if that try
+  fails too.
+- The About page (F1, then a) has the logo again.
+
 ## 0.1.6 — desktops, web pages, a new look, and readings that say "unknown" (December 2026)
 
 This is 0.1.6: desktops, the web pages of your servers, a new look, and readings that say "unknown"

@@ -48,6 +48,8 @@ pub(super) fn cached(name: &str, v: Vitals, age_min: u64) -> Cached {
         future: None,
         unreadable: None,
         broken_ago: None,
+        newest: None,
+        newest_asked: false,
         duplicate: None,
         left_out: false,
     }
@@ -101,12 +103,15 @@ fn testbed(hub_error: Option<&str>) -> Check {
         clock_offset: Some(0),
         hub_now: HubTime(UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap())),
         listed: None,
+        paused: crate::paused::List::new(),
         warnings: Vec::new(),
     };
     Check {
         fetched,
         problems,
         since,
+        silent: Vec::new(),
+        paused: BTreeMap::new(),
         at: UNIX_EPOCH + Duration::from_secs(u64::try_from(NOW).unwrap()),
         log_error: None,
     }
@@ -345,8 +350,9 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
 }
 
 #[test]
-fn about_is_one_centred_block() {
-    let text = crate::about::short();
+fn about_is_the_logo_and_the_text_as_one_centred_block() {
+    let logo = crate::about::LOGO.map(str::to_string);
+    let text: Vec<String> = logo.into_iter().chain([String::new()]).chain(crate::about::short()).collect();
     let block = text.iter().map(|l| ratatui::text::Line::raw(l.as_str()).width()).max().unwrap();
     for (w, h) in [(120, 36), (150, 42)] {
         let mut a = app(&testbed(None));

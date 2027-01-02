@@ -138,6 +138,16 @@ for up in 99999999999999999999.00 text ''; do
   output=$(said bash -c '. "$1"; UPTIME="$2"; main' _ "$here/../scripts/collect_vitals.sh" "$T/uptime")
   check "uptime '$up': a report, and nothing said" "OK $file, uptime=unknown, " "$(bash "$here/check_vitals.sh" "$file"), $(grep '^uptime=' "$file"), $output"
 done
+# A graphics card and no tool that reads it: the report names it, and is as good as any.
+if [ -z "$(type -P nvidia-smi rocm-smi)" ]; then
+  mkdir -p "$T/pci/a"; echo 0x8086 > "$T/pci/a/vendor"; echo 0x030000 > "$T/pci/a/class"
+  for pci in "$T/pci" "$T/no_pci"; do
+    # shellcheck disable=SC2016  # expanded by the inner shell
+    output=$(said bash -c '. "$1"; PCI_DEVICES="$2" CONTAINER_SIGNS=() INIT_ENV=/dev/null; main' _ "$here/../scripts/collect_vitals.sh" "$pci")
+    want=$'gpu_util=not_present\ngpu_card=Intel'; [ "$pci" = "$T/pci" ] || want="gpu_util=not_present"
+    check "graphics card, ${pci##*/}" "OK $file, $want, " "$(bash "$here/check_vitals.sh" "$file"), $(grep '^gpu_' "$file"), $output"
+  done
+fi
 # Ctrl-C while a tool hangs: the tool goes too, and the lock is free. `sudo` hangs in the
 # second journalctl.
 # there PID: that process or one in its group. What the search for web pages starts beside its tools

@@ -149,7 +149,7 @@ only finding I'd call a release blocker.
   `scripts/collect_vitals.sh:491-501` (hub) and `:474-489` (node delivery).
 - **What is wrong:** all nodes share one `vitals` account and one flat folder, so any node key can
   overwrite, delete, read or symlink **any** server's `*.vitals` (verified: I wrote
-  `sillyserver2.vitals`, read `/etc/passwd` out, and created `evil.vitals -> /etc/passwd`). This is the
+  `{SERVER2_HOST}.vitals`, read `/etc/passwd` out, and created `evil.vitals -> /etc/passwd`). This is the
   documented, accepted D2/"accepted risks" trade-off — a compromised node can mark a broken host
   healthy or hide a host — so I am not re-raising it as new. Two things, though, are worth flagging as
   consequences the docs understate:

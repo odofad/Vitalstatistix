@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::clock::{self, Local};
+use crate::listing::A_FOLDER;
 use crate::vitals::Vitals;
 
 mod held;
@@ -116,12 +117,12 @@ pub fn judge(hub: HubView<'_>, servers: &[ServerView<'_>]) -> Vec<Problem> {
         }
         match state(s.age, s.future) {
             State::Offline => {
-                out.push(Problem::new(
-                    ProblemKind::Offline,
-                    s.name,
-                    "",
-                    format!("no vitals for {}", clock::span(minutes)),
-                ));
+                let mut detail = format!("no vitals for {}", clock::span(minutes));
+                // Nothing that is done on the server helps then.
+                if s.unreadable == Some(A_FOLDER) {
+                    detail.push_str("; on the hub its name is a folder, move it away there");
+                }
+                out.push(Problem::new(ProblemKind::Offline, s.name, "", detail));
                 continue;
             }
             State::Stale if s.future.is_none() => {
@@ -184,18 +185,19 @@ pub fn still_open(servers: &[ServerView<'_>], raised: &[Problem], open: &[Proble
 
 /// Whether a problem of a server is one that its OFFLINE line stands for. Not CLOCK about a client, which can
 /// have a server's name. STALE is over: the server went on to be offline.
-fn offline_hides(p: &Problem) -> bool {
-    use ProblemKind::{Clock, Hub, Missing, Offline, Stale};
-    !matches!(p.kind, Hub | Offline | Missing | Stale) && (p.kind != Clock || p.subject.is_empty())
+pub fn offline_hides(p: &Problem) -> bool {
+    use ProblemKind::{Clock, Hub, Missing, Offline, Paused, Stale};
+    !matches!(p.kind, Hub | Offline | Missing | Stale | Paused) && (p.kind != Clock || p.subject.is_empty())
 }
 
 /// The problems that the log has open, in those that were listed and those of offline servers that weren't.
 /// `ahead` tells whether a server's file is one from the future: that is said beside OFFLINE too.
 pub fn as_last_listed(open: Vec<Problem>, ahead: impl Fn(&str) -> bool) -> StillOpen {
     let offline: BTreeSet<String> =
-        open.iter().filter(|p| p.kind == ProblemKind::Offline).map(|p| p.server.clone()).collect();
+        open.iter().filter(|p| p.kind == ProblemKind::Offline || p.kind.is_note()).map(|p| p.server.clone()).collect();
     let (silent, listed) = open.into_iter().partition(|p| {
-        offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
+        p.kind.is_note()
+            || offline.contains(&p.server) && offline_hides(p) && !(p.kind == ProblemKind::Clock && ahead(&p.server))
     });
     StillOpen { listed, silent }
 }
@@ -250,6 +252,39 @@ pub fn report(problems: &[Problem], machines: Option<&str>, local: Local, now: i
             format!("{lines}{} ({counted})\n", count(problems.len(), "problem"))
         }
         None => lines,
+    }
+}
+
+/// [`report`] about the servers: `listed` are the names with a file on the hub, and `paused` those that are switched
+/// off, which are counted apart.
+pub fn report_servers(
+    problems: &[Problem],
+    listed: Option<&BTreeSet<String>>,
+    paused: &[(&str, i64)],
+    local: Local,
+    now: i64,
+) -> String {
+    let off = |name: &String| paused.iter().any(|(p, _)| p == name);
+    let on = listed.map(|names| names.iter().filter(|n| !off(n)).count());
+    if on == Some(0) && problems.is_empty() && !paused.is_empty() {
+        return format!("no servers reporting, {} paused\n{}", paused.len(), paused_line(paused, local));
+    }
+    let counted = on.map(|n| count(n, "server"));
+    let mut text = report(problems, counted.as_deref(), local, now);
+    if counted.is_some() && !paused.is_empty() {
+        text.truncate(text.trim_end().len());
+        text += &format!(", {} paused\n", paused.len());
+    }
+    text + &paused_line(paused, local)
+}
+
+/// The line of `stix status` about the servers that are switched off on purpose, each with when it was paused.
+fn paused_line(paused: &[(&str, i64)], local: Local) -> String {
+    let names: Vec<String> = paused.iter().map(|(name, t)| format!("{name} (since {})", local.day(*t))).collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!("paused: {}\n", names.join(", "))
     }
 }
 
@@ -340,6 +375,12 @@ mod tests {
         let p = judge(HUB, &[offline]);
         assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
         assert_eq!(p[0].detail, "no vitals for 47 min");
+        let broken = ServerView { age: 47 * MIN, unreadable: Some("bad"), ..fresh("a", &v) };
+        assert_eq!(judge(HUB, &[broken])[0].detail, "no vitals for 47 min");
+        let folder = ServerView { age: 47 * MIN, unreadable: Some(A_FOLDER), ..fresh("a", &v) };
+        let p = judge(HUB, &[folder]);
+        assert_eq!(kinds(&p), vec![ProblemKind::Offline]);
+        assert_eq!(p[0].detail, "no vitals for 47 min; on the hub its name is a folder, move it away there");
     }
 
     #[test]
@@ -655,6 +696,22 @@ mod tests {
         for (n, want) in [(0, "0 servers"), (1, "1 server"), (2, "2 servers")] {
             assert_eq!(report(&[], Some(&count(n, "server")), UTC, 0), format!("no problems ({want})\n"));
         }
+        // Those that are paused are counted apart, with a file on the hub or without.
+        let listed: BTreeSet<String> = ["a", "b", "c"].map(String::from).into();
+        let off = [("b", 0), ("new", 86_400)];
+        let paused = "paused: b (since 1 Jan 1970), new (since 2 Jan 1970)\n";
+        let says = |p: &[Problem], listed| report_servers(p, listed, &off, UTC, 0);
+        assert_eq!(says(&[], Some(&listed)), format!("no problems (2 servers), 2 paused\n{paused}"));
+        let one = says(std::slice::from_ref(&unit), Some(&listed));
+        assert!(one.ends_with(&format!("\n1 problem (2 servers), 2 paused\n{paused}")), "{one}");
+        let away = says(std::slice::from_ref(&unit), None);
+        assert!(!away.contains("servers)") && away.ends_with(paused), "the hub away: {away}");
+        assert_eq!(report_servers(&[], Some(&listed), &[], UTC, 0), "no problems (3 servers)\n");
+        let all = [("a", 0), ("b", 0), ("c", 0)];
+        let said = report_servers(&[], Some(&listed), &all, UTC, 0);
+        assert!(said.starts_with("no servers reporting, 3 paused\npaused: a (since "), "{said}");
+        let said = report_servers(std::slice::from_ref(&unit), Some(&listed), &all, UTC, 0);
+        assert!(said.contains("\n1 problem (0 servers), 3 paused\n"), "{said}");
         // 14:20 on a day, and the same time on the next.
         let since = |or_earlier| Some(crate::since::Since { at: 1_797_603_600, or_earlier });
         let says = |unknown, now| report(&[Problem { unknown, ..unit.clone() }], None, UTC, now);

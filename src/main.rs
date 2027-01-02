@@ -13,6 +13,9 @@ mod error;
 mod fetch;
 mod future;
 mod listing;
+mod paused;
+#[cfg(test)]
+mod paused_tests;
 mod private;
 mod problemlog;
 mod pull;
@@ -51,6 +54,10 @@ usage:
   sudo stix hub forget <name>            on the hub: remove the file and key of a retired server
                                          or desktop (--server or --desktop when both have
                                          the name)
+  sudo stix hub pause <name>             on the hub: a server is switched off on purpose, until
+                                         it reports again; set it first, then shut it down
+  sudo stix hub resume <name>            on the hub: end that now
+  sudo stix hub paused                   on the hub: the servers that are paused
   stix about                             version, licence and third-party software
   stix --version | --help
 
@@ -119,12 +126,17 @@ fn run(args: &[String]) -> Result<()> {
         ["setup", "client", ..] => setup::join(setup::Role::Client, &setup::parse_join_opts(&args[2..])?),
         ["hub", "add-key", ..] => setup::hub_add_key(&args[2..]),
         ["hub", "forget", ..] => setup::hub_forget(&args[2..]),
+        ["hub", "pause", ..] => setup::hub_pause(&args[2..]),
+        ["hub", "resume", ..] => setup::hub_resume(&args[2..]),
+        ["hub", "paused"] => setup::hub_paused(),
         ["web", ..] => Err(Error::new(ErrorKind::Usage, "web takes one name, of a server or a desktop, or nothing")),
         ["setup", ..] => Err(Error::new(
             ErrorKind::Usage,
             "setup needs a role: setup hub, setup node, setup desktop or setup client",
         )),
-        ["hub", ..] => Err(Error::new(ErrorKind::Usage, "hub needs a command: hub add-key or hub forget")),
+        ["hub", ..] => {
+            Err(Error::new(ErrorKind::Usage, "hub needs a command: add-key, forget, pause, resume or paused"))
+        }
         _ => Err(Error::new(ErrorKind::Usage, format!("unknown command: {}", args.join(" ")))),
     }
 }
@@ -144,8 +156,9 @@ fn status(side: Side) -> Result<ExitCode> {
         let (check, rest) = check::run(cfg, paths)?;
         let (local, now) = (clock::Local { offset: clock::local_offset() }, clock::epoch(check.at));
         if side == Side::Servers {
-            let counted = check.fetched.listed.map(|names| status::count(names.len(), "server"));
-            cmd::out(&status::report(&check.problems, counted.as_deref(), local, now))?;
+            let off = check.paused.iter().filter(|(_, p)| p.off).map(|(name, p)| (name.as_str(), p.since));
+            let (off, listed) = (off.collect::<Vec<_>>(), check.fetched.listed.as_ref());
+            cmd::out(&status::report_servers(&check.problems, listed, &off, local, now))?;
             // Without a log the desktops' part has nothing to do here.
             if check.log_error.is_none() {
                 let _ = rest.desktops();

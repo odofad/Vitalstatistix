@@ -74,8 +74,11 @@ resolution.
 `/etc/default/stix`, or a client (a user with `~/.config/stix/config`). A machine can be a
 client beside one of the others.
 
-**Schema** — the vitals file's format version (`schema=1`). Adding an optional key keeps it;
-removing a key or changing what a value means bumps it.
+**Paused** — a server that an admin said on the hub is switched off on purpose (`stix hub pause`). It
+is no problem, and takes the place of STALE, OFFLINE and MISSING.
+
+**Schema** — the vitals file's format version (`schema=1`). It changes when an older client
+would misread a file, not when the same thing is measured more correctly.
 
 **Skew** — a server's clock minus the hub's, from the file's `timestamp` against its arrival.
 More than 5 minutes is CLOCK.

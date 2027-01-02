@@ -14,7 +14,7 @@ use super::look::Depth;
 use super::pulse::Art;
 use super::splash_tests::{self, asking};
 use super::tests::{cached, key, screen, vitals};
-use crate::check::Check;
+use crate::check::{Check, Pause};
 use crate::clock::{HubTime, Local};
 use crate::desktops::{self, Desktop, Desktops, Seen};
 use crate::fetch::{Cached, Fetched, HubError};
@@ -154,10 +154,66 @@ pub(super) fn sample() -> Check {
             ((k, s.to_string(), sub.to_string()), appeared(k, s))
         })
         .collect();
-    let listed = Some(listed);
-    let (offset, hub_now) = (Some(0), HubTime(now()));
-    let fetched = Fetched { servers, hub_error: None, clock_offset: offset, hub_now, listed, warnings: Vec::new() };
-    Check { fetched, problems, since, at: now(), log_error: None }
+    let fetched = all_fetched(servers, listed);
+    Check { fetched, problems, since, silent: Vec::new(), paused: BTreeMap::new(), at: now(), log_error: None }
+}
+
+/// A fetch that went well, now.
+fn all_fetched(servers: Vec<Cached>, listed: BTreeSet<String>) -> Fetched {
+    Fetched {
+        servers,
+        hub_error: None,
+        clock_offset: Some(0),
+        hub_now: HubTime(now()),
+        listed: Some(listed),
+        paused: crate::paused::List::new(),
+        warnings: Vec::new(),
+    }
+}
+
+/// The same with three of them paused: one is off and had a problem, one was never heard from, and one still
+/// has to be shut down. `calm` leaves out every problem.
+pub(super) fn sample_paused(calm: bool) -> Check {
+    let mut c = sample();
+    let heard = crate::clock::epoch(now()) - 2 * 60;
+    let pause = |t: &str, off: bool| Pause {
+        since: crate::clock::parse_utc_iso(t).unwrap(),
+        off,
+        heard: (!off).then_some(heard),
+    };
+    c.paused = BTreeMap::from([
+        ("backup02".into(), pause("2026-12-17T00:20:00Z", true)),
+        ("gw02".into(), pause("2026-12-17T15:05:00Z", false)),
+        ("web03".into(), pause("2026-11-11T08:00:00Z", true)),
+    ]);
+    let full = server("backup02", 15 * 60, "10.8.0.18", "none", &[("root_pct", "92")]);
+    c.fetched.servers.iter_mut().filter(|s| s.name == "backup02").for_each(|s| *s = full.clone());
+    let off = |p: &status::Problem| ["backup02", "web03"].contains(&p.server.as_str());
+    c.problems.retain(|p| !calm && !off(p));
+    c.silent = vec![status::Problem::new(ProblemKind::Disk, "backup02", "", "root disk 92% full")];
+    let since = Since::parse("2026-12-15T04:10:00Z").unwrap();
+    c.since.insert((ProblemKind::Disk, "backup02".into(), String::new()), since);
+    c
+}
+
+/// Every server there is, switched off: one of them had a problem.
+pub(super) fn sample_all_paused() -> Check {
+    let mut c = sample_paused(true);
+    c.fetched.servers.retain(|s| ["backup02", "gw02"].contains(&s.name.as_str()));
+    c.paused.retain(|name, pause| {
+        (pause.off, pause.heard) = (true, None);
+        name != "web03"
+    });
+    c
+}
+
+/// The same without a problem, also none at a last report.
+pub(super) fn sample_paused_well() -> Check {
+    let mut c = sample_paused(true);
+    c.silent.clear();
+    let well = server("backup02", 15 * 60, "10.8.0.18", "none", &[]);
+    c.fetched.servers.iter_mut().filter(|s| s.name == "backup02").for_each(|s| *s = well.clone());
+    c
 }
 
 /// When each server's problems appeared.
@@ -258,9 +314,8 @@ pub(super) fn sample_desktops() -> Desktops {
         ((k, s.to_string(), sub.to_string()), Since::parse(at(k)).unwrap())
     });
     let since = since.collect();
-    let listed = Some(servers.iter().map(|c| c.name.clone()).collect());
-    let hub_now = HubTime(now());
-    let fetched = Fetched { servers, hub_error: None, clock_offset: Some(0), hub_now, listed, warnings: Vec::new() };
+    let listed = servers.iter().map(|c| c.name.clone()).collect();
+    let fetched = all_fetched(servers, listed);
     Desktops { rows, problems, silent, since, fetched, at: now(), log_error: None }
 }
 
@@ -294,6 +349,7 @@ fn sample_log() -> Vec<Entry> {
 /// One whole check, as the loop runs it.
 pub(super) fn checked(a: &mut App, c: &Check) {
     a.check_started();
+    a.next_check = Some(a.now + 600);
     a.set_check(c);
     a.refreshing = false;
 }
@@ -380,6 +436,21 @@ pub(super) fn screens() -> Vec<Drawing> {
     a.srv_sel = a.row_count() - 1;
     a.on_key(key(KeyCode::Enter));
     out.push(("Enter on an expected server without a file, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(false));
+    a.focus = Pane::Servers;
+    a.srv_sel = a.row_count() - 1;
+    out.push(("Dashboard with paused servers, 120x36".into(), a.clone(), 120, 36));
+    a.srv_sel = row_of(&a, "backup02");
+    a.on_key(key(KeyCode::Enter));
+    out.push(("Server detail of a paused server, 120x36".into(), a.clone(), 120, 36));
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    out.push(("Paused servers, one with a problem, and no other, 120x36".into(), a.clone(), 120, 36));
+    checked(&mut a, &sample_paused_well());
+    out.push(("Paused servers and no problem, 120x36".into(), a.clone(), 120, 36));
+    checked(&mut a, &sample_all_paused());
+    out.push(("Every server paused, 120x36".into(), a.clone(), 120, 36));
     // The hub away: HUB plus the problems shown last time, as `check::run` builds it.
     let mut c = sample();
     let failure =
@@ -484,6 +555,10 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 - **Servers:** every server with a file, freshest first; four lines each, in columns that line up.
   After them, with a ! and not counted, the expected servers without one, by name.
 - In both lists ▶ keeps its place while the other one is in use; the bar is on the one in use.
+- A server that is paused on the hub is grey (○) in its usual place, with when that was; in yellow at the
+  end of that line: how many problems it had at its last report, and the days once they are 30. While one
+  had a problem there is no green tick (\"○ 1 paused with a problem\"), and Problems names it. Nor is there
+  one when all are paused: then the header says \"— none reporting\". How many reported leaves them out.
 - **Detail** (Enter or d, from either pane): every value of the server's file, its app health,
   recent sudo use (who and when, never the command) and its current problems, each in a pane. A
   value that is a problem has the mark of that problem. The values of a server that is offline,

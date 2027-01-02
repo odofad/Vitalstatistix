@@ -8,13 +8,18 @@ version line can only change by changing that line, together with its readers an
 
 - **Writer:** the collector. **Readers:** the client (`src/vitals.rs`), `tests/check_vitals.sh`.
 - **Where:** the hub's `/var/server-status/files/`, and each client's `~/.cache/stix/`.
-- **Version:** `schema=1`, the first line. Adding an optional key keeps `schema=1`; removing a
-  key, or changing what a value means, bumps it. Clients ignore keys they don't know.
+- **Version:** `schema=1`, the first line. The number is there so that a client never misreads a file.
+  It changes when an older client would misread one: a value gets a different unit, range or sense, a
+  key is removed or renamed, or the order rule for `end=1` changes. Adding an optional key keeps it
+  (clients ignore keys they don't know), and so does measuring the same thing more correctly. Since
+  0.1.7, `mem_used_pct` no longer counts the cache that ZFS can give back: it is still the percentage
+  of memory really in use. Such a correction is named in the changelog, because the same machine can
+  report a different number after an upgrade.
 - **Shape:** one `key=value` per line, split on the first `=`; no blank lines, comments or
   quoting; values have no `=`, newline or control characters. The last line is `end=1`; a file
   without it, or without a required key, is not used.
 - **Keys:** the full table is in `docs/PLAN.md`, "Vitals file contract". Optional keys:
-  `machine_id`, `home_pct`, `smart_warning`, `smart_last_seen`, `smart_unsure`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
+  `machine_id`, `gpu_card` (only with `gpu_util=not_present`), `home_pct`, `smart_warning`, `smart_last_seen`, `smart_unsure`, `probes_hung`, `probes_failed`, `apps_dir`, one `app_<name>` / `app_<name>_problems` pair per registered app
   (`docs/app-health.md`), and the web pages, `web_<N>_name`, `web_<N>_addr` and `web_<N>_note` for N = 1 to 20 without a gap.
 - **History:** `history_count`, then `history_<N>_<key>` for N = 1 (newest) to 12; `home_pct`,
   `smart_warning`, `smart_last_seen` and `smart_unsure` only in samples that had one, `fail2ban` and `probes_failed` (or `none`) in those of 0.1.6 and later.
@@ -39,7 +44,7 @@ version line can only change by changing that line, together with its readers an
   them. One line `round`, the number of the last round and its day. One line for each drive: the round in which it
   was new (0: not new any more); `-` while it is listed, else the first round without it; on how many days a round
   has missed it (dropped after 30); `ok`, `failed` or `out` (a failing one with another in its place) with the
-  round in which that began and the last day it was listed, or, without a verdict ever, `none` (no SMART), `odd`
+  round in which that began (a failed drive that is listed again begins anew) and the last day it was listed, or, without a verdict ever, `none` (no SMART), `odd`
   (a word that isn't known) or `seen`; then its names, those in `/dev/disk/by-id` where there are any. The name
   `?` is a drive that was failing and was never noted by name (after 0.1.5, or with lost marks); its first field
   is the number of days on which a listed drive could be it. The other files are empty. The one for `zfs` goes
@@ -184,6 +189,20 @@ version line can only change by changing that line, together with its readers an
 - Only ed25519 keys; a new line replaces any with the same label or the same key. A node's or
   desktop's key that is in the other list already is refused.
 
+## Paused servers — `/var/server-status/paused` (hub)
+
+- **Writers:** `stix hub pause`, `resume`, `paused` and `forget`, as root, under the lock
+  `/run/stix/paused.lock`. **Readers:** those commands, and the clients (`src/paused.rs`). `stix setup
+  hub` keeps it while it is a file of its folder's owner; stix 0.1.6 and older delete it there.
+- `root:vitals`, mode 640, beside `files/`, so every server's and client's key can read it and none can
+  change it. Written whole or not at all.
+- One line per server, `NAME TIME`: the time in epoch seconds by the hub's clock, when the pause was set.
+  No version line. A line that doesn't fit is ignored and counted; of two for one server the first
+  counts; at most 500.
+- A report that arrived more than an hour after TIME has ended the pause. The next of those commands
+  that reads the list takes the line out, as it does lines that don't fit.
+- A client ignores a time more than 5 minutes ahead of the hub's clock, and says so in a HUB line.
+
 ## Problem log — `~/.local/state/stix/problems.log`
 
 - **Writer and reader:** the client (`src/problemlog.rs`). Mode 600, its folder 700; older ones
@@ -198,7 +217,10 @@ version line can only change by changing that line, together with its readers an
   from the check lock's, because XDG_STATE_HOME and XDG_CACHE_HOME can be the same folder.
 - One line per event, tab-separated: UTC time (`2026-12-19T13:46:00Z`; `<=2026-12-19T13:46:00Z`
   means then or earlier, on `appeared` lines only), `appeared` or `resolved`, kind, server, subject (`-` when none; a UNIT, CHECK or
-  APP always has one, so there `-` is its name), detail. A line about a desktop, or about the desktops'
+  APP always has one, so there `-` is its name), detail.
+  Kind PAUSED is no problem: its `appeared` line also closes that server's STALE, OFFLINE or MISSING,
+  which get no `resolved` line of their own; `resolved` PAUSED is the end of the pause. Older versions
+  pass over PAUSED lines. A line about a desktop, or about the desktops'
   folder on the hub, has a seventh field, the word `desktop`; stix 0.1.5 and older pass over such a line, as over any
   other that doesn't have six. Open problems are found by replaying the file,
   so there is no second state file.
@@ -218,9 +240,13 @@ The folder is mode 700, so nothing in it can be read by others; an older one is 
 check.
 
 - `<server>.vitals`: the last good copy.
-- `.bad/<server>.count`: two lines, the number of bad fetches in a row and why; `.bad/<server>.vitals`
+- `.bad/<server>.count`: three lines, the number of bad fetches in a row, why, and when the newest
+  file arrived (epoch seconds by the hub's clock, or `?`; older versions write two lines and pass over
+  the third); `.bad/<server>.vitals`
   the newest bad copy, for its age.
 - `.ids/<server>`: `<epoch> <machine id>` per change of machine id, the last 10.
+- `.paused`: the hub's list of paused servers as the last check that reached the hub judged it, in the
+  same form; used while the hub is away.
 - `.waits`: `<checks> <cut|refused|waiting|over|blocked> <first> <last> <server>` per server the last fetch
   didn't copy, or whose good copy has a folder in its place: how many checks in a row, why (the time ran out during its copy; it was refused
   or grew too large; its turn never came; it was past the 500 limit; the folder), and when the first and the latest of those checks were, in

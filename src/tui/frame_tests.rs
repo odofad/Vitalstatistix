@@ -100,6 +100,7 @@ fn the_header_claims_nothing_that_no_check_found() {
     assert_eq!(checks(&a), "● waiting for another stix");
     a.refreshing = false;
     a.error = Some("could not check: disk full".into());
+    a.next_check = Some(a.now + 600);
     assert_eq!(checks(&a), "✖ check failed   next 17:42");
     checked(&mut a, &unreachable());
     assert_eq!(checks(&a), "✖ hub unreachable   next 17:42");
@@ -114,6 +115,81 @@ fn the_header_claims_nothing_that_no_check_found() {
     assert_eq!(checks(&a), "✖ hub unreachable   ! last checked 17:32   next 17:52");
     a.error = Some("could not check: disk full".into());
     assert_eq!(checks(&a), "✖ check failed   ! last checked 17:32   next 17:52");
+}
+
+/// After a sleep the network can still be coming up.
+#[test]
+fn the_header_says_when_it_tries_again() {
+    let mut a = App { machine: "laptop-1".into(), ..super::mockups::sample_with_desktops() };
+    a.now += 8 * 3600;
+    (a.trying_again, a.next_check) = (true, Some(a.now + 60));
+    let says = "! hub not reached, trying again at 01:33   ! last checked 17:32";
+    assert!(header(&a, 120, 36).ends_with(says), "{}", header(&a, 120, 36));
+    a.check_started();
+    assert!(header(&a, 120, 36).ends_with("! hub not reached   ● checking"), "{}", header(&a, 120, 36));
+}
+
+/// What is kept from before a sleep is never said as if it were so now, on neither page.
+#[test]
+fn nothing_from_before_a_sleep_looks_fresh() {
+    let mut a = super::mockups::sample_with_desktops();
+    let page = a.desktops.as_mut().unwrap();
+    page.problems.clear();
+    page.silent.clear();
+    a.problems.clear();
+    let claims = ["fresh", "reporting", "reported in the last", "Nothing needs", "✓ no problems", "hub reachable"];
+    let (awake, slept) = (a.now, a.now + 8 * 3600);
+    for side in [Side::Servers, Side::Desktops] {
+        a.side = side;
+        (a.asleep_since, a.refreshing) = (None, false);
+        a.set_now(awake);
+        let s = screen(&a, 120, 36);
+        assert!(claims.iter().any(|c| s.contains(c)), "{s}");
+        a.asleep_since = Some(awake);
+        a.set_now(slept);
+        for (refreshing, trying) in [(true, false), (false, true), (true, true)] {
+            (a.refreshing, a.trying_again) = (refreshing, trying);
+            let s = screen(&a, 120, 36).replace("was fresh", "").replace("was reporting", "");
+            let s = s.replace("Only desktops that are reporting are listed here.", "");
+            for claim in claims {
+                assert!(!s.contains(claim), "{claim}: {s}");
+            }
+            assert!(s.contains("no problems before this computer slept"), "{s}");
+        }
+        a.trying_again = false;
+    }
+}
+
+/// After a sleep the pane claims no more than was known before it.
+#[test]
+fn what_a_sleep_leaves_of_no_problems() {
+    const ALL: &str = "There were no problems before this computer slept";
+    const CHECKED: &str = "The last check that worked found no problems";
+    const REPORTING: &str = "No problems on desktops that were reporting";
+    let mut a = super::mockups::sample_with_desktops();
+    a.problems.clear();
+    a.asleep_since = Some(a.now);
+    let page = a.desktops.as_mut().unwrap();
+    page.problems.clear();
+    assert!(!page.silent_with_problems().is_empty());
+    let says = |a: &App, text: &str| {
+        let s = screen(a, 120, 36);
+        for other in [ALL, CHECKED, REPORTING] {
+            assert_eq!(s.contains(other), other == text, "{other}: {s}");
+        }
+    };
+    says(&a, REPORTING);
+    a.error = Some("could not check: disk full".into());
+    says(&a, REPORTING);
+    a.side = Side::Servers;
+    says(&a, CHECKED);
+    a.error = None;
+    says(&a, ALL);
+    a.side = Side::Desktops;
+    a.desktops.as_mut().unwrap().silent.clear();
+    says(&a, ALL);
+    a.hub_error = Some(crate::fetch::HubError::Unreachable("no route".into()));
+    says(&a, CHECKED);
 }
 
 /// The computer's name gives way first, then the name of what is open; the rest never does.
@@ -165,7 +241,7 @@ fn every_key_in_the_foot_line_does_something() {
         let keys = next(&a, Rect::new(0, 0, w, h));
         // A short page that waits for a check has only two that work.
         let fewest = if a.window_open() { 1 } else { 3 - usize::from(a.refreshing) };
-        assert!((fewest..=6).contains(&keys.len()), "{keys:?}");
+        assert!((fewest..=7).contains(&keys.len()), "{keys:?}");
         let text: Vec<String> = keys.iter().map(|(k, does)| format!("{k} {does}")).collect();
         if a.message.is_none() {
             assert_eq!(foot(&a, w, h), format!(" {}", text.join("   ")));
@@ -185,7 +261,10 @@ fn the_foot_line_follows_the_selection() {
     let mut a = sample_app();
     assert_eq!(foot(&a, 120, 36), " Enter details   Tab servers   l log   r check now   F1 all keys   q quit");
     a.focus = Pane::Servers;
-    assert_eq!(foot(&a, 120, 36), " Enter details   p ping   Tab problems   l log   F1 all keys   q quit");
+    assert_eq!(
+        foot(&a, 120, 36),
+        " Enter details   p ping   Tab problems   l log   r check now   F1 all keys   q quit"
+    );
     a.srv_sel = a.row_count() - 1;
     assert_eq!(foot(&a, 120, 36), " Tab problems   l log   r check now   F1 all keys   q quit", "a missing server");
     a.srv_sel = 2;
@@ -193,6 +272,30 @@ fn the_foot_line_follows_the_selection() {
     assert!(foot(&a, 120, 36).ends_with("   p ping   r check now   F1 all keys"));
     a.servers[2].ips = vec!["-oProxyCommand=x".into()];
     assert!(!foot(&a, 120, 36).contains("ping"), "no address");
+}
+
+/// On both pages, in both panes, the dashboard names the key that checks now, however narrow the line is.
+/// Ping is the first to make room.
+#[test]
+fn check_now_is_always_in_the_dashboards_foot_line() {
+    let mut pings = 0;
+    for a in pages().into_iter().filter(|a| a.screen == Screen::Dashboard && !a.window_open() && !a.refreshing) {
+        let at = |w| next(&a, Rect::new(0, 0, w, 36));
+        let length = |w| width(&at(w).iter().map(|(k, does)| format!(" {k} {does}")).collect::<Vec<_>>().join("  "));
+        let all = at(150);
+        assert_eq!(at(120), all, "nothing is left out of a window that stix draws in");
+        let has_ping = |keys: &[(&str, &str)]| keys.contains(&("p", "ping"));
+        pings += usize::from(has_ping(&all));
+        for w in (26..=120).rev() {
+            let keys = at(w);
+            assert!(keys.contains(&("r", "check now")) && keys.contains(&("F1", "all keys")), "{w}: {keys:?}");
+            assert!(length(w) <= usize::from(w), "{w}: {keys:?}");
+            assert!(keys.len() == all.len() || !has_ping(&keys), "{w}: {keys:?}");
+        }
+        let without_ping: Vec<_> = all.iter().filter(|k| k.0 != "p").copied().collect();
+        assert_eq!(at(80), without_ping, "the others fit in 80 columns");
+    }
+    assert!(pings >= 2, "on the servers' page and on the desktops'");
 }
 
 /// A message has the line to itself, with its mark, on every page, and the next key takes it.

@@ -2,7 +2,7 @@
 //! which screen is open, and where the focus and selection are. No drawing and no
 //! I/O here; keys are in `keys`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -10,10 +10,10 @@ use std::sync::Arc;
 use super::desktops::{DesktopRow, DesktopsPage};
 use super::look::Depth;
 use super::marks::Mark;
-use super::{words, REFRESH};
-use crate::check::Check;
+use super::words;
+use crate::check::{Check, Pause};
 use crate::clock::{self, Local};
-use crate::desktops::Desktops;
+use crate::desktops::{Desktops, LONG_AGO};
 use crate::fetch::{Cached, Fetched, HubError};
 use crate::problemlog::Entry;
 use crate::side::Side;
@@ -150,6 +150,10 @@ pub struct App {
     pub servers: Vec<ServerRow>,
     /// The names that belong on the list but have no file: a row each, after `servers`.
     pub no_file: Vec<String>,
+    /// The servers that are paused on the hub, by name.
+    pub paused: BTreeMap<String, Pause>,
+    /// The problems that silent servers had when they last reported: not listed.
+    pub silent: Vec<ProblemRow>,
     /// The hub's reason, while it can't be reached.
     pub hub_error: Option<HubError>,
     /// When the last check ran; `None` before the first one finishes.
@@ -157,8 +161,13 @@ pub struct App {
     pub refreshing: bool,
     /// When a check last reached the hub.
     pub reached: Option<i64>,
-    /// When the next check starts by itself.
+    /// When the next check starts by itself; the run loop sets it every frame.
     pub next_check: Option<i64>,
+    /// The computer slept, and the check after that hasn't reached the hub yet: until it did, or gave up, the
+    /// machines are as they were at this time, for that they went silent since isn't known.
+    pub asleep_since: Option<i64>,
+    /// That check didn't reach the hub, and another one follows soon.
+    pub trying_again: bool,
     /// Set by the running check: another stix is checking, and this check waits for it.
     pub waits_for_other: Arc<AtomicBool>,
     /// Set by the first check once it has read the copies of the reports that this client keeps.
@@ -203,11 +212,15 @@ impl App {
             problems: Vec::new(),
             servers: Vec::new(),
             no_file: Vec::new(),
+            paused: BTreeMap::new(),
+            silent: Vec::new(),
             hub_error: None,
             checked: None,
             refreshing: false,
             reached: None,
             next_check: None,
+            asleep_since: None,
+            trying_again: false,
             waits_for_other: Arc::default(),
             copies_read: Arc::default(),
             error: None,
@@ -353,7 +366,31 @@ impl App {
     /// The time goes on, also between two checks.
     pub fn set_now(&mut self, now: i64) {
         self.now = now;
-        self.desktops.iter_mut().for_each(|d| d.at(now));
+        let at = self.judged_at();
+        self.paused_go_silent();
+        self.desktops.iter_mut().for_each(|d| d.at(at));
+    }
+
+    /// The time by which a machine is fresh, silent or offline.
+    pub fn judged_at(&self) -> i64 {
+        self.asleep_since.unwrap_or(self.now)
+    }
+
+    /// The check after a sleep has its answer, or there will be none.
+    pub fn sleep_is_over(&mut self) {
+        (self.asleep_since, self.trying_again) = (None, false);
+    }
+
+    /// A paused server that falls silent between two checks is off: its problems are then no longer listed.
+    fn paused_go_silent(&mut self) {
+        let off: BTreeSet<String> = self.all_paused().into_iter().collect();
+        let silent = |p: &ProblemRow| off.contains(&p.problem.server) && status::offline_hides(&p.problem);
+        if self.problems.iter().any(silent) {
+            let (went, stay) = std::mem::take(&mut self.problems).into_iter().partition(silent);
+            self.problems = stay;
+            self.silent.extend::<Vec<_>>(went);
+            self.prob_sel = self.prob_sel.min(self.problems.len().saturating_sub(1));
+        }
     }
 
     /// A check starts. It takes away what was said about the one before, and not the check's end:
@@ -361,12 +398,12 @@ impl App {
     pub fn check_started(&mut self) {
         self.refreshing = true;
         self.waits_for_other = Arc::default();
-        self.next_check = i64::try_from(REFRESH.as_secs()).ok().map(|every| self.now + every);
         self.message = self.message.take().filter(|m| !m.about_check);
     }
 
     /// Takes in a finished check. The selection stays on the same server if it is still there.
     pub fn set_check(&mut self, c: &Check) {
+        self.sleep_is_over();
         let at = clock::epoch(c.at);
         let keep = self.server_name(self.srv_sel).map(str::to_string);
         self.problems = problem_rows(&c.problems, &c.since);
@@ -375,7 +412,10 @@ impl App {
         self.servers.sort_by(|a, b| b.seen.cmp(&a.seen).then_with(|| a.name.cmp(&b.name)));
         // As the problem goes, so goes the row, also while the hub can't be reached.
         let missing = c.problems.iter().filter(|p| p.kind == ProblemKind::Missing).map(|p| p.server.clone());
-        self.no_file = missing.filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        let paused = c.paused.iter().filter(|(_, p)| p.off).map(|(name, _)| name.clone());
+        self.no_file = missing.chain(paused).filter(|n| self.servers.iter().all(|s| s.name != *n)).collect();
+        self.paused = c.paused.clone();
+        self.silent = problem_rows(&c.silent, &c.since);
         self.no_file.sort();
         self.hub_error = c.fetched.hub_error.clone();
         self.checked = Some(at);
@@ -391,7 +431,7 @@ impl App {
 
     /// Takes in what the check found about the desktops, after the servers.
     pub fn set_desktops(&mut self, found: &Desktops) {
-        let now = self.now;
+        let now = self.judged_at();
         if let Some(d) = &mut self.desktops {
             d.set(found);
             d.at(now);
@@ -421,29 +461,91 @@ impl App {
         if let Some(held) = s.held {
             return held;
         }
-        let age = u64::try_from(self.now - s.seen).unwrap_or(0);
+        let age = u64::try_from(self.judged_at() - s.seen).unwrap_or(0);
         status::state_for_age(std::time::Duration::from_secs(age))
     }
 
     /// Whether its files arrive but can't be read, which is said in place of the state: that is no
     /// good one, however new they are. A server that is offline is that first, as in its problems.
     pub fn is_unreadable(&self, s: &ServerRow) -> bool {
-        s.unreadable.is_some() && self.state(s) != State::Offline
+        s.unreadable.is_some() && self.state(s) != State::Offline && self.off_since(&s.name).is_none()
+    }
+
+    /// Since when this server is switched off on purpose. One that still reports is not, though its pause is set
+    /// (see [`pause_set`](Self::pause_set)).
+    pub fn off_since(&self, name: &str) -> Option<i64> {
+        // A desktop can have a server's name.
+        self.desktops_open().map_or_else(|| self.server_off_since(name), |_| None)
+    }
+
+    fn server_off_since(&self, name: &str) -> Option<i64> {
+        self.paused.get(name).filter(|pause| pause.is_off(self.judged_at())).map(|pause| pause.since)
+    }
+
+    /// When the pause of a server that still reports was set.
+    pub fn pause_set(&self, name: &str) -> Option<i64> {
+        let pause = self.paused.get(name).filter(|_| self.desktops_open().is_none())?;
+        self.off_since(name).is_none().then_some(pause.since)
+    }
+
+    /// For how many days a server has been paused, once they are many.
+    pub fn days_paused(&self, since: i64) -> Option<u64> {
+        let secs = u64::try_from(self.now - since).unwrap_or(0);
+        (secs >= LONG_AGO.as_secs()).then_some(secs / (24 * 3600))
+    }
+
+    /// The names of the paused servers that are off, in order.
+    pub fn all_paused(&self) -> Vec<String> {
+        self.paused.keys().filter(|name| self.server_off_since(name).is_some()).cloned().collect()
+    }
+
+    /// Of the servers with a file, how many aren't switched off.
+    pub fn servers_on(&self) -> usize {
+        self.servers.iter().filter(|s| self.server_off_since(&s.name).is_none()).count()
+    }
+
+    /// Whether every server is switched off: that none has a problem then says nothing.
+    pub fn all_are_paused(&self) -> bool {
+        self.servers_on() == 0 && !self.all_paused().is_empty()
+    }
+
+    /// The problems that a paused server had at its last report. A client that never saw it report has none of
+    /// them in its log: then they are those in the file, and since when isn't known.
+    pub fn problems_when_off(&self, name: &str) -> Vec<ProblemRow> {
+        let mut rows: Vec<ProblemRow> = self.silent.iter().filter(|p| p.problem.server == name).cloned().collect();
+        let of_file = self.vitals.get(name).map(|v| status::content_problems(name, v)).unwrap_or_default();
+        for problem in of_file {
+            if rows.iter().all(|r| r.problem.identity() != problem.identity()) {
+                rows.push(ProblemRow { problem, since: None });
+            }
+        }
+        rows
+    }
+
+    /// The paused servers that had a problem at their last report, in order.
+    pub fn paused_with_problems(&self) -> Vec<String> {
+        self.all_paused().into_iter().filter(|name| !self.problems_when_off(name).is_empty()).collect()
     }
 
     /// The mark and the word for how a server is, on every screen.
     pub fn condition(&self, s: &ServerRow) -> (Mark, &'static str) {
         if self.is_unreadable(s) {
             (words::kind(ProblemKind::Unreadable), "unreadable")
+        } else if self.off_since(&s.name).is_some() {
+            (Mark::NotYet, "paused")
         } else {
-            words::state(self.state(s))
+            match self.state(s) {
+                State::Fresh if self.asleep_since.is_some() => (Mark::NotYet, "was fresh"),
+                state => words::state(state),
+            }
         }
     }
 
     /// The same for a desktop, where silence is no problem.
     pub fn desktop_condition(&self, d: &DesktopRow) -> (Mark, &'static str) {
-        match (d.is_reporting(self.now), &d.report.unreadable) {
+        match (d.is_reporting(self.judged_at()), &d.report.unreadable) {
             (true, Some(_)) => (words::kind(ProblemKind::Unreadable), "unreadable"),
+            (true, None) if self.asleep_since.is_some() => (Mark::NotYet, "was reporting"),
             (true, None) => (Mark::Now, "reporting"),
             (false, _) => (Mark::NotYet, "last seen"),
         }

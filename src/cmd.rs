@@ -123,7 +123,12 @@ impl Tools {
 
 /// Starts `prog` in a process group of its own, with its outputs to be read.
 fn start(prog: &str, args: &[&str], with_stdin: bool) -> Result<Child> {
-    Command::new(prog)
+    let mut command = Command::new(prog);
+    if prog == "sftp" {
+        // The times in its listings are read (`crate::listing`), and have no zone.
+        command.env("TZ", "UTC0");
+    }
+    command
         .args(args)
         .env("LC_ALL", "C")
         // The collector's other settings file, for its tests. `stix setup` writes the real one, and must

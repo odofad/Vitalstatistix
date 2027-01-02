@@ -17,6 +17,7 @@
 #     gives no verdict: failing for 30 days, then maybe);
 #   probes_hung (the tools that didn't answer in time, only when there are any);
 #   probes_failed (the readings that were asked for and got no answer, READING:TOOL, or none);
+#   gpu_card (only with gpu_util=not_present: the graphics cards that no tool here can read, by model or maker);
 #   failed_units_ignored (a desktop's failed units that its list ignores, only when there are any);
 #   one pair per app registered in /etc/stix/apps.d (docs/app-health.md):
 #     app_<name>, app_<name>_problems; and apps_dir=unsafe when that folder is unsafe;
@@ -107,6 +108,12 @@ PCI_DEVICES=/sys/bus/pci/devices
 NVIDIA_CARDS=/proc/driver/nvidia/gpus
 DRIVE_LINKS=/dev/disk/by-id
 UPTIME=/proc/uptime
+MEMINFO=/proc/meminfo
+ARCSTATS=/proc/spl/kstat/zfs/arcstats
+ABDSTATS=/proc/spl/kstat/zfs/abdstats
+# What systemd, Docker and Podman put into a container, and the environment of its first process.
+CONTAINER_SIGNS=(/run/systemd/container /run/host/container-manager /.dockerenv /run/.containerenv)
+INIT_ENV=/proc/1/environ
 APT_CHECK=/usr/lib/update-notifier/apt-check
 APT_HISTORY=/var/log/apt/history.log
 MOUNTINFO=/proc/self/mountinfo
@@ -766,7 +773,8 @@ judge_drives() {
       for (i = 3; i <= NF && !d; i++) if ($i in owner) d = owner[$i]
       if (!d) { d = ++n; state[d] = "seen"; came[d] = round + 1; missed[d] = "-" }
       for (i = 3; i <= NF; i++) add(d, $i)
-      if (state[d] == "out") state[d] = "failed"
+      # It is back, so what came in its place before this is no account of it any more.
+      if (state[d] == "out") { state[d] = "failed"; since[d] = round + 1 }
       if (missed[d] != "-" && !told(d)) came[d] = round + 1
       here[d] = 1; missed[d] = "-"; days[d] = 0; nameless[d] = $3 ~ /^\//
       if ($2 == "failed") {
@@ -1039,13 +1047,39 @@ probe_updates() {
   esac
 }
 
-# "yes" when a graphics card of one of these makers is there (PCI vendor numbers).
+# "yes" when a graphics card of this maker is there (its PCI number). ATI's Rage, Radeon 7000 and ES1000 are
+# none: in a server they only give its console a picture, and no tool was ever made for them.
 has_card() {
-  local dev vendor class
+  local dev vendor class model
   for dev in "$PCI_DEVICES"/*; do
     { read -r vendor < "$dev/vendor" && read -r class < "$dev/class"; } 2>/dev/null || continue
-    case "$class:$vendor" in 0x03*:"$1") echo yes; return ;; esac
+    case "$class:$vendor" in 0x03*:"$1") ;; *) continue ;; esac
+    model=""
+    { read -r model < "$dev/device"; } 2>/dev/null || true
+    case "$vendor:$model" in 0x1002:0x47*|0x1002:0x5159|0x1002:0x515e|0x1002:0x5969) continue ;; esac
+    echo yes; return
   done
+}
+
+# The graphics cards, where there is no tool to ask for their use: a model when NVIDIA's driver names it,
+# else the maker, each once. What only gives a virtual machine or a server's console its picture, which
+# other makers' numbers stand for, is none. In a container the cards are the host's: nothing about them.
+# A driver that doesn't answer leaves the maker, and isn't named as a hung tool: no reading is lost.
+probe_gpu_card() {
+  local maker number name model out=""
+  ! in_container || return 0
+  for maker in 0x10de:NVIDIA 0x1002:AMD 0x8086:Intel; do
+    number="${maker%%:*}" name="${maker#*:}"
+    [ -n "$(has_card "$number")" ] || continue
+    if [ "$name" = NVIDIA ]; then
+      model=$(guarded nvidia-driver "" "$PROBE_SECONDS" \
+        sed -n 's/^Model:[[:space:]]*//p' "$NVIDIA_CARDS"/*/information | sort -u | paste -sd, | sed 's/,/, /g') || true
+      name="${model:-$name}"
+    fi
+    out+="${out:+, }$name"
+  done
+  out=$(one_line "$out")
+  echo "${out:0:80}"
 }
 
 # The highest use among these lines of `parse_nvidia`, `none` when no card has one to tell, or nothing: also
@@ -1204,6 +1238,53 @@ home_mount() {
          else if (dev != root && (type == "zfs" || (source ~ /^\/dev\// && type !~ /^fuse\./))) print "own"
          else print "other"
        }'
+}
+
+# Whether this is a container: by what its manager leaves there for programs to see.
+in_container() {
+  local sign
+  for sign in "${CONTAINER_SIGNS[@]}"; do [ ! -e "$sign" ] || return 0; done
+  grep -qz '^container=' "$INIT_ENV" 2>/dev/null
+}
+
+# arcstats and abdstats of /proc/spl/kstat/zfs on stdin -> how many kB of ZFS' cache it can give back to
+# programs, and that the kernel doesn't count as available. By ZFS' own rule (arc_evictable_memory in its
+# source) it can give back what is clean, down to the least size of the cache. What isn't clean is partly
+# among the kernel's available memory already. So are the blocks that ZFS doesn't keep in pages of their
+# own, since 2.3: by default those under 1536 bytes, and by its settings up to all of them. Those
+# are taken off whole, clean or not, in every version: rather too much memory in use than too little.
+# 0 when a number is missing, or when they are about another amount of memory than $1, in kB.
+zfs_cache_spare() {
+  awk -v total="$1" '
+    $3 !~ /^[0-9]+$/ { next }
+    $1 == "size" { size = $3; n++ }
+    $1 == "c_min" { least = $3; n++ }
+    $1 == "memory_all_bytes" { all = $3 / 1024; n++ }
+    $1 == "linear_data_size" { small = $3; n++ }
+    $1 ~ /^m[rf]u_evictable_(data|metadata)$/ { clean += $3; n++ }
+    END {
+      spare = size - least
+      if (spare > clean) spare = clean
+      spare -= small
+      same = (all > total * 0.99 && all < total * 1.01)
+      printf "%.0f", (n == 8 && same && spare > 0) ? spare / 1024 : 0
+    }'
+}
+
+# The memory in use, in percent: what programs can't get, neither free nor from a cache. A container sees
+# the cache of the whole machine, so there it isn't asked. More to give back than is in use can't be
+# right, and then it doesn't count either.
+mem_used_pct() {
+  local total avail spare=""
+  total=$(awk '/^MemTotal:/ { print $2 }' "$MEMINFO")
+  avail=$(awk '/^MemAvailable:/ { print $2 }' "$MEMINFO")
+  # Where ZFS shows and its device doesn't, it is the host's as well.
+  in_container || [ ! -e "$ZFS_NODE" ] || spare=$(cat "$ARCSTATS" "$ABDSTATS" 2>/dev/null | zfs_cache_spare "$total") || true
+  awk -v t="$total" -v a="$avail" -v z="${spare:-0}" 'BEGIN {
+    used = t - a
+    if (z <= used) used -= z
+    printf "%.0f", (used / t) * 100
+  }'
 }
 
 # /etc/fstab on stdin -> whether a local file system for /home should be mounted from boot.
@@ -2580,8 +2661,8 @@ deliver_hub() {
 # --- main ----------------------------------------------------------------------
 
 main() {
-  local host ts load1 nproc load_pct mem_total mem_avail mem_used_pct root_pct home_pct
-  local uptime_h ips hung failed bans login current history_old history_count ring said
+  local host ts load1 nproc load_pct mem_used_pct root_pct home_pct
+  local uptime_h ips hung failed bans login current history_old history_count ring said card
 
   load_config
   case "$STIX_ROLE" in
@@ -2617,9 +2698,7 @@ main() {
   load1=$(awk '{ print $1; exit }' /proc/loadavg)
   nproc=$(nproc)
   load_pct=$(awk -v l="$load1" -v n="$nproc" 'BEGIN { printf "%.0f", (l / n) * 100 }')
-  mem_total=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)
-  mem_avail=$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)
-  mem_used_pct=$(awk -v t="$mem_total" -v a="$mem_avail" 'BEGIN { printf "%.0f", ((t - a) / t) * 100 }')
+  mem_used_pct=$(mem_used_pct)
   root_pct=$(probe_root_pct)
   home_pct=$(probe_home_pct)
   uptime_now
@@ -2673,6 +2752,9 @@ main() {
     hung=$(probes_hung)
     [ -z "$hung" ] || kv probes_hung "$hung"
     [ -z "$FAILED_IGNORED" ] || kv failed_units_ignored "$FAILED_IGNORED"
+    case "$current" in
+      *$'\ngpu_util=not_present\n'*) card=$(probe_gpu_card); [ -z "$card" ] || kv gpu_card "$card" ;;
+    esac
     probe_apps
     # Not when nothing could be noted, or `none` would be made up.
     failed=""

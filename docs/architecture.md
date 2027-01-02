@@ -34,6 +34,8 @@ last line end=1              vitals                                       dashbo
 | `pull.rs` | the two `sftp` sessions (list and clock probe, then copy by name) into `.incoming.<pid>`, within one time limit |
 | `listing.rs` | reads the hub's folder listing: which files are regular, small enough and safely named, and which servers are not gone |
 | `future.rs` | how long each file date in the future has been seen (`.future`); the same one for 35 minutes is offline |
+| `paused.rs` | the list of paused servers: reading, writing and when a pause is over |
+| `setup/pause.rs` | `stix hub pause`, `resume` and `paused` |
 | `waits.rs` | how many checks and how long each server has gone without a copy (`.waits`); sets the copy order, and when an old copy is judged by age again |
 | `vitals.rs` | parses one vitals file (size and line caps, control characters stripped, `schema=1` first, `end=1` last, required keys); key names as constants |
 | `status.rs` | states (fresh, stale, offline), judging all servers, and the order of problems |

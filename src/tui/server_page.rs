@@ -16,7 +16,7 @@ use super::desktops::DesktopRow;
 use super::look;
 use super::marks::{self, Mark};
 use super::view::{plain, quiet};
-use super::widgets::{columns, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
+use super::widgets::{columns, cut, cut_lines, fit, flow, heads, hidden, pane, right, width, wrap, InUse, Part, GAP};
 use super::words;
 use crate::clock;
 use crate::desktops;
@@ -29,6 +29,8 @@ use crate::web::{self, WebPage};
 const LABEL_W: usize = 16;
 /// The widest KIND, as on the dashboard; a longer name goes on in the next line.
 const KIND_MAX: usize = 12;
+/// As much of a graphics card's name as the collector writes; a report can hold more.
+const CARD_MAX: usize = 80;
 /// `27 Dec 2026 17:22`.
 const TIME_W: usize = 17;
 
@@ -95,15 +97,17 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
     let vitals = app.vitals_of(name);
     let server = app.row(name);
     let desktop = app.desktops_open().and_then(|d| d.row(name));
-    let silent = desktop.filter(|d| !d.is_reporting(app.now));
+    let silent = desktop.filter(|d| !d.is_reporting(app.judged_at()));
+    let off = app.off_since(name);
     let old = server.and_then(|s| old(app, s, desktop));
     // Old readings are quiet, marks and all, so that none looks as if it were so now.
     let shown = |lines: Vec<Line<'static>>| if old.is_some() { quieted(lines) } else { lines };
     let mut left = vec![("State".to_string(), state(app, server, desktop, room(half)))];
     let mut right = Vec::new();
     if let Some(v) = vitals {
-        // For a silent desktop the row above it says the same.
-        let said = silent.is_some_and(|d| d.report.unreadable.is_none());
+        // For a silent desktop or a paused server the row above it says the same.
+        let gone = silent.map(|d| &d.report).or(server.filter(|_| off.is_some()));
+        let said = gone.is_some_and(|s| s.unreadable.is_none());
         let as_of = old.as_ref().filter(|_| !said).map(|what| Line::from(quiet(&format!(" {what}"))));
         left[0].1.extend(as_of.into_iter().chain(shown(machine(v, room(half)))));
         // The rule that lists a problem also marks the reading that it is about.
@@ -118,15 +122,19 @@ fn sheet(app: &App, w: u16) -> (Vec<Placed>, usize) {
         right.push(("Logins".into(), shown(logins(app, v, &raised, desktop.is_some(), room(w - half)))));
         right.push(("Recent sudo".into(), shown(sudo(app, v, room(w - half)))));
     }
+    let when_off = off.map(|_| app.problems_when_off(name));
     let listed = match app.desktops_open().filter(|_| silent.is_some()) {
         Some(page) => &page.silent,
-        None => app.listed(),
+        None => when_off.as_deref().unwrap_or(app.listed()),
     };
     let mine: Vec<&ProblemRow> = listed.iter().filter(|p| p.problem.server == name).collect();
     let (title, lines) = (format!("Problems {}", mine.len()), problems(app, &mine, room(w - half)));
     right.push(match silent {
         Some(d) => (format!("Problems when last seen {}", app.local.day_time(d.heard)), quieted(lines)),
-        None => (title, lines),
+        None => match server.filter(|_| off.is_some()) {
+            Some(s) => (format!("Problems at its last report {}", app.local.day_time(s.seen)), quieted(lines)),
+            None => (title, lines),
+        },
     });
     let height = |panes: &[(String, Vec<Line>)]| panes.iter().map(|(_, l)| l.len() + 2).sum::<usize>();
     let all = height(&left).max(height(&right));
@@ -186,7 +194,10 @@ fn has(raised: &[Problem], kind: ProblemKind, subject: &str) -> bool {
 /// What to say over the readings of a server when they are from before: it is silent, its newest
 /// files can't be read, or the last check left it out.
 fn old(app: &App, s: &ServerRow, desktop: Option<&DesktopRow>) -> Option<String> {
-    let silent = desktop.map_or_else(|| app.state(s) == State::Offline, |d| !d.is_reporting(app.now));
+    let silent = desktop.map_or_else(
+        || app.state(s) == State::Offline || app.off_since(&s.name).is_some(),
+        |d| !d.is_reporting(app.judged_at()),
+    );
     let last = match &s.unreadable {
         Some(_) => "last readable report",
         None if s.left_out || silent => "last report",
@@ -205,8 +216,14 @@ fn quieted(mut lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
 fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
     let (mark, word) = app.condition(s);
     let word = vec![mark.with(word)];
+    if let Some(since) = app.off_since(&s.name) {
+        let days = app.days_paused(since).map(|n| vec![Mark::Look.with(&format!("{n} days"))]);
+        let since = vec![mark.with(&format!("paused since {}", app.local.day_time(since)))];
+        return [since].into_iter().chain(days).collect();
+    }
     if !app.is_unreadable(s) {
-        return vec![word];
+        let note = app.pause_set(&s.name).map(|t| vec![quiet(&format!("pause set {}", app.local.time(t)))]);
+        return [word].into_iter().chain(note).collect();
     }
     let day = |t| app.local.day(t);
     let arrived = s.broken.map(|t| match day(t) == day(app.now) {
@@ -220,7 +237,7 @@ fn condition(app: &App, s: &ServerRow) -> Vec<Part> {
 /// Whether the desktop reports, or when it was last seen; with a mark when that is long ago.
 fn desktop_condition(app: &App, d: &DesktopRow) -> Vec<Part> {
     let (mark, word) = app.desktop_condition(d);
-    if d.is_reporting(app.now) {
+    if d.is_reporting(app.judged_at()) {
         return vec![vec![mark.with(word)]];
     }
     let seen = mark.with(&format!("{word} {}", app.local.day_time_near(d.heard, app.now)));
@@ -286,7 +303,10 @@ fn resources(v: &Vitals, raised: &[Problem], w: usize) -> Vec<Line<'static>> {
     if v.get(key::HOME_PCT).is_some() {
         l.extend(pct("Home disk", key::HOME_PCT, Some((ProblemKind::Disk, status::HOME_DISK))));
     }
-    l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, ""))));
+    match v.get(key::GPU_CARD).filter(|_| v.get(key::GPU_UTIL) == Some(value::NOT_PRESENT)) {
+        Some(card) => l.extend(row("GPU", vec![vec![words::unread_gpu()], vec![quiet(&cut(card, CARD_MAX))]], w)),
+        None => l.extend(pct("GPU", key::GPU_UTIL, Some((ProblemKind::Gpu, "")))),
+    }
     l
 }
 

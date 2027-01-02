@@ -1,8 +1,8 @@
 # Packaging stix (for the maintainer)
 
 What the `stix` package must do, for whoever builds and publishes the `.deb`. Packages are
-built on the owner's package server. The released 0.1.5 is in the stable component of the owner's
-archive, and goes to Launchpad too. The release steps
+built on the owner's package server. The released 0.1.6 is in the stable component of the owner's
+archive, and on Launchpad too. The release steps
 are in `docs/PLAN.md`, "Packaging and releasing"; this page is the detail.
 `scripts/install-from-git.sh` (development builds) is the reference: an installed package
 must leave a machine exactly as that script does.
@@ -10,8 +10,8 @@ must leave a machine exactly as that script does.
 ## The package
 
 - One binary package, `stix`, for every role (hub, node, desktop, client). 0.1.4 was released for
-  Ubuntu 26.04 (resolute), 0.1.5 for 26.04 and 26.10 (stonking). The nightly and the stable build are both for
-  these two; the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
+  Ubuntu 26.04 (resolute), 0.1.5 and 0.1.6 for 26.04 and 26.10 (stonking).
+  The nightly and the stable build are both for these two; the stable build publishes only if both succeed. Source format `3.0 (quilt)`, `dh $@`, as `resolve-sync`.
 - Architecture `any`. Build with each release's default `rustc` and `cargo` (`rust-version` is
   1.89).
 - The crates are those of ratatui 0.30, 81 in all (default features off, only `crossterm`);
@@ -106,12 +106,12 @@ The testbed bot can run these against the package as it ran them against the git
 testbed installs it from the archive's experimental component, before the stable build is
 started (`docs/PLAN.md`, "Each release"). The stable package itself then gets only the short
 check P6-01 (`docs/test-plan.md`). No testbed VM is restored for these; what needs a clean
-machine runs on `silly_2610` (`docs/test-bot.md`, "Destructive steps on `silly_2610`"):
+machine runs on `{INTERIM}` (`docs/test-bot.md`, "Destructive steps on `{INTERIM}`"):
 
 1. `stix --version` shows the release's version and commit (not `unknown`); `stix about`
    lists 81 crates.
 2. The three files are in place with the modes above; `/etc/default/stix` does not exist on
-   a fresh machine (`silly_2610` with stix removed completely); the cron job runs and does nothing until setup.
+   a fresh machine (`{INTERIM}` with stix removed completely); the cron job runs and does nothing until setup.
 3. The phase 3 setup tests (P3-01 is replaced by the build's own tests) and the security
    retest's Part B pass on machines that installed the package.
 4. Upgrading from one package version to the next keeps `/etc/default/stix`, `/etc/stix/`

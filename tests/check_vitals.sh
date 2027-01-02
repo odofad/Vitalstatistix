@@ -51,6 +51,8 @@ check_file() {
       if ("ips" in val && val["ips"] != "unknown" && val["ips"] !~ /^([0-9.]+( [0-9.]+)*)?$/) bad("ips: " val["ips"])
       if ("zfs" in val && !oneof(val["zfs"], "healthy not_healthy not_present unknown")) bad("zfs: " val["zfs"])
       if ("failed_units" in val && val["failed_units"] == "") bad("failed_units is empty (should be none)")
+      # gpu_card: optional; the cards that no tool can read.
+      if ("gpu_card" in val && (val["gpu_card"] !~ /^[ -~]+$/ || length(val["gpu_card"]) > 80 || val["gpu_util"] != "not_present")) bad("gpu_card: " val["gpu_card"])
       # failed_units_ignored: optional; names, none of them in failed_units too.
       if ("failed_units_ignored" in val) {
         if (val["failed_units_ignored"] !~ /^[^ ]+( [^ ]+)*$/ || val["failed_units_ignored"] ~ /^(none|unknown)$/) bad("failed_units_ignored: " val["failed_units_ignored"])

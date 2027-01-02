@@ -23,8 +23,6 @@ use crate::side::Side;
 const GAP: &str = "   ";
 /// The computer's name is cut to this before the open page's name is touched.
 const SHORTEST_NAME: usize = 4;
-/// The most keys in the foot line.
-const MOST_KEYS: usize = 6;
 
 /// The header, the page and the foot; an empty line is under the header.
 pub fn areas(area: Rect) -> [Rect; 3] {
@@ -117,10 +115,14 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
     }
     let page = app.desktops.as_ref().filter(|_| side == Side::Desktops);
     let silent = page.map_or(0, |d| d.silent_with_problems().len());
+    let paused = if side == Side::Servers { app.paused_with_problems().len() } else { 0 };
     if counts.is_empty() {
-        counts.push(match page.and_then(|d| d.quiet(app.now)) {
+        let all_off = (side == Side::Servers && app.all_are_paused()).then_some(Quiet::NoneNow);
+        counts.push(match page.and_then(|d| d.quiet(app.judged_at())).or(all_off) {
             // Nobody knows that their problems are solved.
             None if silent > 0 => Mark::NotYet.with(&format!("{silent} silent with a problem")),
+            None if paused > 0 => Mark::NotYet.with(&format!("{paused} paused with a problem")),
+            None if app.asleep_since.is_some() => Mark::NotYet.with("had no problems"),
             None => Mark::Good.with("no problems"),
             Some(Quiet::NoneYet) => Mark::NoValue.with("none yet"),
             Some(Quiet::NoneNow) => Mark::NoValue.with("none reporting"),
@@ -133,7 +135,10 @@ fn problem_counts(app: &App, side: Side) -> Vec<Span<'static>> {
 /// that of the last one that reached it.
 fn state_of_checks(app: &App) -> Vec<Span<'static>> {
     let mut parts = Vec::new();
-    if app.waiting().is_none() && app.error.is_none() {
+    if app.trying_again {
+        let at = app.next_check.filter(|_| !app.refreshing).map(|t| format!(", trying again at {}", app.local.time(t)));
+        parts.push(Mark::Look.with(&format!("hub not reached{}", at.unwrap_or_default())));
+    } else if app.waiting().is_none() && app.error.is_none() && app.asleep_since.is_none() {
         parts.push(match &app.hub_error {
             None => Mark::Live.with("hub reachable"),
             Some(HubError::Unreachable(_)) => Mark::Stop.with("hub unreachable"),
@@ -144,6 +149,10 @@ fn state_of_checks(app: &App) -> Vec<Span<'static>> {
         let waits = app.waits_for_other.load(Ordering::Relaxed);
         parts.push(Mark::Now.with(if waits { "waiting for another stix" } else { "checking" }));
         return parts;
+    }
+    if app.trying_again {
+        let last = app.reached.map(|t| Mark::Look.with(&format!("last checked {}", app.local.time(t))));
+        return parts.into_iter().chain(last).collect();
     }
     if app.error.is_some() {
         parts.push(Mark::Stop.with("check failed"));
@@ -186,7 +195,7 @@ pub fn next(app: &App, area: Rect) -> Vec<Key> {
     }
     let scrolls = pages::max_scroll(app, area) > 0;
     match app.screen {
-        Screen::Dashboard => next_on_dashboard(app),
+        Screen::Dashboard => those_that_fit(next_on_dashboard(app), usize::from(area.width)),
         Screen::Detail => next_on_detail(app, scrolls),
         Screen::Log => next_on_log(app, scrolls),
         Screen::Help => next_on_help(scrolls),
@@ -197,6 +206,17 @@ pub fn next(app: &App, area: Rect) -> Vec<Key> {
 /// The keys of `all` whose condition holds.
 fn those_that_work(all: &[(bool, Key)]) -> Vec<Key> {
     all.iter().filter(|(works, _)| *works).map(|(_, key)| *key).collect()
+}
+
+/// The dashboard's keys in `w` columns. Ping goes first, then the last ones; checking now and the list of
+/// all keys always stay.
+fn those_that_fit(mut keys: Vec<Key>, w: usize) -> Vec<Key> {
+    while keys_line(&keys).width() > w {
+        let ping = keys.iter().position(|k| *k == PING);
+        let Some(least) = ping.or_else(|| keys.iter().rposition(|k| ![CHECK_NOW, ALL_KEYS].contains(k))) else { break };
+        keys.remove(least);
+    }
+    keys
 }
 
 const CHECK_NOW: Key = ("r", "check now");
@@ -220,19 +240,17 @@ fn next_on_dashboard(app: &App) -> Vec<Key> {
         (Pane::Problems, Side::Servers) => "servers",
         (Pane::Problems, Side::Desktops) => "desktops",
     };
-    // With a page more there is no room for the key that everybody finds.
-    let always = if app.desktops.is_some() { vec![ALL_KEYS] } else { vec![ALL_KEYS, ("q", "quit")] };
-    let mut keys = those_that_work(&[
+    those_that_work(&[
         (opens, ("Enter", "details")),
         (app.pane() == Pane::Servers && address.is_some(), PING),
         (true, ("Tab", other)),
         other_page(app),
         (true, ("l", "log")),
         (!app.refreshing, CHECK_NOW),
-    ]);
-    keys.truncate(MOST_KEYS - always.len());
-    keys.extend(always);
-    keys
+        (true, ALL_KEYS),
+        // With a page more, the key that everybody finds stays out.
+        (app.desktops.is_none(), ("q", "quit")),
+    ])
 }
 
 fn next_on_detail(app: &App, scrolls: bool) -> Vec<Key> {

@@ -6,7 +6,8 @@
 //! kind, server, subject (or `-`), detail, and `desktop` on a line about a desktop. A stix from before
 //! there were desktops passes over a line with that seventh field. The lines are in the order things were noticed; an
 //! `appeared` time can be earlier than the line before it. A problem that is open and gets another level (SMART) has
-//! one more `appeared` line, with the new text and its first start. The open problems are found by replaying the log,
+//! one more `appeared` line, with the new text and its first start. The `appeared` line of a PAUSED server also closes
+//! its STALE, OFFLINE or MISSING: they get no `resolved` line of their own. The open problems are found by replaying the log,
 //! so no second state file can drift out of step with it.
 
 use std::collections::{btree_map, BTreeMap};
@@ -144,14 +145,26 @@ fn open_in_order(log: &str) -> Vec<Entry> {
     open.into_iter().map(|(_, e)| e).collect()
 }
 
+/// What a pause takes the place of.
+const ENDED_BY_PAUSE: [ProblemKind; 3] = [ProblemKind::Stale, ProblemKind::Offline, ProblemKind::Missing];
+
 /// By whose problem it is, and which.
 type Of<T> = BTreeMap<(Side, Key), T>;
 
 /// What a log says: the open problems, each with its line's place, and when each problem that
 /// was ever resolved was last resolved.
 fn replay(log: &str) -> (Of<(usize, Entry)>, Of<i64>) {
-    let (mut open, mut resolved) = (BTreeMap::new(), BTreeMap::new());
+    let (mut open, mut resolved): (Of<(usize, Entry)>, Of<i64>) = (BTreeMap::new(), BTreeMap::new());
     for (n, e) in log.lines().filter_map(Entry::from_line).enumerate() {
+        if e.event == Event::Appeared && e.kind == ProblemKind::Paused {
+            for kind in ENDED_BY_PAUSE {
+                let of = (e.side, (kind, e.server.clone(), String::new()));
+                if let Some((_, ended)) = open.remove(&of) {
+                    // The pause can be older than what it ends: it is noticed later.
+                    resolved.insert(of, ended.at.at.max(e.at.at));
+                }
+            }
+        }
         match e.event {
             Event::Appeared => match open.entry((e.side, e.key())) {
                 btree_map::Entry::Vacant(new) => {
@@ -336,8 +349,11 @@ fn changes(log: &str, side: Side, current: &[Problem], starts: &Starts, at: i64)
         });
         out.push(entry(from, Event::Appeared, side, p));
     }
+    let paused = out.iter().filter(|e| e.kind == ProblemKind::Paused).map(|e| e.server.clone());
+    let paused: std::collections::BTreeSet<String> = paused.collect();
     for ((of, k), (_, e)) in open {
-        if of == side && !now.contains_key(&k) {
+        let ended = ENDED_BY_PAUSE.contains(&k.0) && paused.contains(&k.1);
+        if of == side && !now.contains_key(&k) && !ended {
             out.push(Entry { at: Since::exactly(at), event: Event::Resolved, ..e });
         }
     }
@@ -400,6 +416,23 @@ mod tests {
 
     fn p(kind: ProblemKind, server: &str, subject: &str, detail: &str) -> Problem {
         Problem { kind, server: server.into(), subject: subject.into(), detail: detail.into(), unknown: None }
+    }
+
+    /// An OFFLINE that goes on is one problem, whatever its words say now.
+    #[test]
+    fn other_words_are_no_new_problem() {
+        let path = temp_log("words");
+        let offline = |detail: &str| [p(ProblemKind::Offline, "a", "", detail)];
+        let reason = "no vitals for 36 min; on the hub its name is a folder, move it away there";
+        assert_eq!(record(&path, Side::Servers, &offline(reason), UNIX_EPOCH).unwrap().len(), 1);
+        let later = UNIX_EPOCH + Duration::from_secs(600);
+        for other in
+            ["no vitals for 46 min; on the hub its name is a folder, move it away there", "no vitals for 46 min"]
+        {
+            assert!(record(&path, Side::Servers, &offline(other), later).unwrap().is_empty());
+        }
+        assert_eq!(last_open(&path, Side::Servers).unwrap()[0].detail, reason);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// A link in the place of the temp file: what it leads to is someone's, and stays.

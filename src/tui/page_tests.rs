@@ -9,13 +9,15 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 
-use super::app::{App, Pane, Ping, Screen};
-use super::look::Depth;
+use super::app::{App, Pane, Ping, ProblemRow, Screen};
+use super::look::{self, Depth};
 use super::marks::Mark;
-use super::mockups::{checked, sample, sample_app};
+use super::mockups::{
+    checked, row_of, sample, sample_all_paused, sample_app, sample_paused, sample_paused_well, sample_with_desktops,
+};
 use super::pages::max_scroll;
 use super::tests::{cached, drawn, key, screen, vitals};
-use crate::check::Check;
+use crate::check::{Check, Pause};
 use crate::fetch::{Cached, HubError};
 use crate::problemlog::{Entry, Event};
 use crate::side::Side;
@@ -133,6 +135,13 @@ fn a_reading_has_the_mark_of_its_problem() {
             long(&[("nproc", "8"), ("load", "19.5"), ("history_1_load", "18.2"), ("history_2_load", "17.9")]),
             "│ Load            ! 19.5   8 cores ",
         ),
+        (vec![("gpu_util", "not_present")], "│ GPU             — none fitted "),
+        (
+            vec![("gpu_util", "not_present"), ("gpu_card", "Intel")],
+            "│ GPU             — not checked: no supported GPU tool ",
+        ),
+        (vec![("gpu_util", "not_present"), ("gpu_card", "Intel")], " Intel "),
+        (vec![("gpu_util", "7"), ("gpu_card", "Intel")], "│ GPU             7 % "),
         (vec![("updates_available", "yes")], "   ! updates waiting "),
         (vec![("updates_available", "no")], "   none waiting "),
     ] {
@@ -143,6 +152,16 @@ fn a_reading_has_the_mark_of_its_problem() {
             assert!(s.contains(&format!("─ Problems {} ─", a.problems.len())), "{s}");
         }
     }
+}
+
+/// The name of a graphics card takes no more room than the collector gives it, whatever the report holds.
+#[test]
+fn a_long_name_of_a_graphics_card_is_cut() {
+    let shown = |n: usize| {
+        let a = page(&[("gpu_util", "not_present"), ("gpu_card", &"¤".repeat(n))]);
+        SIZES.map(|(w, h)| whole(&a, w, h).matches('¤').count())
+    };
+    assert_eq!((shown(80), shown(81), shown(2000)), ([80; 2], [79; 2], [79; 2]));
 }
 
 /// Far too much of everything: all of it is there when one scrolls, and the last row counts what
@@ -696,4 +715,186 @@ fn every_page_takes_every_width_and_height() {
 #[ignore = "takes minutes"]
 fn every_page_takes_every_size() {
     takes_sizes(&(1..=160).flat_map(|w| (1..=50).map(move |h| (w, h))).collect::<Vec<_>>());
+}
+
+/// What the row of a paused server says, in the smallest window and with names of any length.
+#[test]
+fn a_paused_server_in_the_list() {
+    let row = |a: &App, name: &str| {
+        let s = screen(a, 120, 36);
+        let found = |l: &&str| l.contains(&format!(" {name} ")) && !l.contains("servers are paused:");
+        s.lines().find(found).unwrap_or_else(|| panic!("{name}: {s}")).to_string()
+    };
+    let long = |n: usize| format!("web03{}", "x".repeat(n - 5));
+    for (n, says) in
+        [(12, "○ paused since 11 Nov 2026  ! 36 days"), (16, "○ paused since 11 Nov   ! 36 days"), (20, "! 36 days")]
+    {
+        let (name, mut c, mut a) = (long(n), sample_paused(true), sample_app());
+        let pause = c.paused.remove("web03").unwrap();
+        c.paused.insert(name.clone(), pause);
+        checked(&mut a, &c);
+        a.focus = Pane::Servers;
+        a.srv_sel = a.row_count() - 1;
+        assert!(row(&a, &name).contains(says) && row(&a, &name).contains("○ paused"), "{}", row(&a, &name));
+    }
+    // One that still reports is judged as ever; the note goes first when its row has no room.
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    assert!(row(&a, "gw02").contains("✓ fresh    2 min ago  pause set 17:05"), "{}", row(&a, "gw02"));
+    let mut c = sample_paused(true);
+    c.fetched.servers[0].name = "hub01xxxxxxxxxxxx".into();
+    checked(&mut a, &c);
+    assert!(!row(&a, "gw02").contains("pause set"), "{}", row(&a, "gw02"));
+    // Silent between two checks: it is off then, and its page says so too.
+    checked(&mut a, &sample_paused(true));
+    let with_problem = status::Problem::new(ProblemKind::Logins, "gw02", "", "14 failed SSH logins in the last hour");
+    a.problems = vec![ProblemRow { problem: with_problem, since: None }];
+    a.set_now(a.now + 20 * 60);
+    assert!(a.problems.is_empty(), "its problems go with it");
+    assert!(row(&a, "gw02").contains("○ paused since 17 Dec    ! 2 problems"), "{}", row(&a, "gw02"));
+    assert!(screen(&a, 120, 36).contains("3 servers are paused: backup02, gw02, web03"));
+    a.focus = Pane::Servers;
+    a.srv_sel = row_of(&a, "gw02");
+    a.on_key(key(KeyCode::Enter));
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("○ paused since 17 Dec 2026 17:05") && s.contains("LOGINS"), "by its last report: {s}");
+}
+
+/// A problem that a paused server had takes the tick away, here and in the top line, on both pages.
+#[test]
+fn a_paused_server_that_had_a_problem() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    a.focus = Pane::Servers;
+    a.srv_sel = row_of(&a, "backup02");
+    let s = screen(&a, 120, 36);
+    for text in [
+        "Servers ○ 1 paused with a problem ",
+        "│ No problems on servers that are reporting. ",
+        "│ paused with a problem when last seen: backup02 ",
+        "│ 2 servers are paused: backup02, web03 ",
+        "○ paused since 17 Dec     ! 1 problem ",
+    ] {
+        assert!(s.contains(text), "{text}: {s}");
+    }
+    assert!(!s.contains("Nothing needs attention") && !s.contains("✓ no problems"), "{s}");
+    // This client never saw it report: its file says the same.
+    a.silent.clear();
+    assert_eq!(a.paused_with_problems(), ["backup02"]);
+    // Both marks when there is room, else the problem.
+    a.paused.get_mut("backup02").unwrap().since -= 40 * 24 * 3600;
+    assert!(screen(&a, 160, 36).contains("! 1 problem  ! 40 days"), "{}", screen(&a, 160, 36));
+    // A check that failed says so first.
+    a.error = Some("could not check".into());
+    let s = screen(&a, 120, 36);
+    assert!(
+        s.contains("The last check that worked found no problems") && s.contains("when last seen: backup02"),
+        "{s}"
+    );
+
+    checked(&mut a, &sample_paused_well());
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("✓ Nothing needs attention") && s.contains("Servers ✓ no problems"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03") && !s.contains("when last seen"), "{s}");
+
+    checked(&mut a, &sample_paused(true));
+    a.srv_sel = row_of(&a, "backup02");
+    a.on_key(key(KeyCode::Enter));
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("Problems at its last report") && !s.contains("as of its last report"), "{s}");
+}
+
+/// That no server has a problem says nothing then: no tick anywhere.
+#[test]
+fn every_server_is_paused() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_all_paused());
+    a.silent.clear();
+    let s = screen(&a, 120, 36);
+    let nobody = "│ No server is reporting; 2 are paused: backup02, gw02 ";
+    assert!(s.contains("Servers — none reporting ") && s.contains(nobody), "{s}");
+    assert!(s.contains("│ paused with a problem when last seen: ") && !s.contains("✓ no problems"), "{s}");
+    assert!(!s.contains("Nothing needs") && !s.contains("in the last 15 minutes"), "{s}");
+    // One of them still reports: it counts, and isn't among the paused.
+    let heard = Some(a.now - 60);
+    *a.paused.get_mut("gw02").unwrap() = Pause { since: a.now - 120, off: false, heard };
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("The one server reported in the last 15 minutes.") && !s.contains("none reporting"), "{s}");
+    assert!(s.contains("1 server is paused: backup02 "), "{s}");
+    // A check that failed is said first.
+    checked(&mut a, &sample_all_paused());
+    a.error = Some("could not check".into());
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("The last check that worked") && s.contains("No server is reporting; 2 are paused"), "{s}");
+    // The other page open: the top line goes on saying it.
+    let mut a = sample_with_desktops();
+    checked(&mut a, &sample_all_paused());
+    assert!(screen(&a, 150, 42).contains("Servers — none reporting "), "{}", screen(&a, 150, 42));
+}
+
+/// After this computer slept, a pause hides no more than it did before: the silence since is this computer's own.
+#[test]
+fn a_sleep_switches_no_server_off() {
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused(true));
+    a.asleep_since = Some(a.now);
+    a.set_now(a.now + 8 * 3600);
+    let s = screen(&a, 120, 36);
+    assert_eq!(a.all_paused(), ["backup02", "web03"], "gw02 reported until then");
+    assert!(s.contains("No problems on servers that were reporting ") && s.contains("was fresh"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03 ") && s.contains("Nothing newer is known yet."), "{s}");
+    assert!(s.contains("Servers ○ 1 paused with a problem ") && !s.contains("in the last 15 minutes"), "{s}");
+    assert!(screen(&a, 160, 36).contains("pause set 17:05"), "{}", screen(&a, 160, 36));
+    // The hub still doesn't answer: now the silence counts.
+    a.sleep_is_over();
+    a.set_now(a.now);
+    assert_eq!(a.all_paused(), ["backup02", "gw02", "web03"]);
+
+    let mut a = sample_app();
+    checked(&mut a, &sample_paused_well());
+    a.asleep_since = Some(a.now);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("There were no problems before this computer slept") && s.contains("had no problems"), "{s}");
+    assert!(s.contains("2 servers are paused: backup02, web03 "), "{s}");
+
+    let mut a = sample_app();
+    checked(&mut a, &sample_all_paused());
+    a.asleep_since = Some(a.now);
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("No server was reporting; 2 are paused: backup02, gw02 "), "{s}");
+    assert!(s.contains("Servers — none reporting ") && !s.contains("that were reporting"), "{s}");
+}
+
+/// What is said about how many reported leaves the paused servers out.
+#[test]
+fn paused_servers_are_counted_apart() {
+    let mut a = sample_app();
+    let mut c = sample_paused_well();
+    c.fetched.servers.retain(|s| !["nas01", "pve02"].contains(&s.name.as_str()));
+    checked(&mut a, &c);
+    let on = c.fetched.servers.len() - 1;
+    assert!(screen(&a, 120, 36).contains(&format!("All {on} servers reported in the last 15 minutes.")));
+}
+
+#[test]
+fn a_pause_in_the_log_is_no_problem() {
+    let mut a = sample_app();
+    let at = Since::parse("2026-12-17T10:00:00Z").unwrap();
+    let (server, subject, detail) = ("web03".to_string(), String::new(), "switched off on purpose".to_string());
+    let (event, side, kind) = (Event::Appeared, Side::Servers, ProblemKind::Paused);
+    a.log = vec![Entry { at, event, side, kind, server, subject, detail }];
+    a.screen = Screen::Log;
+    let s = screen(&a, 120, 36);
+    assert!(s.contains("PAUSED  web03   ○ APPEARED"), "{s}");
+}
+
+/// The smallest window has room for the logo; a smaller one shows no page at all.
+#[test]
+fn the_logo_of_about_has_the_accent_colour() {
+    let mut a = sample_app();
+    a.open(Screen::About);
+    let accent = look::accent().fg.unwrap();
+    let strokes = drawn(&a, 120, 36).content.iter().filter(|cell| cell.symbol() == "\\" && cell.fg == accent).count();
+    assert_eq!(strokes, crate::about::LOGO.concat().matches('\\').count());
+    assert!(!screen(&a, 80, 24).contains(r"\__/"));
 }

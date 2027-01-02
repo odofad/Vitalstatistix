@@ -554,6 +554,10 @@ mod tests {
     #[test]
     fn paths_are_shown_clean() {
         let dir = std::env::temp_dir().join(format!("stix-\u{1b}[31m\n{}", std::process::id()));
+        if cmd::capture("ssh-keygen", &["-?"], None, cmd::SHORT).is_err() {
+            eprintln!("skipped: no ssh-keygen here");
+            return;
+        }
         let why = ensure_key(&dir.join("key"), &Label::parse("client-a").unwrap()).unwrap_err().to_string();
         assert!(why.contains("\\u{1b}[31m\\u{a}") && !why.contains(['\u{1b}', '\n']), "{why:?}");
     }
