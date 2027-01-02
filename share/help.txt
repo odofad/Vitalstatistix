@@ -327,7 +327,9 @@ UNREADABLE - the server's file arrived broken twice in a row
   A full disk or an interrupted copy are the usual causes. Run the collector by hand on the
   server to see. "file larger than 65536 bytes" is not a stix report: something else wrote
   that file on the hub. "on the hub this is a folder" means that a folder has the report's name, such
-  as /var/server-status/files/web01.vitals. Move it away on the hub; the next report then arrives.
+  as /var/server-status/files/web01.vitals. Move it away on the hub. The server then leaves the list
+  until its next report, so check that it is back within 10 minutes. One that doesn't come back shows,
+  as MISSING, only where the client has an `expect=` line for it.
 
 "reading unknown since 14:20" after a problem
   The problem was there, and the server can't tell now whether it still is: the tool that checks it
