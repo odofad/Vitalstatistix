@@ -345,8 +345,9 @@ fn f1_opens_help_a_opens_about_esc_goes_back() {
 }
 
 #[test]
-fn about_is_one_centred_block() {
-    let text = crate::about::short();
+fn about_is_the_logo_and_the_text_as_one_centred_block() {
+    let logo = crate::about::LOGO.map(str::to_string);
+    let text: Vec<String> = logo.into_iter().chain([String::new()]).chain(crate::about::short()).collect();
     let block = text.iter().map(|l| ratatui::text::Line::raw(l.as_str()).width()).max().unwrap();
     for (w, h) in [(120, 36), (150, 42)] {
         let mut a = app(&testbed(None));

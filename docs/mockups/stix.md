@@ -560,8 +560,12 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
+│                              /\                                                                                      │
+│                             /  \          /\                                                                         │
+│           _________________/    \        /  \    ____________________                                                │
+│                                  \      /    \  /                                                                    │
+│                                   \    /      \/                                                                     │
+│                                    \__/                                                                              │
 │                                                                                                                      │
 │           V I T A L S T A T I S T I X      exception-only server monitor                                             │
 │                                                                                                                      │
@@ -581,10 +585,6 @@ the Problems list shows only what is wrong; every server stays visible in the Se
 │          util-linux (flock, runuser, last)   GPL-2.0           GNU coreutils (timeout, install)    GPL-3.0           │
 │          iputils (ping)                      GPL-2.0+ and BSD  smartmontools (smartctl)            GPL-2.0           │
 │          OpenZFS (zpool)                     CDDL-1.0          fail2ban (fail2ban-client)          GPL-2.0           │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │

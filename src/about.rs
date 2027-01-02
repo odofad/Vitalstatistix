@@ -1,12 +1,12 @@
 //! The About page, as Magvault's: the version and the commit it is built from, copyright
 //! and licence, where to find more, and the third-party software with its licences.
-//! `stix about` prints all of it under a logo; the dashboard's About (F1, then `a`) shows
-//! the same without the logo, which the splash has, and with the crates counted by licence.
+//! `stix about` prints all of it; the dashboard's About (F1, then `a`) shows the same with the
+//! crates counted by licence.
 
 use crate::clock::{self, Local};
 
-/// The logo of `stix about`: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
-const LOGO: [&str; 6] = [
+/// The logo over both: a pulse line, a vital sign. Plain ASCII so it shows in any terminal.
+pub const LOGO: [&str; 6] = [
     r"                      /\",
     r"                     /  \          /\",
     r"   _________________/    \        /  \    ____________________",
@@ -107,8 +107,8 @@ pub fn full() -> Vec<String> {
     l
 }
 
-/// The dashboard's About: as [`full`] without the logo, with the crates counted by licence and
-/// the date as on every screen.
+/// The dashboard's About, which goes under [`LOGO`]: as [`full`], with the crates counted by
+/// licence and the date as on every screen.
 pub fn short() -> Vec<String> {
     let crates = crates();
     let mut counts: Vec<(String, usize)> = Vec::new();

@@ -10,7 +10,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 
 use super::app::{App, Pane, Ping, Screen};
-use super::look::Depth;
+use super::look::{self, Depth};
 use super::marks::Mark;
 use super::mockups::{checked, sample, sample_app};
 use super::pages::max_scroll;
@@ -696,4 +696,15 @@ fn every_page_takes_every_width_and_height() {
 #[ignore = "takes minutes"]
 fn every_page_takes_every_size() {
     takes_sizes(&(1..=160).flat_map(|w| (1..=50).map(move |h| (w, h))).collect::<Vec<_>>());
+}
+
+/// The smallest window has room for the logo; a smaller one shows no page at all.
+#[test]
+fn the_logo_of_about_has_the_accent_colour() {
+    let mut a = sample_app();
+    a.open(Screen::About);
+    let accent = look::accent().fg.unwrap();
+    let strokes = drawn(&a, 120, 36).content.iter().filter(|cell| cell.symbol() == "\\" && cell.fg == accent).count();
+    assert_eq!(strokes, crate::about::LOGO.concat().matches('\\').count());
+    assert!(!screen(&a, 80, 24).contains(r"\__/"));
 }
