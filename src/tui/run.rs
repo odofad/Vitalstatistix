@@ -19,6 +19,7 @@ use super::look::Depth;
 use super::marks::Mark;
 use super::pages;
 use super::pulse::Art;
+use super::schedule::{Now, Schedule};
 use super::splash::{self, Marker, Splash};
 use super::view::{draw, fits};
 use super::REFRESH;
@@ -392,13 +393,15 @@ fn event_loop(
     let keys = read_keys();
     let mut ping: Option<Receiver<Answer<Vec<String>>>> = None;
     let mut pending = Some(start(app, cfg, paths));
-    let mut last_start = Instant::now();
+    let mut schedule = Schedule::after(Now::read(), every);
     let (mut splash, mut unseen) =
         splash.map(|(art, lasts, marker)| (Splash::new(art, Instant::now(), lasts), marker)).unzip();
     loop {
         take_check(app, paths, &mut pending);
         take_ping(app, &mut ping);
-        app.set_now(clock::epoch(SystemTime::now()));
+        let now = Now::read();
+        app.set_now(clock::epoch(now.clock));
+        app.next_check = Some(clock::epoch(now.clock + schedule.left(now)));
         let size = terminal.size().map_err(|e| term_err(&e))?;
         let area = Rect::new(0, 0, size.width, size.height);
         app.scroll = app.scroll.min(pages::max_scroll(app, area));
@@ -417,9 +420,9 @@ fn event_loop(
             return Ok(());
         }
         // Here, so that it can't take away a message that a key set and nobody saw yet.
-        if pending.is_none() && last_start.elapsed() >= every {
+        if pending.is_none() && schedule.left(Now::read()).is_zero() {
             pending = Some(start(app, cfg, paths));
-            last_start = Instant::now();
+            schedule = Schedule::after(Now::read(), every);
         }
         let Some(Event::Key(k)) = input else { continue };
         if k.kind != KeyEventKind::Press {
@@ -441,7 +444,7 @@ fn event_loop(
             Some(Action::Refresh) => {
                 if pending.is_none() {
                     pending = Some(start(app, cfg, paths));
-                    last_start = Instant::now();
+                    schedule = Schedule::after(Now::read(), every);
                 } else if !app.refreshing {
                     let text = "the desktops are still being read; press r again in a moment";
                     app.message = Some(Message::new(Mark::Now, text).about_check());
