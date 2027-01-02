@@ -1195,6 +1195,14 @@ disks ONE=ok FOUR=ok FIVE=ok
 check "two failing drives are out, and two new ones are there" "healthy" "$(now_smart)"
 disks ONE=ok FOUR=ok FIVE=ok TWO=lost
 check "a failing drive that was replaced is back without an answer" "warning" "$(next_day)"
+for back in fails lost; do
+  new_server ONE=ok TWO=fails; disks ONE=ok THREE=ok FOUR=ok
+  check "a failing drive is gone, and two came: $back" "healthy" "$(next_day)"
+  disks ONE=ok THREE=ok FOUR=ok TWO=$back; next_day > /dev/null; disks ONE=ok THREE=ok FOUR=ok
+  check "a failing drive that was replaced is back, then gone: those that came before don't count: $back" "$gone" "$(next_day)"
+  disks ONE=ok THREE=ok FOUR=ok FIVE=ok
+  check "a failing drive that was replaced is back, then gone: a new one counts: $back" "healthy" "$(next_day)"
+done
 new_server ONE=ok TWO=fails; disks ONE=ok; next_day > /dev/null
 for worse in lost none; do
   disks ONE=ok TWO=$worse
