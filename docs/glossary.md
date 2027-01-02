@@ -74,6 +74,9 @@ resolution.
 `/etc/default/stix`, or a client (a user with `~/.config/stix/config`). A machine can be a
 client beside one of the others.
 
+**Paused** — a server that an admin said on the hub is switched off on purpose (`stix hub pause`). It
+is no problem, and takes the place of STALE, OFFLINE and MISSING.
+
 **Schema** — the vitals file's format version (`schema=1`). It changes when an older client
 would misread a file, not when the same thing is measured more correctly.
 

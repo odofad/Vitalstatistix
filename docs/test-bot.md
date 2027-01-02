@@ -4,7 +4,7 @@
 >
 > `{HUB}`, `{SERVER1}`, `{SERVER2}` and `{CLIENT}` hold another project's data. Never restore one of them without the owner's explicit yes for that run: no restore, no snapshot revert, no copying a disk image back and no reinstall. No step fills one of their disks or mounts over `/home`.
 >
-> **Repairs** go through a restricted route to the VM host, described in the owner's note on the test machine (`~/STIX_TESTBED.md` says where). It lists the testbed VMs, shows their state and the host's log of them, reboots, power-cycles and starts them, and restores the four 26.04 VMs from their clean images. **Always type the full command word before a VM's name:** a bare VM name, or `all`, given as the command restores too. The log (`console`) is not the guest's screen. A reboot or power cycle helps a VM that hangs, not one whose sshd or mount settings are broken: that takes a restore, so the owner's yes. `{INTERIM}` has no clean image: it can be power-cycled, never restored.
+> **Repairs:** the route is in the owner's private note on the test machine (`~/STIX_TESTBED.md`). Never restore a VM without the owner's explicit yes for that run. `{INTERIM}` can't be restored, so the timed-undo guards of its steps stay.
 >
 > **On the four:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run").
 >
@@ -35,7 +35,7 @@ Follow the filled copy, and keep it out of the repository. In reports write the 
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
 8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `{INTERIM}`" says what may be done there), or needs a password you were not given.
-9. **Test bots have no shell on the VM host and no screen of a VM;** the repair route (the box at the top) is all they have there. The host is in production: never change its setup. Touch only the testbed's VMs (`~/STIX_TESTBED.md` names them). Power-cycle a VM only when it hangs or won't shut down, and say why in the report.
+9. **Test bots have no shell on the VM host and no screen of a VM;** the repair route (the box at the top) is all they have there. The host is in production: never change its setup. Touch only the testbed's VMs (`~/STIX_TESTBED.md` names them). Restart a VM from outside only when it hangs or won't shut down, and say why in the report.
 
 ## Testbed
 
@@ -141,7 +141,7 @@ The only VM on which these may run. It has no backup, so each step says how to u
 2. **Then the first-time setups.**
 3. **Then a throwaway hub,** and on it, last of all, the full disk.
 
-**No way back but what a step brings.** `{INTERIM}` can't be restored, and a power cycle doesn't mend broken sshd, network or mount settings. So no step there changes sshd, the network or mounts over the system's folders, except the existing ones, each with a timed undo set first: DK-22, AD-07, the full disk, and 3.5 on the throwaway hub. None of them runs unless its timer shows `active`.
+**No way back but what a step brings.** `{INTERIM}` can't be restored, and a restart doesn't mend broken sshd, network or mount settings. So no step there changes sshd, the network or mounts over the system's folders, except the existing ones, each with a timed undo set first: DK-22, AD-07, the full disk, and 3.5 on the throwaway hub. None of them runs unless its timer shows `active`.
 
 **Safety net.** AD-07 and the full disk run on `{INTERIM}` only. Each sets a timer that undoes the risky part by itself ten minutes later, before that part starts, from a root session that stays open. If the timer can't be set, don't run the step: report it as **not run, accepted by the designer, the safety net couldn't be set**.
 

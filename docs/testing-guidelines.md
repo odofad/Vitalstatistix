@@ -20,6 +20,11 @@ bash tests/sshd_test.sh                     # what sshd makes of the hub's two a
 bash tests/third-party.sh                   # share/third-party.txt matches Cargo.lock
 ```
 
+`bash tests/collector_test.sh --drives` is not part of the normal run: it plays 240,000 made-up drive
+histories in about 15 minutes, and fails above 17 misses (the report looks well while a failing drive
+is unaccounted for) or 40,050 false alarms. Run it after a change to how drives are judged. The
+accepted limit behind the 17 is in `docs/PLAN.md`, "Accepted risks".
+
 The two collector tests send signals, so run them in the foreground and without `nohup`. Where
 Ctrl-C, or for `collector_test.sh` SIGHUP, is ignored, they stop at once with exit 2 and say so.
 
