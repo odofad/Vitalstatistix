@@ -414,7 +414,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] Fix `last_login`, `last_upgrade`, ZFS no-pools, fail2ban without root, SMART `-d`, `wg*` first, GPU max
 - [x] `flock`, `timeout`, `-i` node key, hub `install` + `mv`
 - [x] Save fixture files to `tests/fixtures/`
-- [x] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on `silly_hub` and `silly_server1` (both 26.04). Passed 2026-12-17 at `8bf6b48`: `docs/tests/phase1-8bf6b48-20261217.md`
+- [x] **Gate:** `shellcheck` clean; fixtures cover healthy, each problem and each `unknown`; runs on `{HUB}` and `{SERVER1}` (both 26.04). Passed 2026-12-17 at `8bf6b48`: `docs/tests/phase1-8bf6b48-20261217.md`
 
 ### Phase 2 · Hub lock-down
 
@@ -428,7 +428,7 @@ The reports named `docs/tests/…` below are now in the private `odofad/test-evi
 - [x] Cargo project as rulebook §1–§2 (no dependencies yet; ratatui arrives in phase 5)
 - [x] `stix setup hub`, `stix setup node`, `stix setup client`, `stix hub add-key` (no TUI yet)
 - [x] `scripts/install-from-git.sh`: build and install the binary, collector, cron file and `/etc/default/stix` where the package will put them
-- [x] Set up `silly_hub`, both servers and the client from clean VMs with the git build
+- [x] Set up `{HUB}`, both servers and the client from clean VMs with the git build
 - [x] **Gate:** setup tests pass; hub and both servers report every 10 minutes for 24 hours with no gap over 15 minutes. Passed 2026-12-19, 14/14 at `1548461` (`docs/tests/phase3-1548461-20261218.md`; longest soak gap 783 s); stdin fix retested at `db12c8f`
 
 ### Phase 4 · Client core

@@ -46,19 +46,21 @@ rule gets a fixture, or a test that edits one, never a hand-written file from sc
 
 ## 4. The testbed
 
-Four Ubuntu 26.04 VMs on one VM host: `silly_hub` (10.77.0.1 on WireGuard), `silly_server1`
-(.2), `silly_server2` (.3) and `silly_client` (.4). They hold another project's data:
-they are never restored, and their disks are never filled. A round upgrades stix in place and puts
+Names such as `{HUB}` are placeholders (`docs/test-bot.md`, "The placeholders").
+
+Four Ubuntu 26.04 VMs on one VM host: `{HUB}` ({HUB_WG} on WireGuard), `{SERVER1}`
+(.2), `{SERVER2}` (.3) and `{CLIENT}` (.4). They hold another project's data:
+they are restored only with the owner's explicit yes for that run, and their disks are never filled. A round upgrades stix in place and puts
 the installed stable version back (`docs/test-bot.md`). A test
 bot runs the steps in `docs/test-bot.md` against a named commit and writes a report, which goes
 to the `odofad/test-evidence` repo. Each failed step becomes a Forgejo issue
 (`CONTRIBUTING.md`).
 
-A fifth VM, `silly_2610` (.5), runs Ubuntu 26.10 and stands in for desktops on the interim
+A fifth VM, `{INTERIM}` (.5), runs Ubuntu 26.10 and stands in for desktops on the interim
 release. It is a node, a desktop or a client. It holds none of the other
 project's data, so destructive steps run there and only there, on a throwaway hub where they need one
 (`docs/test-bot.md`). It has no graphical login, no real SMART, no
-GPU and no separate `/home`. It has no clean backup, so a
+GPU and no separate `/home`. It has no clean image, so a
 test there puts back what it changed.
 
 - Every report names the commit, quotes the output it relies on, lists failures with their

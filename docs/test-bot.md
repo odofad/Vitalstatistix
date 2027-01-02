@@ -2,15 +2,28 @@
 
 > **⚠ HOLD: the four 26.04 VMs are never restored, and their disks are never filled.**
 >
-> `silly_hub`, `silly_server1`, `silly_server2` and `silly_client` hold another project's data. There is no way for agents to restore these VMs. Never restore or reset them or `silly_2610`, also if a way turns up: no snapshot revert, no copying a disk backup back and no reinstall, without the owner's yes. No step fills one of their disks or mounts over `/home`.
+> `{HUB}`, `{SERVER1}`, `{SERVER2}` and `{CLIENT}` hold another project's data. Never restore one of them without the owner's explicit yes for that run: no restore, no snapshot revert, no copying a disk image back and no reinstall. No step fills one of their disks or mounts over `/home`.
+>
+> **Repairs** go through a restricted route to the VM host, described in the owner's note on the test machine (`~/STIX_TESTBED.md` says where). It lists the testbed VMs, shows their state and the host's log of them, reboots, power-cycles and starts them, and restores the four 26.04 VMs from their clean images. **Always type the full command word before a VM's name:** a bare VM name, or `all`, given as the command restores too. The log (`console`) is not the guest's screen. A reboot or power cycle helps a VM that hangs, not one whose sshd or mount settings are broken: that takes a restore, so the owner's yes. `{INTERIM}` has no clean image: it can be power-cycled, never restored.
 >
 > **On the four:** upgrade stix in place on the VMs as they are ("Before every run"), run the steps, and put the installed stable version back afterwards ("After every run").
 >
-> **On `silly_2610` only**, which holds none of that data: stix may be removed completely and set up afresh, and the destructive steps may run ("Destructive steps on `silly_2610`"). It has no backup.
+> **On `{INTERIM}` only**, which holds none of that data: stix may be removed completely and set up afresh, and the destructive steps may run ("Destructive steps on `{INTERIM}`"). It has no backup.
 >
 > The first setup of a hub and of a server on a clean 26.04 machine, and phase 2 there, are reported as **not run, accepted by the designer, needs a VM that holds nothing else** (`docs/test-plan.md`, "Named exception").
 
 Step-by-step instructions for the test bot that runs the machine tests in `docs/test-plan.md`. Follow them in order, record exact output, and write one report per run.
+
+## The placeholders
+
+The testbed's VM names, host names, addresses and the build machine's key are not in this repository. `{HUB}`, `{HUB_HOST}`, `{HUB_IP}`, `{HUB_WG}`, `{BUILD_KEY}` and the like stand for them, here and in the other documents. The values are in `~/STIX_TESTBED.md` on the test machine. **Fill them in before you paste any command**, with the script in that note:
+
+```bash
+sed -n '/^```sed/,/^```/{//!p}' ~/STIX_TESTBED.md > /tmp/stix_testbed.sed
+sed -f /tmp/stix_testbed.sed docs/test-bot.md > ~/test-bot.filled.md
+```
+
+Follow the filled copy, and keep it out of the repository. In reports write the placeholders, not the values.
 
 ## Rules
 
@@ -21,27 +34,27 @@ Step-by-step instructions for the test bot that runs the machine tests in `docs/
 5. **Leave machines usable.** Back up any file you change (`<file>.bak-stixtest`), restore it in the clean-up step, and list everything you left behind in the report.
 6. **apt runs with `NEEDRESTART_MODE=l`** (`sudo NEEDRESTART_MODE=l apt-get ...`), so needrestart only lists services and never restarts them or prompts. Use it for every `apt-get` call, including any not written out here.
 7. **No secrets in reports or fixtures.** Never paste private keys, passwords, or full `sudo_recent` values. Redact fixtures as described in step 1.16.
-8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `silly_2610`" says what may be done there), or needs a password you were not given.
-9. **Test bots have no login on the VM host and no console of a VM;** ask the owner where a step would need one. **Whoever does work there touches only the `silly_*` VMs.** The VM host has other work too: never touch another VM, ZFS pool, service or file there. No disk of any VM is converted back or changed from the host. No `virsh destroy` unless a VM will not shut down; if you use it, say why in the report.
+8. **Stop and report** if a step would wipe data, touch a disk, change `sshd` on a machine not named as the hub ("Destructive steps on `{INTERIM}`" says what may be done there), or needs a password you were not given.
+9. **Test bots have no shell on the VM host and no screen of a VM;** the repair route (the box at the top) is all they have there. The host is in production: never change its setup. Touch only the testbed's VMs (`~/STIX_TESTBED.md` names them). Power-cycle a VM only when it hangs or won't shut down, and say why in the report.
 
 ## Testbed
 
-The tests run on the Silly-VM testbed described in `docs/test-plan.md` (Machines). You work from the build machine, which reaches the VMs by their NAT addresses:
+The tests run on the VM testbed described in `docs/test-plan.md` (Machines). You work from the build machine, which reaches the VMs by their NAT addresses:
 
 ```bash
-K=~/.ssh/id_ed25519
-ssh -i $K ubuntu@192.168.122.10   # silly_hub      (WireGuard 10.77.0.1)
-ssh -i $K ubuntu@192.168.122.11   # silly_server1  (10.77.0.2)
-ssh -i $K ubuntu@192.168.122.12   # silly_server2  (10.77.0.3)
-ssh -i $K ubuntu@192.168.122.13   # silly_client   (10.77.0.4)
+K={BUILD_KEY}
+ssh -i $K ubuntu@{HUB_IP}   # {HUB}      (WireGuard {HUB_WG})
+ssh -i $K ubuntu@{SERVER1_IP}   # {SERVER1}  ({SERVER1_WG})
+ssh -i $K ubuntu@{SERVER2_IP}   # {SERVER2}  ({SERVER2_WG})
+ssh -i $K ubuntu@{CLIENT_IP}   # {CLIENT}   ({CLIENT_WG})
 ```
 
 The `ubuntu` user has passwordless sudo on every VM.
 
-A fifth VM, `silly_2610` (Ubuntu 26.10, WireGuard 10.77.0.5), is used only by the steps that name it, as a node, a desktop or a client; it is a hub only as the throwaway hub of "Destructive steps on `silly_2610`". Reach it with the same key:
+A fifth VM, `{INTERIM}` (Ubuntu 26.10, WireGuard {INTERIM_WG}), is used only by the steps that name it, as a node, a desktop or a client; it is a hub only as the throwaway hub of "Destructive steps on `{INTERIM}`". Reach it with the same key:
 
 ```bash
-ssh -i ~/.ssh/id_ed25519 ubuntu@192.168.122.14   # silly_2610
+ssh -i {BUILD_KEY} ubuntu@{INTERIM_IP}   # {INTERIM}
 ```
 
 It doesn't start by itself with its host. It holds none of the other project's data and has no clean backup: put back everything you change on it. It has no graphical login, no real SMART, no GPU and no separate `/home`.
@@ -75,8 +88,8 @@ Then upgrade in place. A round that tests the package installs it over what is t
 **3. Check the network (on the build machine).**
 
 ```bash
-for i in 10 11 12 13; do ssh -i $K ubuntu@192.168.122.$i hostname -s; done
-ssh -i $K ubuntu@192.168.122.10 'for i in 2 3 4; do ping -c2 -W2 10.77.0.$i; done'
+for i in 10 11 12 13; do ssh -i $K ubuntu@{NAT_NET}.$i hostname -s; done
+ssh -i $K ubuntu@{HUB_IP} 'for i in 2 3 4; do ping -c2 -W2 {WG_NET}.$i; done'
 ```
 
 Every ping must answer. If one does not, run `sudo systemctl restart wg-quick@wg0` on that VM once, then report if it still fails.
@@ -91,7 +104,7 @@ cd ~/vitalstatistix && git fetch -q && git checkout -q dev && git pull -q --ff-o
 git log -1 --format='%h %s'
 ```
 
-`silly_client` already has a clone at `/home/ubuntu/Vitalstatistix`; use the fresh `~/vitalstatistix` clone so all VMs match. Record the commit hash; every result in the report refers to it. If the VMs end up on different commits, stop and report.
+`{CLIENT}` already has a clone at `/home/ubuntu/Vitalstatistix`; use the fresh `~/vitalstatistix` clone so all VMs match. Record the commit hash; every result in the report refers to it. If the VMs end up on different commits, stop and report.
 
 Then, on each VM, set these for the rest of the run:
 
@@ -120,17 +133,19 @@ Where the VM had a git build, build the noted commit again. Where it had no stix
 
 **What this leaves.** The program, collector and cron line of the old version. It is not a clean machine: a downgrade removes no data, so the settings, keys, `/var/lib/stix`, the problem log and the hub's files stay, and so does what the newer version added, such as the `vitals-desktops` account, its folder and its part of `stix.conf` on the hub. Say so in the report.
 
-## Destructive steps on `silly_2610`
+## Destructive steps on `{INTERIM}`
 
 The only VM on which these may run. It has no backup, so each step says how to undo it, and nothing here restores, reverts or reinstalls a VM. Run them in this order:
 
-1. **The normal 26.10 steps first:** every step that names `silly_2610`, with AD-07 (D.7) after the others.
+1. **The normal 26.10 steps first:** every step that names `{INTERIM}`, with AD-07 (D.7) after the others.
 2. **Then the first-time setups.**
 3. **Then a throwaway hub,** and on it, last of all, the full disk.
 
-**Safety net.** AD-07 and the full disk run on `silly_2610` only. Each sets a timer that undoes the risky part by itself ten minutes later, before that part starts, from a root session that stays open. If the timer can't be set, don't run the step: report it as **not run, accepted by the designer, the safety net couldn't be set**.
+**No way back but what a step brings.** `{INTERIM}` can't be restored, and a power cycle doesn't mend broken sshd, network or mount settings. So no step there changes sshd, the network or mounts over the system's folders, except the existing ones, each with a timed undo set first: DK-22, AD-07, the full disk, and 3.5 on the throwaway hub. None of them runs unless its timer shows `active`.
 
-Check that `hostname -s` says `silly2610` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
+**Safety net.** AD-07 and the full disk run on `{INTERIM}` only. Each sets a timer that undoes the risky part by itself ten minutes later, before that part starts, from a root session that stays open. If the timer can't be set, don't run the step: report it as **not run, accepted by the designer, the safety net couldn't be set**.
+
+Check that `hostname -s` says `{INTERIM_HOST}` before you paste anything below. Then save what it has (`V` is the version noted "Before every run"):
 
 ```bash
 sudo cp -an /etc/stix /root/stix-etc.before-destructive
@@ -138,7 +153,7 @@ sudo cp -an /etc/default/stix /root/stix-default.before-destructive
 cp -an ~/.config/stix ~/stix-client.before-destructive      # where it is there
 ```
 
-**Remove stix completely** (`silly_2610` only):
+**Remove stix completely** (`{INTERIM}` only):
 
 ```bash
 sudo NEEDRESTART_MODE=l apt-get purge -y stix
@@ -146,7 +161,7 @@ sudo rm -rf /usr/bin/stix /usr/lib/stix /etc/cron.d/stix /etc/default/stix /var/
 rm -rf ~/.config/stix ~/.cache/stix ~/.local/state/stix
 ```
 
-Then on `silly_hub`: `sudo stix hub forget silly2610 --server` (or `--desktop`, whichever it was). Where it has been the throwaway hub, remove that too:
+Then on `{HUB}`: `sudo stix hub forget {INTERIM_HOST} --server` (or `--desktop`, whichever it was). Where it has been the throwaway hub, remove that too:
 
 ```bash
 sudo userdel -r vitals; sudo userdel -r vitals-desktops
@@ -157,13 +172,13 @@ sudo rm -rf /var/server-status /var/desktop-status
 **First-time setups.** Remove stix completely before each, install the version under test ("Testbed"), and report each as run on 26.10:
 
 - Before any setup: with the package, `/etc/default/stix` does not exist (package check 2); with a git build it is 0 bytes (P3-02).
-- P3-07 (3.7) and then P3-08 (3.8), on `silly_2610` in place of the server named there, `silly2610` in the names. 3.7 needs `root` there to have a key that the hub's `ubuntu` accepts ("Admin access", phase 3).
+- P3-07 (3.7) and then P3-08 (3.8), on `{INTERIM}` in place of the server named there, `{INTERIM_HOST}` in the names. 3.7 needs `root` there to have a key that the hub's `ubuntu` accepts ("Admin access", phase 3).
 - DK-25 (K.23).
 - P3-09 (3.9), as `ubuntu`, which needs the same kind of key.
 
-**Throwaway hub.** Remove stix completely, install, then on `silly_2610` run 3.3 to 3.6 (P3-03 to P3-06; on 3.5, keep the session open as it says) with `silly2610` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `silly2610`. Then run DK-22 (K.20) there too, with `silly_2610` in the place of `silly_hub`: its sshd writes the names of its settings in capitals. Report all of it as run on 26.10.
+**Throwaway hub.** Remove stix completely, install, then on `{INTERIM}` run 3.3 to 3.6 (P3-03 to P3-06; on 3.5, keep the session open as it says) with `{INTERIM_HOST}` as the hub's name. Watch it from the same VM: `stix setup client --hub OWN --fingerprint <its fp> --no-ssh` (`OWN` is its own testbed address), run the printed `add-key` line there, and run the same `setup client` again. `stix status` lists `{INTERIM_HOST}`. Then run DK-22 (K.20) there too, with `{INTERIM}` in the place of `{HUB}`: its sshd writes the names of its settings in capitals. Report all of it as run on 26.10.
 
-**The full disk (MU-17), last: on `silly_2610` only,** on the throwaway hub. Do all of it in one root session (`sudo -i`) and keep it open until the timer is cancelled: a new login may fail while the disk is full. First set the safety net, which removes the fill file ten minutes later, even on a full disk:
+**The full disk (MU-17), last: on `{INTERIM}` only,** on the throwaway hub. Do all of it in one root session (`sudo -i`) and keep it open until the timer is cancelled: a new login may fail while the disk is full. First set the safety net, which removes the fill file ten minutes later, even on a full disk:
 
 ```bash
 systemd-run --unit=stixtest-unfill --on-active=10min /usr/bin/rm -f /var/tmp/stixtest-fill
@@ -177,7 +192,7 @@ A=$(df --output=avail -B1 / | tail -n 1); fallocate -l $((A - 300000000)) /var/t
 /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo -u ubuntu -H stix status; echo "rc=$?"
 ```
 
-`df` shows 90 % or more and `stix status` lists `DISK  silly2610  root disk N% full`. Then fill the rest, into the same file, and run the collector:
+`df` shows 90 % or more and `stix status` lists `DISK  {INTERIM_HOST}  root disk N% full`. Then fill the rest, into the same file, and run the collector:
 
 ```bash
 dd if=/dev/zero of=/var/tmp/stixtest-fill bs=1M oflag=append conv=notrunc      # ends "No space left on device"
@@ -186,7 +201,7 @@ dd if=/dev/zero of=/var/tmp/stixtest-fill bs=1M oflag=append conv=notrunc      #
 
 Pass as MU-17 says. **Undo at once, also after a failure:** `rm -f /var/tmp/stixtest-fill; systemctl stop stixtest-unfill.timer; /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; sudo -u ubuntu -H stix status` (`rc=0`, no DISK line). If the timer fired before you had finished, the file is gone: start again from the safety net.
 
-**Put `silly_2610` back.** Remove stix completely, the hub part too. Then, where it had the package:
+**Put `{INTERIM}` back.** Remove stix completely, the hub part too. Then, where it had the package:
 
 ```bash
 sudo NEEDRESTART_MODE=l apt-get update -qq && sudo NEEDRESTART_MODE=l apt-get install -y stix=V
@@ -195,11 +210,11 @@ sudo cp -a /root/stix-default.before-destructive /etc/default/stix
 [ -d ~/stix-client.before-destructive ] && mkdir -p ~/.config && cp -a ~/stix-client.before-destructive ~/.config/stix
 ```
 
-On `silly_hub`, `sudo stix hub add-key '<key>' node-silly2610` (`desktop-silly2610` if it was a desktop), where `<key>` is what `sudo cut -d' ' -f1,2 /etc/stix/node_key.pub` prints on `silly_2610`. Then run the collector there (only `rc=0`), check that `stix status` on `silly_client` lists it, and remove the three saved copies. Where it had a git build, build that commit again; where it had no stix, leave it removed. Either way say in the report what is not as before: packages that came along, and the journal.
+On `{HUB}`, `sudo stix hub add-key '<key>' node-{INTERIM_HOST}` (`desktop-{INTERIM_HOST}` if it was a desktop), where `<key>` is what `sudo cut -d' ' -f1,2 /etc/stix/node_key.pub` prints on `{INTERIM}`. Then run the collector there (only `rc=0`), check that `stix status` on `{CLIENT}` lists it, and remove the three saved copies. Where it had a git build, build that commit again; where it had no stix, leave it removed. Either way say in the report what is not as before: packages that came along, and the journal.
 
 ## Phase 1 · Collector and file contract
 
-Run every step on `silly_hub` (machine A), then on `silly_server1` (machine B). Each VM acts as its own hub in this phase.
+Run every step on `{HUB}` (machine A), then on `{SERVER1}` (machine B). Each VM acts as its own hub in this phase.
 
 **Set up (once per machine):** on a machine that is set up already, cron delivers every 10 minutes between your runs; where one lands in a step, run the step again.
 
@@ -212,7 +227,7 @@ printf 'STIX_ROLE=hub\n' | sudo tee /etc/default/stix >/dev/null
 sudo rm -f /var/lib/stix/history /var/lib/stix/smart
 ```
 
-On `silly_server1` only, also install the tools that P1-13 needs: `sudo NEEDRESTART_MODE=l apt-get install -y fail2ban smartmontools`.
+On `{SERVER1}` only, also install the tools that P1-13 needs: `sudo NEEDRESTART_MODE=l apt-get install -y fail2ban smartmontools`.
 
 | Step | Test ID | Do | Pass when |
 |---|---|---|---|
@@ -264,8 +279,8 @@ command -v fail2ban-client smartctl
 
 | Fixture | From |
 |---|---|
-| `healthy-resolute.vitals` | a normal `run` on `silly_hub` (note any problems it shows) |
-| `healthy-f2b-resolute.vitals` | a normal `run` on `silly_server1`, with fail2ban installed |
+| `healthy-resolute.vitals` | a normal `run` on `{HUB}` (note any problems it shows) |
+| `healthy-f2b-resolute.vitals` | a normal `run` on `{SERVER1}`, with fail2ban installed |
 | `first-run.vitals` | `sudo rm -f /var/lib/stix/history; run`, then copy |
 | `failed-unit.vitals` | the file from step 1.14 (copy it before the reset) |
 | `unknowns.vitals` | the file from step 1.13 |
@@ -274,7 +289,7 @@ command -v fail2ban-client smartctl
 
 Copy with `sudo cat "$F" > tests/fixtures/<name>.vitals`. The repository is public, so redact each fixture before saving, keeping the format:
 
-- `hostname` → `test-a` (silly_hub) or `test-b` (silly_server1)
+- `hostname` → `test-a` ({HUB}) or `test-b` ({SERVER1})
 - each IP address → `10.8.0.1x` for `wg*` addresses, `192.0.2.x` for others
 - the user in `last_login` → `testuser`
 - `sudo_recent` → keep the number of `|`-separated records, replace each with `<redacted>`
@@ -294,16 +309,16 @@ Leave the `vitals` user, `/var/server-status`, `/var/lib/stix` and the fixtures 
 
 > **Historical.** Phase 2 was run by hand at `fb66dd1`, before the security audit moved the key list to `/etc/stix/authorized_keys/vitals` and chrooted the account to `/var/server-status` (data in `files/`, seen as `/files`). Its steps below use the old layout, and the sshd block below is the one of that run. Later runs set the hub up with `sudo stix setup hub` (phase 3), never by hand; it writes two longer blocks, for `vitals` and `vitals-desktops` (`docs/PLAN.md`, Hub).
 
-Run only when asked. `silly_hub` is the hub, `silly_server1` the node, `silly_client` the client (as `ubuntu`). Replace `HUB` with `10.77.0.1`.
+Run only when asked. `{HUB}` is the hub, `{SERVER1}` the node, `{CLIENT}` the client (as `ubuntu`). Replace `HUB` with `{HUB_WG}`.
 
-This phase needs clean 26.04 machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node, and no VM may be restored. Report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With such machines: on `silly_hub` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
+This phase needs clean 26.04 machines: its hand-written `stix.conf` and keys would replace those of a set-up hub and node, and no VM may be restored. Report it as **not run, accepted by the designer, needs a VM that holds nothing else**. With such machines: on `{HUB}` run the phase 1 **Set up** block (it creates the `vitals` user and `/var/server-status`).
 
 To copy public keys onto the hub, run these on the build machine once the keys exist (each adds one `restrict` line):
 
 ```bash
-ssh -i $K ubuntu@192.168.122.11 'sudo cat /etc/stix/node_key.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
-ssh -i $K ubuntu@192.168.122.13 'cat ~/.config/stix/id_ed25519.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@192.168.122.10 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
-ssh -i $K ubuntu@192.168.122.10 'sudo cat /var/lib/vitals/.ssh/authorized_keys'
+ssh -i $K ubuntu@{SERVER1_IP} 'sudo cat /etc/stix/node_key.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@{HUB_IP} 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
+ssh -i $K ubuntu@{CLIENT_IP} 'cat ~/.config/stix/id_ed25519.pub' | sed 's/^/restrict /' | ssh -i $K ubuntu@{HUB_IP} 'sudo tee -a /var/lib/vitals/.ssh/authorized_keys >/dev/null'
+ssh -i $K ubuntu@{HUB_IP} 'sudo cat /var/lib/vitals/.ssh/authorized_keys'
 ```
 
 **On the hub (A):**
@@ -337,7 +352,7 @@ ssh-keyscan -t ed25519 HUB 2>/dev/null | sudo tee /etc/stix/known_hosts
 sudo ssh-keygen -lf /etc/stix/known_hosts   # must match the hub fingerprint above
 ```
 
-For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key, made on `silly_client` as `ubuntu` with `mkdir -p ~/.config/stix && ssh-keygen -q -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` (the VM host commands above do both).
+For the client, after its first `scp`, compare `ssh-keygen -lF HUB` with the hub fingerprint above. On the hub, append `restrict ` followed by the node's public key line to `/var/lib/vitals/.ssh/authorized_keys`. Do the same for the client key, made on `{CLIENT}` as `ubuntu` with `mkdir -p ~/.config/stix && ssh-keygen -q -t ed25519 -N '' -C "client:$(hostname -s)" -f ~/.config/stix/id_ed25519` (the VM host commands above do both).
 
 Set `NK="sudo ssh -i /etc/stix/node_key -o BatchMode=yes -o UserKnownHostsFile=/etc/stix/known_hosts"` on the node.
 
@@ -377,9 +392,9 @@ sudo grep -m1 history_1_timestamp /var/lib/stix/history
 
 ## Phase 3 · Setup commands, built from git
 
-Run only when asked, with the repo cloned on all four. `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is the client. Each step says where to run it.
+Run only when asked, with the repo cloned on all four. `{HUB}` is the hub, `{SERVER1}` and `{SERVER2}` are nodes, `{CLIENT}` is the client. Each step says where to run it.
 
-No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. The first setups run on `silly_2610` ("Destructive steps on `silly_2610`"): 3.3 on the throwaway hub, 3.7 to 3.9 there. On a clean 26.04 machine the first setup of a hub (3.3) and of a server (3.7, 3.8), and the "0 bytes" part of 3.2 for them, are **not run, accepted by the designer, needs a VM that holds nothing else**; the run on `silly_2610` doesn't replace them, and is reported as run on 26.10. in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
+No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.6, 3.10, 3.11, 3.12, 3.13 and 3.14. The first setups run on `{INTERIM}` ("Destructive steps on `{INTERIM}`"): 3.3 on the throwaway hub, 3.7 to 3.9 there. On a clean 26.04 machine the first setup of a hub (3.3) and of a server (3.7, 3.8), and the "0 bytes" part of 3.2 for them, are **not run, accepted by the designer, needs a VM that holds nothing else**; the run on `{INTERIM}` doesn't replace them, and is reported as run on 26.10. in 3.2 `/etc/default/stix` must then be as it was. `FP` comes from `sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the hub.
 
 **Toolchain (each VM):**
 
@@ -387,17 +402,17 @@ No VM is restored: upgrade in place and, on the four, run 3.1, 3.2, 3.4, 3.5, 3.
 sudo NEEDRESTART_MODE=l apt-get install -y cargo rustc
 ```
 
-On `silly_client` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
+On `{CLIENT}` also install `rustfmt` and `rust-clippy` (record the exact package names if they differ).
 
-**Admin access for the SSH steps (on the build machine).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `silly_server1` and `ubuntu` on `silly_client` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys. A key that is there already is used, never overwritten. When the round ends, remove only the lines this run added to the hub's `~/.ssh/authorized_keys`, and list the keys that were made in the report.
+**Admin access for the SSH steps (on the build machine).** `setup node` and `setup client` register their key by logging in to the hub as `ubuntu`. On a real network that is your own admin login; on the testbed, give `root` on `{SERVER1}` and `ubuntu` on `{CLIENT}` a key the hub's `ubuntu` user accepts. This is test scaffolding only; stix never sees these keys. A key that is there already is used, never overwritten. When the round ends, remove only the lines this run added to the hub's `~/.ssh/authorized_keys`, and list the keys that were made in the report.
 
 ```bash
-K=~/.ssh/id_ed25519
-ssh -i $K ubuntu@192.168.122.11 'sudo test -f /root/.ssh/id_ed25519 || sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
-ssh -i $K ubuntu@192.168.122.13 'test -f ~/.ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@192.168.122.10 'cat >> ~/.ssh/authorized_keys'
+K={BUILD_KEY}
+ssh -i $K ubuntu@{SERVER1_IP} 'sudo test -f /root/.ssh/id_ed25519 || sudo ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/id_ed25519; sudo cat /root/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@{HUB_IP} 'cat >> ~/.ssh/authorized_keys'
+ssh -i $K ubuntu@{CLIENT_IP} 'test -f ~/.ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub' | ssh -i $K ubuntu@{HUB_IP} 'cat >> ~/.ssh/authorized_keys'
 ```
 
-#### 3.1 · P3-01 · Rust checks (`silly_client`)
+#### 3.1 · P3-01 · Rust checks (`{CLIENT}`)
 
 ```bash
 cd ~/vitalstatistix
@@ -419,7 +434,7 @@ wc -c < /etc/default/stix
 
 Pass when `rc=0`, `stix <version>` (the version in `Cargo.toml`), modes `755 755 644 644` owned by `root`, and `/etc/default/stix` is 0 bytes.
 
-#### 3.3 · P3-03 · `setup hub` (`silly_hub`)
+#### 3.3 · P3-03 · `setup hub` (`{HUB}`)
 
 ```bash
 cd ~/vitalstatistix
@@ -427,12 +442,12 @@ sudo stix setup hub; echo "rc=$?"
 sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 sudo cat /etc/ssh/sshd_config.d/stix.conf
 sudo sshd -t && echo sshd-ok
-sudo bash tests/check_vitals.sh /var/server-status/files/sillyhub.vitals
+sudo bash tests/check_vitals.sh /var/server-status/files/{HUB_HOST}.vitals
 ```
 
 Pass when `rc=0`, the `Hub ready. Host key fingerprint:` line equals the `ssh-keygen -lf` fingerprint, `stix.conf` has the block in `docs/PLAN.md` (Hub) and after it the same for `vitals-desktops`, with `ChrootDirectory /var/desktop-status`, `sshd-ok`, and `OK`. **Record the fingerprint as `FP`**; later steps use it.
 
-#### 3.4 · P3-04 · `setup hub` again (`silly_hub`)
+#### 3.4 · P3-04 · `setup hub` again (`{HUB}`)
 
 ```bash
 sudo md5sum /etc/stix/authorized_keys/vitals
@@ -442,9 +457,18 @@ sudo md5sum /etc/stix/authorized_keys/vitals
 
 Pass when `rc=0`, the output says `stix.conf already in place`, and both checksums match.
 
-#### 3.5 · P3-05 · `sshd -t` failure is rolled back (`silly_hub`)
+#### 3.5 · P3-05 · `sshd -t` failure is rolled back (`{HUB}`)
 
-Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. There is no console to fall back on: if you lose access anyway, stop and tell the owner. The hub is not restored from its backup.
+Run this as **one command in one SSH session**. While the broken file exists (a few seconds), new SSH logins to the hub fail; the existing session is not affected. There is no screen to fall back on: if you lose access anyway, stop and tell the owner. The hub is not restored.
+
+**On the throwaway hub on `{INTERIM}`**, which can't be restored, first set an undo, in a root session that stays open, and don't run the step unless the timer shows `active`:
+
+```bash
+sudo systemd-run --unit=stixtest-unbreak --on-active=10min /usr/bin/rm -f /etc/ssh/sshd_config.d/zz-stix-broken.conf
+systemctl is-active stixtest-unbreak.timer
+```
+
+Afterwards: `sudo systemctl stop stixtest-unbreak.timer`.
 
 ```bash
 sudo sh -c '
@@ -460,7 +484,7 @@ sudo sh -c '
 
 Pass when `rc=1` with a line containing `sshd -t rejected`, then `stix.conf absent`, `sshd-ok`, `rc2=0`, `sshd-ok-after`.
 
-#### 3.6 · P3-06 · `hub add-key` refuses bad input (`silly_hub`)
+#### 3.6 · P3-06 · `hub add-key` refuses bad input (`{HUB}`)
 
 ```bash
 A=/etc/stix/authorized_keys/vitals
@@ -474,75 +498,75 @@ sudo md5sum $A
 
 Pass when the four results are `rc=1`, `rc=1`, `rc=1`, `rc=2`, each with one `stix:` message, and both checksums match.
 
-#### 3.7 · P3-07 · `setup node` over SSH (`silly_server1`)
+#### 3.7 · P3-07 · `setup node` over SSH (`{SERVER1}`)
 
 ```bash
 FP=<fingerprint from 3.3>
-sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
 sudo stat -c '%n %a' /etc/stix/node_key
 sudo cat /etc/stix/known_hosts
 cat /etc/default/stix
 ```
 
-Then on `silly_hub`:
+Then on `{HUB}`:
 
 ```bash
 cd ~/vitalstatistix
-sudo grep -c ' stix:node-sillyserver1$' /etc/stix/authorized_keys/vitals
-sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver1.vitals
-sudo stat -c '%a' /var/server-status/files/sillyserver1.vitals
+sudo grep -c ' stix:node-{SERVER1_HOST}$' /etc/stix/authorized_keys/vitals
+sudo bash tests/check_vitals.sh /var/server-status/files/{SERVER1_HOST}.vitals
+sudo stat -c '%a' /var/server-status/files/{SERVER1_HOST}.vitals
 ```
 
-Pass when `rc=0` and the output ends with `node-sillyserver1 joined the hub at 10.77.0.1.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `10.77.0.1`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST=10.77.0.1`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
+Pass when `rc=0` and the output ends with `node-{SERVER1_HOST} joined the hub at {HUB_WG}.`; `node_key` is `600`; `known_hosts` has one `ssh-ed25519` line for `{HUB_WG}`; `/etc/default/stix` is exactly `STIX_ROLE=node` and `STIX_HUB_HOST={HUB_WG}`; on the hub `1`, `OK`, `640`. Run the setup and the checks after it in one script or session: the checks must still run (before the fix in phase 3's first run, `ssh` consumed the rest of the input). No "Pseudo-terminal will not be allocated" warning should appear.
 
-#### 3.8 · P3-08 · `setup node --no-ssh` (`silly_server2`)
+#### 3.8 · P3-08 · `setup node --no-ssh` (`{SERVER2}`)
 
 ```bash
 FP=<fingerprint from 3.3>
-sudo stix setup node --hub 10.77.0.1 --fingerprint "$FP" --no-ssh; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --fingerprint "$FP" --no-ssh; echo "rc=$?"
 ```
 
-Copy the printed `sudo stix hub add-key '...' node-sillyserver2` line and run it on the hub from the build machine: `ssh -i $K ubuntu@192.168.122.10 "<that line>"`. Then on `silly_server2`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver2.vitals`.
+Copy the printed `sudo stix hub add-key '...' node-{SERVER2_HOST}` line and run it on the hub from the build machine: `ssh -i $K ubuntu@{HUB_IP} "<that line>"`. Then on `{SERVER2}`: `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, and on the hub `sudo bash tests/check_vitals.sh /var/server-status/files/{SERVER2_HOST}.vitals`.
 
-Pass when every `rc=0`, the hub prints `Added the key for node-sillyserver2`, and `OK`.
+Pass when every `rc=0`, the hub prints `Added the key for node-{SERVER2_HOST}`, and `OK`.
 
-#### 3.9 · P3-09 · `setup client` over SSH (`silly_client`, as `ubuntu`)
+#### 3.9 · P3-09 · `setup client` over SSH (`{CLIENT}`, as `ubuntu`)
 
 ```bash
 FP=<fingerprint from 3.3>
-stix setup client --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+stix setup client --hub {HUB_WG} --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
 stat -c '%n %a' ~/.config/stix ~/.config/stix/id_ed25519 ~/.config/stix/config ~/.config/stix/known_hosts
 cat ~/.config/stix/config
 ls ~/.cache/stix/
 ```
 
-Pass when `rc=0`, the output says `test fetch worked: 3 server(s) on the hub`, modes `700 600 600 644`, the config is the three lines `hub=10.77.0.1`, `user=vitals` and `desktop_user=vitals-desktops`, and the cache holds `sillyhub.vitals`, `sillyserver1.vitals`, `sillyserver2.vitals`.
+Pass when `rc=0`, the output says `test fetch worked: 3 server(s) on the hub`, modes `700 600 600 644`, the config is the three lines `hub={HUB_WG}`, `user=vitals` and `desktop_user=vitals-desktops`, and the cache holds `{HUB_HOST}.vitals`, `{SERVER1_HOST}.vitals`, `{SERVER2_HOST}.vitals`.
 
-#### 3.10 · P3-10 · Wrong fingerprint refused (`silly_server1`)
+#### 3.10 · P3-10 · Wrong fingerprint refused (`{SERVER1}`)
 
 ```bash
 sudo md5sum /etc/stix/known_hosts
-sudo stix setup node --hub 10.77.0.1 --fingerprint SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --no-ssh; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --fingerprint SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --no-ssh; echo "rc=$?"
 sudo md5sum /etc/stix/known_hosts
 ```
 
 Pass when `rc=1` with `not trusting it`, and both checksums match.
 
-#### 3.11 · P3-11 · `setup node` again (`silly_server1`)
+#### 3.11 · P3-11 · `setup node` again (`{SERVER1}`)
 
 ```bash
 sudo md5sum /etc/stix/node_key.pub
-sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --admin ubuntu --fingerprint "$FP"; echo "rc=$?"
 sudo md5sum /etc/stix/node_key.pub
 ```
 
-Then on the hub: `sudo grep -c ' stix:node-sillyserver1$' /etc/stix/authorized_keys/vitals`. Pass when `rc=0`, the output includes `Replaced the key for node-sillyserver1`, both checksums match, and the count is `1`.
+Then on the hub: `sudo grep -c ' stix:node-{SERVER1_HOST}$' /etc/stix/authorized_keys/vitals`. Pass when `rc=0`, the output includes `Replaced the key for node-{SERVER1_HOST}`, both checksums match, and the count is `1`.
 
 #### 3.12 · P3-12 · Privilege checks
 
-On `silly_server1`: `stix setup node --hub 10.77.0.1; echo "rc=$?"` (no sudo). On `silly_client`: `sudo stix setup client --hub 10.77.0.1; echo "rc=$?"`. Pass when both are `rc=1`, the first says `needs root; run it with sudo`, the second says `runs as your normal user, not root`.
+On `{SERVER1}`: `stix setup node --hub {HUB_WG}; echo "rc=$?"` (no sudo). On `{CLIENT}`: `sudo stix setup client --hub {HUB_WG}; echo "rc=$?"`. Pass when both are `rc=1`, the first says `needs root; run it with sudo`, the second says `runs as your normal user, not root`.
 
-#### 3.13 · P3-13 · Cron delivers (`silly_hub`)
+#### 3.13 · P3-13 · Cron delivers (`{HUB}`)
 
 Wait at least 21 minutes after the last setup step, then:
 
@@ -550,9 +574,9 @@ Wait at least 21 minutes after the last setup step, then:
 sudo sh -c 'now=$(date +%s); for f in /var/server-status/files/*.vitals; do echo "$f age=$(( now - $(stat -c %Y "$f") ))s $(grep ^history_count= "$f")"; done'
 ```
 
-Pass when `sillyhub`, `sillyserver1` and `sillyserver2` each show `age` under `900s` and `history_count` of at least `2`.
+Pass when `{HUB_HOST}`, `{SERVER1_HOST}` and `{SERVER2_HOST}` each show `age` under `900s` and `history_count` of at least `2`.
 
-#### 3.14 · P3-14 · 24-hour soak (`silly_hub`)
+#### 3.14 · P3-14 · 24-hour soak (`{HUB}`)
 
 Start a logger (test scaffolding) right after 3.13. Leave the VM host and all four VMs running, and do **not** run "Before every run" when you come back.
 
@@ -573,13 +597,13 @@ Pass when the log spans at least 24 hours and every file's `max gap` is at most 
 
 **Report for phase 3:** write the report after 3.13 with P3-14 marked `PENDING`, then add the 3.14 result to the same report when the soak ends.
 
-**Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `silly_server1` and `silly_client`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `<YYYY-MM-DD>_phase3_retest_<commit>/REPORT.md`.
+**Retest after the stdin fix.** The first phase 3 run (`1548461`) passed, but showed that registration over SSH swallowed the rest of a script. After that fix, rerun only 3.1 (Rust checks), 3.2 (reinstall from git on `{SERVER1}` and `{CLIENT}`), 3.7, 3.9 and 3.11, without resetting the VMs or touching the soak, and add the results to a short report `<YYYY-MM-DD>_phase3_retest_<commit>/REPORT.md`.
 
 ## App health (between phases 3 and 4)
 
-Run only when asked, and only **after the phase 3 soak has ended**: it reinstalls the collector on `silly_server1`. Do not reset the VMs: `silly_server1` must still be a node of `silly_hub` from phase 3. Spec: `docs/app-health.md`.
+Run only when asked, and only **after the phase 3 soak has ended**: it reinstalls the collector on `{SERVER1}`. Do not reset the VMs: `{SERVER1}` must still be a node of `{HUB}` from phase 3. Spec: `docs/app-health.md`.
 
-**Set up on `silly_server1`:**
+**Set up on `{SERVER1}`:**
 
 ```bash
 cd ~/vitalstatistix && git pull -q --ff-only && git log -1 --format='%h %s'
@@ -596,17 +620,17 @@ put() {   # put STATE [PROBLEM...]: write the demo health file atomically, as ub
 deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
 ```
 
-**On `silly_hub`**, to look at what arrived:
+**On `{HUB}`**, to look at what arrived:
 
 ```bash
 cd ~/vitalstatistix
-keys() { sudo grep -E '^(app_|apps_dir)' /var/server-status/files/sillyserver1.vitals; echo "--"; }
-chk() { sudo bash tests/check_vitals.sh /var/server-status/files/sillyserver1.vitals; }
+keys() { sudo grep -E '^(app_|apps_dir)' /var/server-status/files/{SERVER1_HOST}.vitals; echo "--"; }
+chk() { sudo bash tests/check_vitals.sh /var/server-status/files/{SERVER1_HOST}.vitals; }
 ```
 
-After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step says) on `silly_hub`.
+After every `deliver` on `{SERVER1}`, run `keys` (and `chk` where the step says) on `{HUB}`.
 
-| Step | Test ID | Do (on `silly_server1` unless stated) | Pass when (`keys` on the hub) |
+| Step | Test ID | Do (on `{SERVER1}` unless stated) | Pass when (`keys` on the hub) |
 |---|---|---|---|
 | AH.1 | AH-01 | `shellcheck scripts/*.sh tests/*.sh; bash tests/collector_test.sh; sudo bash tests/collector_test.sh; bash tests/check_vitals_test.sh; bash tests/collector_run_test.sh` | no shellcheck output; both collector test runs end `0 failed`; `all fixtures as expected`; `collector_run_test: passed` |
 | AH.2 | AH-02 | `put ok; deliver`, then `chk` on the hub | `rc=0`; `app_demo=ok`, `app_demo_problems=none`; `OK` |
@@ -614,20 +638,20 @@ After every `deliver` on `silly_server1`, run `keys` (and `chk` where the step s
 | AH.4 | AH-04 | `put ok; touch -d '-10 min' /run/stix-demo/health; deliver` | `app_demo=problem`, `app_demo_problems=not updating` |
 | AH.5 | AH-05 | `rm /run/stix-demo/health; deliver`; then `sudo mv /etc/stix/apps.d/demo /tmp/demo.reg; deliver`; then `sudo mv /tmp/demo.reg /etc/stix/apps.d/demo` | first `not updating`; then no `app_` lines at all |
 | AH.6 | AH-06 | `put ok; chmod 600 /run/stix-demo/health; deliver` | `app_demo=unknown`, `app_demo_problems=health file not readable by others` |
-| AH.7 | AH-07 | `rm -f /run/stix-demo/health; ln -s /etc/shadow /run/stix-demo/health; deliver`; on the hub also `sudo grep -c 'root:' /var/server-status/files/sillyserver1.vitals`; then `rm /run/stix-demo/health` | `unknown`, `health file not readable by others`; the count is `0` |
+| AH.7 | AH-07 | `rm -f /run/stix-demo/health; ln -s /etc/shadow /run/stix-demo/health; deliver`; on the hub also `sudo grep -c 'root:' /var/server-status/files/{SERVER1_HOST}.vitals`; then `rm /run/stix-demo/health` | `unknown`, `health file not readable by others`; the count is `0` |
 | AH.8 | AH-08 | `mkfifo -m 644 /run/stix-demo/health; time deliver; rm /run/stix-demo/health` | `rc=0` with `real` under 20 s; `unknown`, `health file is not a regular file` |
 | AH.9 | AH-09 | `put ok; sudo chown ubuntu /etc/stix/apps.d/demo; deliver; sudo chown root /etc/stix/apps.d/demo` | `unknown`, `skipped: registration not owned by root` |
 | AH.10 | AH-10 | `sudo chmod 775 /etc/stix/apps.d; deliver; sudo chmod 755 /etc/stix/apps.d` | only `apps_dir=unsafe`, no `app_` lines |
 
 The `\|` in AH.3 is a plain `|` in the file (escaped only for this table).
 
-**Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `<YYYY-MM-DD>_app_health_<commit>/REPORT.md` in the report layout below, with one column (`silly_server1`).
+**Clean up:** `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`. On the hub, `keys` then shows nothing. Write `<YYYY-MM-DD>_app_health_<commit>/REPORT.md` in the report layout below, with one column (`{SERVER1}`).
 
 ## Phase 4 · Client core (`stix status`)
 
-Run only when asked, **after the phase 3 soak has ended and after the app health run** (it reuses that set-up for P4-10). Do not reset the VMs: phase 3 left `silly_hub` as the hub, both servers as nodes and `silly_client` set up as a client.
+Run only when asked, **after the phase 3 soak has ended and after the app health run** (it reuses that set-up for P4-10). Do not reset the VMs: phase 3 left `{HUB}` as the hub, both servers as nodes and `{CLIENT}` set up as a client.
 
-**Set up on `silly_client` (as `ubuntu`):**
+**Set up on `{CLIENT}` (as `ubuntu`):**
 
 ```bash
 cd ~/vitalstatistix && git pull -q --ff-only && git log -1 --format='%h %s'
@@ -637,11 +661,11 @@ st()  { stix status; echo "rc=$?"; }
 plog() { cat ~/.local/state/stix/problems.log; }
 ```
 
-On `silly_server1` and `silly_server2`: `cd ~/vitalstatistix && git pull -q --ff-only && bash scripts/install-from-git.sh`, and define `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`.
+On `{SERVER1}` and `{SERVER2}`: `cd ~/vitalstatistix && git pull -q --ff-only && bash scripts/install-from-git.sh`, and define `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`.
 
 `stix status` lines are `LABEL  server  detail` with the columns padded to the widest label and server listed, so when several problems show, the gaps can be wider than two spaces. Compare the words, not the spacing. The serious kinds (HUB, OFFLINE, UNREADABLE, DUPLICATE, ZFS, SMART, DISK) come before all others. After the problems comes one line with the counts, such as `2 problems (3 servers)`; with the hub unreachable there is none.
 
-#### 4.1 · P4-01 · Rust checks (`silly_client`)
+#### 4.1 · P4-01 · Rust checks (`{CLIENT}`)
 
 ```bash
 cargo fmt --check; echo "fmt rc=$?"
@@ -651,41 +675,41 @@ cargo test; echo "test rc=$?"
 
 Pass when all three are `rc=0`.
 
-#### 4.2 · P4-02 · All healthy (`silly_client`)
+#### 4.2 · P4-02 · All healthy (`{CLIENT}`)
 
 `st; plog`. Pass when it prints `no problems (3 servers)` and `rc=0`, and the log is just `# stix-problems/1`.
 
 #### 4.3 · P4-03 · A failed unit appears and resolves
 
-On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st; plog`.
-Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`. On `silly_client`: `st; st; plog`.
+On `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `{CLIENT}`: `st; plog`.
+Then on `{SERVER1}`: `sudo systemctl reset-failed stix-fail.service; deliver`. On `{CLIENT}`: `st; st; plog`.
 
-Pass when the first `st` shows `UNIT  sillyserver1  stix-fail.service failed` with `rc=1` and the log gains one `appeared` line; then both `st` give `rc=0` and the log has exactly one `resolved` line after it, and nothing more.
+Pass when the first `st` shows `UNIT  {SERVER1_HOST}  stix-fail.service failed` with `rc=1` and the log gains one `appeared` line; then both `st` give `rc=0` and the log has exactly one `resolved` line after it, and nothing more.
 
 #### 4.4 · P4-04 · Stale
 
-On `silly_hub`: `sudo touch -d '-20 min' /var/server-status/files/sillyserver2.vitals`, then **at once** on `silly_client`: `st`. Then on `silly_server2`: `deliver`.
+On `{HUB}`: `sudo touch -d '-20 min' /var/server-status/files/{SERVER2_HOST}.vitals`, then **at once** on `{CLIENT}`: `st`. Then on `{SERVER2}`: `deliver`.
 
-Pass when `st` shows `STALE  sillyserver2  no vitals for 20 min` and a `CLOCK  sillyserver2` line, `rc=1`. The CLOCK line is there because the file was dated back by hand, so its own timestamp no longer fits.
+Pass when `st` shows `STALE  {SERVER2_HOST}  no vitals for 20 min` and a `CLOCK  {SERVER2_HOST}` line, `rc=1`. The CLOCK line is there because the file was dated back by hand, so its own timestamp no longer fits.
 
 #### 4.5 · P4-05 · Offline replaces content
 
-Deliver on `silly_server2` first, as 4.4 says. On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`, then at once on `silly_client`: `st`. Then on `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver`.
+Deliver on `{SERVER2}` first, as 4.4 says. On `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `{HUB}`: `sudo touch -d '-40 min' /var/server-status/files/{SERVER1_HOST}.vitals`, then at once on `{CLIENT}`: `st`. Then on `{SERVER1}`: `sudo systemctl reset-failed stix-fail.service; deliver`.
 
-Pass when `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
+Pass when `st` shows `OFFLINE  {SERVER1_HOST}  no vitals for 40 min` and **no** `UNIT` line, `rc=1`.
 
 #### 4.6 · P4-06 · Hub unreachable
 
 Shows that an unreachable hub repeats what was shown last time and logs nothing but HUB, even when a problem was fixed on the server in the meantime.
 
-1. On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st` shows `UNIT  sillyserver1  stix-fail.service failed`.
-2. On `silly_server1`: `sudo systemctl reset-failed stix-fail.service; deliver` (fixed on the server; the client has not looked yet).
-3. On `silly_client`:
+1. On `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `{CLIENT}`: `st` shows `UNIT  {SERVER1_HOST}  stix-fail.service failed`.
+2. On `{SERVER1}`: `sudo systemctl reset-failed stix-fail.service; deliver` (fixed on the server; the client has not looked yet).
+3. On `{CLIENT}`:
 
 ```bash
 L=~/.local/state/stix/problems.log; n=$(wc -l < "$L")
 cp ~/.config/stix/config ~/stix-config.bak
-sed -i 's/^hub=.*/hub=10.77.0.250/' ~/.config/stix/config
+sed -i 's/^hub=.*/hub={WG_NET}.250/' ~/.config/stix/config
 time st
 tail -n +$((n + 1)) "$L"; n=$(wc -l < "$L")
 mv ~/stix-config.bak ~/.config/stix/config
@@ -693,40 +717,40 @@ st
 tail -n +$((n + 1)) "$L"
 ```
 
-Pass when the first `st` shows `HUB  10.77.0.250  unreachable:` followed by ssh's own reason (a `ssh:` text such as `No route to host` or `Connection timed out`, not only `scp: Connection closed`), plus the `UNIT  sillyserver1  stix-fail.service failed` line shown in step 1, no `STALE` or `OFFLINE` lines, `rc=1`, `real` under 30 s; the log gains exactly one line, `appeared HUB`. The second `st` is `rc=0`, and the log gains exactly `resolved HUB` and `resolved UNIT … stix-fail.service`.
+Pass when the first `st` shows `HUB  {WG_NET}.250  unreachable:` followed by ssh's own reason (a `ssh:` text such as `No route to host` or `Connection timed out`, not only `scp: Connection closed`), plus the `UNIT  {SERVER1_HOST}  stix-fail.service failed` line shown in step 1, no `STALE` or `OFFLINE` lines, `rc=1`, `real` under 30 s; the log gains exactly one line, `appeared HUB`. The second `st` is `rc=0`, and the log gains exactly `resolved HUB` and `resolved UNIT … stix-fail.service`.
 
 #### 4.7 · P4-07 · Unreadable needs two bad fetches
 
-On `silly_hub`: `sudo sh -c 'head -n -3 /var/server-status/files/sillyhub.vitals > /var/server-status/files/fake.vitals; chmod 644 /var/server-status/files/fake.vitals'`. On `silly_client`: `st; st`.
+On `{HUB}`: `sudo sh -c 'head -n -3 /var/server-status/files/{HUB_HOST}.vitals > /var/server-status/files/fake.vitals; chmod 644 /var/server-status/files/fake.vitals'`. On `{CLIENT}`: `st; st`.
 
 Pass when the first `st` has no `fake` line, and the second shows `UNREADABLE  fake  last line is not end=1 (incomplete upload)`.
 
 #### 4.8 · P4-08 · A server leaving the hub
 
-On `silly_hub`: `sudo rm /var/server-status/files/fake.vitals`. On `silly_client`: `st; grep -c 'resolved.UNREADABLE.fake' ~/.local/state/stix/problems.log`.
+On `{HUB}`: `sudo rm /var/server-status/files/fake.vitals`. On `{CLIENT}`: `st; grep -c 'resolved.UNREADABLE.fake' ~/.local/state/stix/problems.log`.
 
 Pass when `st` no longer mentions `fake` (`rc=0`) and the count is `1`.
 
-#### 4.9 · P4-09 · Could not check (`silly_client`)
+#### 4.9 · P4-09 · Could not check (`{CLIENT}`)
 
 `mv ~/.config/stix/config ~/stix-config.bak; st; mv ~/stix-config.bak ~/.config/stix/config`. Pass when it says `could not check` and `rc=3`.
 
 #### 4.10 · P4-10 · App problems
 
-On `silly_server1`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive EXAMPLE0001 failing"; deliver`. On `silly_client`: `st`. Then on `silly_server1`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `silly_client`: `st`.
+On `{SERVER1}`, repeat the app health **Set up** block (registration and `put`), then `put problem "serve not accepting commits" "drive EXAMPLE0001 failing"; deliver`. On `{CLIENT}`: `st`. Then on `{SERVER1}`: `sudo rm -rf /etc/stix/apps.d /run/stix-demo; deliver`, and on `{CLIENT}`: `st`.
 
-Pass when the first `st` shows `DEMO  sillyserver1  serve not accepting commits` and then `DEMO  sillyserver1  drive EXAMPLE0001 failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
+Pass when the first `st` shows `DEMO  {SERVER1_HOST}  serve not accepting commits` and then `DEMO  {SERVER1_HOST}  drive EXAMPLE0001 failing`, in that order (the app's own order), `rc=1`; the second is `rc=0`.
 
 Write `<YYYY-MM-DD>_phase4_<commit>/REPORT.md` in the report layout below, with one column.
 
 ## Phase 4 fix retest
 
-Run only when asked. No reset: start from the state phase 4 left. Rebuild from the target commit with `scripts/install-from-git.sh` on `silly_server1`, `silly_server2` and `silly_client` (the hub keeps its install).
+Run only when asked. No reset: start from the state phase 4 left. Rebuild from the target commit with `scripts/install-from-git.sh` on `{SERVER1}`, `{SERVER2}` and `{CLIENT}` (the hub keeps its install).
 
 | Step | Test ID | Goal |
 |---|---|---|
 | R.1 | P4-01 | Rust checks (fmt, clippy, test) and `tests/collector_test.sh` as `ubuntu` and with `sudo` |
-| R.2 | P2-08 | the wrong-hub-key block from phase 2, on `silly_server1`: the single error line now contains `Host key verification failed` |
+| R.2 | P2-08 | the wrong-hub-key block from phase 2, on `{SERVER1}`: the single error line now contains `Host key verification failed` |
 | R.3 | P4-06 | the new 4.6 steps above |
 | R.4 | P4-10 | 4.10 as written: the two `DEMO` lines in the app's order |
 
@@ -742,11 +766,11 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 
 | Step | Test ID | Goal |
 |---|---|---|
-| A.1 | SEC-01 | `sudo stix setup hub` again on `silly_hub`: exit 0; it prints the note that keys in `/var/lib/vitals/.ssh` are not used; the old `*.vitals` files are gone from `/var/server-status` itself; owners and modes as above; `sudo sshd -T -C user=vitals,host=x,addr=10.77.0.2` shows `chrootdirectory /var/server-status` and `authorizedkeysfile /etc/stix/authorized_keys/%u` |
+| A.1 | SEC-01 | `sudo stix setup hub` again on `{HUB}`: exit 0; it prints the note that keys in `/var/lib/vitals/.ssh` are not used; the old `*.vitals` files are gone from `/var/server-status` itself; owners and modes as above; `sudo sshd -T -C user=vitals,host=x,addr={SERVER1_WG}` shows `chrootdirectory /var/server-status` and `authorizedkeysfile /etc/stix/authorized_keys/%u` |
 | A.2 | SEC-02 | until machines register again, a node's delivery fails with one error line (`Permission denied (publickey)`) and `stix status` on the client shows `HUB … unreachable:` with ssh's reason |
-| A.3 | SEC-03 | `sudo stix setup node --hub 10.77.0.1` on both servers and `stix setup client --hub 10.77.0.1` on `silly_client`, registering each key with `hub add-key` as setup prints it: deliveries land in `/var/server-status/files/`, and `stix status` gives `rc=0` |
+| A.3 | SEC-03 | `sudo stix setup node --hub {HUB_WG}` on both servers and `stix setup client --hub {HUB_WG}` on `{CLIENT}`, registering each key with `hub add-key` as setup prints it: deliveries land in `/var/server-status/files/`, and `stix status` gives `rc=0` |
 
-**Part B · Confinement** (as Part A left things; on `silly_server1`, using the node key with `sftp -b -`):
+**Part B · Confinement** (as Part A left things; on `{SERVER1}`, using the node key with `sftp -b -`):
 
 | Step | Test ID | Goal |
 |---|---|---|
@@ -754,18 +778,18 @@ Run only when asked, after the phase 4 fix retest. It checks the fixes from the 
 | B.2 | SEC-05 | `ssh` as `vitals` gets no shell (`sftp connections only`); `ssh -N -L 2999:127.0.0.1:22` is refused (look for `refused local port forward` in the hub journal or a failed connection on the forwarded port) |
 | B.3 | SEC-06 | a key added only to `/var/lib/vitals/.ssh/authorized_keys` on the hub (by hand, as root, for this test; remove it afterwards) is refused |
 | B.4 | SEC-07 | S1 regression on the hub: as root, create `/root/sec-target` holding `UNCHANGED` and a symlink `/etc/stix/authorized_keys/.vitals.stix-tmp -> /root/sec-target`, then run any `hub add-key` that setup printed: `/root/sec-target` still reads `UNCHANGED`, the symlink is gone, and the key list is a plain file, root, 644 |
-| B.5 | SEC-08 | after a `sudo` command on `silly_server1` and a delivery, `sudo_recent` in its hub file holds `<user> <UTC time>` records and no `COMMAND`, no `/usr/bin` path |
-| B.6 | SEC-09 | for the record, on `silly_server1` (no pass or fail): whether `/usr/lib/update-notifier/apt-check` exists, `updates_available` in the file, and the output of `sudo smartctl --scan` and `sudo smartctl --scan-open` |
+| B.5 | SEC-08 | after a `sudo` command on `{SERVER1}` and a delivery, `sudo_recent` in its hub file holds `<user> <UTC time>` records and no `COMMAND`, no `/usr/bin` path |
+| B.6 | SEC-09 | for the record, on `{SERVER1}` (no pass or fail): whether `/usr/lib/update-notifier/apt-check` exists, `updates_available` in the file, and the output of `sudo smartctl --scan` and `sudo smartctl --scan-open` |
 
-**Part C · Fresh setup.** No VM is restored. Upgrade the four in place and run the steps that phase 3 lists for them; run the first setups on `silly_2610` as phase 3 says. Skip the 24-hour soak.
+**Part C · Fresh setup.** No VM is restored. Upgrade the four in place and run the steps that phase 3 lists for them; run the first setups on `{INTERIM}` as phase 3 says. Skip the 24-hour soak.
 
 Write `<YYYY-MM-DD>_security_<commit>/REPORT.md`, one column per part.
 
 ## Phase 5 · Dashboard
 
-Run only when asked. No reset: start from the setup the security retest left (all four VMs at the phase 3 state, cron running). Rebuild `silly_client`, `silly_server1` and `silly_server2` from the target commit with `scripts/install-from-git.sh` (the build now downloads ratatui's crates, so the VMs need internet); the hub keeps its install. On `silly_client`, `sudo NEEDRESTART_MODE=l apt-get install -y tmux`.
+Run only when asked. No reset: start from the setup the security retest left (all four VMs at the phase 3 state, cron running). Rebuild `{CLIENT}`, `{SERVER1}` and `{SERVER2}` from the target commit with `scripts/install-from-git.sh` (the build now downloads ratatui's crates, so the VMs need internet); the hub keeps its install. On `{CLIENT}`, `sudo NEEDRESTART_MODE=l apt-get install -y tmux`.
 
-Drive the dashboard in tmux on `silly_client` and read it as text:
+Drive the dashboard in tmux on `{CLIENT}` and read it as text:
 
 ```bash
 show() { tmux capture-pane -p -t stix; }             # the screen as text
@@ -781,15 +805,15 @@ What to find on every screen: the top line says where you are, and on the right 
 
 | Step | Test ID | Goal |
 |---|---|---|
-| 5.1 | P5-01 | on `silly_client`: fmt, clippy, `cargo test` (77 tests or more, `mockups` among them) and `bash tests/third-party.sh` |
+| 5.1 | P5-01 | on `{CLIENT}`: fmt, clippy, `cargo test` (77 tests or more, `mockups` among them) and `bash tests/third-party.sh` |
 | 5.2 | P5-02 | `stix --version` matches `git rev-parse --short HEAD`; `stix about` head and crate count |
 | 5.3 | P5-03 | `start 150 42`; `show` |
 | 5.4 | P5-04 | `start 120 36`, `show`; `start 119 36`, `show`; `k l`, `show`; `k q`; `tmux has-session -t stix` should fail |
-| 5.5 | P5-05 | on `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; sudo /usr/lib/stix/collect_vitals.sh`; then `start 150 42`, `k r`, wait 5 s, `show`; select the UNIT line (`k Down` as needed) and `k Enter`; `show`; `k Escape` |
-| 5.6 | P5-06 | `k l`, `show`; `k e`, `show`, `k e`, then `ls ~/stix-log-*.txt` (two files, the second with `-2` if both were in one minute) and `cat` the first; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `silly_server1` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
-| 5.7 | P5-07 | `k Escape`; `k Tab`, move to `sillyserver1`, `k p`, wait 10 s, `show`; `k x` |
+| 5.5 | P5-05 | on `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; sudo /usr/lib/stix/collect_vitals.sh`; then `start 150 42`, `k r`, wait 5 s, `show`; select the UNIT line (`k Down` as needed) and `k Enter`; `show`; `k Escape` |
+| 5.6 | P5-06 | `k l`, `show`; `k e`, `show`, `k e`, then `ls ~/stix-log-*.txt` (two files, the second with `-2` if both were in one minute) and `cat` the first; `k c`, `show` (the question), `k n`; `k c`, `k y`, `show`, and `cat ~/.local/state/stix/problems.log`; then on `{SERVER1}` `sudo systemctl reset-failed stix-fail.service` and deliver; `k Escape`, `k r`, wait 5 s, `k L`, `show` |
+| 5.7 | P5-07 | `k Escape`; `k Tab`, move to `{SERVER1_HOST}`, `k p`, wait 10 s, `show`; `k x` |
 | 5.8 | P5-08 | `k F1`, `show`; `k PageDown`, `show`; `k a`, `show`; `k Escape`, `k Escape`, `show`; `k q`; `tmux has-session -t stix` should fail (the program ended) |
-| 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub=10.77.0.250`; `start 150 42 1`; at once `k x F1` and `show` (help opens; the top line says `● checking` if the check still runs); `k Escape`, wait 15 s, `show`; `k q`; restore the config |
+| 5.9 | P5-09 | back up `~/.config/stix/config`, set `hub={WG_NET}.250`; `start 150 42 1`; at once `k x F1` and `show` (help opens; the top line says `● checking` if the check still runs); `k Escape`, wait 15 s, `show`; `k q`; restore the config |
 | 5.10 | P5-10 | `start 150 42`; `show` (note the time after `checked` in the top line); wait 11 minutes with no keys; `show`; `k q` |
 | 5.11 | P5-11 | after 5.5 (before the reset in 5.6): `stix status` lists the same problems as the Problems pane, in the same order |
 
@@ -797,24 +821,24 @@ Write `<YYYY-MM-DD>_phase5_<commit>/REPORT.md`. Remove `~/stix-log-*.txt` afterw
 
 ## Small additions
 
-Run only when asked. No reset. Rebuild **all four** VMs from the target commit with `scripts/install-from-git.sh` (the hub too: its collector now sends `machine_id`), then wait for one cron delivery from every server (or run the collector by hand on each). Use `stix status` on `silly_client` unless a step says otherwise. Fake files on the hub are written as root: `sudo install -o vitals -g vitals -m 640 <src> /var/server-status/files/<name>.vitals`, and removed at the end.
+Run only when asked. No reset. Rebuild **all four** VMs from the target commit with `scripts/install-from-git.sh` (the hub too: its collector now sends `machine_id`), then wait for one cron delivery from every server (or run the collector by hand on each). Use `stix status` on `{CLIENT}` unless a step says otherwise. Fake files on the hub are written as root: `sudo install -o vitals -g vitals -m 640 <src> /var/server-status/files/<name>.vitals`, and removed at the end.
 
 | Step | Test ID | Goal |
 |---|---|---|
-| S.1 | SA-01 | on `silly_client`: fmt, clippy, `cargo test` (81 tests or more); `bash tests/collector_test.sh` as `ubuntu` and with `sudo`; `bash tests/check_vitals_test.sh` |
+| S.1 | SA-01 | on `{CLIENT}`: fmt, clippy, `cargo test` (81 tests or more); `bash tests/collector_test.sh` as `ubuntu` and with `sudo`; `bash tests/check_vitals_test.sh` |
 | S.2 | SA-02 | on the hub, for each of the three files: `machine_id=` equals `cat /etc/machine-id` on that VM; `sudo bash tests/check_vitals.sh /var/server-status/files/*.vitals` (the glob under `sudo sh -c`) says `OK` for each |
-| S.3 | SA-03 | on the hub: copy `sillyserver2.vitals` to `fake-disk.vitals` with `root_pct=93`; `stix status` shows `DISK  fake-disk  root disk 93% full`; set it to 89 (copy again); DISK is gone; remove the file |
-| S.4 | SA-04 | on `silly_server2`: `sudo timedatectl set-ntp false; sudo date -s '+10 min'`, deliver; `stix status` shows `CLOCK  sillyserver2  clock N min ahead of the hub's` with N from 9 to 11; then `sudo timedatectl set-ntp true`, wait until `timedatectl` says synchronized (or `sudo date -s '-10 min'`), deliver; CLOCK resolves |
-| S.5 | SA-05 | on the hub: copy `sillyserver2.vitals` to `fake-dup.vitals` with `machine_id=` set to 32 `a`s; `stix status`; again with 32 `b`s; `stix status` (no DUPLICATE); again with 32 `a`s; `stix status` shows `DUPLICATE  fake-dup  two machines report as fake-dup (machine ids aaaaaaaa…, bbbbbbbb…)`; remove the file and run `stix status` once more |
-| S.6 | SA-06 | on the hub: `sudo stix hub forget sillyhub` (refused, rc 1) and `sudo stix hub forget ../x` (refused); `sudo stix hub forget sillyserver2`: rc 0, the file is gone, `grep -c node-sillyserver2 /etc/stix/authorized_keys/vitals` is 0; `stix status` no longer lists it; a delivery on `silly_server2` fails with one line containing `Permission denied (publickey)`; then `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh` on `silly_server2` and the printed `add-key` on the hub: its delivery works and `stix status` lists it again |
+| S.3 | SA-03 | on the hub: copy `{SERVER2_HOST}.vitals` to `fake-disk.vitals` with `root_pct=93`; `stix status` shows `DISK  fake-disk  root disk 93% full`; set it to 89 (copy again); DISK is gone; remove the file |
+| S.4 | SA-04 | on `{SERVER2}`: `sudo timedatectl set-ntp false; sudo date -s '+10 min'`, deliver; `stix status` shows `CLOCK  {SERVER2_HOST}  clock N min ahead of the hub's` with N from 9 to 11; then `sudo timedatectl set-ntp true`, wait until `timedatectl` says synchronized (or `sudo date -s '-10 min'`), deliver; CLOCK resolves |
+| S.5 | SA-05 | on the hub: copy `{SERVER2_HOST}.vitals` to `fake-dup.vitals` with `machine_id=` set to 32 `a`s; `stix status`; again with 32 `b`s; `stix status` (no DUPLICATE); again with 32 `a`s; `stix status` shows `DUPLICATE  fake-dup  two machines report as fake-dup (machine ids aaaaaaaa…, bbbbbbbb…)`; remove the file and run `stix status` once more |
+| S.6 | SA-06 | on the hub: `sudo stix hub forget {HUB_HOST}` (refused, rc 1) and `sudo stix hub forget ../x` (refused); `sudo stix hub forget {SERVER2_HOST}`: rc 0, the file is gone, `grep -c node-{SERVER2_HOST} /etc/stix/authorized_keys/vitals` is 0; `stix status` no longer lists it; a delivery on `{SERVER2}` fails with one line containing `Permission denied (publickey)`; then `sudo stix setup node --hub {HUB_WG} --fingerprint <hub fp> --no-ssh` on `{SERVER2}` and the printed `add-key` on the hub: its delivery works and `stix status` lists it again |
 
-Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on the machines (no fake files should remain; `silly_server2`'s clock back in sync).
+Write `<YYYY-MM-DD>_small_additions_<commit>/REPORT.md`. List anything left on the machines (no fake files should remain; `{SERVER2}`'s clock back in sync).
 
 ## Release regression and misuse
 
 Run only when asked. No VM is restored (the box at the top): upgrade in place and build the target
 commit from git with `scripts/install-from-git.sh` on all four. What needs a clean machine or a full
-disk runs on `silly_2610` ("Destructive steps on `silly_2610`").
+disk runs on `{INTERIM}` ("Destructive steps on `{INTERIM}`").
 
 **Part 1 · Regression.** Run, in order and without the 24-hour soak, the sections above:
 Phase 1 (collector), Phase 3 (setup from git), App health, Phase 4, the Security fix
@@ -841,7 +865,7 @@ exit code. Rules for this part:
   and check NTP is synchronized again.
 - MU-17: never fill a disk of the four 26.04 VMs. The small file system in "How to run MU-17"
   (`docs/test-plan.md`) is preferred and may run on them; it passes only if it is removed
-  afterwards. A really full root disk runs on `silly_2610` only, last ("Destructive steps on `silly_2610`").
+  afterwards. A really full root disk runs on `{INTERIM}` only, last ("Destructive steps on `{INTERIM}`").
 - A failure here is a finding, not a reason to stop: record it with its evidence and go on.
 
 Write `<YYYY-MM-DD>_release_regression_<commit>/REPORT.md`: Part 1 tables, then Part 2
@@ -850,38 +874,38 @@ user.
 
 ## Additions after 0.1.4
 
-Run only when asked, on the state phase 3 leaves: `silly_hub` is the hub, `silly_server1` and `silly_server2` are nodes, `silly_client` is a client. Rebuild those four and `silly_2610` from the target commit with `scripts/install-from-git.sh`, and note which version `silly_2610` had. `silly_2610` must be a node of `silly_hub`; if it is not a node of the hub, join it as in 3.8.
+Run only when asked, on the state phase 3 leaves: `{HUB}` is the hub, `{SERVER1}` and `{SERVER2}` are nodes, `{CLIENT}` is a client. Rebuild those four and `{INTERIM}` from the target commit with `scripts/install-from-git.sh`, and note which version `{INTERIM}` had. `{INTERIM}` must be a node of `{HUB}`; if it is not a node of the hub, join it as in 3.8.
 
-Use `st` and `plog` from phase 4 on `silly_client`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
+Use `st` and `plog` from phase 4 on `{CLIENT}`, and on every node and the hub `deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }`. Start with `st` printing `no problems`; note its server count. Cron delivers every 10 minutes too, without the stand-ins below, so run `st` straight after a delivery. If `deliver` ends at once and the file is unchanged, a cron run was busy: run it again.
 
 For the dashboard, use `start`, `k` and `show` from phase 5. The mark in front of a kind says how bad it is, `✖` serious (red) or `!` a warning (yellow), so the screen as text is enough.
 
-#### D.1 · AD-01 · An expected server without a file (`silly_client`)
+#### D.1 · AD-01 · An expected server without a file (`{CLIENT}`)
 
 ```bash
 cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
-printf '# stixtest\nexpect=ghost1\nexpect=sillyserver1\n' >> ~/.config/stix/config
+printf '# stixtest\nexpect=ghost1\nexpect={SERVER1_HOST}\n' >> ~/.config/stix/config
 st
 ```
 
-Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `sillyserver1`. On the dashboard (`start 150 42`) the line is `! MISSING`, and the count in the title of the Servers pane is the same as before.
+Pass when the only problem is `MISSING  ghost1  no file on the hub`, `rc=1`, the last line is `1 problem` with the same server count as before, and nothing is said about `{SERVER1_HOST}`. On the dashboard (`start 150 42`) the line is `! MISSING`, and the count in the title of the Servers pane is the same as before.
 
 After the last server with a file, the Servers pane has a row for `ghost1`: the name and `! no file on the hub`, then `Address      —`, `Up           —         Login  —` and `Upgraded     —`. Select it with `k Tab` and `k Down` until the `▶` stays on it, then try `k Enter`, `k d` and `k p`, with `show` after each: the dashboard stays, nothing opens, no ping starts, and the bottom line says `! ghost1 has no file on the hub`. `k q` before going on.
 
 #### D.2 · AD-02 · MISSING resolves and comes back
 
-On `silly_hub`: `sudo cp -p /var/server-status/files/sillyserver2.vitals /var/server-status/files/ghost1.vitals`. On `silly_client`: `st; grep -c 'resolved.MISSING.ghost1' ~/.local/state/stix/problems.log`. Then on `silly_hub`: `sudo rm /var/server-status/files/ghost1.vitals`, and on `silly_client`: `st`.
+On `{HUB}`: `sudo cp -p /var/server-status/files/{SERVER2_HOST}.vitals /var/server-status/files/ghost1.vitals`. On `{CLIENT}`: `st; grep -c 'resolved.MISSING.ghost1' ~/.local/state/stix/problems.log`. Then on `{HUB}`: `sudo rm /var/server-status/files/ghost1.vitals`, and on `{CLIENT}`: `st`.
 
 Pass when the first `st` has no MISSING line and one server more, and the count is `1`; the second `st` shows MISSING again with `rc=1`.
 
-#### D.3 · AD-03 · `setup client` again (`silly_client`)
+#### D.3 · AD-03 · `setup client` again (`{CLIENT}`)
 
 Setup must change the values of `hub=` and `user=` where they stand, and add `desktop_user=` at the end, where it is missing; nothing else. So the config gets lines around them, and two values to correct:
 
 ```bash
 C=~/.config/stix/config
-printf '# stixtest above\n  hub=10.77.0.250\n\nexpect=ghost1\nuser=someone\n# stixtest below\n  expect=sillyserver1\n' > $C
-sed -e 's/10\.77\.0\.250/10.77.0.1/' -e 's/someone/vitals/' $C > /tmp/stixtest-want
+printf '# stixtest above\n  hub={WG_NET}.250\n\nexpect=ghost1\nuser=someone\n# stixtest below\n  expect={SERVER1_HOST}\n' > $C
+sed -e 's/10\.77\.0\.250/{HUB_WG}/' -e 's/someone/vitals/' $C > /tmp/stixtest-want
 echo 'desktop_user=vitals-desktops' >> /tmp/stixtest-want
 ```
 
@@ -896,7 +920,7 @@ Pass when `rc=0`, the output has `kept its comments and expect= lines`, and `dif
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`).
 
-#### D.4 · AD-04 · A tool that never answers (`silly_server1`)
+#### D.4 · AD-04 · A tool that never answers (`{SERVER1}`)
 
 The VM has no `zpool`; the stand-in is found first in `PATH`, for these runs only.
 
@@ -907,21 +931,21 @@ with() { sudo rm -f "$T/calls"; sudo env PATH="$T:$PATH" /usr/lib/stix/collect_v
 deliver
 ```
 
-On `silly_hub`, `sudo cat /var/server-status/files/sillyserver1.vitals` (before). On `silly_server1`: `time with`. On `silly_hub`, print the file again and run `sudo bash tests/check_vitals.sh` on it. On `silly_client`: `st`, and the dashboard. Then on `silly_server1`: `deliver`, and on `silly_client`: `st`.
+On `{HUB}`, `sudo cat /var/server-status/files/{SERVER1_HOST}.vitals` (before). On `{SERVER1}`: `time with`. On `{HUB}`, print the file again and run `sudo bash tests/check_vitals.sh` on it. On `{CLIENT}`: `st`, and the dashboard. Then on `{SERVER1}`: `deliver`, and on `{CLIENT}`: `st`.
 
-Pass when `with` gives `rc=0`, `calls: 1` and `real` under 60 s; the file has `probes_hung=zpool` and `zfs=unknown`, `OK`, and its other readings are as before (times, load, memory and history move on); `st` shows `CHECK  sillyserver1  zpool did not answer in 20 s`, no ZFS line, `rc=1`, and the dashboard has `! CHECK`. After the plain `deliver`, `zfs=not_present`, no `probes_hung`, and `st` is `rc=0`.
+Pass when `with` gives `rc=0`, `calls: 1` and `real` under 60 s; the file has `probes_hung=zpool` and `zfs=unknown`, `OK`, and its other readings are as before (times, load, memory and history move on); `st` shows `CHECK  {SERVER1_HOST}  zpool did not answer in 20 s`, no ZFS line, `rc=1`, and the dashboard has `! CHECK`. After the plain `deliver`, `zfs=not_present`, no `probes_hung`, and `st` is `rc=0`.
 
-#### D.5 · AD-05 · A tool still stuck from an earlier run (`silly_server1`)
+#### D.5 · AD-05 · A tool still stuck from an earlier run (`{SERVER1}`)
 
 A tool that ran out of time is killed, and the next run asks again. Only one that can't be killed (stuck in the kernel) is noted and left alone. A stand-in can always be killed, so this step writes the note itself, for a harmless process:
 
 ```bash
 sleep 3600 & P=$!
 echo "$(cat /proc/sys/kernel/random/boot_id) $P $(awk '{ print $22 }' /proc/$P/stat) " | sudo tee /var/lib/stix/stuck.zpool
-time with            # then look at the file on silly_hub
+time with            # then look at the file on {HUB}
 kill $P; wait $P 2>/dev/null
 printf '#!/bin/sh\necho x >> %s/calls\necho "all pools are healthy"\n' "$T" > "$T/zpool"
-with                 # then look at the file on silly_hub
+with                 # then look at the file on {HUB}
 sudo ls /var/lib/stix
 ```
 
@@ -929,7 +953,7 @@ Pass when the first `with` gives `calls: 0` and doesn't take the 20 seconds, wit
 
 **Put back:** `sudo rm -rf "$T"; sudo rm -f /var/lib/stix/stuck.zpool; deliver`; the file has `zfs=not_present` again.
 
-#### D.6 · AD-06 · Quick tools are never called hung (`silly_server1`)
+#### D.6 · AD-06 · Quick tools are never called hung (`{SERVER1}`)
 
 It has one core. This takes several minutes.
 
@@ -943,11 +967,11 @@ kill $B
 
 Pass when both last lines start `20000 calls: hung 0, wrong 0`. Record the `slow` and `longest` figures; beside the busy loop a slow call is not a failure.
 
-#### D.7 · AD-07 · A `/home` disk fills up (`silly_2610`)
+#### D.7 · AD-07 · A `/home` disk fills up (`{INTERIM}`)
 
-> **On `silly_2610` only**, never on the four 26.04 VMs: a disk mounted over `/home` hides every user's home and ssh keys. `silly_2610` is a node of `silly_hub` for it.
+> **On `{INTERIM}` only**, never on the four 26.04 VMs: a disk mounted over `/home` hides every user's home and ssh keys. `{INTERIM}` is a node of `{HUB}` for it.
 
-The disk is a file, mounted over `/home`. Your key is copied first, so that new logins still work while it is mounted. Do all of it on `silly_2610` in one root session (`sudo -i`), and keep it open until the timer is cancelled. `/etc/fstab` stays as it is, so a restart undoes the mount too.
+The disk is a file, mounted over `/home`. Your key is copied first, so that new logins still work while it is mounted. Do all of it on `{INTERIM}` in one root session (`sudo -i`), and keep it open until the timer is cancelled. `/etc/fstab` stays as it is, so a restart undoes the mount too.
 
 ```bash
 cd /; I=/var/tmp/stixtest-home.img; M=$(mktemp -d)
@@ -970,56 +994,56 @@ mount -o loop $I /home
 deliver; df -P /home
 ```
 
-On `silly_hub`: `sudo grep '^home_pct=' /var/server-status/files/silly2610.vitals`. On `silly_client`: `st`. Then on `silly_2610`: `mountpoint -q /home && fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `rm /home/stixtest-fill; deliver`, and `st; plog`.
+On `{HUB}`: `sudo grep '^home_pct=' /var/server-status/files/{INTERIM_HOST}.vitals`. On `{CLIENT}`: `st`. Then on `{INTERIM}`: `mountpoint -q /home && fallocate -l 210M /home/stixtest-fill; deliver; df -P /home`; the same two checks, and `plog` and the dashboard. Then `rm /home/stixtest-fill; deliver`, and `st; plog`.
 
-Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  silly2610  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
+Pass when `home_pct` equals the `Use%` of `/home` each time; the first `st` is `rc=0`; the second shows `DISK  {INTERIM_HOST}  home disk N% full` with that figure (90 or more), `rc=1`, the dashboard has `✖ DISK`, and the log line has `home` between the server and the text; the third is `rc=0` with one `resolved` DISK line.
 
 **Put back:** `cd /; umount /home; systemctl stop stixtest-umount.timer; rm /var/tmp/stixtest-home.img; ls /home/ubuntu; deliver`. If `umount` says busy, `umount -l /home`. The old contents are there again and the file has no `home_pct` line. If the timer fired before you had finished, `/home` is unmounted already: remove the image and run the step again.
 
-#### D.8 · AD-08 · No `/home` disk (`silly_server1`)
+#### D.8 · AD-08 · No `/home` disk (`{SERVER1}`)
 
-`deliver`, then on `silly_hub`: `sudo grep -c '^home_pct=' /var/server-status/files/sillyserver1.vitals`. On `silly_client`: `st`. Pass when the count is `0` and there is no DISK line.
+`deliver`, then on `{HUB}`: `sudo grep -c '^home_pct=' /var/server-status/files/{SERVER1_HOST}.vitals`. On `{CLIENT}`: `st`. Pass when the count is `0` and there is no DISK line.
 
-#### D.9 · AD-09 · Wrong passwords (`silly_hub`, from `silly_client`)
+#### D.9 · AD-09 · Wrong passwords (`{HUB}`, from `{CLIENT}`)
 
-The hub takes no passwords, so allow them for this test. The exemption keeps sshd from shutting `silly_client` out for a while after the failures. On `silly_hub`:
+The hub takes no passwords, so allow them for this test. The exemption keeps sshd from shutting `{CLIENT}` out for a while after the failures. On `{HUB}`:
 
 ```bash
-printf 'PasswordAuthentication yes\nPerSourcePenaltyExemptList 10.77.0.4\n' | sudo tee /etc/ssh/sshd_config.d/00-stixtest.conf
+printf 'PasswordAuthentication yes\nPerSourcePenaltyExemptList {CLIENT_WG}\n' | sudo tee /etc/ssh/sshd_config.d/00-stixtest.conf
 sudo sshd -t && sudo systemctl reload ssh
-n() { deliver; sudo grep '^failed_logins=' /var/server-status/files/sillyhub.vitals; }
+n() { deliver; sudo grep '^failed_logins=' /var/server-status/files/{HUB_HOST}.vitals; }
 n
 ```
 
-On `silly_client`:
+On `{CLIENT}`:
 
 ```bash
 A=$(mktemp); printf '#!/bin/sh\necho not-the-password\n' > "$A"; chmod 700 "$A"
-wrong() { SSH_ASKPASS="$A" SSH_ASKPASS_REQUIRE=force ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o StrictHostKeyChecking=accept-new -o NumberOfPasswordPrompts="$1" ubuntu@10.77.0.1 true; echo "rc=$?"; }
+wrong() { SSH_ASKPASS="$A" SSH_ASKPASS_REQUIRE=force ssh -o PubkeyAuthentication=no -o PreferredAuthentications=password -o StrictHostKeyChecking=accept-new -o NumberOfPasswordPrompts="$1" ubuntu@{HUB_WG} true; echo "rc=$?"; }
 wrong 3; wrong 1; wrong 1; rm "$A"
 ```
 
-Then `n` on `silly_hub`, and `st` on `silly_client`.
+Then `n` on `{HUB}`, and `st` on `{CLIENT}`.
 
-Pass when every `wrong` is refused (`rc=255`), the second `failed_logins` is 5 more than the first, and `st` shows `LOGINS  sillyhub  N failed SSH logins in the last hour` with that figure. The count covers the last 60 minutes, so do both `n` within a few minutes; if the difference is off, look for other failures in `journalctl -u ssh --since -1h` and report them.
+Pass when every `wrong` is refused (`rc=255`), the second `failed_logins` is 5 more than the first, and `st` shows `LOGINS  {HUB_HOST}  N failed SSH logins in the last hour` with that figure. The count covers the last 60 minutes, so do both `n` within a few minutes; if the difference is off, look for other failures in `journalctl -u ssh --since -1h` and report them.
 
-**Put back**, on `silly_hub`, before D.10: `sudo rm /etc/ssh/sshd_config.d/00-stixtest.conf; sudo sshd -t && sudo systemctl reload ssh`.
+**Put back**, on `{HUB}`, before D.10: `sudo rm /etc/ssh/sshd_config.d/00-stixtest.conf; sudo sshd -t && sudo systemctl reload ssh`.
 
-#### D.10 · AD-10 · Attempts with only a key (`silly_hub`, from `silly_client`)
+#### D.10 · AD-10 · Attempts with only a key (`{HUB}`, from `{CLIENT}`)
 
-`n` on `silly_hub`; then on `silly_client`:
+`n` on `{HUB}`; then on `{CLIENT}`:
 
 ```bash
 D=$(mktemp -d); ssh-keygen -q -t ed25519 -N '' -f "$D/key"
-for i in 1 2 3; do ssh -i "$D/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes ubuntu@10.77.0.1 true; echo "rc=$?"; done
+for i in 1 2 3; do ssh -i "$D/key" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes ubuntu@{HUB_WG} true; echo "rc=$?"; done
 rm -r "$D"
 ```
 
-Then `n` again. Pass when all three are `Permission denied` with `rc=255`, and `failed_logins` is 3 more. If the hub shuts `silly_client` out in between, say so and wait before the next step.
+Then `n` again. Pass when all three are `Permission denied` with `rc=255`, and `failed_logins` is 3 more. If the hub shuts `{CLIENT}` out in between, say so and wait before the next step.
 
 LOGINS stays until the failures are an hour old. That is expected; list it in the report.
 
-#### D.11 · AD-11 · Last login without `last` (`silly_2610`)
+#### D.11 · AD-11 · Last login without `last` (`{INTERIM}`)
 
 Run it in one session: another login as `ubuntu` in between changes the answer. If the account `syncstix` is already there, skip this step and say so.
 
@@ -1035,13 +1059,13 @@ journalctl -r -t systemd-logind -n 20 -o short-iso | grep 'New session'
 deliver
 ```
 
-After each `deliver`, on `silly_hub` through a session of its own: `sudo grep '^last_login=' /var/server-status/files/silly2610.vitals`.
+After each `deliver`, on `{HUB}` through a session of its own: `sudo grep '^last_login=' /var/server-status/files/{INTERIM_HOST}.vitals`.
 
 Pass when there is no `last`; the `ssh` prints `syncstix` and the journal shows its session as the newest; and `last_login` is both times `ubuntu` with the time of your own login in UTC.
 
 **Put back:** `sudo loginctl terminate-user syncstix; sudo userdel -r syncstix; rm -r "$D"; deliver`.
 
-#### D.12 · AD-12 · A config line setup doesn't know (`silly_client`)
+#### D.12 · AD-12 · A config line setup doesn't know (`{CLIENT}`)
 
 The config must be as setup writes it, as D.3 left it: `hub=`, `user=` and, once the hub takes desktops, `desktop_user=`. The new line is the last one, so its number `N` is 4, or 3 without `desktop_user=`.
 
@@ -1049,7 +1073,7 @@ The config must be as setup writes it, as D.3 left it: `hub=`, `user=` and, once
 C=~/.config/stix/config
 cp -p $C ~/stix-config.bak-stixtest; cat $C
 echo 'Expect=web01' >> $C; cp $C /tmp/stixtest-before
-stix setup client --hub 10.77.0.1; echo "rc=$?"
+stix setup client --hub {HUB_WG}; echo "rc=$?"
 cmp /tmp/stixtest-before $C && echo same
 st
 ```
@@ -1058,7 +1082,7 @@ Pass when setup asks nothing and prints only `stix: nothing was changed: /home/u
 
 **Put back:** `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm /tmp/stixtest-before; st` (`rc=0`, or `rc=1` with only the LOGINS line of D.9 and D.10).
 
-#### D.13 · AD-13 · The splash (`silly_client`)
+#### D.13 · AD-13 · The splash (`{CLIENT}`)
 
 The dashboard notes that you have seen the splash in a file that goes when you log out. Removing it stands for a new login. Run each block in one session.
 
@@ -1079,7 +1103,7 @@ rm -f "$M"; start 150 42 1; k l; show; k l; show; k Escape; k q
 
 Pass when the first `show` is the dashboard, not the log: `l` only skipped the splash. The second is the log.
 
-#### D.14 · AD-14 · Ctrl-C (`silly_client`)
+#### D.14 · AD-14 · Ctrl-C (`{CLIENT}`)
 
 Here stix runs under a shell, so that its exit status shows:
 
@@ -1103,16 +1127,16 @@ Pass when each `show` before a `bye` has the page named beside it, and each `bye
 
 #### D.15 · AD-15 · Serious problems first
 
-MISSING comes before DISK by kind, so this shows that ✖ goes before `!`. Both must be new to the same check. On `silly_hub`, after a fresh `deliver` on `silly_server2`:
+MISSING comes before DISK by kind, so this shows that ✖ goes before `!`. Both must be new to the same check. On `{HUB}`, after a fresh `deliver` on `{SERVER2}`:
 
 ```bash
 D=/var/server-status/files
-sudo cp -p $D/sillyserver2.vitals $D/fake-disk.vitals
+sudo cp -p $D/{SERVER2_HOST}.vitals $D/fake-disk.vitals
 sudo sed -i 's/^root_pct=.*/root_pct=93/' $D/fake-disk.vitals
-sudo touch -r $D/sillyserver2.vitals $D/fake-disk.vitals
+sudo touch -r $D/{SERVER2_HOST}.vitals $D/fake-disk.vitals
 ```
 
-On `silly_client`:
+On `{CLIENT}`:
 
 ```bash
 cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
@@ -1123,9 +1147,9 @@ start 150 42; show; k q
 
 Pass when `st` has `DISK  fake-disk  root disk 93% full` above `MISSING  ghost1  no file on the hub`, `rc=1`; the two new log lines are MISSING, then DISK; and the dashboard has `✖ DISK` above `! MISSING`, with `✖ 1 ! 1` after `Servers` in the top line. A LOGINS line left by D.9 and D.10 comes after both and adds one to the `!`. A mail from cron is the output of `stix status`, so it has the same order.
 
-**Put back:** on `silly_hub`, `sudo rm /var/server-status/files/fake-disk.vitals`; on `silly_client`, `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`: neither problem is left.
+**Put back:** on `{HUB}`, `sudo rm /var/server-status/files/fake-disk.vitals`; on `{CLIENT}`, `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`: neither problem is left.
 
-#### D.16 · AD-16 · A signal ends the dashboard (`silly_client`)
+#### D.16 · AD-16 · A signal ends the dashboard (`{CLIENT}`)
 
 The hub gets an address that never answers, so that a check is still running, with its `sftp`, when the signal comes. This and the next three steps use the same functions; run them in one session.
 
@@ -1145,7 +1169,7 @@ echo "== splash"; rm -f "$M"; shell; type 'clear; stix' 1; show; kill -TERM $(pg
 
 Pass when `copies` is not 0 before each signal and 0 after it; each `show` after a signal is the plain shell with the typed `echo` and `rc=143`, `129`, `130`, `131` and for the splash `143`; and the last line is `own screen: 0, cursor: 1`. The shell may add a line of its own, such as `Terminated` or `Quit (core dumped)`.
 
-#### D.17 · AD-17 · Two signals close together (`silly_client`)
+#### D.17 · AD-17 · Two signals close together (`{CLIENT}`)
 
 A closing terminal can send two. Only one that comes more than a second after the first counts as a second.
 
@@ -1156,7 +1180,7 @@ kill -HUP $P; sleep 0.1; kill -TERM $P; after
 
 Pass when it ends as in D.16, with `rc=129`. If the second `kill` says `No such process`, stix had ended already: try once more and say so.
 
-#### D.18 · AD-18 · A stix that is stuck (`silly_client`)
+#### D.18 · AD-18 · A stix that is stuck (`{CLIENT}`)
 
 The goal is a stix that can't end by itself because its terminal takes no more output. Here `script` stands between stix and tmux: once it is stopped, and stix has drawn enough for the changing window size, stix waits for it.
 
@@ -1187,7 +1211,7 @@ rm /tmp/stixtest-*
 
 Pass when both say `copies: 0` and `same`; the first ends after about 5500 ms with `143`; the second is `still there` and ends within a second of the HUP (about 2100 ms in all) with `129`. The window may still show the old picture without a cursor: a known limit, which `reset` puts right. A stix that ends within a second of the first TERM wasn't stuck, and the step says nothing: report it as SKIP.
 
-#### D.19 · AD-19 · An ignored HUP stays ignored (`silly_client`)
+#### D.19 · AD-19 · An ignored HUP stays ignored (`{CLIENT}`)
 
 `nohup` starts a program with HUP ignored, but it also takes the terminal's input away, and the dashboard then refuses to start. So the shell ignores HUP here instead.
 
@@ -1201,7 +1225,7 @@ Pass when stix is `still there` 7 seconds after HUP, with the dashboard on the s
 
 **Put back:** `tmux kill-session -t stix; mv ~/stix-config.bak-stixtest ~/.config/stix/config; st`.
 
-#### D.20 · AD-20 · A signal during `stix status` (`silly_client`)
+#### D.20 · AD-20 · A signal during `stix status` (`{CLIENT}`)
 
 This uses `shell`, `type`, `copies` and `after` from D.16; define them again in a new session. stix runs in tmux here too, because a shell script starts its background jobs with INT and QUIT ignored.
 
@@ -1223,19 +1247,19 @@ tmux kill-session -t stix; rm /tmp/stixtest-sums
 
 Pass when `copies` is not 0 before each signal and 0 after it; each `show` has no line from stix, only the shell's own (such as `Terminated` or `^C`) and `rc=143`, `129`, `130`, `131` and for Ctrl-C `130`; then `same`; and the last `st` prints what the first did, at once, with the same `rc`, and `folders: 0` after it. An `.incoming` folder may be there before that `st`: the next check removes it.
 
-Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `silly_2610` keeps the new build.
+Write `<YYYY-MM-DD>_additions_after_014_<commit>/REPORT.md`. List anything left on the machines: no file `ghost1.vitals` or `fake-disk.vitals`, no `*stixtest*` file and no `syncstix` account should remain, and `{INTERIM}` keeps the new build.
 
 ## Web pages
 
-Run only when asked, on the state phase 3 leaves, with all four VMs, and `silly_2610` for the steps that name it, built from the target commit with `scripts/install-from-git.sh`.
+Run only when asked, on the state phase 3 leaves, with all four VMs, and `{INTERIM}` for the steps that name it, built from the target commit with `scripts/install-from-git.sh`.
 
-- **W.1 to W.10** run as root on `silly_hub`, on made-up settings. The installed stix stays as it is: they run a copy of its collector, with every path of its settings, state and report under `/srv/webtest`. They make only accounts and groups whose names start with `webt`, files under `/srv/webtest`, two units named `srv-webtest-…`, one file `/etc/cron.d/webtest`, and for W.9 the package `bindfs`. They read and change no real settings of Syncthing, Forgejo or CUPS: the collector looks for all of them under `/srv/webtest/root`. Do them in **one** root shell (`sudo -i`, then `bash`), in this order, and keep a second root shell open during W.6. Never on a real server.
+- **W.1 to W.10** run as root on `{HUB}`, on made-up settings. The installed stix stays as it is: they run a copy of its collector, with every path of its settings, state and report under `/srv/webtest`. They make only accounts and groups whose names start with `webt`, files under `/srv/webtest`, two units named `srv-webtest-…`, one file `/etc/cron.d/webtest`, and for W.9 the package `bindfs`. They read and change no real settings of Syncthing, Forgejo or CUPS: the collector looks for all of them under `/srv/webtest/root`. Do them in **one** root shell (`sudo -i`, then `bash`), in this order, and keep a second root shell open during W.6. Never on a real server.
 - **W.11 to W.14** are what an admin sees: a server's own list, `stix web` and the pane.
 - **W.15 to W.18** are what no run has covered yet. Mark them so in the report.
 
 #### Set up for W.1 to W.10
 
-`silly_hub` runs them. W.15 and W.16 repeat them on a node; the block sees by itself which of the two it is on.
+`{HUB}` runs them. W.15 and W.16 repeat them on a node; the block sees by itself which of the two it is on.
 
 ```bash
 T=/srv/webtest
@@ -1249,7 +1273,7 @@ install -d -m 1777 "$T/out"
 install -m 755 /usr/lib/stix/collect_vitals.sh "$T/collect_vitals.sh"
 sha256sum /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/subuid /etc/subgid > "$T/off/before"
 if grep -q '^STIX_ROLE=hub' /etc/default/stix; then echo STIX_ROLE=hub > "$T/stix"
-else printf 'STIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\n' > "$T/stix"; fi
+else printf 'STIX_ROLE=node\nSTIX_HUB_HOST={HUB_WG}\n' > "$T/stix"; fi
 : > "$T/node_key"
 : > "$T/units"
 : > "$T/root/etc/passwd"
@@ -1294,7 +1318,7 @@ unit() { printf 'Id=%s\nLoadState=loaded\nUser=%s\nGroup=\nExecStart={ path=/usr
 for n in 01 02 03; do account "webt$n"; settings "webt$n" "84$n"; done
 run
 if grep -q hub "$T/stix"; then OWN=$(awk -F'[= ]' '/^ips=/ { print $2 }' "$T/hub/files/webtest.vitals")
-else OWN=$(ip -o route get 10.77.0.1 | grep -o 'src [^ ]*' | cut -d' ' -f2); fi
+else OWN=$(ip -o route get {HUB_WG} | grep -o 'src [^ ]*' | cut -d' ' -f2); fi
 echo "this machine: $OWN"; show
 ```
 
@@ -1536,7 +1560,7 @@ sha256sum -c "$T/off/before"
 
 Pass when: six times `OK`: the lists of accounts and groups are as they were. If one isn't, look at the difference before going on. Then, and only when the second command found no mounts: `rm -r --one-file-system /srv/webtest`.
 
-#### W.11 · WP-11 · A server's own list (`silly_server1`, `silly_client`)
+#### W.11 · WP-11 · A server's own list (`{SERVER1}`, `{CLIENT}`)
 
 `deliver` is the one from "Additions after 0.1.4", `FP` the hub's fingerprint from 3.3.
 
@@ -1546,11 +1570,11 @@ FROM=$(date '+%F %T')
 told() { sudo journalctl --sync; sudo journalctl -q -t stix --since "$FROM" -o cat | grep -F "$L"; }
 printf '%s\n' '# stixtest' 'Router = http://10.0.0.1/login' 'Wrong = http://ann:webtpass@10.0.0.1' | sudo tee "$L" > /dev/null
 sudo chmod 644 "$L"; deliver; deliver; told
-sudo stix setup node --hub 10.77.0.1 --admin ubuntu --fingerprint "$FP" > /tmp/stixtest-setup 2>&1; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --admin ubuntu --fingerprint "$FP" > /tmp/stixtest-setup 2>&1; echo "rc=$?"
 grep -F "$L" /tmp/stixtest-setup; told | wc -l; { told; cat /tmp/stixtest-setup; } | grep -c webtpass
 ```
 
-On `silly_client`: `stix web sillyserver1; echo "rc=$?"`.
+On `{CLIENT}`: `stix web {SERVER1_HOST}; echo "rc=$?"`.
 
 Pass when:
 
@@ -1558,58 +1582,58 @@ Pass when:
 - `told` is one line, ending in `/etc/stix/web_addresses: line 3: address with a user name or password`, and there is still only one after both deliveries and the setup;
 - the setup ends with `rc=0` and has the line `/etc/stix/web_addresses: line 3: address with a user name or password (line skipped)`;
 - the last count is 0: the text of the line is never told;
-- on the client one line, `rc=0`: `sillyserver1  Router  http://10.0.0.1/login  reported DATE TIME  added by hand`.
+- on the client one line, `rc=0`: `{SERVER1_HOST}  Router  http://10.0.0.1/login  reported DATE TIME  added by hand`.
 
-**Put back:** `sudo rm /etc/stix/web_addresses /tmp/stixtest-setup; deliver`; on the client `stix web sillyserver1` says `no web pages reported by sillyserver1`. The journal line stays.
+**Put back:** `sudo rm /etc/stix/web_addresses /tmp/stixtest-setup; deliver`; on the client `stix web {SERVER1_HOST}` says `no web pages reported by {SERVER1_HOST}`. The journal line stays.
 
-#### W.12 · WP-12 · What `stix web` prints (`silly_hub`, `silly_client`)
+#### W.12 · WP-12 · What `stix web` prints (`{HUB}`, `{CLIENT}`)
 
-A report with every kind of entry. On `silly_hub`, after a fresh `deliver` on `silly_server2`:
+A report with every kind of entry. On `{HUB}`, after a fresh `deliver` on `{SERVER2}`:
 
 ```bash
 D=/var/server-status/files
 long=https://photos.example.org/$(printf 'albums/%.0s' $(seq 20))
-{ sudo sed '/^end=1$/d; /^web_/d' $D/sillyserver2.vitals
-  printf '%s\n' web_1_name=Forgejo web_1_addr=http://10.77.0.3:3000 \
+{ sudo sed '/^end=1$/d; /^web_/d' $D/{SERVER2_HOST}.vitals
+  printf '%s\n' web_1_name=Forgejo web_1_addr=http://{SERVER2_WG}:3000 \
     web_2_name=CUPS web_2_addr=http://localhost:631 web_2_note=local \
-    'web_3_name=Syncthing (ann)' web_3_addr=http://10.77.0.3:8384 \
+    'web_3_name=Syncthing (ann)' web_3_addr=http://{SERVER2_WG}:8384 \
     'web_4_name=Open WebUI' web_4_addr= web_4_note=unknown \
     web_5_name=Photos "web_5_addr=$long" web_5_note=hand
-  for n in $(seq 6 21); do printf '%s\n' "web_${n}_name=Page $n" "web_${n}_addr=http://10.77.0.3:$((9000 + n))"; done
+  for n in $(seq 6 21); do printf '%s\n' "web_${n}_name=Page $n" "web_${n}_addr=http://{SERVER2_WG}:$((9000 + n))"; done
   echo end=1
 } > /tmp/stixtest-web.vitals
 sudo install -o vitals -g vitals -m 640 /tmp/stixtest-web.vitals $D/fake-web.vitals; rm /tmp/stixtest-web.vitals
 ```
 
-On `silly_client`:
+On `{CLIENT}`:
 
 ```bash
 w() { stix web "$@"; echo "rc=$?"; }
-w; w fake-web; w sillyserver2
+w; w fake-web; w {SERVER2_HOST}
 ```
 
 Pass when `w fake-web` prints 20 lines and `rc=0`: first these five, each with the date and time of the copy in place of DATE TIME, and the columns aligned (compare the words, not the spacing):
 
 ```
-fake-web  Forgejo  http://10.77.0.3:3000  reported DATE TIME
+fake-web  Forgejo  http://{SERVER2_WG}:3000  reported DATE TIME
 fake-web  CUPS  http://localhost:631  reported DATE TIME  this machine only
-fake-web  Syncthing (ann)  http://10.77.0.3:8384  reported DATE TIME
+fake-web  Syncthing (ann)  http://{SERVER2_WG}:8384  reported DATE TIME
 fake-web  Open WebUI  port unknown  reported DATE TIME
 fake-web  Photos  https://photos.example.org/albums/…  reported DATE TIME  added by hand
 ```
 
-Then `Page 6` to `Page 20`, with ports 9006 to 9020. There is no `Page 21`: 20 is the most. The address of `Photos` is there whole, all 20 times `albums/`. `w` alone has the same lines, and those of any other server that reports pages. `w sillyserver2` says `no web pages reported by sillyserver2`, `rc=0`.
+Then `Page 6` to `Page 20`, with ports 9006 to 9020. There is no `Page 21`: 20 is the most. The address of `Photos` is there whole, all 20 times `albums/`. `w` alone has the same lines, and those of any other server that reports pages. `w {SERVER2_HOST}` says `no web pages reported by {SERVER2_HOST}`, `rc=0`.
 
-#### W.13 · WP-13 · Its exit codes, and that it leaves no trace (`silly_client`)
+#### W.13 · WP-13 · Its exit codes, and that it leaves no trace (`{CLIENT}`)
 
-`fake-web` from W.12 is still there. On `silly_hub`, a problem that no check has seen yet:
+`fake-web` from W.12 is still there. On `{HUB}`, a problem that no check has seen yet:
 
 ```bash
 sudo sed 's/^root_pct=.*/root_pct=93/' $D/fake-web.vitals > /tmp/stixtest-web.vitals
 sudo install -o vitals -g vitals -m 640 /tmp/stixtest-web.vitals $D/fake-web.vitals; rm /tmp/stixtest-web.vitals
 ```
 
-On `silly_client`, in one session:
+On `{CLIENT}`, in one session:
 
 ```bash
 C=~/.config/stix/config; cp -p "$C" ~/stix-config.bak-stixtest
@@ -1620,7 +1644,7 @@ echo "== no such server"; w nosuch
 echo "== wrong use"; w one two 2>&1 | sed -n '1p;$p'; w -x 2>&1 | sed -n '1p;$p'
 sums | diff /tmp/stixtest-sums - && echo same
 st > /dev/null; sums > /tmp/stixtest-sums         # now a check has it in the cache
-sed -i 's/^hub=.*/hub=10.77.0.250/' "$C"; echo "== hub away"; w fake-web
+sed -i 's/^hub=.*/hub={WG_NET}.250/' "$C"; echo "== hub away"; w fake-web
 mv "$C" ~/stix-config.away; echo "== not set up"; w
 mv ~/stix-config.bak-stixtest "$C"; rm ~/stix-config.away
 sums | diff /tmp/stixtest-sums - && echo same
@@ -1637,7 +1661,7 @@ Pass when:
 - `same` both times: no line in the problem log, and nothing in the cache changed;
 - the last `st` has `DISK  fake-web  root disk 93% full`, `rc=1`: only a check says so.
 
-#### W.14 · WP-14 · The pane "Web pages" (`silly_client`)
+#### W.14 · WP-14 · The pane "Web pages" (`{CLIENT}`)
 
 `fake-web` is still there. `start`, `k` and `show` are from phase 5. Select it in the Servers pane with `k Down` until the `▶` stands on it.
 
@@ -1647,7 +1671,7 @@ k Enter; show
 start 120 36; k Tab; k Down; k Enter; show; k PageDown; show
 ```
 
-Then `k Escape`, select `sillyserver2`, `k Enter`, `show`, `k q`.
+Then `k Escape`, select `{SERVER2_HOST}`, `k Enter`, `show`, `k q`.
 
 Pass when, on the page of `fake-web`, below all the readings and as wide as the screen, there is a pane `Web pages` with `reported DATE TIME` at the right end of its title's line, the same time as `Last report`, and in it:
 
@@ -1657,9 +1681,9 @@ Pass when, on the page of `fake-web`, below all the readings and as wide as the 
 - `Photos` on one line: `https://photos.example.org/albums/…` cut at the end with a `…`, and no note, because there is no room for it;
 - `Page 6` to `Page 20`.
 
-At 120x36 the page is higher than the screen: the last row counts the lines that don't show, and `PageDown` brings the end of the pane. The page of `sillyserver2`, which reports no web pages, has no such pane.
+At 120x36 the page is higher than the screen: the last row counts the lines that don't show, and `PageDown` brings the end of the pane. The page of `{SERVER2_HOST}`, which reports no web pages, has no such pane.
 
-Then the same page of a server that is offline. On `silly_hub`: `sudo touch -d '-40 min' $D/fake-web.vitals`; at once on `silly_client`, where it now stands after the servers that are fresh:
+Then the same page of a server that is offline. On `{HUB}`: `sudo touch -d '-40 min' $D/fake-web.vitals`; at once on `{CLIENT}`, where it now stands after the servers that are fresh:
 
 ```bash
 start 120 60; k Tab; k Down; k Enter; show; tmux capture-pane -e -p -t stix; k q     # more Down as needed
@@ -1667,7 +1691,7 @@ start 120 60; k Tab; k Down; k Enter; show; tmux capture-pane -e -p -t stix; k q
 
 Pass when the pane is still there with the older time, and its text has the same grey as the readings above it.
 
-**Put back:** on `silly_hub`, `sudo rm /var/server-status/files/fake-web.vitals`; on `silly_client`, `st`: nothing about `fake-web`.
+**Put back:** on `{HUB}`, `sudo rm /var/server-status/files/fake-web.vitals`; on `{CLIENT}`, `st`: nothing about `fake-web`.
 
 ### Still to be tested
 
@@ -1687,15 +1711,15 @@ The run as root on the test hub (W.1 to W.10) did not cover these. Nor has anybo
 
 **Other install forms:** stix recognises Forgejo, Jellyfin, Syncthing and CUPS as Ubuntu (`.deb`) packages, and Open WebUI as a snap. Any other form (a Forgejo snap, a container, a manual install) that is not listed, or shows `port unknown`, is not a failure: the admin adds it to the server's own list, as in W.11.
 
-#### W.15 · WP-15 · As root on a server that isn't the hub (`silly_server1`)
+#### W.15 · WP-15 · As root on a server that isn't the hub (`{SERVER1}`)
 
-The set-up block and W.1 to W.10 again. A stand-in for `scp` keeps the report on the machine, so nothing reaches the hub. Pass as there; OWN is `10.77.0.2`. Then "After W.10".
+The set-up block and W.1 to W.10 again. A stand-in for `scp` keeps the report on the machine, so nothing reaches the hub. Pass as there; OWN is `{SERVER1_WG}`. Then "After W.10".
 
-#### W.16 · WP-16 · As root on Ubuntu 26.10 (`silly_2610`)
+#### W.16 · WP-16 · As root on Ubuntu 26.10 (`{INTERIM}`)
 
-As W.15; OWN is `10.77.0.5`. This VM has no clean backup, so do each "Put back" straight after its step, and don't leave before "After W.10" has six times `OK`. In W.9, `124` or `137` are both right; report which.
+As W.15; OWN is `{INTERIM_WG}`. This VM has no clean backup, so do each "Put back" straight after its step, and don't leave before "After W.10" has six times `OK`. In W.9, `124` or `137` are both right; report which.
 
-#### W.17 · WP-17 · Real settings of CUPS (`silly_server1`, then `silly_2610`)
+#### W.17 · WP-17 · Real settings of CUPS (`{SERVER1}`, then `{INTERIM}`)
 
 With Ubuntu's own package.
 
@@ -1708,13 +1732,13 @@ echo 'CUPS = hide' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/
 sudo mv /etc/stix/web_addresses ~/stixtest-list; deliver                  # 3: and shown again
 ```
 
-After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`). Pass when each `deliver` prints only `rc=0`, and the client shows `CUPS  http://localhost:631` with `this machine only`; then no CUPS; then the first again.
+After each `deliver`, on `{CLIENT}`: `stix web {SERVER1_HOST}` (or `{INTERIM_HOST}`). Pass when each `deliver` prints only `rc=0`, and the client shows `CUPS  http://localhost:631` with `this machine only`; then no CUPS; then the first again.
 
 **Put back:** `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`. When the list has only `cups` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*; deliver`. List any account or folder that the package left.
 
 #### Which Syncthing is there (before W.17a and W.17b)
 
-On `silly_server1` and `silly_2610`, before anything is installed; quote it in the report:
+On `{SERVER1}` and `{INTERIM}`, before anything is installed; quote it in the report:
 
 ```bash
 command -v syncthing && syncthing --version; apt-cache policy syncthing
@@ -1727,7 +1751,7 @@ command -v syncthing && syncthing --version; apt-cache policy syncthing
 
 Never start or stop a Syncthing, and leave the settings of other accounts alone. The steps use an account of their own, `stixsync`. Syncthing only makes its settings there.
 
-#### W.17a · WP-17a · Syncthing 1.x from Ubuntu's own package (`silly_server1`)
+#### W.17a · WP-17a · Syncthing 1.x from Ubuntu's own package (`{SERVER1}`)
 
 Ubuntu 26.04 has 1.29. The collector knows two places for the settings and takes the first that has them: `~/.config/syncthing/config.xml`, then `~/.local/state/syncthing/config.xml`. The steps use the place that this version takes itself, then the other one, then both. Do it in one session.
 
@@ -1746,45 +1770,45 @@ as cp -a $SH/$OTHER/syncthing $SH/$OWN/
 address .config 0.0.0.0:8392; address .local/state 0.0.0.0:8393; deliver  # 4: in both
 ```
 
-After each `deliver`, on `silly_client`: `stix web sillyserver1` (or `silly2610`).
+After each `deliver`, on `{CLIENT}`: `stix web {SERVER1_HOST}` (or `{INTERIM_HOST}`).
 
 Pass when `rc=0` and one `config.xml` after `generate`, each `deliver` prints only `rc=0`, and the client shows one line for `Syncthing (stixsync)`:
 
 1. `http://127.0.0.1:8391`, `this machine only`;
-2. `http://10.77.0.2:8391` without a note (`10.77.0.5` on `silly_2610`);
+2. `http://{SERVER1_WG}:8391` without a note (`{INTERIM_WG}` on `{INTERIM}`);
 3. the same as 2;
 4. port 8392, the one in `.config`; never 8393.
 
 A Syncthing of another account on that VM may be listed too. Report the version and its own place.
 
-**Put back**, on `silly_server1` only after W.17b and W.18, which use this account: `sudo userdel -r stixsync; deliver`. If the steps installed Syncthing: `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`, and when the list has only `syncthing` and what it brought, `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
+**Put back**, on `{SERVER1}` only after W.17b and W.18, which use this account: `sudo userdel -r stixsync; deliver`. If the steps installed Syncthing: `dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages - > ~/stixtest-added; cat ~/stixtest-added`, and when the list has only `syncthing` and what it brought, `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added; rm ~/stixtest-*`.
 
-#### W.17b · WP-17b · Syncthing 2.x from Syncthing's own package source (`silly_server1`, `silly_2610`)
+#### W.17b · WP-17b · Syncthing 2.x from Syncthing's own package source (`{SERVER1}`, `{INTERIM}`)
 
-As on the real installs that were checked by hand. Only with a 2.x that is there already, or where the owner's rules for that VM allow this package source; otherwise report it as **not run**. If `silly_2610` has a 2.x from Ubuntu's archive, run it with that one and say so: the version is covered then, the package source isn't.
+As on the real installs that were checked by hand. Only with a 2.x that is there already, or where the owner's rules for that VM allow this package source; otherwise report it as **not run**. If `{INTERIM}` has a 2.x from Ubuntu's archive, run it with that one and say so: the version is covered then, the package source isn't.
 
 If the account `stixsync` is left from W.17a, `sudo userdel -r stixsync` first, so that this version makes its own settings. Then the block of W.17a. Pass as there, and `syncthing --version` says `v2.`
 
 **Put back:** as in W.17a. If you added the package source, remove it and its key too, run `sudo apt-get update`, and put back the Syncthing that was there before, in its version.
 
-#### W.18 · WP-18 · A home on real NFS (`silly_server2` serves, `silly_server1` mounts)
+#### W.18 · WP-18 · A home on real NFS (`{SERVER2}` serves, `{SERVER1}` mounts)
 
-After W.17a or W.17b on `silly_server1`, with that Syncthing and the account `stixsync` still there. On `silly_server2`:
+After W.17a or W.17b on `{SERVER1}`, with that Syncthing and the account `stixsync` still there. On `{SERVER2}`:
 
 ```bash
 dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages
 sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends nfs-kernel-server
 sudo install -d /srv/stixtest-nfs; sudo mkdir -p /etc/exports.d
-echo '/srv/stixtest-nfs 10.77.0.2(rw,no_subtree_check,no_root_squash)' | sudo tee /etc/exports.d/stixtest.exports
+echo '/srv/stixtest-nfs {SERVER1_WG}(rw,no_subtree_check,no_root_squash)' | sudo tee /etc/exports.d/stixtest.exports
 sudo exportfs -ra; sudo exportfs -v
 ```
 
-On `silly_server1`:
+On `{SERVER1}`:
 
 ```bash
 dpkg-query -W -f='${binary:Package}\n' | sort > ~/stixtest-packages18
 sudo NEEDRESTART_MODE=l apt-get install -y --no-install-recommends nfs-common
-sudo mkdir /mnt/stixtest; sudo mount -t nfs 10.77.0.3:/srv/stixtest-nfs /mnt/stixtest; findmnt /mnt/stixtest
+sudo mkdir /mnt/stixtest; sudo mount -t nfs {SERVER2_WG}:/srv/stixtest-nfs /mnt/stixtest; findmnt /mnt/stixtest
 sudo useradd -U -M -d /mnt/stixtest/home -s /usr/sbin/nologin stixtest
 sudo install -d -o stixtest -g stixtest -m 700 /mnt/stixtest/home
 sudo -u stixtest env HOME=/mnt/stixtest/home syncthing generate > /dev/null 2>&1; echo "rc=$?"
@@ -1792,27 +1816,27 @@ sudo find /mnt/stixtest/home -name config.xml
 time deliver
 ```
 
-On `silly_client`, `stix web sillyserver1`. Then on `silly_server2`: `sudo systemctl stop nfs-server`. On `silly_server1`:
+On `{CLIENT}`, `stix web {SERVER1_HOST}`. Then on `{SERVER2}`: `sudo systemctl stop nfs-server`. On `{SERVER1}`:
 
 ```bash
 sudo timeout -s KILL 5 ls /mnt/stixtest/home; echo "the dead one: $?"
 time deliver
 ```
 
-On `silly_client`: `stix web sillyserver1; st`.
+On `{CLIENT}`: `stix web {SERVER1_HOST}; st`.
 
 Pass when, both times, `deliver` prints only `rc=0`, and the client lists `Syncthing (stixsync)` and never `Syncthing (stixtest)`; the second `deliver` takes no longer than the first, give or take 1 second; and `st` has no CHECK line. The dead one must be `124` or `137`; if it lists the folder instead, wait a minute and do that block again. A CHECK line would come from another part of the collector: a finding of its own, please report it.
 
-An account whose home is there is added by hand, so also, still with the dead server: `echo 'Syncthing (stixtest) = http://10.77.0.2:8385' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver`, and the client lists it as `added by hand`.
+An account whose home is there is added by hand, so also, still with the dead server: `echo 'Syncthing (stixtest) = http://{SERVER1_WG}:8385' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver`, and the client lists it as `added by hand`.
 
-**Put back:** on `silly_server2`, `sudo systemctl start nfs-server`. On `silly_server1`:
+**Put back:** on `{SERVER2}`, `sudo systemctl start nfs-server`. On `{SERVER1}`:
 
 ```bash
 sudo rm /etc/stix/web_addresses; sudo umount /mnt/stixtest && sudo rmdir /mnt/stixtest; sudo userdel stixtest
 dpkg-query -W -f='${binary:Package}\n' | sort | comm -13 ~/stixtest-packages18 - > ~/stixtest-added; cat ~/stixtest-added
 ```
 
-When the list has only `nfs-common` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added`. Then "Put back" of W.17a there. On `silly_server2`, once the other side has unmounted it:
+When the list has only `nfs-common` and what it brought: `xargs -r sudo NEEDRESTART_MODE=l apt-get purge -y < ~/stixtest-added`. Then "Put back" of W.17a there. On `{SERVER2}`, once the other side has unmounted it:
 
 ```bash
 sudo rm /etc/exports.d/stixtest.exports; sudo exportfs -ra; sudo rm -r /srv/stixtest-nfs
@@ -1825,22 +1849,22 @@ Write `<YYYY-MM-DD>_web_pages_<commit>/REPORT.md`. List anything left on the mac
 
 ## Desktops and unknown readings
 
-Run only when asked, on the state phase 3 leaves. Build all five VMs from the target commit with `scripts/install-from-git.sh`, the hub first. `silly_2610` must be a node of `silly_hub` (join it as in 3.8 if it isn't); DK-02 makes it the desktop, and "After DK-22" makes it a node again. Start with every server delivering and `stix status` on `silly_client` saying `no problems`; note the server count.
+Run only when asked, on the state phase 3 leaves. Build all five VMs from the target commit with `scripts/install-from-git.sh`, the hub first. `{INTERIM}` must be a node of `{HUB}` (join it as in 3.8 if it isn't); DK-02 makes it the desktop, and "After DK-22" makes it a node again. Start with every server delivering and `stix status` on `{CLIENT}` saying `no problems`; note the server count.
 
 A file is *reporting* while it is under 15 minutes old on the hub, so several steps wait. `k`, `show` and `start` are those of phase 5.
 
 ```bash
-# silly_client, as ubuntu
+# {CLIENT}, as ubuntu
 st()   { stix status; echo "rc=$?"; }
 std()  { stix status --desktops; echo "rc=$?"; }
 plog() { cat ~/.local/state/stix/problems.log; }
-# silly_server1 and silly_2610
+# {SERVER1} and {INTERIM}
 deliver() { sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
-# silly_hub
+# {HUB}
 D=/var/desktop-status/files
 ```
 
-#### K.1 · DK-01 · The desktops' side of the hub (`silly_hub`)
+#### K.1 · DK-01 · The desktops' side of the hub (`{HUB}`)
 
 ```bash
 sudo sha256sum /etc/stix/authorized_keys/vitals
@@ -1851,64 +1875,64 @@ sudo sha256sum /etc/stix/authorized_keys/vitals
 
 Pass when both runs give `rc=0`; the three lines are `root:vitals-desktops 750`, `vitals-desktops:vitals-desktops 750` and `root:root 644`; the two sums are alike.
 
-#### K.2 · DK-02 · A server becomes a desktop (`silly_2610`, `silly_hub`)
+#### K.2 · DK-02 · A server becomes a desktop (`{INTERIM}`, `{HUB}`)
 
-On `silly_2610`: `sha256sum /etc/default/stix; sudo stix setup desktop --hub 10.77.0.1; echo "rc=$?"; sha256sum /etc/default/stix`.
+On `{INTERIM}`: `sha256sum /etc/default/stix; sudo stix setup desktop --hub {HUB_WG}; echo "rc=$?"; sha256sum /etc/default/stix`.
 
-Pass when it prints `This machine reports to 10.77.0.1 as a server. To make it a desktop instead:`, the three commands (`sudo rm /etc/default/stix` here, `sudo stix hub forget silly2610 --server` on the hub, `sudo stix setup desktop --hub 10.77.0.1` here), then `stix: this machine is set up as a server, not a desktop; nothing was changed`, `rc=1`, and the two sums are alike.
+Pass when it prints `This machine reports to {HUB_WG} as a server. To make it a desktop instead:`, the three commands (`sudo rm /etc/default/stix` here, `sudo stix hub forget {INTERIM_HOST} --server` on the hub, `sudo stix setup desktop --hub {HUB_WG}` here), then `stix: this machine is set up as a server, not a desktop; nothing was changed`, `rc=1`, and the two sums are alike.
 
-Then do the three steps, the last as `sudo stix setup desktop --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh`, run the `add-key` line that it prints on `silly_hub`, and `deliver` on `silly_2610`. Check:
+Then do the three steps, the last as `sudo stix setup desktop --hub {HUB_WG} --fingerprint <hub fp> --no-ssh`, run the `add-key` line that it prints on `{HUB}`, and `deliver` on `{INTERIM}`. Check:
 
 ```bash
-# silly_hub
+# {HUB}
 sudo ls /var/server-status/files $D
-sudo grep -c 'desktop-silly2610' /etc/stix/authorized_keys/vitals-desktops /etc/stix/authorized_keys/vitals
-# silly_2610
+sudo grep -c 'desktop-{INTERIM_HOST}' /etc/stix/authorized_keys/vitals-desktops /etc/stix/authorized_keys/vitals
+# {INTERIM}
 echo 'ls /files' | sudo sftp -b - -i /etc/stix/node_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o UserKnownHostsFile=/etc/stix/known_hosts vitals@10.77.0.1; echo "rc=$?"
+  -o UserKnownHostsFile=/etc/stix/known_hosts vitals@{HUB_WG}; echo "rc=$?"
 ```
 
-Pass when `deliver` gives `rc=0`; `silly2610.vitals` is in the desktops' folder only; the counts are 1 and 0; and `vitals` answers `Permission denied (publickey)`, `rc=255`.
+Pass when `deliver` gives `rc=0`; `{INTERIM_HOST}.vitals` is in the desktops' folder only; the counts are 1 and 0; and `vitals` answers `Permission denied (publickey)`, `rc=255`.
 
-#### K.3 · DK-03 · The client reads the desktops (`silly_client`)
+#### K.3 · DK-03 · The client reads the desktops (`{CLIENT}`)
 
 ```bash
 cp -p ~/.config/stix/config ~/stix-config.bak-stixtest
 sed -i '/^desktop_user=/d' ~/.config/stix/config
 std
-stix setup client --hub 10.77.0.1 --fingerprint <hub fp>; echo "rc=$?"
+stix setup client --hub {HUB_WG} --fingerprint <hub fp>; echo "rc=$?"
 grep '^desktop_user=' ~/.config/stix/config; std; st
 ```
 
 Pass when the first `std` prints `stix: could not check: /home/ubuntu/.config/stix/config has no desktop_user= line, so this client reads no desktops; ` followed by `` `stix setup client` adds it once the hub has desktops `` and `rc=3`; after setup the line is `desktop_user=vitals-desktops`; `std` prints `no problems (1 desktop, 1 reporting)`, `rc=0`; and `st` has the server count noted at the start.
 
-#### K.4 · DK-04 · A desktop's problem (`silly_2610`, `silly_client`)
+#### K.4 · DK-04 · A desktop's problem (`{INTERIM}`, `{CLIENT}`)
 
-Keep a healthy copy for later first, on `silly_hub`: `sudo cp $D/silly2610.vitals /var/tmp/stixtest-desk.vitals`.
+Keep a healthy copy for later first, on `{HUB}`: `sudo cp $D/{INTERIM_HOST}.vitals /var/tmp/stixtest-desk.vitals`.
 
-On `silly_2610`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. Make five wrong-password logins to `silly_2610` from `silly_client` as in D.9, then `deliver` again. Then:
+On `{INTERIM}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. Make five wrong-password logins to `{INTERIM}` from `{CLIENT}` as in D.9, then `deliver` again. Then:
 
 ```bash
-echo 'Test page = http://10.77.0.5:8080' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver
+echo 'Test page = http://{INTERIM_WG}:8080' | sudo tee /etc/stix/web_addresses; sudo chmod 644 /etc/stix/web_addresses; deliver
 ```
 
-On `silly_client`: `std; st; stix web silly2610`.
+On `{CLIENT}`: `std; st; stix web {INTERIM_HOST}`.
 
-Pass when `std` shows only `UNIT  silly2610  stix-fail.service failed`, then `1 problem (1 desktop, 1 reporting)`, `rc=1`, with no LOGINS line although the file's `failed_logins` is 5 or more; `st` is `rc=0` with no line about `silly2610`; and `stix web` lists `silly2610 (desktop)`, `Test page`, the address and `added by hand`. **Put back:** `sudo rm /etc/stix/web_addresses` on `silly_2610`.
+Pass when `std` shows only `UNIT  {INTERIM_HOST}  stix-fail.service failed`, then `1 problem (1 desktop, 1 reporting)`, `rc=1`, with no LOGINS line although the file's `failed_logins` is 5 or more; `st` is `rc=0` with no line about `{INTERIM_HOST}`; and `stix web` lists `{INTERIM_HOST} (desktop)`, `Test page`, the address and `added by hand`. **Put back:** `sudo rm /etc/stix/web_addresses` on `{INTERIM}`.
 
-#### K.5 · DK-05 · Ignored units (`silly_2610`)
+#### K.5 · DK-05 · Ignored units (`{INTERIM}`)
 
 ```bash
 printf 'stix-fail\n' | sudo tee /etc/stix/ignored_units; deliver
 ```
 
-On `silly_hub`: `sudo grep -E '^failed_units(_ignored)?=' $D/silly2610.vitals`. On `silly_client`: `std`. Then on `silly_2610`: `sudo rm /etc/stix/ignored_units; deliver`, and `std` again.
+On `{HUB}`: `sudo grep -E '^failed_units(_ignored)?=' $D/{INTERIM_HOST}.vitals`. On `{CLIENT}`: `std`. Then on `{INTERIM}`: `sudo rm /etc/stix/ignored_units; deliver`, and `std` again.
 
 Pass when the file has `failed_units_ignored=stix-fail.service` and `failed_units` does not name it, and `std` is `no problems (1 desktop, 1 reporting)`, `rc=0`; after the list is gone the UNIT line is back.
 
-#### K.6 · DK-06 · Switched off with a problem (`silly_2610`, `silly_client`)
+#### K.6 · DK-06 · Switched off with a problem (`{INTERIM}`, `{CLIENT}`)
 
-The unit of DK-04 is still failed and listed. A second desktop keeps one reporting, so that the header can be seen: on `silly_hub`,
+The unit of DK-04 is still failed and listed. A second desktop keeps one reporting, so that the header can be seen: on `{HUB}`,
 
 ```bash
 desk2() { sudo sed "s/^timestamp=.*/timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)/" /var/tmp/stixtest-desk.vitals \
@@ -1916,39 +1940,39 @@ desk2() { sudo sed "s/^timestamp=.*/timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)/" /
 desk2
 ```
 
-On `silly_2610`: `sudo systemctl stop cron`. On `silly_client`: `std` (both report). Wait 16 minutes, run `desk2` on the hub again, then on `silly_client`: `std; grep -c 'resolved.UNIT.silly2610' ~/.local/state/stix/problems.log; start 150 42; k 2; show`.
+On `{INTERIM}`: `sudo systemctl stop cron`. On `{CLIENT}`: `std` (both report). Wait 16 minutes, run `desk2` on the hub again, then on `{CLIENT}`: `std; grep -c 'resolved.UNIT.{INTERIM_HOST}' ~/.local/state/stix/problems.log; start 150 42; k 2; show`.
 
-Pass when the second `std` is `no problems on reporting desktops; 1 silent with an open problem: silly2610 (2 desktops, 1 reporting)`, `rc=0`; the count is `0`; the top line has `Desktops ○ 1 silent with a problem` and no `✓`; the Problems pane says `No problems on desktops that are reporting.` and, at the bottom, `Only desktops that are reporting are listed here.` and `1 other had a problem when last seen: silly2610`; the row of `silly2610` says `○ last seen` with its time and `! 1 problem`. Select it (`k Tab`, `k Down`), `k Enter`, `show`: the page has `Problems when last seen` with the UNIT line. `k Escape`, `k q`.
+Pass when the second `std` is `no problems on reporting desktops; 1 silent with an open problem: {INTERIM_HOST} (2 desktops, 1 reporting)`, `rc=0`; the count is `0`; the top line has `Desktops ○ 1 silent with a problem` and no `✓`; the Problems pane says `No problems on desktops that are reporting.` and, at the bottom, `Only desktops that are reporting are listed here.` and `1 other had a problem when last seen: {INTERIM_HOST}`; the row of `{INTERIM_HOST}` says `○ last seen` with its time and `! 1 problem`. Select it (`k Tab`, `k Down`), `k Enter`, `show`: the page has `Problems when last seen` with the UNIT line. `k Escape`, `k q`.
 
-Then on `silly_hub`: `sudo rm $D/desk2.vitals`, and on `silly_client`: `std`. Pass when it says `No desktop is reporting now; 1 silent with an open problem: silly2610 (1 desktop, 0 reporting)`, `rc=0`.
+Then on `{HUB}`: `sudo rm $D/desk2.vitals`, and on `{CLIENT}`: `std`. Pass when it says `No desktop is reporting now; 1 silent with an open problem: {INTERIM_HOST} (1 desktop, 0 reporting)`, `rc=0`.
 
 #### K.7 · DK-07 · A new client, and the desktop back
 
-On `silly_client`: `mv ~/.local/state/stix/problems.log ~/stix-log.bak-stixtest; std; grep -c 'appeared.UNIT.silly2610' ~/.local/state/stix/problems.log`, then `std` and the count again. Then on `silly_2610`: `sudo systemctl start cron; deliver`, on `silly_client`: `std`; on `silly_2610`: `sudo systemctl reset-failed stix-fail.service; deliver`, on `silly_client`: `std; grep -c 'resolved.UNIT.silly2610' ~/.local/state/stix/problems.log`.
+On `{CLIENT}`: `mv ~/.local/state/stix/problems.log ~/stix-log.bak-stixtest; std; grep -c 'appeared.UNIT.{INTERIM_HOST}' ~/.local/state/stix/problems.log`, then `std` and the count again. Then on `{INTERIM}`: `sudo systemctl start cron; deliver`, on `{CLIENT}`: `std`; on `{INTERIM}`: `sudo systemctl reset-failed stix-fail.service; deliver`, on `{CLIENT}`: `std; grep -c 'resolved.UNIT.{INTERIM_HOST}' ~/.local/state/stix/problems.log`.
 
-Pass when both first `std` name `silly2610` as silent with a problem and both counts are `1`; with the desktop back the UNIT line is listed, `rc=1`, and the log has no second `appeared`; after the reset `std` is `rc=0` and the last count is `1`. **Put back:** `mv ~/stix-log.bak-stixtest ~/.local/state/stix/problems.log`.
+Pass when both first `std` name `{INTERIM_HOST}` as silent with a problem and both counts are `1`; with the desktop back the UNIT line is listed, `rc=1`, and the log has no second `appeared`; after the reset `std` is `rc=0` and the last count is `1`. **Put back:** `mv ~/stix-log.bak-stixtest ~/.local/state/stix/problems.log`.
 
-#### K.8 · DK-08 · One name on both sides (`silly_hub`, `silly_client`)
+#### K.8 · DK-08 · One name on both sides (`{HUB}`, `{CLIENT}`)
 
-On `silly_hub`: `sudo install -o vitals-desktops -g vitals-desktops -m 640 /var/server-status/files/sillyserver2.vitals $D/sillyserver2.vitals`. On `silly_client`: `st; std`. On `silly_hub`:
+On `{HUB}`: `sudo install -o vitals-desktops -g vitals-desktops -m 640 /var/server-status/files/{SERVER2_HOST}.vitals $D/{SERVER2_HOST}.vitals`. On `{CLIENT}`: `st; std`. On `{HUB}`:
 
 ```bash
-sudo stix hub forget sillyserver2; echo "rc=$?"
-sudo stix hub forget sillyserver2 --desktop; echo "rc=$?"
+sudo stix hub forget {SERVER2_HOST}; echo "rc=$?"
+sudo stix hub forget {SERVER2_HOST} --desktop; echo "rc=$?"
 sudo ls /var/server-status/files $D
 ```
 
-Pass when `st` has the server count unchanged and `std` counts 2 desktops, with no DUPLICATE on either side; the first `forget` prints `stix: a server and a desktop are called sillyserver2; nothing was changed. Say which: ` followed by `` `sudo stix hub forget sillyserver2 --server` or `--desktop` `` and `rc=1`; the second prints `removed /var/desktop-status/files/sillyserver2.vitals` and a line that no key `desktop-sillyserver2` is left, `rc=0`; the server's file is still there.
+Pass when `st` has the server count unchanged and `std` counts 2 desktops, with no DUPLICATE on either side; the first `forget` prints `stix: a server and a desktop are called {SERVER2_HOST}; nothing was changed. Say which: ` followed by `` `sudo stix hub forget {SERVER2_HOST} --server` or `--desktop` `` and `rc=1`; the second prints `removed /var/desktop-status/files/{SERVER2_HOST}.vitals` and a line that no key `desktop-{SERVER2_HOST}` is left, `rc=0`; the server's file is still there.
 
-#### K.9 · DK-09 · Expected, never reported (`silly_client`)
+#### K.9 · DK-09 · Expected, never reported (`{CLIENT}`)
 
 `echo 'expect_desktop=ghostpc' >> ~/.config/stix/config; std; start 150 42; k 2; show`. Select `ghostpc` and `k Enter`; `show`; `k 1`; `show`; `k q`. Then `sed -i '/^expect_desktop=/d;/^desktop_user=/d' ~/.config/stix/config; start 150 42; k 2; show; k q`, and put the two lines back with `stix setup client` as in DK-03.
 
 Pass when `std` is as without the line (`rc=0`, no problem); the desktops page has a row `ghostpc` with `never reported`; Enter opens nothing and the bottom line says `○ ghostpc never reported`; `1` shows the servers again; and without `desktop_user=` the key `2` does nothing, and there is no `Desktops` in the top line.
 
-#### K.10 · DK-10 · Gone for 30 days (`silly_hub`, `silly_client`)
+#### K.10 · DK-10 · Gone for 30 days (`{HUB}`, `{CLIENT}`)
 
-On `silly_hub`, a file that is 31 days old, inside and out:
+On `{HUB}`, a file that is 31 days old, inside and out:
 
 ```bash
 old=$(date -u -d '-31 days' +%Y-%m-%dT%H:%M:%SZ)
@@ -1957,11 +1981,11 @@ sudo sed "s/^timestamp=.*/timestamp=$old/" /var/tmp/stixtest-desk.vitals \
 sudo touch -d "$old" $D/desk3.vitals
 ```
 
-On `silly_client`: `std; start 150 42; k 2; show; k q`. Then `sudo rm $D/desk3.vitals` on the hub.
+On `{CLIENT}`: `std; start 150 42; k 2; show; k q`. Then `sudo rm $D/desk3.vitals` on the hub.
 
 Pass when the row of `desk3` says `○ last seen` with a date and `! 31 days` (or 30), and `std` has no line about it.
 
-#### K.11 · DK-11 · A hub that hangs on the desktops (`silly_client`)
+#### K.11 · DK-11 · A hub that hangs on the desktops (`{CLIENT}`)
 
 A stand-in for `sftp` that hangs for the desktops only:
 
@@ -1975,7 +1999,7 @@ time (PATH="$T:$PATH" stix status --desktops; echo "rc=$?")
 
 Pass when both `stix status` show the servers' answer, `rc` as without the stand-in; the first ends within about 20 s; the second prints its answer within a few seconds, without waiting for the first, and ends within about 35 s (its own desktops' part comes after the first's); `--desktops` ends within about 20 s with a `HUB` line `desktops could not be read: sftp did not finish within 15 s`, `rc=1`. **Put back:** `rm -r "$T" ~/stixtest-first; std` (`rc=0`).
 
-#### K.12 · DK-12 · A desktop away from its hub (`silly_2610`)
+#### K.12 · DK-12 · A desktop away from its hub (`{INTERIM}`)
 
 ```bash
 sudo cp -a /etc/default/stix ~/stix.bak-stixtest
@@ -1989,18 +2013,18 @@ sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; delive
 
 Pass when every run with the name that doesn't resolve gives `rc=75` and prints nothing (run these over `ssh` without `-t`: at a terminal one line `collect_vitals: the hub can't be reached: …` is right); the three counts are `0`, `1`, `1` and the journal line reads `no report delivered to the hub since YYYY-MM-DD HH:MM`, two days back; and the last run gives `rc=0`.
 
-#### K.13 · DK-13 · A login over SSH (`silly_2610`, `silly_client`)
+#### K.13 · DK-13 · A login over SSH (`{INTERIM}`, `{CLIENT}`)
 
-Log in to `silly_2610` over SSH, `deliver`, and on `silly_hub`: `sudo grep '^last_login' $D/silly2610.vitals`. On `silly_client`: `start 150 42; k 2`, open `silly2610`, `show`, `k q`.
+Log in to `{INTERIM}` over SSH, `deliver`, and on `{HUB}`: `sudo grep '^last_login' $D/{INTERIM_HOST}.vitals`. On `{CLIENT}`: `start 150 42; k 2`, open `{INTERIM_HOST}`, `show`, `k q`.
 
 Pass when the file has `last_login_via=ssh` and the Logins pane says `over ssh`.
 
-#### K.14 · DK-14 · A reading that can't be taken (`silly_server1`, `silly_client`)
+#### K.14 · DK-14 · A reading that can't be taken (`{SERVER1}`, `{CLIENT}`)
 
 Three runs 10 minutes apart count as three reports, so cron is stopped. The stand-in for `systemctl` fails only for the list of failed units.
 
 ```bash
-# silly_server1
+# {SERVER1}
 sudo systemd-run --unit=stix-fail false; sleep 2; deliver
 sudo systemctl stop cron
 T=$(mktemp -d); chmod 755 "$T"
@@ -2008,25 +2032,25 @@ printf '#!/bin/sh\ncase "$1" in --failed) exit 1 ;; esac\nexec /usr/bin/systemct
 bad() { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?"; }
 ```
 
-On `silly_client`: `st`. Then `bad`, `st`; wait 10 minutes, `bad`, `st`; wait 10 minutes, `bad`, `st`, and on the hub `sudo grep -E '^(failed_units|probes_failed)=' /var/server-status/files/sillyserver1.vitals`. Then on `silly_server1`: `deliver` (without the stand-in), `st`; `sudo systemctl reset-failed stix-fail.service; deliver`, `st`; `sudo rm -r "$T"; sudo systemctl start cron`.
+On `{CLIENT}`: `st`. Then `bad`, `st`; wait 10 minutes, `bad`, `st`; wait 10 minutes, `bad`, `st`, and on the hub `sudo grep -E '^(failed_units|probes_failed)=' /var/server-status/files/{SERVER1_HOST}.vitals`. Then on `{SERVER1}`: `deliver` (without the stand-in), `st`; `sudo systemctl reset-failed stix-fail.service; deliver`, `st`; `sudo rm -r "$T"; sudo systemctl start cron`.
 
-Pass when the file has `failed_units=unknown` and `probes_failed=failed_units:systemctl`; after each `bad` the line `UNIT  sillyserver1  stix-fail.service failed; reading unknown since HH:MM` (the time of the first `bad` report) is listed, `rc=1`; `CHECK  sillyserver1  systemctl gave no answer` appears at the third and not before; the plain `deliver` ends the CHECK and the "reading unknown", with the UNIT line still there; and the last `st` is `rc=0`. Over the whole step the log gains one `appeared` and one `resolved` UNIT line.
+Pass when the file has `failed_units=unknown` and `probes_failed=failed_units:systemctl`; after each `bad` the line `UNIT  {SERVER1_HOST}  stix-fail.service failed; reading unknown since HH:MM` (the time of the first `bad` report) is listed, `rc=1`; `CHECK  {SERVER1_HOST}  systemctl gave no answer` appears at the third and not before; the plain `deliver` ends the CHECK and the "reading unknown", with the UNIT line still there; and the last `st` is `rc=0`. Over the whole step the log gains one `appeared` and one `resolved` UNIT line.
 
-#### K.15 · DK-15 · fail2ban stopped, and switched off (`silly_server1`)
+#### K.15 · DK-15 · fail2ban stopped, and switched off (`{SERVER1}`)
 
 Needs `fail2ban`; if it isn't installed, `sudo NEEDRESTART_MODE=l apt-get install -y fail2ban` and purge it after the step. Note with `systemctl is-enabled fail2ban; systemctl is-active fail2ban` how it was.
 
-`sudo systemctl enable --now fail2ban; deliver`; then `sudo systemctl stop cron fail2ban; deliver`, twice more 10 minutes apart, with `st` on `silly_client` after each. Then `sudo systemctl disable fail2ban; deliver`; `st`.
+`sudo systemctl enable --now fail2ban; deliver`; then `sudo systemctl stop cron fail2ban; deliver`, twice more 10 minutes apart, with `st` on `{CLIENT}` after each. Then `sudo systemctl disable fail2ban; deliver`; `st`.
 
-Pass when the file has `fail2ban=unknown` and `probes_failed=fail2ban:fail2ban-client:stopped`; `CHECK  sillyserver1  fail2ban-client gave no answer (fail2ban is not running)` appears at the third report only; once disabled, the file still says `unknown`, `probes_failed` doesn't name it, and the CHECK is resolved. **Put back:** fail2ban as noted, `sudo systemctl start cron`.
+Pass when the file has `fail2ban=unknown` and `probes_failed=fail2ban:fail2ban-client:stopped`; `CHECK  {SERVER1_HOST}  fail2ban-client gave no answer (fail2ban is not running)` appears at the third report only; once disabled, the file still says `unknown`, `probes_failed` doesn't name it, and the CHECK is resolved. **Put back:** fail2ban as noted, `sudo systemctl start cron`.
 
-#### K.16 · DK-16 · Offline with a problem (`silly_server1`, `silly_hub`, `silly_client`)
+#### K.16 · DK-16 · Offline with a problem (`{SERVER1}`, `{HUB}`, `{CLIENT}`)
 
-On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver; sudo systemctl stop cron`. On `silly_client`: `st; L=~/.local/state/stix/problems.log; grep -c 'UNIT.sillyserver1' $L`. On `silly_hub`: `sudo touch -d '-40 min' /var/server-status/files/sillyserver1.vitals`; on `silly_client` at once: `st; grep -c 'UNIT.sillyserver1' $L`. Then on `silly_server1`: `deliver; sudo systemctl start cron`, and on `silly_client`: `st; grep -c 'UNIT.sillyserver1' $L`.
+On `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver; sudo systemctl stop cron`. On `{CLIENT}`: `st; L=~/.local/state/stix/problems.log; grep -c 'UNIT.{SERVER1_HOST}' $L`. On `{HUB}`: `sudo touch -d '-40 min' /var/server-status/files/{SERVER1_HOST}.vitals`; on `{CLIENT}` at once: `st; grep -c 'UNIT.{SERVER1_HOST}' $L`. Then on `{SERVER1}`: `deliver; sudo systemctl start cron`, and on `{CLIENT}`: `st; grep -c 'UNIT.{SERVER1_HOST}' $L`.
 
-Pass when the middle `st` shows `OFFLINE  sillyserver1  no vitals for 40 min` and no UNIT line, the last shows the UNIT line again, and all three counts are the same (nothing resolved, nothing appeared twice). **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`.
+Pass when the middle `st` shows `OFFLINE  {SERVER1_HOST}  no vitals for 40 min` and no UNIT line, the last shows the UNIT line again, and all three counts are the same (nothing resolved, nothing appeared twice). **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`.
 
-#### K.17 · DK-17 to DK-19 · The drives (`silly_server1`, `silly_client`)
+#### K.17 · DK-17 to DK-19 · The drives (`{SERVER1}`, `{CLIENT}`)
 
 No VM has a drive with SMART, so a stand-in for `smartctl` answers, as two drives whose answers are files. Cron is stopped, or it would run without the stand-in. The kept result is a day old when it says `old`.
 
@@ -2052,11 +2076,11 @@ run()  { sudo env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh; echo "rc=$?";
 
 `run` shows the values of its own report, from the newest sample on the server (`history_1_…`).
 
-**DK-17, a drive that warns.** `two; ok stixa; echo 'SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]' > "$T/stixb"; run`, then `st` and the server's page on `silly_client`. Pass when `smart=warning`, `smart_warning=specified temperature exceeded`; `st` shows `SMART  sillyserver1  a drive reports a warning: specified temperature exceeded`; on the dashboard it is `! SMART`, not `✖`.
+**DK-17, a drive that warns.** `two; ok stixa; echo 'SMART Health Status: Warning - specified temperature exceeded [asc=b, ascq=1]' > "$T/stixb"; run`, then `st` and the server's page on `{CLIENT}`. Pass when `smart=warning`, `smart_warning=specified temperature exceeded`; `st` shows `SMART  {SERVER1_HOST}  a drive reports a warning: specified temperature exceeded`; on the dashboard it is `! SMART`, not `✖`.
 
 **DK-18, a failing drive.** `echo 'SMART overall-health self-assessment test result: FAILED!' > "$T/stixb"; old; run; st`. Then `: > "$T/stixb"; old; run; st`. Then `one; old; run; st`. Then `two; ok stixb; run; st`. Pass when, in turn: `✖ SMART … a drive reports a SMART failure`; the same while `stixb` gives no answer; then `! SMART … a drive that was failing is gone`, with `smart_last_seen=` today's date (UTC) and `last seen D Mon YYYY` on the server's page; then `smart=healthy` and no SMART line. The log gets a new `appeared` line each time the level changes, and one `resolved` line at the end.
 
-**DK-19, a drive that answered stops answering.** `: > "$T/stixb"; old; run; st`, and again after 10 and after 20 minutes. Pass when `smart=unknown` and `probes_failed=smart:smartctl` each time, the server's page says SMART `unknown`, and `CHECK  sillyserver1  smartctl gave no answer` appears at the third report only.
+**DK-19, a drive that answered stops answering.** `: > "$T/stixb"; old; run; st`, and again after 10 and after 20 minutes. Pass when `smart=unknown` and `probes_failed=smart:smartctl` each time, the server's page says SMART `unknown`, and `CHECK  {SERVER1_HOST}  smartctl gave no answer` appears at the third report only.
 
 **Put back:**
 
@@ -2068,7 +2092,7 @@ sudo systemctl start cron; deliver
 
 The next report must have no `smart` warning and `st` no SMART or CHECK line.
 
-#### K.18 · DK-20 · A problem log that can't be read (`silly_client`)
+#### K.18 · DK-20 · A problem log that can't be read (`{CLIENT}`)
 
 ```bash
 mv ~/.local/state/stix/problems.log ~/stix-log.bak-stixtest; mkdir ~/.local/state/stix/problems.log
@@ -2078,91 +2102,96 @@ rmdir ~/.local/state/stix/problems.log; mv ~/stix-log.bak-stixtest ~/.local/stat
 
 Pass when `stix status` prints its list or `no problems (…)`, then `stix: could not read the problem log: …`, `rc=3`; the dashboard shows the servers, with the reason.
 
-#### K.19 · DK-21 · The lock-down from outside (`silly_server1`, `silly_2610`, `silly_hub`)
+#### K.19 · DK-21 · The lock-down from outside (`{SERVER1}`, `{INTERIM}`, `{HUB}`)
 
-On `silly_server1` set `A=vitals B=vitals-desktops other=desktop-status`, on `silly_2610` `A=vitals-desktops B=vitals other=server-status`. Then on each, with its own key:
+On `{SERVER1}` set `A=vitals B=vitals-desktops other=desktop-status`, on `{INTERIM}` `A=vitals-desktops B=vitals other=server-status`. Then on each, with its own key:
 
 ```bash
 o="-i /etc/stix/node_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/stix/known_hosts"
-sudo ssh $o $A@10.77.0.1 id </dev/null; echo "rc=$?"
-sudo ssh $o -W localhost:22 $A@10.77.0.1 </dev/null; echo "rc=$?"
-sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -R 0:localhost:22 $A@10.77.0.1; echo "rc=$?"
-sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -w any:any $A@10.77.0.1; echo "rc=$?"
-echo 'ls /files' | sudo sftp -b - $o $B@10.77.0.1; echo "rc=$?"
-echo "put /etc/hostname /../$other/files/t21.vitals" | sudo sftp -b - $o $A@10.77.0.1; echo "rc=$?"
+sudo ssh $o $A@{HUB_WG} id </dev/null; echo "rc=$?"
+sudo ssh $o -W localhost:22 $A@{HUB_WG} </dev/null; echo "rc=$?"
+sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -R 0:localhost:22 $A@{HUB_WG}; echo "rc=$?"
+sudo timeout 10 ssh $o -N -o ExitOnForwardFailure=yes -w any:any $A@{HUB_WG}; echo "rc=$?"
+echo 'ls /files' | sudo sftp -b - $o $B@{HUB_WG}; echo "rc=$?"
+echo "put /etc/hostname /../$other/files/t21.vitals" | sudo sftp -b - $o $A@{HUB_WG}; echo "rc=$?"
 ```
 
-On `silly_hub`, before and after: `ip -o link show type tun`; after: `sudo find /var/server-status /var/desktop-status -name 't21*'`.
+On `{HUB}`, before and after: `ip -o link show type tun`; after: `sudo find /var/server-status /var/desktop-status -name 't21*'`.
 
 Pass when, with both keys: `id` prints `This service allows sftp connections only.`, `rc=1`; `-W` says `stdio forwarding failed`, `rc=255`; `-R` says `remote port forwarding failed`, `rc=255`; `-w` reports that the open failed and the hub has no new `tun` device (quote what it says; `timeout` may end it); the other account answers `Permission denied (publickey)`, `rc=255`; the `put` fails, `rc=1`; and `find` shows nothing.
 
-#### K.20 · DK-22 · An ssh setting that keeps an account out (`silly_hub`; also the throwaway hub on `silly_2610`)
+#### K.20 · DK-22 · An ssh setting that keeps an account out (`{HUB}`; also the throwaway hub on `{INTERIM}`)
 
-This can lock you out. **Keep the session you work in open** until the step is over, include your own account (`ubuntu`) in the line, and check every change with `sshd -t` before the reload. If other accounts log in to this hub, such as another project's, add them to both lines. A timer takes the file away after 10 minutes, whatever happens:
+This can lock you out. Do all of it in **one root session (`sudo -i`) that stays open until the end**. The test line must never leave out the account you log in with (`ubuntu`), and nothing is reloaded before `sshd -t` takes it; `allow`, below, sees to both. If other accounts log in to this hub, such as another project's, name them in both `allow` lines. A timer takes the file away and reloads ssh after 10 minutes, whatever happens:
 
 ```bash
 F=/etc/ssh/sshd_config.d/00-stixtest.conf
-sudo systemd-run --unit=stixtest-undo --on-active=10min sh -c "rm -f $F; systemctl reload ssh"
-echo 'AllowUsers ubuntu vitals' | sudo tee $F && sudo sshd -t && sudo systemctl reload ssh
+ls $F                                        # must not be there; if it is, stop and ask
+systemd-run --unit=stixtest-undo --on-active=10min sh -c "rm -f $F; sshd -t && systemctl reload ssh"
+systemctl is-active stixtest-undo.timer      # must say active; if not, don't go on
+allow() { echo "AllowUsers ubuntu $*" > $F; if sshd -t; then systemctl reload ssh; else rm -f $F; echo 'not reloaded'; fi; }
+allow vitals
 ```
 
-Open a second login as `ubuntu` to prove that you still get in; if you don't, `sudo rm $F; sudo systemctl reload ssh` in the first. Then `sudo stix setup hub; echo "rc=$?"`, then
+Open a second login as `ubuntu` to prove that you still get in; if you don't, `rm $F; sshd -t && systemctl reload ssh` in the root session. Then `stix setup hub; echo "rc=$?"`, then
 
 ```bash
-echo 'AllowUsers ubuntu vitals vitals-desktops' | sudo tee $F && sudo sshd -t && sudo systemctl reload ssh
-sudo stix setup hub; echo "rc=$?"
-sudo rm $F; sudo sshd -t && sudo systemctl reload ssh; sudo systemctl stop stixtest-undo.timer
+allow vitals vitals-desktops
+stix setup hub; echo "rc=$?"
+rm -f $F; sshd -t && systemctl reload ssh; systemctl stop stixtest-undo.timer
 ```
+
+If the timer fired before you had finished, the file is gone: start again.
 
 Pass when the first setup ends `stix: the hub's ssh settings do not let vitals-desktops log in (AllowUsers or a similar line); add the account there, reload ssh, and run setup again`, `rc=1`, and its fingerprint line starts `Host key fingerprint:`, without `Hub ready.`; the second prints `Hub ready. Host key fingerprint: …`, `rc=0`, with no `Warning:` about an account; and after the file is gone a new login works.
 
 #### After DK-22
 
-On `silly_2610`: `sudo rm /etc/default/stix`; on `silly_hub`: `sudo stix hub forget silly2610 --desktop; sudo rm /var/tmp/stixtest-desk.vitals`; on `silly_2610`: `sudo stix setup node --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh`, the printed `add-key` on the hub, and `deliver`. On `silly_client`: `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`, the server count of the start plus `silly2610`, if it wasn't counted then).
+On `{INTERIM}`: `sudo rm /etc/default/stix`; on `{HUB}`: `sudo stix hub forget {INTERIM_HOST} --desktop; sudo rm /var/tmp/stixtest-desk.vitals`; on `{INTERIM}`: `sudo stix setup node --hub {HUB_WG} --fingerprint <hub fp> --no-ssh`, the printed `add-key` on the hub, and `deliver`. On `{CLIENT}`: `mv ~/stix-config.bak-stixtest ~/.config/stix/config; st` (`rc=0`, the server count of the start plus `{INTERIM_HOST}`, if it wasn't counted then).
 
-#### K.21 · DK-23 · Upgrade from 0.1.5 (`silly_server1`, `silly_client`)
+#### K.21 · DK-23 · Upgrade from 0.1.5 (`{SERVER1}`, `{CLIENT}`)
 
 Uses the packages ("Testbed"): `OLD` is 0.1.5 from the stable component, `NEW` the version under test from the experimental one, both as `apt-cache madison stix` lists them. If `NEW` isn't offered, report the step as not run. 0.1.5 refuses a `desktop_user=` line, so the client starts without it and with an empty log.
 
 ```bash
-# silly_client
+# {CLIENT}
 cp -p ~/.config/stix/config ~/stix-config.bak-stixtest; sed -i '/^desktop_user=\|^expect_desktop=/d' ~/.config/stix/config
 rm -rf ~/.cache/stix ~/.local/state/stix
-# silly_server1 and silly_client
+# {SERVER1} and {CLIENT}
 sudo NEEDRESTART_MODE=l apt-get install -y --allow-downgrades -o Dpkg::Options::=--force-confold stix="$OLD"; stix --version
 ```
 
-On `silly_server1`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log > ~/stixtest-before; cat ~/stixtest-before`. Wait 11 minutes. Then on both: `sudo NEEDRESTART_MODE=l apt-get install -y -o Dpkg::Options::=--force-confold stix="$NEW"; stix --version`. On `silly_server1`: `deliver`. On `silly_client`: `st; grep 'UNIT.sillyserver1' ~/.local/state/stix/problems.log | diff ~/stixtest-before - && echo same`.
+On `{SERVER1}`: `sudo systemd-run --unit=stix-fail false; sleep 2; deliver`. On `{CLIENT}`: `st; grep 'UNIT.{SERVER1_HOST}' ~/.local/state/stix/problems.log > ~/stixtest-before; cat ~/stixtest-before`. Wait 11 minutes. Then on both: `sudo NEEDRESTART_MODE=l apt-get install -y -o Dpkg::Options::=--force-confold stix="$NEW"; stix --version`. On `{SERVER1}`: `deliver`. On `{CLIENT}`: `st; grep 'UNIT.{SERVER1_HOST}' ~/.local/state/stix/problems.log | diff ~/stixtest-before - && echo same`.
 
-Pass when `deliver` gives `rc=0` and nothing else, with a new file on the hub; both `st` list `UNIT  sillyserver1  stix-fail.service failed`, `rc=1`; `diff` prints only `same`, so there is the one `appeared` line with its first time and no `resolved`; and the dashboard's SINCE says that time. **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`; on `silly_client` `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm ~/stixtest-before`. Both VMs keep the package until "After every run".
+Pass when `deliver` gives `rc=0` and nothing else, with a new file on the hub; both `st` list `UNIT  {SERVER1_HOST}  stix-fail.service failed`, `rc=1`; `diff` prints only `same`, so there is the one `appeared` line with its first time and no `resolved`; and the dashboard's SINCE says that time. **Put back:** `sudo systemctl reset-failed stix-fail.service; deliver`; on `{CLIENT}` `mv ~/stix-config.bak-stixtest ~/.config/stix/config; rm ~/stixtest-before`. Both VMs keep the package until "After every run".
 
-#### K.22 · DK-24 · A settings file with more lines in it (`silly_server1`)
+#### K.22 · DK-24 · A settings file with more lines in it (`{SERVER1}`)
 
 ```bash
 sudo cp -a /etc/default/stix ~/stix.bak-stixtest
-printf 'STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST=10.77.0.1\nexport STIX_ROLE STIX_HUB_HOST\n' | sudo tee /etc/default/stix >/dev/null
+printf 'STIX_ROLE=hub\nSTIX_ROLE=node\nSTIX_HUB_HOST={HUB_WG}\nexport STIX_ROLE STIX_HUB_HOST\n' | sudo tee /etc/default/stix >/dev/null
 deliver
-sudo stix setup node --hub 10.77.0.1 --no-ssh; echo "rc=$?"
+sudo stix setup node --hub {HUB_WG} --no-ssh; echo "rc=$?"
 sudo cp -a ~/stix.bak-stixtest /etc/default/stix; rm ~/stix.bak-stixtest; deliver
 ```
 
 Pass when the first `deliver` prints only `rc=0` and the hub's file is new; setup prints `Warning: two STIX_ROLE lines in /etc/default/stix; the last is used`, `rc=0` (setup writes the file anew, which is why it is put back); and the last `deliver` gives `rc=0`.
 
-#### K.23 · DK-25 · A first desktop on a clean machine (`silly_2610`, `silly_hub`, `silly_client`)
+#### K.23 · DK-25 · A first desktop on a clean machine (`{INTERIM}`, `{HUB}`, `{CLIENT}`)
 
-One of the first-time setups of "Destructive steps on `silly_2610`": never on the four 26.04 VMs. The new VM below is `silly_2610` with stix removed completely and forgotten on the hub, and `H` is `silly2610`. The hub is `silly_hub`, set up. Note the desktop count of `std` on `silly_client` first. Install the version under test ("Testbed"), then on `silly_2610`:
+One of the first-time setups of "Destructive steps on `{INTERIM}`": never on the four 26.04 VMs. The new VM below is `{INTERIM}` with stix removed completely and forgotten on the hub, and `H` is `{INTERIM_HOST}`. The hub is `{HUB}`, set up. Note the desktop count of `std` on `{CLIENT}` first. Install the version under test ("Testbed"), then on `{INTERIM}`:
 
 ```bash
 ls /etc/default/stix /etc/stix
-sudo stix setup desktop --hub 10.77.0.1 --fingerprint <hub fp> --no-ssh; echo "rc=$?"
+sudo stix setup desktop --hub {HUB_WG} --fingerprint <hub fp> --no-ssh; echo "rc=$?"
 cat /etc/default/stix; sudo stat -c '%n %a' /etc/stix/node_key /etc/stix/known_hosts
 ```
 
-Run the printed `sudo stix hub add-key '...' desktop-H` line on `silly_hub`, then on the new VM `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, on `silly_hub` `sudo ls /var/server-status/files /var/desktop-status/files`, and on `silly_client` `std; st`.
+Run the printed `sudo stix hub add-key '...' desktop-H` line on `{HUB}`, then on the new VM `sudo /usr/lib/stix/collect_vitals.sh; echo "rc=$?"`, on `{HUB}` `sudo ls /var/server-status/files /var/desktop-status/files`, and on `{CLIENT}` `std; st`.
 
-Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST=10.77.0.1`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `silly_hub` `sudo stix hub forget H --desktop`; `silly_2610` itself is put back at the end of "Destructive steps on `silly_2610`".
+Pass when, before setup, `ls` finds no `/etc/default/stix` and no key; setup asks nothing and prints `created key /etc/stix/node_key`, `hub host key <hub fp> matches --fingerprint`, `saved the hub's host key to /etc/stix/known_hosts`, `/etc/default/stix: STIX_ROLE=desktop, STIX_HUB_HOST={HUB_WG}`, `Skipping registration (--no-ssh). To finish, run this one line on the hub:`, the `add-key` line and `Then check delivery here with: sudo /usr/lib/stix/collect_vitals.sh`, `rc=0` (a hint about `smartd` may come before "Skipping"); the file holds those two settings, the key is `600` and `known_hosts` `644`; the hub prints `Added the key for desktop-H`; the collector gives only `rc=0`; `H.vitals` is in the desktops' folder only; `std` counts one desktop more and `st` lists no new server. **Put back:** on `{HUB}` `sudo stix hub forget H --desktop`; `{INTERIM}` itself is put back at the end of "Destructive steps on `{INTERIM}`".
 
-#### K.24 · DK-26 to DK-28 · A failing drive that is gone, and the command (`silly_server1`, `silly_client`)
+#### K.24 · DK-26 to DK-28 · A failing drive that is gone, and the command (`{SERVER1}`, `{CLIENT}`)
 
 Set up as in K.17 (cron stopped, the stand-in and its functions), without its drive steps, and put back as there. Also:
 
@@ -2175,13 +2204,13 @@ failing() { reset; two; ok stixa; bad stixb; run; }
 
 The stand-in's drives have no name in `/dev/disk/by-id`, so the command names them by the arguments of `smartctl`. Run by root, `--forget-drives` prints `Asking the drives. That can take a minute or more.` first; every expected output below comes after that line.
 
-**DK-26, gone, then forgotten.** `failing; one; old; run; st`, and the server's page on `silly_client`. Then `forget; run; st; old; run`. Pass when: `smart=warning` with `smart_last_seen=` today (UTC); `! SMART … a drive that was failing is gone`, and the page shows `if the drive was replaced or removed on purpose:` and `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`; `forget` prints `Asking the drives. That can take a minute or more.`, `Forgot 1 failing drive that this machine doesn't see any more.`, `The next report says so.`, `rc=0`; then `smart=healthy`, also after `old`, and no SMART line.
+**DK-26, gone, then forgotten.** `failing; one; old; run; st`, and the server's page on `{CLIENT}`. Then `forget; run; st; old; run`. Pass when: `smart=warning` with `smart_last_seen=` today (UTC); `! SMART … a drive that was failing is gone`, and the page shows `if the drive was replaced or removed on purpose:` and `sudo /usr/lib/stix/collect_vitals.sh --forget-drives`; `forget` prints `Asking the drives. That can take a minute or more.`, `Forgot 1 failing drive that this machine doesn't see any more.`, `The next report says so.`, `rc=0`; then `smart=healthy`, also after `old`, and no SMART line.
 
 **DK-27, the command at once.** `failing; one; forget; run; st`, with no run between taking the drive out and the command. Pass when `forget` prints the same lines as in DK-26, then `smart=healthy` and no SMART line.
 
 **DK-28, a failing drive that is still there.** `failing; forget; : > "$T/stixb"; forget; run; st`. Then as your own user: `env PATH="$T:$PATH" /usr/lib/stix/collect_vitals.sh --forget-drives; echo "rc=$?"`. Pass when both `forget` print `Asking the drives. That can take a minute or more.`, `Nothing to forget: no failing drive is gone.` and `A drive that is here is failing. That stays a problem.`, `rc=0`, and the report still has `smart=warning` without `smart_last_seen`; as your own user it prints only `collect_vitals: run it as root: sudo /usr/lib/stix/collect_vitals.sh --forget-drives`, `rc=1`.
 
-#### K.25 · DK-29, DK-30 · After 0.1.5 had seen a failing drive (`silly_server1`, `silly_client`)
+#### K.25 · DK-29, DK-30 · After 0.1.5 had seen a failing drive (`{SERVER1}`, `{CLIENT}`)
 
 Set up and put back as in K.24. 0.1.5 left one word, `warning`, and no notes on the drives; write that in place of a real update.
 
@@ -2196,7 +2225,7 @@ run; st
 
 Then the server's page, `forget; run; st`. Pass when, in turn: `smart=warning`, `smart_unsure=failing`, `✖ SMART … a drive reports a SMART failure`, and the page shows `if no listed drive is failing:` and the command; `smart_unsure=maybe`, `! SMART … a listed drive may be failing`, the page with the same two lines; `forget` prints `Forgot that a drive was failing of which no name was noted.`, `The next report says so.` and `/dev/stixb -d scsi gives no verdict. If it was the failing one, look at it: sudo smartctl -H /dev/stixb -d scsi`, `rc=0`; then `smart=healthy` and no SMART line.
 
-#### K.26 · DK-31 · A full state folder, with a tool that gives no answer (`silly_server1`)
+#### K.26 · DK-31 · A full state folder, with a tool that gives no answer (`{SERVER1}`)
 
 Set up and put back as in K.24. The disk of the VM isn't filled: a small file system is mounted over `/var/lib/stix`. The drives answer first, so that there is a kept result to compare; only then does `stixb` stop answering, so that one tool gives no answer in the run on the full folder. No run comes between, and cron is stopped.
 
@@ -2223,7 +2252,7 @@ Pass when the run on the full folder prints exactly one line, `collect_vitals: c
 
 With a message the other way round in the second column, the first one wasn't true: fail. Afterwards `findmnt /var/lib/stix` and `findmnt /mnt/dk31` print nothing and `/root/dk31.img` is gone.
 
-#### K.27 · DK-32 · A state folder that can't be written to (`silly_server1`)
+#### K.27 · DK-32 · A state folder that can't be written to (`{SERVER1}`)
 
 An empty read-only `tmpfs` is mounted over `/var/lib/stix`, so what the folder holds isn't touched and no disk is changed.
 
@@ -2243,15 +2272,15 @@ sudo sh -c 'ls -lA /var/lib/stix | sha256sum'; sudo systemctl start cron; delive
 
 Pass when the run on the read-only folder prints exactly one line, `collect_vitals: can't write in /var/lib/stix: Read-only file system`, and `rc=1`; afterwards the two sums are alike, `findmnt /var/lib/stix` prints nothing and `deliver` gives only `rc=0`. A restart undoes the mount too.
 
-Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `sillyserver2` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
+Write `<YYYY-MM-DD>_desktops_<commit>/REPORT.md` in the report layout below. List anything left on the machines: no `desk2`, `desk3` or second `{SERVER2_HOST}` file, no `stixtest` file, no `ignored_units` or `web_addresses`, cron running on every VM.
 
 ## Phase 6 · Release
 
 The checks before the stable build are those of `docs/packaging.md`, with the package from the experimental component. After it there is one short step.
 
-#### 6.1 · P6-01 · The stable package itself (`silly_server1`, then `silly_2610`)
+#### 6.1 · P6-01 · The stable package itself (`{SERVER1}`, then `{INTERIM}`)
 
-Run it as soon as the stable build has published, before any real machine upgrades. It takes about ten minutes. Both VMs are nodes and clients of `silly_hub`; if `silly_server1` isn't a client yet, set it up as in 3.9, and say so in the report.
+Run it as soon as the stable build has published, before any real machine upgrades. It takes about ten minutes. Both VMs are nodes and clients of `{HUB}`; if `{SERVER1}` isn't a client yet, set it up as in 3.9, and say so in the report.
 
 **If anything here fails, stop and tell the owner at once,** before you write the report: real machines can already see the package.
 
@@ -2281,19 +2310,19 @@ Both VMs keep the new package. Put the result in `<YYYY-MM-DD>_stable_<version>/
 Write one Markdown file per run, `<YYYY-MM-DD>_phase<N>_<commit>/REPORT.md`, with any captures or logs beside it. The folder goes under `Vitalstatistix/` in the `odofad/test-evidence` repo, never into this repo. Use this layout:
 
 ```markdown
-# Phase 1 test of <commit> on silly_hub + silly_server1 (resolute) — <date>
+# Phase 1 test of <commit> on {HUB} + {SERVER1} (resolute) — <date>
 
 Tested <start>–<end> SAST (UTC+2). Report only; no code changed.
 
 ## Commit
-- silly_hub: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
-- silly_server1: ...
+- {HUB}: <hash> "<subject>", <lsb_release -ds>, kernel <uname -r>
+- {SERVER1}: ...
 - Restore: none; stix upgraded in place
-- Destructive steps on silly_2610: <which ran, and what is not as before>
+- Destructive steps on {INTERIM}: <which ran, and what is not as before>
 - stix before the run, and put back: <version per VM>
 
 ## Results
-| ID | Test | silly_hub | silly_server1 |
+| ID | Test | {HUB} | {SERVER1} |
 |---|---|---|---|
 | P1-01 | shellcheck | PASS | PASS |
 | ... | ... | ... | ... |
